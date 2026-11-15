@@ -64,13 +64,16 @@ final readonly class Transcript
      *
      * @param list<Entry> $entries
      *
-     * @return array{call: ToolCall, started: bool}|null
+     * @return array{call: ToolCall, started: bool, request: ?Entry}|null avec la ligne qui demande un
+     *                                                                    accord pour cet appel, tant que
+     *                                                                    la décision n'est pas rendue
      */
     public function nextToolCall(array $entries): ?array
     {
         $calls = [];
         $started = 0;
         $answered = 0;
+        $request = null;
 
         foreach ($entries as $entry) {
             if (EntryKind::AssistantMessage === $entry->kind) {
@@ -79,10 +82,16 @@ final readonly class Transcript
                 $calls = array_values($message->getToolCalls());
                 $started = 0;
                 $answered = 0;
+                $request = null;
             } elseif (EntryKind::ToolStarted === $entry->kind) {
                 ++$started;
             } elseif (EntryKind::ToolResult === $entry->kind) {
                 ++$answered;
+                $request = null;
+            } elseif (EntryKind::ApprovalRequested === $entry->kind) {
+                $request = $entry;
+            } elseif (EntryKind::ApprovalDecided === $entry->kind) {
+                $request = null;
             } elseif (EntryKind::UserMessage === $entry->kind) {
                 $calls = [];
             }
@@ -92,7 +101,7 @@ final readonly class Transcript
             return null;
         }
 
-        return ['call' => $calls[$answered], 'started' => $started > $answered];
+        return ['call' => $calls[$answered], 'started' => $started > $answered, 'request' => $request];
     }
 
     /**

@@ -40,7 +40,8 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
             }
         }
 
-        $this->refuseToolsWithoutEffect($container, $agents, $services);
+        $writers = $this->refuseToolsWithoutEffect($container, $agents, $services);
+        $this->refuseWritersWithoutApprovalRule($container, $agents, $writers);
 
         $faults = [];
         foreach ($agents as $agent => $names) {
@@ -65,6 +66,34 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
         }
 
         $container->getParameterBag()->remove(AgentServices::TOOLS_PARAMETER);
+        $container->getParameterBag()->remove(AgentServices::APPROVALS_PARAMETER);
+    }
+
+    /**
+     * Refuse un agent dont un outil écrit sans qu'il ait dit sa règle d'accord.
+     *
+     * Agir seul est un choix, que l'agent doit avoir écrit : « approval: { for: nothing } ».
+     *
+     * @param array<string, list<string>> $agents
+     * @param list<string>                $writers les outils qui écrivent
+     */
+    private function refuseWritersWithoutApprovalRule(ContainerBuilder $container, array $agents, array $writers): void
+    {
+        /** @var list<string> $declared */
+        $declared = $container->getParameter(AgentServices::APPROVALS_PARAMETER);
+        $faults = [];
+
+        foreach ($agents as $agent => $names) {
+            $written = array_values(array_intersect($names, $writers));
+
+            if ([] !== $written && !\in_array($agent, $declared, true)) {
+                $faults[] = \sprintf('l\'agent « %s » a des outils qui écrivent (%s)', $agent, implode(', ', $written));
+            }
+        }
+
+        if ([] !== $faults) {
+            throw new LogicException(\sprintf("Ces agents écrivent sans règle d'accord :\n  - %s\nDéclarer « approval » sur chacun : « for: nothing » s'il agit seul, « for: destructive » ou « for: writes » (avec « hours ») si une personne doit décider.", implode("\n  - ", $faults)));
+        }
     }
 
     /**
@@ -75,10 +104,13 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
      *
      * @param array<string, list<string>> $agents
      * @param array<string, string>       $services le service de chaque outil, par nom d'outil
+     *
+     * @return list<string> les outils qui écrivent
      */
-    private function refuseToolsWithoutEffect(ContainerBuilder $container, array $agents, array $services): void
+    private function refuseToolsWithoutEffect(ContainerBuilder $container, array $agents, array $services): array
     {
         $faults = [];
+        $writers = [];
 
         foreach (array_unique(array_merge(...array_values($agents))) as $name) {
             if (!isset($services[$name])) {
@@ -96,6 +128,10 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
                     continue;
                 }
 
+                if (false === $tool->effectHints->readOnlyHint) {
+                    $writers[] = $name;
+                }
+
                 if (null === $tool->effectHints->readOnlyHint) {
                     $faults[] = \sprintf('« %s » (%s) ne dit pas s\'il lit ou s\'il écrit : poser readOnlyHint', $name, $class);
                 } elseif (false === $tool->effectHints->readOnlyHint && null === $tool->effectHints->destructiveHint) {
@@ -107,5 +143,7 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
         if ([] !== $faults) {
             throw new LogicException(\sprintf("Ces outils ne disent pas leur effet :\n  - %s\nLe déclarer dans #[AsTool(..., effectHints: new ToolEffectHints(...))].", implode("\n  - ", $faults)));
         }
+
+        return $writers;
     }
 }

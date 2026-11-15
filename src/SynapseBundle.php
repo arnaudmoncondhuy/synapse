@@ -33,7 +33,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{tool_result_limit: int, lease_seconds: int, tiers: array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>, agents: array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, ceiling: array{cost: float, steps: int, minutes: int}}>} $config
+     * @param array{tool_result_limit: int, lease_seconds: int, tiers: array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>, agents: array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}>} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {

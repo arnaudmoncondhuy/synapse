@@ -43,6 +43,16 @@ final class AuthorizationGateTest extends TestCase
         self::assertNull($this->tokens->getToken());
     }
 
+    public function testTheActorInPlaceIsTheAccountOfTheMoment(): void
+    {
+        $gate = $this->gate();
+
+        $during = $gate->during(Actor::person('claire'), static fn (): ?Actor => $gate->actor());
+
+        self::assertSame('claire', $during?->identifier);
+        self::assertNull($gate->actor(), 'Hors de tout travail et de toute session, personne n\'est en place.');
+    }
+
     public function testAnActorTheApplicationDoesNotKnowIsRefused(): void
     {
         $this->expectException(UnknownActor::class);
@@ -114,6 +124,7 @@ final class AuthorizationGateTest extends TestCase
             $authorizer,
             new InMemoryUserProvider(['claire' => ['roles' => ['ROLE_LIBRARIAN']], 'bruno' => ['roles' => ['ROLE_VOLUNTEER']]]),
             ['lend_book' => [[LoanPermission::class, 'Lend']]],
+            $tokens,
         );
     }
 }

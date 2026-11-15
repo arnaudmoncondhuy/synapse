@@ -8,6 +8,8 @@ use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
+use ArnaudMoncondhuy\Synapse\Engine\ApprovalRule;
+use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
@@ -33,9 +35,15 @@ final class AgentServices
     public const string TOOLS_PARAMETER = 'synapse.agent_tools';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>                                                       $tiers
-     * @param int                                                                                                                                                                                                   $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
-     * @param array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
+     * Le paramètre où sont nommés les agents qui ont dit leur règle d'accord, pour que
+     * {@see RegisterAgentToolsPass} refuse celui qui écrit sans l'avoir dite.
+     */
+    public const string APPROVALS_PARAMETER = 'synapse.agent_approvals';
+
+    /**
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>                                                                                                   $tiers
+     * @param int                                                                                                                                                                                                                                               $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
      */
     public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds): void
     {
@@ -47,6 +55,7 @@ final class AgentServices
         $faults = [];
         $definitions = [];
         $tools = [];
+        $approvals = [];
 
         foreach ($agents as $name => $agent) {
             $tier = $tiers[$agent['tier']] ?? null;
@@ -69,6 +78,17 @@ final class AgentServices
                 continue;
             }
 
+            $approval = $agent['approval'] ?? null;
+            if (null !== $approval && ApprovalScope::Nothing->value !== $approval['for'] && null === $approval['hours']) {
+                $faults[] = \sprintf('l\'agent « %s » fait attendre des gestes sans dire combien de temps : déclarer « approval.hours »', $name);
+
+                continue;
+            }
+
+            if (null !== $approval) {
+                $approvals[] = $name;
+            }
+
             $toolbox = 'synapse.toolbox.'.$name;
             $container->setDefinition($toolbox, new Definition(Toolbox::class, [[]]));
             $tools[$name] = $agent['tools'];
@@ -84,6 +104,10 @@ final class AgentServices
                 new Definition(NamedToolbox::class, [new Reference($toolbox), $agent['tools']]),
                 null === $agent['acts_as'] ? null : (new Definition(Actor::class, [$agent['acts_as']]))->setFactory([Actor::class, 'service']),
                 isset($agent['daily_ceiling']) ? new Definition(DailyCeiling::class, [$agent['daily_ceiling']['runs'], (int) round($agent['daily_ceiling']['cost'] * 1_000_000)]) : null,
+                new Definition(ApprovalRule::class, [
+                    (new Definition(ApprovalScope::class, [$approval['for'] ?? ApprovalScope::Nothing->value]))->setFactory([ApprovalScope::class, 'from']),
+                    ($approval['hours'] ?? 0) * 3600,
+                ]),
             ]));
             $definitions[$name] = new Reference('synapse.agent.'.$name);
         }
@@ -93,6 +117,7 @@ final class AgentServices
         }
 
         $container->setParameter(self::TOOLS_PARAMETER, $tools);
+        $container->setParameter(self::APPROVALS_PARAMETER, $approvals);
         $container->getDefinition(Agents::class)->setArgument(0, ServiceLocatorTagPass::register($container, $definitions));
     }
 }

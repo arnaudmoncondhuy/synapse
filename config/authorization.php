@@ -24,6 +24,7 @@ return static function (ContainerConfigurator $container): void {
                 service(Authorizer::class),
                 service(UserProviderInterface::class),
                 abstract_arg('les droits réclamés par chaque outil, posés par RegisterToolPermissionsPass'),
+                service('security.token_storage'),
             ])
 
         ->alias(Gate::class, 'synapse.gate.authorization');

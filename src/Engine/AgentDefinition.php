@@ -20,6 +20,7 @@ final readonly class AgentDefinition
      * @param ?Actor               $actsAs           le compte de service sous lequel l'agent agit quand personne
      *                                               ne lui parle
      * @param ?DailyCeiling        $dailyCeiling     ce qu'il peut lancer et dépenser en une journée
+     * @param ApprovalRule         $approval         lesquels de ses gestes attendent la décision d'une personne
      * @param array<string, mixed> $options          les réglages propres au fournisseur, passés tels quels
      */
     public function __construct(
@@ -33,6 +34,7 @@ final readonly class AgentDefinition
         public ToolboxInterface $toolbox,
         public ?Actor $actsAs = null,
         public ?DailyCeiling $dailyCeiling = null,
+        public ApprovalRule $approval = new ApprovalRule(ApprovalScope::Nothing),
     ) {
     }
 

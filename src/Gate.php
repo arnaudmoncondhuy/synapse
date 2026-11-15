@@ -25,6 +25,11 @@ interface Gate
     public function during(Actor $actor, \Closure $work): mixed;
 
     /**
+     * L'acteur dont l'identité est en place, s'il y en a une.
+     */
+    public function actor(): ?Actor;
+
+    /**
      * Pourquoi l'identité en place n'a pas le droit d'appeler cet outil. Rien, si elle l'a.
      */
     public function refusalOf(string $tool): ?string;

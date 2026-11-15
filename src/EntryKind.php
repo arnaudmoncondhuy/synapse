@@ -21,6 +21,12 @@ enum EntryKind: string
     /** Ce qu'un outil a rendu, ou pourquoi il n'a rien rendu. */
     case ToolResult = 'tool_result';
 
+    /** Un geste attend la décision d'une personne. Le modèle ne lit pas cette ligne. */
+    case ApprovalRequested = 'approval_requested';
+
+    /** La décision rendue : accordé, refusé, ou jamais répondu. Le modèle ne lit pas cette ligne. */
+    case ApprovalDecided = 'approval_decided';
+
     /** Une note du moteur : un plafond atteint, une erreur. Le modèle ne la lit pas. */
     case Note = 'note';
 

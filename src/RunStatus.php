@@ -18,6 +18,9 @@ enum RunStatus: string
     /** Un pas est en cours, ou l'a été quand son programme a disparu. */
     case Running = 'running';
 
+    /** Un geste attend la décision d'une personne. Le travail repart quand elle l'a donnée. */
+    case AwaitingApproval = 'awaiting_approval';
+
     /** Le modèle a rendu sa réponse. */
     case Completed = 'completed';
 
@@ -27,9 +30,15 @@ enum RunStatus: string
     /** Une erreur a arrêté le travail. */
     case Failed = 'failed';
 
+    /** La décision attendue n'est jamais venue : le geste n'a pas été fait, et le travail ne repart pas. */
+    case Cancelled = 'cancelled';
+
+    /**
+     * Vrai quand le travail ne bougera plus.
+     */
     public function isFinished(): bool
     {
-        return self::Pending !== $this && self::Running !== $this;
+        return self::Completed === $this || self::LimitReached === $this || self::Failed === $this || self::Cancelled === $this;
     }
 
     /**

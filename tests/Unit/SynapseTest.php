@@ -6,10 +6,14 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\ActorRequired;
+use ArnaudMoncondhuy\Synapse\ApprovalNotAllowed;
+use ArnaudMoncondhuy\Synapse\ApprovalRequested;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\DailyCeilingReached;
 use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
+use ArnaudMoncondhuy\Synapse\Engine\ApprovalRule;
+use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
@@ -32,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Shelf;
 use ArnaudMoncondhuy\Synapse\Thread;
 use ArnaudMoncondhuy\Synapse\ThreadIsBusy;
 use ArnaudMoncondhuy\Synapse\UnknownAgent;
+use ArnaudMoncondhuy\Synapse\UnknownApproval;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Message\Message;
@@ -429,6 +434,213 @@ final class SynapseTest extends TestCase
         self::assertStringContainsString('repris 5 fois sans aboutir', (string) $run->error);
     }
 
+    public function testAGestureTheRuleKeepsForAPersonWaitsWithoutRunning(): void
+    {
+        $events = new EventDispatcher();
+        $asked = [];
+        $events->addListener(ApprovalRequested::class, static function (ApprovalRequested $event) use (&$asked): void {
+            $asked[] = $event->approval->tool;
+        });
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']));
+        $synapse = $this->synapse($script, events: $events, approval: new ApprovalRule(ApprovalScope::Writes, 86400));
+
+        $heard = [];
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('claire'))->id, static function (Progress $progress) use (&$heard): void {
+            $heard[] = $progress->kind->value.':'.$progress->detail;
+        });
+        $approval = $synapse->approvalOf($run->id);
+
+        self::assertSame(RunStatus::AwaitingApproval, $run->status);
+        self::assertFalse($run->status->isFinished());
+        self::assertSame(0, $this->shelf->lent);
+        self::assertSame([EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::ApprovalRequested], $this->kinds($run->threadId));
+        self::assertSame(['approval_requested:lend_copy'], $heard);
+        self::assertSame(['lend_copy'], $asked);
+        self::assertSame('lend_copy', $approval?->tool);
+        self::assertSame(['title' => 'Germinal'], $approval->arguments);
+        self::assertSame(3, $approval->request);
+        self::assertEquals($this->clock->now()->modify('+1 day'), $approval->expiresAt);
+        self::assertStringContainsString('Ces outils ne partent qu\'avec l\'accord d\'une personne : lend_copy, burn_shelf.', $script->inputs[0]);
+
+        // Mené de nouveau, le travail ne bouge pas : ni appel au modèle, ni seconde demande.
+        self::assertSame(RunStatus::AwaitingApproval, $synapse->drive($run->id)->status);
+        self::assertCount(3, $this->store->entries($run->threadId));
+        self::assertSame(0, $synapse->recover());
+
+        $this->expectException(ThreadIsBusy::class);
+        $synapse->start('librarian', 'Et Nana ?', Actor::person('claire'), $run->threadId);
+    }
+
+    public function testAGrantedGestureRunsOnceUnderThePersonWhoGrantsThenTheRunGoesOn(): void
+    {
+        $gate = new FixedGate();
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::says('C\'est prêté.'));
+        $synapse = $this->synapse($script, gate: $gate, actsAs: Actor::service('return-desk'), approval: new ApprovalRule(ApprovalScope::Writes, 86400));
+        $run = $synapse->drive($synapse->start('librarian', 'Un Germinal est demandé.')->id);
+        $request = $synapse->approvalOf($run->id)->request ?? 0;
+
+        $heard = [];
+        $listener = static function (Progress $progress) use (&$heard): void {
+            $heard[] = $progress->kind->value.':'.$progress->detail;
+        };
+        $run = $gate->during(Actor::person('claire'), static fn (): Run => $synapse->approve($run->id, $request, $listener));
+
+        self::assertSame(RunStatus::Pending, $run->status);
+        self::assertSame(1, $this->shelf->lent);
+        self::assertSame(['tool_started:lend_copy', 'tool_finished:lend_copy'], $heard);
+        self::assertNull($synapse->approvalOf($run->id));
+        self::assertSame(
+            [EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::ApprovalRequested, EntryKind::ApprovalDecided, EntryKind::ToolStarted, EntryKind::ToolResult],
+            $this->kinds($run->threadId),
+        );
+        $decision = $this->store->entries($run->threadId)[3]->payload;
+        self::assertSame(['request' => $request, 'decision' => 'granted', 'by' => 'claire'], $decision);
+
+        $run = $synapse->drive($run->id);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame(1, $this->shelf->lent);
+        self::assertSame(2, $run->steps);
+        self::assertSame(['return-desk', 'claire', 'return-desk'], $gate->actors);
+
+        $this->expectException(UnknownApproval::class);
+        $gate->during(Actor::person('claire'), static fn (): Run => $synapse->approve($run->id, $request));
+    }
+
+    public function testARefusedGestureIsNotDoneAndTheModelIsToldWhy(): void
+    {
+        $gate = new FixedGate();
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::says('Entendu, je ne le prête pas.'));
+        $synapse = $this->synapse($script, gate: $gate, approval: new ApprovalRule(ApprovalScope::Writes, 86400));
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('claire'))->id);
+        $request = $synapse->approvalOf($run->id)->request ?? 0;
+
+        $run = $gate->during(Actor::person('claire'), static fn (): Run => $synapse->refuse($run->id, $request, 'ce livre est réservé'));
+        $entries = $this->store->entries($run->threadId);
+
+        self::assertSame(RunStatus::Pending, $run->status);
+        self::assertSame(0, $this->shelf->lent);
+        self::assertSame(['request' => $request, 'decision' => 'refused', 'by' => 'claire', 'reason' => 'ce livre est réservé'], $entries[3]->payload);
+        self::assertSame(EntryKind::ToolResult, $entries[4]->kind);
+        self::assertTrue($entries[4]->payload['refused']);
+        self::assertStringContainsString('Une personne a refusé que l\'outil « lend_copy » soit appelé : ce livre est réservé. Rien n\'a été fait.', $entries[4]->payload['message']['content']);
+
+        self::assertSame(RunStatus::Completed, $synapse->drive($run->id)->status);
+        self::assertSame(0, $this->shelf->lent);
+    }
+
+    public function testADecisionIsMadeBySomeoneWhoHasTheRightAndOnTheRequestTheySaw(): void
+    {
+        $gate = new FixedGate(personal: ['bruno' => ['lend_copy' => 'ce compte ne prête pas de livres']]);
+        $synapse = $this->synapse(new Script(Script::calls('lend_copy', ['title' => 'Germinal'])), gate: $gate, approval: new ApprovalRule(ApprovalScope::Writes, 86400));
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('claire'))->id);
+        $request = $synapse->approvalOf($run->id)->request ?? 0;
+
+        $nobody = $this->failureOf(static fn (): Run => $synapse->approve($run->id, $request));
+        $withoutRight = $this->failureOf(static fn (): Run => $gate->during(Actor::person('bruno'), static fn (): Run => $synapse->approve($run->id, $request)));
+        $staleScreen = $this->failureOf(static fn (): Run => $gate->during(Actor::person('claire'), static fn (): Run => $synapse->approve($run->id, $request + 7)));
+        $staleRefusal = $this->failureOf(static fn (): Run => $gate->during(Actor::person('claire'), static fn (): Run => $synapse->refuse($run->id, $request + 7)));
+
+        self::assertInstanceOf(ApprovalNotAllowed::class, $nobody);
+        self::assertInstanceOf(ApprovalNotAllowed::class, $withoutRight);
+        self::assertStringContainsString('ce compte ne prête pas de livres', $withoutRight->getMessage());
+        self::assertInstanceOf(UnknownApproval::class, $staleScreen);
+        self::assertInstanceOf(UnknownApproval::class, $staleRefusal);
+
+        // Rien n'a bougé : la demande attend toujours, intacte.
+        self::assertSame(0, $this->shelf->lent);
+        self::assertSame(RunStatus::AwaitingApproval, $this->store->run($run->id)?->status);
+        self::assertSame($request, $synapse->approvalOf($run->id)?->request);
+        self::assertCount(3, $this->store->entries($run->threadId));
+    }
+
+    public function testARequestNobodyAnswersCancelsTheRunAndLeavesTheThreadReadable(): void
+    {
+        $events = new EventDispatcher();
+        $finished = [];
+        $events->addListener(RunFinished::class, static function (RunFinished $event) use (&$finished): void {
+            $finished[] = $event->run->status;
+        });
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::says('Bonjour.'));
+        $synapse = $this->synapse($script, events: $events, approval: new ApprovalRule(ApprovalScope::Writes, 3600));
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('claire'))->id);
+
+        $this->clock->sleep(3500);
+        self::assertSame(0, $synapse->recover());
+
+        $this->clock->sleep(200);
+        self::assertSame(1, $synapse->recover());
+        self::assertSame(0, $synapse->recover());
+
+        $run = $this->store->run($run->id);
+        $entries = $this->store->entries($run->threadId ?? '');
+
+        self::assertSame(RunStatus::Cancelled, $run?->status);
+        self::assertFalse($run->status->canBeResumed());
+        self::assertSame(0, $this->shelf->lent);
+        self::assertSame([RunStatus::Cancelled], $finished);
+        self::assertSame('expired', $entries[3]->payload['decision']);
+        self::assertTrue($entries[4]->payload['expired']);
+        self::assertStringContainsString('Personne n\'a répondu à temps', $entries[4]->payload['message']['content']);
+
+        // Le fil reste lisible : la conversation y reprend.
+        $next = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'), $run->threadId)->id);
+        self::assertSame(RunStatus::Completed, $next->status);
+    }
+
+    public function testOnlyWhatCannotBeUndoneWaitsUnderTheDestructiveRule(): void
+    {
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::calls('burn_shelf'));
+        $synapse = $this->synapse($script, approval: new ApprovalRule(ApprovalScope::Destructive, 3600));
+
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal, puis brûle tout.', Actor::person('claire'))->id);
+
+        self::assertSame(1, $this->shelf->lent);
+        self::assertSame(RunStatus::AwaitingApproval, $run->status);
+        self::assertSame('burn_shelf', $synapse->approvalOf($run->id)?->tool);
+        self::assertStringContainsString('l\'accord d\'une personne : burn_shelf.', $script->inputs[0]);
+    }
+
+    public function testTheTimeSpentWaitingDoesNotCountInTheDurationOfTheRun(): void
+    {
+        $gate = new FixedGate();
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::says('C\'est prêté.'));
+        $synapse = $this->synapse($script, new Ceiling(1_000_000, 20, 600), gate: $gate, approval: new ApprovalRule(ApprovalScope::Writes, 86400));
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('claire'))->id);
+        $request = $synapse->approvalOf($run->id)->request ?? 0;
+
+        $this->clock->sleep(7200);
+        $run = $gate->during(Actor::person('claire'), static fn (): Run => $synapse->approve($run->id, $request));
+        $run = $synapse->drive($run->id);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame(7200, $run->waitedSeconds);
+        self::assertSame(0, $run->activeSeconds($this->clock->now()));
+    }
+
+    public function testAGrantedGestureCutShortIsNotReplayedAlone(): void
+    {
+        $gate = new FixedGate();
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::says('Je vérifie d\'abord.'));
+        $synapse = $this->synapse($script, gate: $gate, approval: new ApprovalRule(ApprovalScope::Writes, 86400));
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('claire'))->id);
+        $request = $synapse->approvalOf($run->id)->request ?? 0;
+
+        $crash = $this->failureOf(static fn (): Run => $gate->during(Actor::person('claire'), static fn (): Run => $synapse->approve($run->id, $request, static function (): never {
+            throw new \RuntimeException('Le programme tombe.');
+        })));
+        self::assertSame('Le programme tombe.', $crash->getMessage());
+
+        $this->store->expireLease($run->id);
+        self::assertSame(1, $synapse->recover());
+        $run = $this->store->run($run->id);
+
+        self::assertSame(RunStatus::Completed, $run?->status);
+        self::assertSame(1, $run->recoveries);
+        self::assertSame(0, $this->shelf->lent);
+        self::assertTrue($this->store->entries($run->threadId)[5]->payload['interrupted']);
+    }
+
     public function testARunWhoseAccountIsUnknownFails(): void
     {
         $synapse = $this->synapse(new Script(), gate: new FixedGate(unknown: ['ghost']));
@@ -515,6 +727,7 @@ final class SynapseTest extends TestCase
         ?EventDispatcher $events = null,
         ?Actor $actsAs = null,
         ?DailyCeiling $dailyCeiling = null,
+        ?ApprovalRule $approval = null,
     ): Synapse {
         $definition = new AgentDefinition(
             'librarian',
@@ -527,6 +740,7 @@ final class SynapseTest extends TestCase
             new NamedToolbox(new Toolbox([$this->shelf]), ['count_copies', 'lend_copy', 'burn_shelf']),
             $actsAs,
             $dailyCeiling,
+            $approval ?? ApprovalRule::nothing(),
         );
 
         return new Synapse(
@@ -539,6 +753,20 @@ final class SynapseTest extends TestCase
             $queue,
             $events,
         );
+    }
+
+    /**
+     * @param \Closure(): mixed $work
+     */
+    private function failureOf(\Closure $work): \Throwable
+    {
+        try {
+            $work();
+        } catch (\Throwable $failure) {
+            return $failure;
+        }
+
+        self::fail('Une erreur était attendue.');
     }
 
     /**

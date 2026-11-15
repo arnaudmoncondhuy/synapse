@@ -39,7 +39,7 @@ final readonly class Ceiling
             return Limit::Cost;
         }
 
-        if (null !== $run->startedAt && $now->getTimestamp() - $run->startedAt->getTimestamp() >= $this->seconds) {
+        if ($run->activeSeconds($now) >= $this->seconds) {
             return Limit::Duration;
         }
 

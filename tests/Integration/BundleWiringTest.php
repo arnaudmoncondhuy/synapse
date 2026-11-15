@@ -184,6 +184,24 @@ final class BundleWiringTest extends TestCase
         self::assertStringContainsString('« scribble » ('.Silent::class.') écrit sans dire si son geste se rattrape', $refusal->getMessage());
     }
 
+    public function testAnAgentThatWritesWithoutAnApprovalRuleStopsTheCompilation(): void
+    {
+        $agent = ['instructions' => $this->instructions, 'tier' => 'standard', 'tools' => ['count_copies', 'lend_copy'], 'ceiling' => self::CEILING];
+
+        $refusal = $this->refusalOf(fn () => $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => ['librarian' => $agent]], [Shelf::class]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('l\'agent « librarian » a des outils qui écrivent (lend_copy)', $refusal->getMessage());
+
+        $refusal = $this->refusalOf(fn () => $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => ['librarian' => $agent + ['approval' => ['for' => 'writes']]]], [Shelf::class]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('fait attendre des gestes sans dire combien de temps', $refusal->getMessage());
+
+        $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => ['librarian' => $agent + ['approval' => ['for' => 'nothing']]]], [Shelf::class]);
+        $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => ['librarian' => $agent + ['approval' => ['for' => 'writes', 'hours' => 24]]]], [Shelf::class]);
+    }
+
     /**
      * Ce qui a empêché une application de démarrer.
      *

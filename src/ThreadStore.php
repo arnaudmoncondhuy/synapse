@@ -39,13 +39,23 @@ interface ThreadStore
     /**
      * Prend en charge un travail, pour ce jeton et jusqu'à cette heure.
      *
-     * Ne réussit que pour un travail qui attend, ou dont le bail est échu : le programme qui
-     * le menait a disparu. Le travail est rendu « en cours », avec une prise en charge de plus.
-     * Un seul de deux programmes qui tentent en même temps l'obtient.
+     * Ne réussit que pour un travail qui attend d'être mené, ou dont le bail est échu : le
+     * programme qui le menait a disparu, et le travail compte une reprise de plus. Le travail est
+     * rendu « en cours ». Un seul de deux programmes qui tentent en même temps l'obtient.
      *
      * @return ?Run le travail pris en charge, ou rien s'il n'est pas à prendre
      */
     public function claim(string $runId, string $token, \DateTimeImmutable $now, \DateTimeImmutable $until): ?Run;
+
+    /**
+     * Prend en charge un travail qui attend une décision, le temps de la rendre.
+     *
+     * Le travail est rendu « en cours », son attente ajoutée au temps attendu. Une seule de deux
+     * décisions rendues en même temps l'obtient.
+     *
+     * @return ?Run le travail pris en charge, ou rien s'il n'attend pas de décision
+     */
+    public function claimWaiting(string $runId, string $token, \DateTimeImmutable $now, \DateTimeImmutable $until): ?Run;
 
     /**
      * Enregistre l'avancée d'un travail et prolonge son bail.
@@ -67,6 +77,13 @@ interface ThreadStore
      * @return list<string> leurs identifiants, du plus ancien au plus récent
      */
     public function abandoned(\DateTimeImmutable $now, int $limit): array;
+
+    /**
+     * Les travaux qui attendent une décision dont l'échéance est passée.
+     *
+     * @return list<string> leurs identifiants, du plus ancien au plus récent
+     */
+    public function overdue(\DateTimeImmutable $now, int $limit): array;
 
     /**
      * Ce qu'un agent a lancé et dépensé depuis une heure donnée.

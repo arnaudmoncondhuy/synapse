@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Authorization\Scope\SystemIdentity;
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Gate;
 use ArnaudMoncondhuy\Synapse\UnknownActor;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
 use Symfony\Component\Security\Core\User\UserProviderInterface;
@@ -39,6 +40,7 @@ final readonly class AuthorizationGate implements Gate
         private Authorizer $authorizer,
         private UserProviderInterface $accounts,
         private array $permissions,
+        private TokenStorageInterface $tokens,
     ) {
     }
 
@@ -51,6 +53,13 @@ final readonly class AuthorizationGate implements Gate
         }
 
         return $this->identity->run(new UsernamePasswordToken($account, 'synapse', $account->getRoles()), $work);
+    }
+
+    public function actor(): ?Actor
+    {
+        $account = $this->tokens->getToken()?->getUser();
+
+        return null === $account ? null : Actor::person($account->getUserIdentifier());
     }
 
     public function refusalOf(string $tool): ?string

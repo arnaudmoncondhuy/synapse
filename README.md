@@ -52,7 +52,12 @@ synapse:
             ceiling: { cost: 0.05, steps: 12, minutes: 3 }
             acts_as: 'return-desk'
             daily_ceiling: { runs: 200, cost: 2.00 }
+            approval: { for: writes, hours: 48 }
 ```
+
+`approval` est la règle d'accord de l'agent, obligatoire dès qu'un de ses outils écrit : `nothing`
+(il agit seul), `destructive` (ce qui ne se rattrape pas attend une personne) ou `writes` (toute
+écriture attend une personne). `hours` est le temps laissé à la décision.
 
 L'application lance un travail, puis le mène sur place ou le confie à la file :
 
@@ -66,15 +71,29 @@ $run = $synapse->start('return_desk', 'Le livre « Germinal » vient d\'être re
 $synapse->defer($run->id);
 ```
 
+Un geste que la règle d'accord réserve à une personne ne part pas : le travail s'arrête, et
+l'application est prévenue par l'événement `ApprovalRequested`. La décision se rend dans la requête
+de la personne, sous sa session :
+
+```php
+$approval = $synapse->approvalOf($runId);          // l'outil, ses arguments, l'échéance
+
+$run = $synapse->approve($runId, $approval->request);                    // le geste part, avec ses droits à elle
+$run = $synapse->refuse($runId, $approval->request, 'Pas ce livre-là.'); // rien n'est fait, le modèle l'apprend
+
+$synapse->defer($run->id);                         // ou drive() : le modèle lit le résultat et poursuit
+```
+
 ## Ce que le paquet garantit
 
 | Garantie | Comment |
 |---|---|
 | Un travail coupé reprend sans rien refaire | chaque pas est écrit avant et après chaque geste ; une écriture interrompue n'est jamais rejouée seule |
 | Un travail n'est mené que par un programme à la fois | un bail, pris en une requête et prolongé à chaque pas ; qui le perd s'arrête sans rien écrire |
-| Un travail abandonné est repris | `synapse:runs:recover`, à lancer à intervalle régulier |
+| Un travail abandonné est repris | `synapse:runs:recover`, à lancer à intervalle régulier ; la même commande annule les accords restés sans réponse |
 | Un événement reçu deux fois ne lance qu'un travail | une clé unique par agent |
 | Aucune action sans droit | le moteur agit sous l'identité de l'acteur ; les droits d'un outil se déduisent des cas d'usage qu'il reçoit |
+| Un geste sensible attend une personne | la règle d'accord de l'agent ; qui accorde exécute, sous son identité et avec ses droits ; sans réponse dans le délai, le geste n'est pas fait et le travail est annulé |
 | Un refus s'explique | arguments à corriger, droit qui manque, règle du métier, panne : quatre réponses que le modèle distingue |
 | Aucun travail sans borne | plafonds de coût, de pas et de durée par travail ; plafond du jour pour un agent qui se déclenche seul |
 | N'importe quel modèle | tout appel passe par Symfony AI |
@@ -83,7 +102,8 @@ $synapse->defer($run->id);
 
 Un agent qui nomme un cran, une consigne ou un outil qui n'existe pas ; un cran sans prix ; un
 agent sans plafond ; un agent à compte de service sans plafond du jour ; un outil qui ne dit pas
-s'il lit ou s'il écrit ; l'absence de magasin pour les fils ; l'absence de juge des droits. Chaque
+s'il lit ou s'il écrit ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
+combien de temps ; l'absence de magasin pour les fils ; l'absence de juge des droits. Chaque
 refus nomme toutes les fautes, et le remède.
 
 ## Ce qu'il ne fait pas

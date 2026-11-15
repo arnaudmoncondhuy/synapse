@@ -18,13 +18,19 @@ final class FixedGate implements Gate
     /** @var list<string> les identifiants des acteurs sous lesquels un traitement a tourné */
     public array $actors = [];
 
+    /** L'acteur dont l'identité est en place. */
+    public ?Actor $current = null;
+
     /**
-     * @param array<string, string> $refusals la raison du refus, par nom d'outil
-     * @param list<string>          $unknown  les identifiants des comptes que l'application ne connaît pas
+     * @param array<string, string>                $refusals la raison du refus, par nom d'outil
+     * @param list<string>                         $unknown  les identifiants des comptes que l'application ne connaît pas
+     * @param array<string, array<string, string>> $personal la raison du refus fait à un seul acteur, par
+     *                                                       identifiant puis par nom d'outil
      */
     public function __construct(
         private readonly array $refusals = [],
         private readonly array $unknown = [],
+        private readonly array $personal = [],
     ) {
     }
 
@@ -35,13 +41,24 @@ final class FixedGate implements Gate
         }
 
         $this->actors[] = $actor->identifier;
+        $before = $this->current;
+        $this->current = $actor;
 
-        return $work();
+        try {
+            return $work();
+        } finally {
+            $this->current = $before;
+        }
+    }
+
+    public function actor(): ?Actor
+    {
+        return $this->current;
     }
 
     public function refusalOf(string $tool): ?string
     {
-        return $this->refusals[$tool] ?? null;
+        return $this->refusals[$tool] ?? $this->personal[$this->current?->identifier][$tool] ?? null;
     }
 
     public function refusalIn(\Throwable $failure): ?string

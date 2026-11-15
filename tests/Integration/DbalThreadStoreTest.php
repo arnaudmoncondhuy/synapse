@@ -56,14 +56,14 @@ final class DbalThreadStoreTest extends TestCase
         $claimed = $this->store->claim($run->id, 'first', $now, $now->modify('+300 seconds'));
 
         self::assertSame(RunStatus::Running, $claimed?->status);
-        self::assertSame(1, $claimed->claims);
+        self::assertSame(0, $claimed->recoveries);
         self::assertEquals($now, $claimed->startedAt);
         self::assertNull($this->store->claim($run->id, 'second', $now->modify('+10 seconds'), $now->modify('+310 seconds')));
         self::assertSame([], $this->store->abandoned($now->modify('+10 seconds'), 10));
 
         // Le bail échu, le travail est à reprendre : un autre programme l'obtient.
         self::assertSame([$run->id], $this->store->abandoned($now->modify('+301 seconds'), 10));
-        self::assertSame(2, $this->store->claim($run->id, 'second', $now->modify('+301 seconds'), $now->modify('+601 seconds'))?->claims);
+        self::assertSame(1, $this->store->claim($run->id, 'second', $now->modify('+301 seconds'), $now->modify('+601 seconds'))?->recoveries);
     }
 
     public function testOnlyTheHolderOfTheLeaseWrites(): void
@@ -86,6 +86,35 @@ final class DbalThreadStoreTest extends TestCase
 
         self::assertEquals($stopped, $this->store->run(self::RUN));
         self::assertNull($this->store->claim(self::RUN, 'late', $now->modify('+1 day'), $now->modify('+2 days')), 'Un travail fini ne se reprend pas.');
+    }
+
+    public function testARunWaitingForADecisionIsTakenUpOnlyToDecide(): void
+    {
+        $now = new \DateTimeImmutable('2026-11-15 10:00:00');
+        $this->store->createRun(Run::pending(self::RUN, self::THREAD, 'librarian', Actor::person('claire'), $now));
+        $run = $this->store->claim(self::RUN, 'holder', $now, $now->modify('+300 seconds'));
+        self::assertNotNull($run);
+
+        $waiting = $run->awaitingApproval($now->modify('+10 seconds'), $now->modify('+1 day'));
+        $this->store->release($waiting, 'holder');
+
+        self::assertEquals($waiting, $this->store->run(self::RUN));
+        self::assertNull($this->store->claim(self::RUN, 'worker', $now->modify('+1 hour'), $now->modify('+2 hours')), 'Un travail qui attend une décision ne se mène pas.');
+        self::assertSame([], $this->store->abandoned($now->modify('+1 hour'), 10));
+        self::assertSame([], $this->store->overdue($now->modify('+1 hour'), 10));
+        self::assertSame([self::RUN], $this->store->overdue($now->modify('+2 days'), 10));
+
+        $decided = $this->store->claimWaiting(self::RUN, 'decision', $now->modify('+70 seconds'), $now->modify('+370 seconds'));
+
+        self::assertSame(RunStatus::Running, $decided?->status);
+        self::assertSame(60, $decided->waitedSeconds);
+        self::assertNull($decided->endedAt);
+        self::assertNull($decided->waitsUntil);
+        self::assertSame(0, $decided->recoveries);
+        self::assertNull($this->store->claimWaiting(self::RUN, 'other-decision', $now->modify('+71 seconds'), $now->modify('+371 seconds')), 'Une seule décision l\'obtient.');
+
+        $this->store->release($decided->readyAgain(), 'decision');
+        self::assertSame(RunStatus::Running, $this->store->claim(self::RUN, 'worker', $now->modify('+80 seconds'), $now->modify('+380 seconds'))?->status);
     }
 
     public function testAKeyStartsOneRunPerAgent(): void

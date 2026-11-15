@@ -12,12 +12,13 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Remet en route les travaux dont le programme a disparu. À lancer à intervalle régulier.
+ * Remet en route les travaux dont le programme a disparu, et annule ceux dont la décision
+ * attendue n'est jamais venue. À lancer à intervalle régulier.
  */
 #[CallsNoUseCase('remet en route des travaux déjà acceptés : leurs droits sont jugés pour leur acteur, avant chaque outil')]
 #[AsCommand(
     name: 'synapse:runs:recover',
-    description: 'Remet en route les travaux dont le programme a disparu.',
+    description: 'Remet en route les travaux dont le programme a disparu, et annule ceux dont la décision n\'est jamais venue.',
 )]
 final class RecoverRunsCommand extends Command
 {
@@ -31,7 +32,7 @@ final class RecoverRunsCommand extends Command
     {
         $recovered = $this->synapse->recover();
 
-        $output->writeln(0 === $recovered ? 'Aucun travail à remettre en route.' : \sprintf('%d travail(s) remis en route.', $recovered));
+        $output->writeln(0 === $recovered ? 'Aucun travail à remettre en route ni à annuler.' : \sprintf('%d travail(s) remis en route ou annulés.', $recovered));
 
         return Command::SUCCESS;
     }

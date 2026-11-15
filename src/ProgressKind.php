@@ -20,4 +20,7 @@ enum ProgressKind: string
 
     /** Un outil a échoué, ou a été interrompu. */
     case ToolFailed = 'tool_failed';
+
+    /** Un outil attend la décision d'une personne : le travail s'arrête là. */
+    case ApprovalRequested = 'approval_requested';
 }

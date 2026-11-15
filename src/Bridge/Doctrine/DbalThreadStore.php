@@ -43,6 +43,7 @@ final readonly class DbalThreadStore implements ThreadStore
         'created_at' => Types::DATETIME_IMMUTABLE,
         'started_at' => Types::DATETIME_IMMUTABLE,
         'ended_at' => Types::DATETIME_IMMUTABLE,
+        'waits_until' => Types::DATETIME_IMMUTABLE,
     ];
 
     public function __construct(
@@ -117,13 +118,40 @@ final readonly class DbalThreadStore implements ThreadStore
     {
         // Une seule requête décide : de deux programmes qui tentent ensemble, un seul la voit modifier une ligne.
         $claimed = $this->connection->executeStatement(
-            'UPDATE '.self::RUNS.' SET status = :running, started_at = COALESCE(started_at, :now), claims = claims + 1, lease_token = :token, lease_until = :until'
+            'UPDATE '.self::RUNS.' SET status = :running, started_at = COALESCE(started_at, :now), recoveries = recoveries + CASE WHEN status = :running THEN 1 ELSE 0 END, lease_token = :token, lease_until = :until'
             .' WHERE id = :id AND (status = :pending OR (status = :running AND (lease_until IS NULL OR lease_until < :now)))',
             ['running' => RunStatus::Running->value, 'pending' => RunStatus::Pending->value, 'now' => $now, 'until' => $until, 'token' => $token, 'id' => $runId],
             ['now' => Types::DATETIME_IMMUTABLE, 'until' => Types::DATETIME_IMMUTABLE],
         );
 
         return 1 === $claimed ? $this->run($runId) : null;
+    }
+
+    public function claimWaiting(string $runId, string $token, \DateTimeImmutable $now, \DateTimeImmutable $until): ?Run
+    {
+        return $this->connection->transactional(function () use ($runId, $token, $now, $until): ?Run {
+            // Une seule requête décide, comme pour une prise en charge ordinaire.
+            $claimed = $this->connection->executeStatement(
+                'UPDATE '.self::RUNS.' SET status = :running, lease_token = :token, lease_until = :until WHERE id = :id AND status = :waiting',
+                ['running' => RunStatus::Running->value, 'waiting' => RunStatus::AwaitingApproval->value, 'until' => $until, 'token' => $token, 'id' => $runId],
+                ['until' => Types::DATETIME_IMMUTABLE],
+            );
+
+            if (1 !== $claimed) {
+                return null;
+            }
+
+            $waiting = $this->run($runId) ?? throw new \LogicException('Un travail pris en charge ne peut pas avoir disparu.');
+            $waited = null === $waiting->endedAt ? 0 : max(0, $now->getTimestamp() - $waiting->endedAt->getTimestamp());
+
+            $this->connection->update(
+                self::RUNS,
+                ['ended_at' => null, 'waits_until' => null, 'waited_seconds' => $waiting->waitedSeconds + $waited],
+                ['id' => $runId],
+            );
+
+            return $this->run($runId);
+        });
     }
 
     public function keep(Run $run, string $token, \DateTimeImmutable $until): void
@@ -141,6 +169,17 @@ final readonly class DbalThreadStore implements ThreadStore
         $ids = $this->connection->fetchFirstColumn(
             'SELECT id FROM '.self::RUNS.' WHERE status = :running AND (lease_until IS NULL OR lease_until < :now) ORDER BY id LIMIT '.max(1, $limit),
             ['running' => RunStatus::Running->value, 'now' => $now],
+            ['now' => Types::DATETIME_IMMUTABLE],
+        );
+
+        return array_map(self::text(...), $ids);
+    }
+
+    public function overdue(\DateTimeImmutable $now, int $limit): array
+    {
+        $ids = $this->connection->fetchFirstColumn(
+            'SELECT id FROM '.self::RUNS.' WHERE status = :waiting AND waits_until < :now ORDER BY id LIMIT '.max(1, $limit),
+            ['waiting' => RunStatus::AwaitingApproval->value, 'now' => $now],
             ['now' => Types::DATETIME_IMMUTABLE],
         );
 
@@ -248,7 +287,9 @@ final readonly class DbalThreadStore implements ThreadStore
                 ->addColumn(self::column('started_at', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addColumn(self::column('ended_at', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addColumn(self::column('unique_key', Types::STRING, nullable: true, length: 190))
-                ->addColumn(self::column('claims', Types::INTEGER))
+                ->addColumn(self::column('recoveries', Types::INTEGER))
+                ->addColumn(self::column('waits_until', Types::DATETIME_IMMUTABLE, nullable: true))
+                ->addColumn(self::column('waited_seconds', Types::INTEGER))
                 ->addColumn(self::column('lease_token', Types::STRING, nullable: true, length: 36))
                 ->addColumn(self::column('lease_until', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addPrimaryKeyConstraint(self::primaryKey('id'))
@@ -292,7 +333,9 @@ final readonly class DbalThreadStore implements ThreadStore
             $this->date($row['started_at']),
             $this->date($row['ended_at']),
             self::nullableText($row['unique_key']),
-            is_numeric($row['claims']) ? (int) $row['claims'] : 0,
+            is_numeric($row['recoveries']) ? (int) $row['recoveries'] : 0,
+            $this->date($row['waits_until']),
+            is_numeric($row['waited_seconds']) ? (int) $row['waited_seconds'] : 0,
         );
     }
 
@@ -332,7 +375,9 @@ final readonly class DbalThreadStore implements ThreadStore
             'started_at' => $run->startedAt,
             'ended_at' => $run->endedAt,
             'unique_key' => $run->key,
-            'claims' => $run->claims,
+            'recoveries' => $run->recoveries,
+            'waits_until' => $run->waitsUntil,
+            'waited_seconds' => $run->waitedSeconds,
         ];
     }
 

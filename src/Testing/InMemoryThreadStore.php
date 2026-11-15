@@ -101,6 +101,19 @@ final class InMemoryThreadStore implements ThreadStore
         return $this->runs[$runId] = $run->started($now);
     }
 
+    public function claimWaiting(string $runId, string $token, \DateTimeImmutable $now, \DateTimeImmutable $until): ?Run
+    {
+        $run = $this->runs[$runId] ?? null;
+
+        if (null === $run || RunStatus::AwaitingApproval !== $run->status) {
+            return null;
+        }
+
+        $this->leases[$runId] = ['token' => $token, 'until' => $until];
+
+        return $this->runs[$runId] = $run->started($now);
+    }
+
     public function keep(Run $run, string $token, \DateTimeImmutable $until): void
     {
         $this->holding($run->id, $token);
@@ -126,6 +139,18 @@ final class InMemoryThreadStore implements ThreadStore
         }
 
         return \array_slice($abandoned, 0, $limit);
+    }
+
+    public function overdue(\DateTimeImmutable $now, int $limit): array
+    {
+        $overdue = [];
+        foreach ($this->runs as $run) {
+            if (RunStatus::AwaitingApproval === $run->status && null !== $run->waitsUntil && $run->waitsUntil < $now) {
+                $overdue[] = $run->id;
+            }
+        }
+
+        return \array_slice($overdue, 0, $limit);
     }
 
     public function spending(string $agent, \DateTimeImmutable $since): array

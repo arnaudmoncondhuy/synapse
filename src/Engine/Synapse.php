@@ -6,7 +6,11 @@ namespace ArnaudMoncondhuy\Synapse\Engine;
 
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\ActorRequired;
+use ArnaudMoncondhuy\Synapse\Approval;
+use ArnaudMoncondhuy\Synapse\ApprovalNotAllowed;
+use ArnaudMoncondhuy\Synapse\ApprovalRequested;
 use ArnaudMoncondhuy\Synapse\DailyCeilingReached;
+use ArnaudMoncondhuy\Synapse\Entry;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\Gate;
 use ArnaudMoncondhuy\Synapse\LeaseLost;
@@ -17,10 +21,12 @@ use ArnaudMoncondhuy\Synapse\Run;
 use ArnaudMoncondhuy\Synapse\RunAlreadyStarted;
 use ArnaudMoncondhuy\Synapse\RunFinished;
 use ArnaudMoncondhuy\Synapse\RunQueue;
+use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Thread;
 use ArnaudMoncondhuy\Synapse\ThreadIsBusy;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use ArnaudMoncondhuy\Synapse\UnknownActor;
+use ArnaudMoncondhuy\Synapse\UnknownApproval;
 use ArnaudMoncondhuy\Synapse\UnknownRun;
 use ArnaudMoncondhuy\Synapse\UnknownThread;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -53,6 +59,10 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
  * outil « parti » puis « rendu ». Le travail ne garde aucun état en mémoire : à chaque tour, il
  * relit le fil et en déduit ce qui reste à faire. Un travail dont le programme a disparu se
  * reprend donc en le menant de nouveau, par ce programme ou par un autre.
+ *
+ * Un geste que la règle d'accord de l'agent réserve à une personne ne part pas : le travail
+ * s'arrête et attend. La personne qui l'accorde l'exécute elle-même, sous son identité et avec
+ * ses droits ; celle qui le refuse le dit au modèle, qui s'adapte.
  */
 final readonly class Synapse
 {
@@ -62,10 +72,10 @@ final readonly class Synapse
     private const array RETRY_DELAYS = [2, 6];
 
     /**
-     * Combien de fois un travail peut être pris en charge avant d'être déclaré en panne : un
-     * travail qui fait tomber son programme à chaque reprise ne doit pas tourner sans fin.
+     * Combien de fois un travail peut être repris avant d'être déclaré en panne : un travail
+     * qui fait tomber son programme à chaque reprise ne doit pas tourner sans fin.
      */
-    private const int MAX_CLAIMS = 5;
+    private const int MAX_RECOVERIES = 5;
 
     /**
      * @param int $toolResultLimit la taille au-delà de laquelle le résultat d'un outil est coupé
@@ -186,14 +196,16 @@ final readonly class Synapse
     }
 
     /**
-     * Remet en route les travaux dont le programme a disparu, et rend leur nombre.
+     * Remet en route les travaux dont le programme a disparu, annule ceux dont la décision
+     * attendue n'est jamais venue, et rend leur nombre.
      *
      * À appeler à intervalle régulier. Les travaux retrouvés repartent par la file s'il y en a
      * une, sur place sinon.
      */
     public function recover(int $limit = 50): int
     {
-        $abandoned = $this->store->abandoned($this->clock->now(), $limit);
+        $now = $this->clock->now();
+        $abandoned = $this->store->abandoned($now, $limit);
 
         foreach ($abandoned as $runId) {
             if (null !== $this->queue) {
@@ -203,15 +215,115 @@ final readonly class Synapse
             }
         }
 
-        return \count($abandoned);
+        $cancelled = 0;
+        foreach ($this->store->overdue($now, $limit) as $runId) {
+            $cancelled += $this->expire($runId) ? 1 : 0;
+        }
+
+        return \count($abandoned) + $cancelled;
+    }
+
+    /**
+     * Le geste sur lequel un travail attend la décision d'une personne. Rien, s'il n'attend pas.
+     */
+    public function approvalOf(string $runId): ?Approval
+    {
+        $run = $this->store->run($runId);
+
+        if (null === $run || RunStatus::AwaitingApproval !== $run->status) {
+            return null;
+        }
+
+        $next = $this->transcript->nextToolCall($this->store->entries($run->threadId));
+
+        return null === $next || null === $next['request'] ? null : self::approval($run, $next['request'], $next['call']);
+    }
+
+    /**
+     * Accorde le geste qu'un travail propose, et l'exécute aussitôt.
+     *
+     * Le geste part sous l'identité en place, celle de la personne qui accorde, et avec ses
+     * droits : l'agent a proposé, c'est elle qui agit. Le travail attend ensuite d'être mené, sur
+     * place ou par la file, pour que le modèle lise le résultat et poursuive.
+     *
+     * @param int                             $request  la demande accordée, telle que {@see Approval} la nomme
+     * @param (\Closure(Progress): void)|null $listener appelé quand l'outil part, puis quand il a rendu
+     *
+     * @param-immediately-invoked-callable $listener
+     *
+     * @throws UnknownRun         quand le travail n'existe pas
+     * @throws UnknownApproval    quand cette demande n'attend pas, ou plus, de décision
+     * @throws ApprovalNotAllowed quand l'identité en place n'a pas le droit de faire ce geste
+     */
+    public function approve(string $runId, int $request, ?\Closure $listener = null): Run
+    {
+        $by = $this->gate->actor() ?? throw ApprovalNotAllowed::nobody();
+        $waiting = $this->approvalOf($runId) ?? throw $this->noApproval($runId, $request);
+
+        if ($waiting->request !== $request) {
+            throw UnknownApproval::of($runId, $request);
+        }
+
+        // Jugé avant de rien prendre : sans le droit, la demande reste en attente d'une autre personne.
+        $refusal = $this->gate->refusalOf($waiting->tool);
+        if (null !== $refusal) {
+            throw ApprovalNotAllowed::because($waiting->tool, $refusal);
+        }
+
+        [$run, $token, $call] = $this->takeDecision($runId, $request);
+        $agent = $this->agents->get($run->agent);
+
+        try {
+            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalDecided, ['request' => $request, 'decision' => 'granted', 'by' => $by->identifier], $token);
+            $this->perform($run, $agent, $token, $call, false, $listener);
+
+            return $this->end($run->readyAgain(), $token);
+        } catch (LeaseLost) {
+            return $this->store->run($runId) ?? throw UnknownRun::of($runId);
+        }
+    }
+
+    /**
+     * Refuse le geste qu'un travail propose : rien n'est fait, et le modèle l'apprend.
+     *
+     * Le travail attend ensuite d'être mené, sur place ou par la file, pour que le modèle s'adapte.
+     *
+     * @param int     $request la demande refusée, telle que {@see Approval} la nomme
+     * @param ?string $reason  ce que la personne en dit, rapporté tel quel au modèle
+     *
+     * @throws UnknownRun         quand le travail n'existe pas
+     * @throws UnknownApproval    quand cette demande n'attend pas, ou plus, de décision
+     * @throws ApprovalNotAllowed quand aucune identité n'est en place
+     */
+    public function refuse(string $runId, int $request, ?string $reason = null): Run
+    {
+        $by = $this->gate->actor() ?? throw ApprovalNotAllowed::nobody();
+        [$run, $token, $call] = $this->takeDecision($runId, $request);
+        $reason = null === $reason || '' === trim($reason) ? null : trim($reason);
+
+        try {
+            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalDecided, ['request' => $request, 'decision' => 'refused', 'by' => $by->identifier, 'reason' => $reason], $token);
+            $this->answer($run, $token, $call, \sprintf(
+                'Une personne a refusé que l\'outil « %s » soit appelé%s Rien n\'a été fait. Ne le rappelle pas pour ce geste : adapte-toi, ou dis ce qui a été refusé.',
+                $call->getName(),
+                null === $reason ? '.' : ' : '.self::sentence($reason),
+            ), ['failed' => true, 'refused' => true]);
+
+            return $this->end($run->readyAgain(), $token);
+        } catch (LeaseLost) {
+            return $this->store->run($runId) ?? throw UnknownRun::of($runId);
+        }
     }
 
     /**
      * Fait avancer un travail jusqu'à un état de fin, et rend cet état.
      *
      * Le programme prend d'abord le travail en charge : un seul le mène à la fois. Mener un
-     * travail déjà fini, ou qu'un autre programme mène, ne fait rien et rend son état du moment.
-     * Mener un travail dont le programme a disparu le reprend là où le fil s'arrête.
+     * travail déjà fini, qui attend une décision ou qu'un autre programme mène ne fait rien, et
+     * rend son état du moment. Mener un travail dont le programme a disparu le reprend là où le
+     * fil s'arrête.
+     *
+     * Le travail est rendu fini, ou arrêté sur un geste qui attend la décision d'une personne.
      *
      * Une erreur levée par qui écoute traverse cet appel : le travail reste pris en charge jusqu'à
      * l'échéance de son bail, puis se reprend comme après une coupure.
@@ -238,7 +350,11 @@ final readonly class Synapse
             return $this->store->run($runId) ?? throw UnknownRun::of($runId);
         }
 
-        $this->events?->dispatch(new RunFinished($run));
+        if ($run->status->isFinished()) {
+            $this->events?->dispatch(new RunFinished($run));
+        } elseif (null !== $approval = $this->approvalOf($run->id)) {
+            $this->events?->dispatch(new ApprovalRequested($run, $approval));
+        }
 
         return $run;
     }
@@ -248,8 +364,8 @@ final readonly class Synapse
      */
     private function finish(Run $run, string $token, ?\Closure $listener = null): Run
     {
-        if ($run->claims > self::MAX_CLAIMS) {
-            return $this->fail($run, $token, \sprintf('Le travail a été repris %d fois sans aboutir : il est abandonné.', self::MAX_CLAIMS));
+        if ($run->recoveries >= self::MAX_RECOVERIES) {
+            return $this->fail($run, $token, \sprintf('Le travail a été repris %d fois sans aboutir : il est abandonné.', self::MAX_RECOVERIES));
         }
 
         $agent = $this->agents->get($run->agent);
@@ -289,9 +405,14 @@ final readonly class Synapse
             // Un outil demandé reçoit toujours une réponse, plafond atteint ou non.
             $next = $this->transcript->nextToolCall($entries);
             if (null !== $next) {
-                $this->settle($run, $agent, $token, $next['call'], $next['started'], $listener);
+                if (null === $next['request'] && $this->settle($run, $agent, $token, $next['call'], $next['started'], $listener)) {
+                    continue;
+                }
 
-                continue;
+                // Le geste attend une personne : le travail s'arrête là, et rend son bail.
+                $now = $this->clock->now();
+
+                return $this->end($run->awaitingApproval($now, $now->modify(\sprintf('+%d seconds', $agent->approval->seconds))), $token);
             }
 
             if ($this->transcript->endsWithAnswerOf($entries, $run->id)) {
@@ -330,16 +451,16 @@ final readonly class Synapse
      * appel au modèle n'agit sur rien, le refaire est sans risque. Le texte arrivé avant la panne
      * a déjà été transmis à qui écoute.
      *
-     * @param list<Tool>                            $tools    les outils offerts au modèle
-     * @param array<string, string>                 $withheld la raison du refus de chaque outil retenu
-     * @param list<\ArnaudMoncondhuy\Synapse\Entry> $entries
-     * @param (\Closure(Progress): void)|null       $listener
+     * @param list<Tool>                      $tools    les outils offerts au modèle
+     * @param array<string, string>           $withheld la raison du refus de chaque outil retenu
+     * @param list<Entry>                     $entries
+     * @param (\Closure(Progress): void)|null $listener
      *
      * @return array{AssistantMessage, ?TokenUsageInterface, int}
      */
     private function ask(AgentDefinition $agent, array $tools, array $withheld, array $entries, ?\Closure $listener): array
     {
-        $messages = $this->transcript->messages($entries, $agent->instructions().self::withheldNote($withheld));
+        $messages = $this->transcript->messages($entries, $agent->instructions().self::withheldNote($withheld).self::approvalNote($agent, $tools));
         $options = ['stream' => true] + $agent->options;
 
         if ([] !== $tools) {
@@ -394,9 +515,14 @@ final readonly class Synapse
      * ou s'il se déclare sans risque à rejouer, il repart. Sinon rien n'est rejoué : le modèle
      * apprend que l'état est inconnu, et vérifie avant de recommencer.
      *
+     * Un geste que la règle d'accord de l'agent réserve à une personne ne reçoit pas de réponse :
+     * la demande d'accord est écrite, et c'est la décision qui répondra.
+     *
      * @param (\Closure(Progress): void)|null $listener
+     *
+     * @return bool vrai quand l'appel a reçu sa réponse, faux quand il attend une décision
      */
-    private function settle(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): void
+    private function settle(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): bool
     {
         if ($started && !self::canBeReplayed($agent, $call)) {
             $this->answer($run, $token, $call, \sprintf(
@@ -405,7 +531,7 @@ final readonly class Synapse
             ), ['failed' => true, 'interrupted' => true]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
-            return;
+            return true;
         }
 
         // Le droit est jugé de nouveau au moment d'agir : la liste montrée au modèle ne suffit pas.
@@ -414,9 +540,28 @@ final readonly class Synapse
             $this->answer($run, $token, $call, \sprintf('L\'outil « %s » t\'est refusé : %s. Rien n\'a été fait.', $call->getName(), $refusal), ['failed' => true, 'refused' => true]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
-            return;
+            return true;
         }
 
+        if (!$started && self::needsApproval($agent, $call)) {
+            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalRequested, ['tool' => $call->getName(), 'call' => $call->getId(), 'arguments' => $call->getArguments()], $token);
+            $listener?->__invoke(new Progress(ProgressKind::ApprovalRequested, $call->getName()));
+
+            return false;
+        }
+
+        $this->perform($run, $agent, $token, $call, $started, $listener);
+
+        return true;
+    }
+
+    /**
+     * Exécute un outil sous l'identité en place, et écrit ce qu'il rend ou pourquoi il n'a rien rendu.
+     *
+     * @param (\Closure(Progress): void)|null $listener
+     */
+    private function perform(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): void
+    {
         if (!$started) {
             $this->store->append($run->threadId, $run->id, EntryKind::ToolStarted, ['tool' => $call->getName(), 'call' => $call->getId()], $token);
         }
@@ -447,6 +592,98 @@ final readonly class Synapse
         $this->store->append($run->threadId, $run->id, EntryKind::ToolResult, [
             'message' => $this->transcript->record(Message::ofToolCall($call, new Text($content))),
         ] + $facts, $token);
+    }
+
+    /**
+     * Prend en charge un travail qui attend, pour rendre la décision de cette demande-là.
+     *
+     * @return array{Run, string, ToolCall} le travail, le jeton de son bail et l'appel en attente
+     *
+     * @throws UnknownRun      quand le travail n'existe pas
+     * @throws UnknownApproval quand cette demande n'attend pas, ou plus, de décision
+     */
+    private function takeDecision(string $runId, int $request): array
+    {
+        $token = self::newId();
+        $run = $this->store->claimWaiting($runId, $token, $this->clock->now(), $this->leaseEnd()) ?? throw $this->noApproval($runId, $request);
+        $next = $this->transcript->nextToolCall($this->store->entries($run->threadId));
+
+        if (null === $next || $next['request']?->sequence !== $request) {
+            // Une autre décision est passée entre-temps, et le travail attend déjà autre chose :
+            // il retourne à son attente, intact.
+            $now = $this->clock->now();
+            $this->store->release($run->awaitingApproval($now, $now->modify(\sprintf('+%d seconds', $this->agents->get($run->agent)->approval->seconds))), $token);
+
+            throw UnknownApproval::of($runId, $request);
+        }
+
+        return [$run, $token, $next['call']];
+    }
+
+    /**
+     * Annule un travail dont la décision attendue n'est jamais venue.
+     *
+     * Chaque appel resté sans réponse en reçoit une : un fil ne se laisse pas sur une question
+     * ouverte, et une demande faite plus tard sur ce fil doit pouvoir le relire.
+     */
+    private function expire(string $runId): bool
+    {
+        $token = self::newId();
+        $run = $this->store->claimWaiting($runId, $token, $this->clock->now(), $this->leaseEnd());
+
+        if (null === $run) {
+            return false;
+        }
+
+        try {
+            $next = $this->transcript->nextToolCall($this->store->entries($run->threadId));
+
+            if (null !== $next && null !== $next['request']) {
+                $this->store->append($run->threadId, $run->id, EntryKind::ApprovalDecided, ['request' => $next['request']->sequence, 'decision' => 'expired'], $token);
+                $this->answer($run, $token, $next['call'], \sprintf('Personne n\'a répondu à temps à la demande d\'accord pour l\'outil « %s ». Rien n\'a été fait.', $next['call']->getName()), ['failed' => true, 'expired' => true]);
+            }
+
+            while (null !== $next = $this->transcript->nextToolCall($this->store->entries($run->threadId))) {
+                $this->answer($run, $token, $next['call'], \sprintf('Le travail a été annulé avant l\'appel de l\'outil « %s ». Rien n\'a été fait.', $next['call']->getName()), ['failed' => true, 'cancelled' => true]);
+            }
+
+            $run = $this->end($run->cancelled($this->clock->now()), $token);
+        } catch (LeaseLost) {
+            return false;
+        }
+
+        $this->events?->dispatch(new RunFinished($run));
+
+        return true;
+    }
+
+    private function noApproval(string $runId, int $request): \RuntimeException
+    {
+        return null === $this->store->run($runId) ? UnknownRun::of($runId) : UnknownApproval::of($runId, $request);
+    }
+
+    private static function approval(Run $run, Entry $request, ToolCall $call): Approval
+    {
+        return new Approval(
+            $run->id,
+            $run->threadId,
+            $request->sequence,
+            $call->getName(),
+            $call->getArguments(),
+            $request->createdAt,
+            $run->waitsUntil ?? $request->createdAt,
+        );
+    }
+
+    private static function needsApproval(AgentDefinition $agent, ToolCall $call): bool
+    {
+        foreach ($agent->toolbox->getTools() as $tool) {
+            if ($tool->getName() === $call->getName()) {
+                return $agent->approval->covers($tool);
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -529,6 +766,29 @@ final readonly class Synapse
 
         return "\n\nCes outils existent, mais ils te sont refusés pour ce travail :\n".implode("\n", $lines)
             ."\nSi la demande en dépend, dis ce qui est refusé et pourquoi, sans chercher à le contourner.";
+    }
+
+    /**
+     * Ce que la consigne dit des outils qui attendent une personne. Rien, quand aucun n'attend.
+     *
+     * @param list<Tool> $tools les outils offerts au modèle
+     */
+    private static function approvalNote(AgentDefinition $agent, array $tools): string
+    {
+        $names = [];
+        foreach ($tools as $tool) {
+            if ($agent->approval->covers($tool)) {
+                $names[] = $tool->getName();
+            }
+        }
+
+        if ([] === $names) {
+            return '';
+        }
+
+        return "\n\nCes outils ne partent qu'avec l'accord d'une personne : ".implode(', ', $names).'.'
+            ."\nAppelle-les comme les autres, sans demander d'abord la permission dans ta réponse : le travail s'arrête, la personne voit le geste proposé et décide."
+            ."\nSi elle refuse, le résultat de l'outil te le dit : n'insiste pas.";
     }
 
     private static function sentence(string $message): string
