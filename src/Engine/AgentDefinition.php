@@ -48,15 +48,12 @@ final readonly class AgentDefinition
 
     /**
      * Le geste que demande un appel d'outil, dit en clair. Rien, quand l'outil ne sait pas le dire.
+     *
+     * @throws \Throwable ce que lève l'outil quand il ne sait pas lire ces arguments
      */
     public function describe(ToolCall $call): ?string
     {
-        try {
-            $gesture = ($this->describers[$call->getName()] ?? null)?->describeGesture($call->getName(), $call->getArguments());
-        } catch (\Throwable) {
-            // Des arguments que l'outil ne sait pas lire : il le dira lui-même quand il sera appelé.
-            return null;
-        }
+        $gesture = ($this->describers[$call->getName()] ?? null)?->describeGesture($call->getName(), $call->getArguments());
 
         return null === $gesture || '' === trim($gesture) ? null : trim($gesture);
     }

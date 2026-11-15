@@ -635,12 +635,15 @@ final readonly class Synapse
         }
 
         if (!$started && self::needsApproval($agent, $call)) {
-            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalRequested, [
-                'tool' => $call->getName(),
-                'call' => $call->getId(),
-                'arguments' => $call->getArguments(),
-                'gesture' => $agent->describe($call),
-            ], $token);
+            try {
+                $gesture = ['gesture' => $agent->describe($call)];
+            } catch (\Throwable $unreadable) {
+                // Des arguments que l'outil ne sait pas lire : la demande part sans phrase, et le
+                // fil garde pourquoi. L'outil le dira lui-même s'il est appelé.
+                $gesture = ['gesture' => null, 'gesture_error' => \sprintf('%s : %s', $unreadable::class, $unreadable->getMessage())];
+            }
+
+            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalRequested, ['tool' => $call->getName(), 'call' => $call->getId(), 'arguments' => $call->getArguments()] + $gesture, $token);
             $listener?->__invoke(new Progress(ProgressKind::ApprovalRequested, $call->getName()));
 
             return false;

@@ -219,7 +219,7 @@ final class BundleWiringTest extends TestCase
             $agent = $agents->get('librarian');
 
             self::assertSame('Prêter un exemplaire de « Germinal ».', $agent->describe(new ToolCall('', 'lend_copy', ['title' => 'Germinal'])));
-            self::assertNull($agent->describe(new ToolCall('', 'count_copies', ['title' => 'Germinal'])), 'Un geste que l\'outil ne sait pas dire reste sans phrase.');
+            self::assertNull($agent->describe(new ToolCall('', 'fly_away', [])), 'Un outil qui ne sait pas dire son geste reste sans phrase.');
             self::assertSame(100000, $agent->summarizeAbove);
         } finally {
             $kernel->shutdown();

@@ -15,7 +15,7 @@ interface DescribesGesture
 {
     /**
      * @param string               $tool      le nom de l'outil appelé, pour une classe qui en déclare plusieurs
-     * @param array<string, mixed> $arguments les arguments de l'appel
+     * @param array<string, mixed> $arguments les arguments de l'appel, sous le nom des paramètres de l'outil
      *
      * @return string le geste, en une phrase qu'une personne comprend sans connaître l'outil
      */

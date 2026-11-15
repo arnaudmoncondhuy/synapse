@@ -600,6 +600,7 @@ final class SynapseTest extends TestCase
         self::assertSame(RunStatus::AwaitingApproval, $run->status);
         self::assertSame('burn_shelf', $synapse->approvalOf($run->id)?->tool);
         self::assertNull($synapse->approvalOf($run->id)->gesture, 'Un outil qui ne sait pas dire son geste laisse la demande sans phrase.');
+        self::assertSame('DomainException : Ce geste ne se dit pas.', $this->store->entries($run->threadId)[5]->payload['gesture_error']);
         self::assertStringContainsString('l\'accord d\'une personne : burn_shelf.', $script->inputs[0]);
     }
 
