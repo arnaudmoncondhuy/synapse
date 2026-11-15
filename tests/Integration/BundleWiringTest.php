@@ -226,6 +226,27 @@ final class BundleWiringTest extends TestCase
         }
     }
 
+    public function testAnAgentNamingASkillThatDoesNotExistStopsTheCompilation(): void
+    {
+        $agent = ['instructions' => $this->instructions, 'tier' => 'standard', 'ceiling' => self::CEILING, 'skills' => ['late_return', 'lost_book']];
+
+        $refusal = $this->refusalOf(fn () => $this->boot([
+            'tiers' => ['standard' => self::TIER],
+            'skills' => ['late_return' => ['file' => 'skills/nowhere.md', 'summary' => 'Que faire d\'un retour en retard.']],
+            'agents' => ['librarian' => $agent],
+        ]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('la fiche « late_return » de l\'agent « librarian » n\'a pas de texte', $refusal->getMessage());
+        self::assertStringContainsString('nomme la fiche « lost_book », qui n\'existe pas (fiches déclarées : late_return)', $refusal->getMessage());
+
+        $this->boot([
+            'tiers' => ['standard' => self::TIER],
+            'skills' => ['late_return' => ['file' => $this->instructions, 'summary' => 'Que faire d\'un retour en retard.']],
+            'agents' => ['librarian' => ['skills' => ['late_return']] + $agent],
+        ]);
+    }
+
     /**
      * Ce qui a empêché une application de démarrer.
      *

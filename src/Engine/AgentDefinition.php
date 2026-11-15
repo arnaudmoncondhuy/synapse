@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\DescribesGesture;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Tool\Tool;
 
 /**
  * Ce qu'une application a déclaré d'un agent, prêt à servir.
@@ -28,6 +29,7 @@ final readonly class AgentDefinition
      *                                                          du fil est résumé
      * @param array<string, DescribesGesture> $describers       ceux de ses outils qui savent dire leur geste en
      *                                                          clair, par nom d'outil
+     * @param Skills                          $skills           ses fiches de méthode
      */
     public function __construct(
         public string $name,
@@ -43,7 +45,34 @@ final readonly class AgentDefinition
         public ApprovalRule $approval = new ApprovalRule(ApprovalScope::Nothing),
         public int $summarizeAbove = 100_000,
         private array $describers = [],
+        public Skills $skills = new Skills(),
     ) {
+    }
+
+    /**
+     * Les outils que le moteur offre lui-même à l'agent, en plus de ceux de l'application.
+     *
+     * @return list<Tool>
+     */
+    public function ownTools(): array
+    {
+        $open = $this->skills->tool();
+
+        return null === $open ? [] : [$open];
+    }
+
+    /**
+     * Vrai quand cet outil est offert par le moteur, et non par l'application.
+     */
+    public function owns(string $tool): bool
+    {
+        foreach ($this->ownTools() as $own) {
+            if ($own->getName() === $tool) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -56,6 +56,21 @@ synapse:
             approval: { for: writes, hours: 48 }
 ```
 
+Une fiche de méthode est un texte que l'agent ouvre quand il en a besoin. Le modèle n'en garde
+sous les yeux que la ligne de présentation ; le moteur lui offre l'outil `open_skill` pour la lire :
+
+```yaml
+synapse:
+    skills:
+        late_return:
+            file: 'skills/late-return.md'
+            summary: 'Que faire quand un livre revient après sa date de retour.'
+
+    agents:
+        return_desk:
+            skills: [late_return]
+```
+
 `approval` est la règle d'accord de l'agent, obligatoire dès qu'un de ses outils écrit : `nothing`
 (il agit seul), `destructive` (ce qui ne se rattrape pas attend une personne) ou `writes` (toute
 écriture attend une personne). `hours` est le temps laissé à la décision.
@@ -108,7 +123,7 @@ Les arguments d'un outil sont souvent des identifiants. Un outil qui tient le co
 
 Un agent qui nomme un cran, une consigne ou un outil qui n'existe pas ; un cran sans prix ; un
 agent sans plafond ; un agent à compte de service sans plafond du jour ; un outil qui ne dit pas
-s'il lit ou s'il écrit ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
+s'il lit ou s'il écrit ; un agent qui nomme une fiche qui n'existe pas ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
 combien de temps ; l'absence de magasin pour les fils ; l'absence de juge des droits. Chaque
 refus nomme toutes les fautes, et le remède.
 

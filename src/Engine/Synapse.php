@@ -413,6 +413,9 @@ final readonly class Synapse
             }
         }
 
+        // Les outils du moteur lui-même : ils ne touchent pas aux données de l'application.
+        array_push($tools, ...$agent->ownTools());
+
         $entries = [];
 
         while (true) {
@@ -489,7 +492,7 @@ final readonly class Synapse
      */
     private function ask(AgentDefinition $agent, array $tools, array $withheld, array $entries, ?\Closure $listener): array
     {
-        $messages = $this->transcript->messages($entries, $agent->instructions().self::withheldNote($withheld).self::approvalNote($agent, $tools));
+        $messages = $this->transcript->messages($entries, $agent->instructions().$agent->skills->note().self::withheldNote($withheld).self::approvalNote($agent, $tools));
         $options = ['stream' => true] + $agent->options;
 
         if ([] !== $tools) {
@@ -668,7 +671,15 @@ final readonly class Synapse
         $listener?->__invoke(new Progress(ProgressKind::ToolStarted, $call->getName()));
 
         try {
-            $content = $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
+            $content = $agent->owns($call->getName())
+                ? $this->own($agent, $call)
+                : $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
+        } catch (\DomainException $refused) {
+            // Un outil du moteur qui dit non : le modèle lit pourquoi, et rien n'a été fait.
+            $this->answer($run, $token, $call, \sprintf('L\'outil « %s » a refusé : %s Rien n\'a été fait.', $call->getName(), self::sentence($refused->getMessage())), ['failed' => true]);
+            $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
+
+            return;
         } catch (ToolboxException|AgentException $failure) {
             $this->answer($run, $token, $call, $this->explain($agent, $call, $failure), [
                 'failed' => true,
@@ -691,6 +702,21 @@ final readonly class Synapse
         $this->store->append($run->threadId, $run->id, EntryKind::ToolResult, [
             'message' => $this->transcript->record(Message::ofToolCall($call, new Text($content))),
         ] + $facts, $token);
+    }
+
+    /**
+     * Exécute un outil que le moteur offre lui-même.
+     *
+     * @throws \DomainException quand l'outil refuse ce qu'on lui demande
+     */
+    private function own(AgentDefinition $agent, ToolCall $call): string
+    {
+        $arguments = $call->getArguments();
+
+        return match ($call->getName()) {
+            Skills::TOOL => $agent->skills->open(\is_string($arguments['name'] ?? null) ? $arguments['name'] : ''),
+            default => throw new \DomainException('Cet outil n\'existe pas.'),
+        };
     }
 
     /**
@@ -911,6 +937,10 @@ final readonly class Synapse
 
     private static function canBeReplayed(AgentDefinition $agent, ToolCall $call): bool
     {
+        if ($agent->owns($call->getName())) {
+            return true;
+        }
+
         foreach ($agent->toolbox->getTools() as $tool) {
             if ($tool->getName() === $call->getName()) {
                 return $tool->isReadOnly() || $tool->isIdempotent();

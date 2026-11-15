@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
+use ArnaudMoncondhuy\Synapse\Engine\Skills;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
@@ -41,11 +42,12 @@ final class AgentServices
     public const string APPROVALS_PARAMETER = 'synapse.agent_approvals';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                             $tiers
-     * @param int                                                                                                                                                                                                                                               $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
-     * @param array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                   $tiers
+     * @param int                                                                                                                                                                                                                                                                     $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
+     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                     $skills          les fiches de méthode, par nom
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
      */
-    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds): void
+    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds, array $skills = []): void
     {
         $container->getDefinition(Synapse::class)->setArgument(4, $toolResultLimit)->setArgument(5, $leaseSeconds);
 
@@ -75,6 +77,24 @@ final class AgentServices
             if (null !== $agent['acts_as'] && !isset($agent['daily_ceiling'])) {
                 $faults[] = \sprintf('l\'agent « %s » agit seul sous le compte « %s » sans plafond du jour : déclarer « daily_ceiling »', $name, $agent['acts_as']);
 
+                continue;
+            }
+
+            $opened = [];
+            foreach ($agent['skills'] as $skill) {
+                $file = $skills[$skill]['file'] ?? null;
+                $path = null === $file || str_starts_with($file, '/') ? $file : $projectDir.'/'.$file;
+
+                if (null === $path) {
+                    $faults[] = \sprintf('l\'agent « %s » nomme la fiche « %s », qui n\'existe pas (fiches déclarées : %s)', $name, $skill, [] === $skills ? 'aucune' : implode(', ', array_keys($skills)));
+                } elseif (!is_file($path)) {
+                    $faults[] = \sprintf('la fiche « %s » de l\'agent « %s » n\'a pas de texte : le fichier « %s » n\'existe pas', $skill, $name, $file);
+                } else {
+                    $opened[$skill] = ['summary' => $skills[$skill]['summary'], 'path' => $path];
+                }
+            }
+
+            if (\count($opened) !== \count($agent['skills'])) {
                 continue;
             }
 
@@ -109,6 +129,8 @@ final class AgentServices
                     ($approval['hours'] ?? 0) * 3600,
                 ]),
                 $tier['summarize_above'],
+                [],
+                new Definition(Skills::class, [$opened]),
             ]));
             $definitions[$name] = new Reference('synapse.agent.'.$name);
         }

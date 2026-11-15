@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
+use ArnaudMoncondhuy\Synapse\Engine\Skills;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\Engine\Transcript;
 use ArnaudMoncondhuy\Synapse\Entry;
@@ -718,6 +719,35 @@ final class SynapseTest extends TestCase
         self::assertStringContainsString('Merci.', $script->inputs[3]);
     }
 
+    public function testASkillIsNamedInTheInstructionsAndReadOnlyWhenOpened(): void
+    {
+        $skill = sys_get_temp_dir().'/synapse-test-skill.md';
+        file_put_contents($skill, "Un livre abîmé se met de côté.\nIl ne se prête plus.\n");
+        $skills = new Skills(['damaged_book' => ['summary' => 'Que faire d\'un livre abîmé.', 'path' => $skill]]);
+        $script = new Script(
+            Script::calls(Skills::TOOL, ['name' => 'damaged_book']),
+            Script::calls(Skills::TOOL, ['name' => 'lost_book']),
+            Script::says('Je le mets de côté.'),
+        );
+        $synapse = $this->synapse($script, approval: new ApprovalRule(ApprovalScope::Writes, 3600), skills: $skills);
+
+        try {
+            $run = $synapse->drive($synapse->start('librarian', 'Ce Germinal est déchiré.', Actor::person('claire'))->id);
+        } finally {
+            unlink($skill);
+        }
+
+        $entries = $this->store->entries($run->threadId);
+
+        self::assertSame(RunStatus::Completed, $run->status, 'Ouvrir une fiche ne demande l\'accord de personne.');
+        self::assertContains(Skills::TOOL, $script->offeredTools[0]);
+        self::assertStringContainsString('- damaged_book : Que faire d\'un livre abîmé.', $script->inputs[0]);
+        self::assertStringNotContainsString('Il ne se prête plus.', $script->inputs[0], 'Le texte d\'une fiche n\'est lu qu\'à son ouverture.');
+        self::assertSame("Un livre abîmé se met de côté.\nIl ne se prête plus.", $entries[3]->payload['message']['content']);
+        self::assertTrue($entries[6]->payload['failed']);
+        self::assertStringContainsString('Aucune fiche ne s\'appelle « lost_book ». Fiches disponibles : damaged_book.', $entries[6]->payload['message']['content']);
+    }
+
     public function testEachRequestTellsTheModelWhenItWasMade(): void
     {
         $script = new Script(Script::says('Bonjour.'));
@@ -817,6 +847,7 @@ final class SynapseTest extends TestCase
         ?DailyCeiling $dailyCeiling = null,
         ?ApprovalRule $approval = null,
         int $summarizeAbove = 100_000,
+        ?Skills $skills = null,
     ): Synapse {
         $definition = new AgentDefinition(
             'librarian',
@@ -832,6 +863,7 @@ final class SynapseTest extends TestCase
             $approval ?? ApprovalRule::nothing(),
             $summarizeAbove,
             ['lend_copy' => $this->shelf, 'burn_shelf' => $this->shelf],
+            $skills ?? new Skills(),
         );
 
         return new Synapse(
