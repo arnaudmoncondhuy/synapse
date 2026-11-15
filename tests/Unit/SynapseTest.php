@@ -693,6 +693,30 @@ final class SynapseTest extends TestCase
         self::assertCount(1, array_filter($this->kinds($run->threadId), static fn (EntryKind $kind): bool => EntryKind::Summary === $kind));
     }
 
+    public function testASummaryKeepsWholeExchangesWhenTheyFit(): void
+    {
+        $script = new Script(
+            Script::says('Bonjour Claire, je note que votre neveu aime Jules Verne.', promptTokens: 50),
+            Script::says('Nous avons trois exemplaires de Germinal.', promptTokens: 5000),
+            Script::says('Claire cherche un cadeau pour son neveu, qui aime Jules Verne.', promptTokens: 400),
+            Script::says('Avec plaisir.', promptTokens: 300),
+        );
+        $synapse = $this->synapse($script, summarizeAbove: 4000);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Je cherche un cadeau pour mon neveu.', Actor::person('claire'))->id);
+        $synapse->drive($synapse->start('librarian', 'Combien de Germinal ?', Actor::person('claire'), $run->threadId)->id);
+        $synapse->drive($synapse->start('librarian', 'Merci.', Actor::person('claire'), $run->threadId)->id);
+        $summary = $this->store->entries($run->threadId)[5];
+
+        // La coupe tombe entre deux échanges : le dernier échange fini et la demande en cours restent mot pour mot.
+        self::assertSame(EntryKind::Summary, $summary->kind);
+        self::assertSame(2, $summary->payload['covers']);
+        self::assertStringNotContainsString('La demande en cours', $summary->payload['text']);
+        self::assertStringNotContainsString('Germinal', $script->inputs[2]);
+        self::assertStringContainsString('Nous avons trois exemplaires de Germinal.', $script->inputs[3]);
+        self::assertStringContainsString('Merci.', $script->inputs[3]);
+    }
+
     public function testEachRequestTellsTheModelWhenItWasMade(): void
     {
         $script = new Script(Script::says('Bonjour.'));

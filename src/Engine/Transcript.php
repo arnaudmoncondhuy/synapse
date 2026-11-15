@@ -133,9 +133,10 @@ final readonly class Transcript
     /**
      * Le rang jusqu'où résumer le fil pour n'en garder, mot pour mot, que la fin.
      *
-     * La coupe tombe juste avant une demande ou une réponse du modèle : jamais entre un appel
-     * d'outil et son résultat. La fin gardée est la plus longue qui tienne dans la taille dite,
-     * et au moins la dernière réponse du modèle avec ses outils.
+     * La coupe tombe de préférence juste avant une demande : la fin gardée est alors faite
+     * d'échanges entiers, autant qu'il en tient dans la taille dite. Quand le dernier échange
+     * est à lui seul trop long, elle tombe juste avant une réponse du modèle, jamais entre un
+     * appel d'outil et son résultat, et garde au moins la dernière réponse avec ses outils.
      *
      * @param list<Entry> $entries
      * @param int         $keptSize la taille de la fin à garder, en caractères de ses lignes
@@ -145,24 +146,28 @@ final readonly class Transcript
     public function cut(array $entries, int $keptSize): ?int
     {
         $live = $this->live($entries);
-        $cut = null;
+        $betweenExchanges = null;
+        $withinExchange = null;
         $size = 0;
 
         for ($i = \count($live) - 1; $i > 0; --$i) {
             $size += \strlen(json_encode($live[$i]->payload, \JSON_UNESCAPED_UNICODE) ?: '');
+            $fits = $size <= $keptSize;
 
-            if (EntryKind::UserMessage !== $live[$i]->kind && EntryKind::AssistantMessage !== $live[$i]->kind) {
-                continue;
+            if (EntryKind::UserMessage === $live[$i]->kind && $fits) {
+                $betweenExchanges = $live[$i - 1]->sequence;
             }
 
-            if (null !== $cut && $size > $keptSize) {
+            if ((EntryKind::UserMessage === $live[$i]->kind || EntryKind::AssistantMessage === $live[$i]->kind) && ($fits || null === $withinExchange)) {
+                $withinExchange = $live[$i - 1]->sequence;
+            }
+
+            if (!$fits && null !== $withinExchange) {
                 break;
             }
-
-            $cut = $live[$i - 1]->sequence;
         }
 
-        return $cut;
+        return $betweenExchanges ?? $withinExchange;
     }
 
     /**
