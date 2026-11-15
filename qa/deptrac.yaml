@@ -1,0 +1,62 @@
+# Les couches du paquet, et le sens dans lequel elles ont le droit de se connaître.
+
+deptrac:
+  paths:
+    - ../src
+
+  layers:
+    # ── Contract : ce qu'une application importe ─────────────────────────────────────────
+    # Les classes posées à la racine de src/, la classe de bundle exceptée : celle-ci doit y
+    # rester pour que `getPath()` trouve config/, mais elle branche Symfony.
+    - name: Contract
+      collectors:
+        - type: bool
+          must:
+            - type: classLike
+              value: '^ArnaudMoncondhuy\\Synapse\\[A-Za-z0-9_]+$'
+          must_not:
+            - type: classLike
+              value: '^ArnaudMoncondhuy\\Synapse\\SynapseBundle$'
+
+    # ── Testing : les aides livrées aux applications pour éprouver leurs agents ──────────
+    - name: Testing
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Testing\\.+$'
+
+    # ── DependencyInjection : les refus de compilation ───────────────────────────────────
+    - name: DependencyInjection
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\DependencyInjection\\.+$'
+
+    # ── Bridge : les adaptateurs, nommés par ce qu'ils branchent ─────────────────────────
+    - name: Bridge
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Bridge\\.+$'
+
+    # ── Bundle : le point de montage ─────────────────────────────────────────────────────
+    - name: Bundle
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\SynapseBundle$'
+
+  ruleset:
+    Contract: []
+
+    Testing:
+      - Contract
+
+    DependencyInjection:
+      - Contract
+
+    Bridge:
+      - Contract
+
+    Bundle:
+      - Contract
+      - DependencyInjection
+
+  # Aucune violation tolérée. Une dette figée ici cesse d'être visible.
+  skip_violations: []

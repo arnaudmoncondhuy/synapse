@@ -1,0 +1,58 @@
+# Détection de secrets — configuration du dépôt.
+#
+# `gitleaks detect` scanne l'HISTORIQUE COMPLET, pas seulement le diff en cours : un secret
+# commité puis « supprimé » reste dans les objets git, donc exposé à quiconque clone le dépôt.
+#
+# ⚠️ Un secret détecté ne se règle PAS en l'ajoutant ci-dessous. L'ordre est : (1) faire tourner
+#    le secret chez son émetteur, (2) réécrire l'historique s'il y est, (3) et seulement alors,
+#    si la valeur reste dans l'historique et qu'elle est morte, l'inscrire ici.
+#
+# Le jeu par défaut reconnaît les secrets à leur préfixe d'émetteur. Les règles ajoutées
+# cherchent ce qu'il ne voit pas : un secret nu, trahi par le nom qui le précède, et un
+# compte de service Google, qui est un document JSON entier.
+
+title = "arnaudmoncondhuy/synapse"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "symfony-app-secret"
+description = "APP_SECRET Symfony — il signe les cookies de session et les jetons CSRF"
+regex = '''(?i)app[_-]?secret.{0,60}?\b([a-f0-9]{32,128})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["app_secret", "app-secret", "appsecret"]
+tags = ["symfony", "secret"]
+
+[[rules]]
+id = "google-service-account"
+description = "Clé de compte de service Google — elle ouvre Vertex au nom du projet"
+regex = '''"type"\s*:\s*"service_account"'''
+keywords = ["service_account"]
+tags = ["google", "credentials"]
+
+[[rules]]
+id = "database-url-credentials"
+description = "Mot de passe dans une URI de connexion (DATABASE_URL, MESSENGER_TRANSPORT_DSN…)"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysqli?|mariadb|rediss?|amqps?)://[^\s:@/'"<>]{1,64}:([^\s:@/'"<>]{4,128})@'''
+secretGroup = 1
+keywords = ["postgres", "mysql", "mariadb", "redis", "amqp"]
+tags = ["database", "credentials"]
+
+[allowlist]
+description = "Chemins sans secret par construction, et valeurs de remplissage"
+
+paths = [
+    '''vendor/''',
+    '''var/''',
+    '''qa/bin/''',
+    '''qa/\.gitleaks\.toml''',
+]
+
+regexes = [
+    '''(?i)^!?change[_-]?me!?$''',
+    '''(?i)^(password|passwd|secret|token|user|username|app|root|test|example|placeholder|redacted|xxx+|\.{3,}|\*{3,})$''',
+    '''(?i)^\$\{[^}]+\}$''',
+    '''(?i)^%[a-z0-9_.]+%$''',
+]

@@ -1,0 +1,12 @@
+# Carte d'identité du projet, lue par le socle pour dresser la liste du parc.
+#
+# `id` réunit les serveurs : la même valeur partout, et le projet ne fait qu'une fiche.
+
+id: synapse
+name: Synapse
+summary: Un moteur d'agent pour les applications Symfony — des assistants et des travaux de fond, bâtis sur Symfony AI.
+type: package
+
+package: arnaudmoncondhuy/synapse
+
+repository: https://github.com/arnaudmoncondhuy/synapse

@@ -1,0 +1,56 @@
+{
+    "name": "arnaudmoncondhuy/synapse",
+    "description": "Un moteur d'agent pour les applications Symfony : des assistants et des travaux de fond, bâtis sur Symfony AI.",
+    "type": "symfony-bundle",
+    "license": "MIT",
+    "keywords": [
+        "symfony",
+        "bundle",
+        "ai",
+        "agent",
+        "llm"
+    ],
+    "authors": [
+        {
+            "name": "Arnaud Moncondhuy",
+            "email": "arnaudmoncondhuy@gmail.com"
+        }
+    ],
+    "minimum-stability": "beta",
+    "prefer-stable": true,
+    "require": {
+        "php": ">=8.4",
+        "symfony/ai-agent": "^1.0@beta",
+        "symfony/ai-platform": "^1.0@beta",
+        "symfony/config": "^8.1",
+        "symfony/dependency-injection": "^8.1",
+        "symfony/http-kernel": "^8.1"
+    },
+    "require-dev": {
+        "deptrac/deptrac": "^4.7",
+        "friendsofphp/php-cs-fixer": "^3.95",
+        "phpstan/extension-installer": "^1.4",
+        "phpstan/phpstan": "^2.2",
+        "phpstan/phpstan-deprecation-rules": "^2.0",
+        "phpstan/phpstan-phpunit": "^2.0",
+        "phpunit/phpunit": "^13.3",
+        "rector/rector": "^2.6",
+        "symfony/framework-bundle": "^8.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "ArnaudMoncondhuy\\Synapse\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "ArnaudMoncondhuy\\Synapse\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "phpstan/extension-installer": true
+        },
+        "sort-packages": true
+    }
+}
