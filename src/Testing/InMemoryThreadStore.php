@@ -181,9 +181,9 @@ final class InMemoryThreadStore implements ThreadStore
         return $entry;
     }
 
-    public function entries(string $threadId): array
+    public function entries(string $threadId, int $after = 0): array
     {
-        return $this->entries[$threadId] ?? [];
+        return \array_slice($this->entries[$threadId] ?? [], max(0, $after));
     }
 
     public function transactional(\Closure $work): mixed

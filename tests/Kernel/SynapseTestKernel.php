@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
+use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\Gate;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
@@ -94,6 +95,10 @@ final class SynapseTestKernel extends Kernel implements CompilerPassInterface
     {
         if ($container->hasDefinition(Synapse::class)) {
             $container->getDefinition(Synapse::class)->setPublic(true);
+        }
+
+        if ($container->hasDefinition(Agents::class)) {
+            $container->getDefinition(Agents::class)->setPublic(true);
         }
 
         if ($container->hasAlias(ThreadStore::class)) {

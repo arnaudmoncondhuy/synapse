@@ -41,6 +41,7 @@ use Symfony\AI\Platform\Exception\RetryableExceptionInterface;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -76,6 +77,21 @@ final readonly class Synapse
      * qui fait tomber son programme à chaque reprise ne doit pas tourner sans fin.
      */
     private const int MAX_RECOVERIES = 5;
+
+    /**
+     * Ce que lit le modèle chargé de résumer le début d'un fil.
+     */
+    private const string SUMMARY_INSTRUCTIONS = <<<'TEXTE'
+        Tu résumes le début d'un échange entre une personne, ou un événement, et un agent qui dispose d'outils. L'agent lira ton résumé à la place de ce début pour poursuivre son travail : ce que tu oublies est perdu pour lui.
+
+        Garde, dans cet ordre :
+        1. ce qui a été demandé, et ce qui reste à faire ;
+        2. ce que la personne a dit d'elle, de ses préférences et de ses consignes ;
+        3. les faits appris, avec leurs noms, identifiants, dates et nombres recopiés à l'identique ;
+        4. ce que les outils ont fait ou changé, et ce qui a été refusé ou a échoué, avec la raison.
+
+        Laisse de côté les formules de politesse et le détail des résultats d'outils dont l'agent a déjà tiré sa réponse. N'invente rien, ne commente pas, ne t'adresse à personne. Écris en français, en phrases courtes, sans dépasser 400 mots.
+        TEXTE;
 
     /**
      * @param int $toolResultLimit la taille au-delà de laquelle le résultat d'un outil est coupé
@@ -397,10 +413,14 @@ final readonly class Synapse
             }
         }
 
+        $entries = [];
+
         while (true) {
             // Le bail est prolongé à chaque tour : tant que le programme vit, le travail reste le sien.
             $this->store->keep($run, $token, $this->leaseEnd());
-            $entries = $this->store->entries($run->threadId);
+
+            // Le fil n'est lu en entier qu'une fois : ensuite, seules ses nouvelles lignes le sont.
+            array_push($entries, ...$this->store->entries($run->threadId, [] === $entries ? 0 : $entries[\count($entries) - 1]->sequence));
 
             // Un outil demandé reçoit toujours une réponse, plafond atteint ou non.
             $next = $this->transcript->nextToolCall($entries);
@@ -427,6 +447,15 @@ final readonly class Synapse
             }
 
             try {
+                $summarized = $this->summarize($run, $agent, $token, $entries);
+
+                if (null !== $summarized) {
+                    $run = $summarized;
+                    $listener?->__invoke(new Progress(ProgressKind::Summarized, ''));
+
+                    continue;
+                }
+
                 [$message, $usage, $milliseconds] = $this->ask($agent, $tools, $withheld, $entries, $listener);
             } catch (PlatformException|TransportException $failure) {
                 return $this->fail($run, $token, \sprintf('%s : %s', $failure::class, $failure->getMessage()));
@@ -467,6 +496,68 @@ final readonly class Synapse
             $options['tools'] = $tools;
         }
 
+        return $this->invoke($agent, $messages, $options, $listener);
+    }
+
+    /**
+     * Résume le début d'un fil devenu trop long, et rend le travail avec ce que le résumé a coûté.
+     *
+     * Le résumé est une ligne de plus : les lignes qu'il couvre restent dans le fil, le modèle
+     * ne les relit plus. La fin du fil est gardée mot pour mot, et la demande en cours aussi.
+     *
+     * @param list<Entry> $entries
+     *
+     * @return ?Run rien, quand le fil tient encore ou qu'il n'y a rien à résumer
+     */
+    private function summarize(Run $run, AgentDefinition $agent, string $token, array $entries): ?Run
+    {
+        if ($this->transcript->lastPromptSize($entries) <= $agent->summarizeAbove) {
+            return null;
+        }
+
+        // Un quart de la taille permise reste mot pour mot, à trois caractères environ par token.
+        $until = $this->transcript->cut($entries, (int) ($agent->summarizeAbove * 3 / 4));
+        if (null === $until) {
+            return null;
+        }
+
+        $messages = new MessageBag(Message::forSystem(self::SUMMARY_INSTRUCTIONS), Message::ofUser($this->transcript->narrate($entries, $until)));
+        [$message, $usage, $milliseconds] = $this->invoke($agent, $messages, $agent->options, null);
+
+        $text = trim($message->asText() ?? '');
+        if ('' === $text) {
+            // Un résumé vide ferait oublier tout le début : le début du récit le remplace, coupé.
+            $text = mb_substr($this->transcript->narrate($entries, $until), 0, 4000);
+        }
+
+        $request = $this->transcript->requestWithin($entries, $until);
+        if (null !== $request) {
+            $text .= "\n\nLa demande en cours, mot pour mot : « ".$request.' »';
+        }
+
+        $cost = $agent->price->costMicros($usage);
+        $this->store->append($run->threadId, $run->id, EntryKind::Summary, [
+            'text' => $text,
+            'covers' => $until,
+            'model' => $agent->model,
+            'usage' => self::tokens($usage),
+            'cost_micros' => $cost,
+            'duration_ms' => $milliseconds,
+        ], $token);
+
+        return $run->afterSummary($cost);
+    }
+
+    /**
+     * Appelle le modèle, et redemande après une panne passagère.
+     *
+     * @param array<string, mixed>            $options
+     * @param (\Closure(Progress): void)|null $listener
+     *
+     * @return array{AssistantMessage, ?TokenUsageInterface, int}
+     */
+    private function invoke(AgentDefinition $agent, MessageBag $messages, array $options, ?\Closure $listener): array
+    {
         $attempt = 0;
         while (true) {
             $startedAt = hrtime(true);
@@ -544,7 +635,12 @@ final readonly class Synapse
         }
 
         if (!$started && self::needsApproval($agent, $call)) {
-            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalRequested, ['tool' => $call->getName(), 'call' => $call->getId(), 'arguments' => $call->getArguments()], $token);
+            $this->store->append($run->threadId, $run->id, EntryKind::ApprovalRequested, [
+                'tool' => $call->getName(),
+                'call' => $call->getId(),
+                'arguments' => $call->getArguments(),
+                'gesture' => $agent->describe($call),
+            ], $token);
             $listener?->__invoke(new Progress(ProgressKind::ApprovalRequested, $call->getName()));
 
             return false;
@@ -672,6 +768,7 @@ final readonly class Synapse
             $call->getArguments(),
             $request->createdAt,
             $run->waitsUntil ?? $request->createdAt,
+            \is_string($request->payload['gesture'] ?? null) ? $request->payload['gesture'] : null,
         );
     }
 

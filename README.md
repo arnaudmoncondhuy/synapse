@@ -43,6 +43,7 @@ synapse:
         standard:
             model: 'gemini-3.8-flash'
             price: { input: 0.75, cached: 0.075, output: 3.75 }
+            summarize_above: 100000     # en tokens : au-delà, le début du fil est résumé
 
     agents:
         return_desk:
@@ -84,6 +85,9 @@ $run = $synapse->refuse($runId, $approval->request, 'Pas ce livre-là.'); // rie
 $synapse->defer($run->id);                         // ou drive() : le modèle lit le résultat et poursuit
 ```
 
+Les arguments d'un outil sont souvent des identifiants. Un outil qui tient le contrat
+`DescribesGesture` dit son geste en une phrase, que la personne lit dans `$approval->gesture`.
+
 ## Ce que le paquet garantit
 
 | Garantie | Comment |
@@ -95,6 +99,8 @@ $synapse->defer($run->id);                         // ou drive() : le modèle li
 | Aucune action sans droit | le moteur agit sous l'identité de l'acteur ; les droits d'un outil se déduisent des cas d'usage qu'il reçoit |
 | Un geste sensible attend une personne | la règle d'accord de l'agent ; qui accorde exécute, sous son identité et avec ses droits ; sans réponse dans le délai, le geste n'est pas fait et le travail est annulé |
 | Un refus s'explique | arguments à corriger, droit qui manque, règle du métier, panne : quatre réponses que le modèle distingue |
+| Un fil ne grossit pas sans fin | au-delà du seuil de son cran, le début du fil est résumé en une ligne ; les lignes résumées restent en base, la fin du fil et la demande en cours sont gardées mot pour mot |
+| Le fournisseur peut garder le début en cache | ce que le modèle reçoit ne dépend que du fil : consigne, outils, résumé, puis les messages dans leur ordre ; chaque demande porte l'heure où elle a été posée |
 | Aucun travail sans borne | plafonds de coût, de pas et de durée par travail ; plafond du jour pour un agent qui se déclenche seul |
 | N'importe quel modèle | tout appel passe par Symfony AI |
 

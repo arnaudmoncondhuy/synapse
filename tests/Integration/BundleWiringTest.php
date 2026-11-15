@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Actor;
+use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\RunStatus;
@@ -13,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Silent;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
 
@@ -200,6 +202,28 @@ final class BundleWiringTest extends TestCase
 
         $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => ['librarian' => $agent + ['approval' => ['for' => 'nothing']]]], [Shelf::class]);
         $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => ['librarian' => $agent + ['approval' => ['for' => 'writes', 'hours' => 24]]]], [Shelf::class]);
+    }
+
+    public function testAToolThatDescribesItsGestureIsHandedToItsAgent(): void
+    {
+        $kernel = new SynapseTestKernel([
+            'tiers' => ['standard' => self::TIER],
+            'agents' => ['librarian' => ['instructions' => $this->instructions, 'tier' => 'standard', 'tools' => ['count_copies', 'lend_copy'], 'ceiling' => self::CEILING, 'approval' => ['for' => 'writes', 'hours' => 24]]],
+        ], [Shelf::class]);
+        $kernel->boot();
+
+        try {
+            $agents = $kernel->getContainer()->get(Agents::class);
+            self::assertInstanceOf(Agents::class, $agents);
+
+            $agent = $agents->get('librarian');
+
+            self::assertSame('Prêter un exemplaire de « Germinal ».', $agent->describe(new ToolCall('', 'lend_copy', ['title' => 'Germinal'])));
+            self::assertNull($agent->describe(new ToolCall('', 'count_copies', ['title' => 'Germinal'])), 'Un geste que l\'outil ne sait pas dire reste sans phrase.');
+            self::assertSame(100000, $agent->summarizeAbove);
+        } finally {
+            $kernel->shutdown();
+        }
     }
 
     /**

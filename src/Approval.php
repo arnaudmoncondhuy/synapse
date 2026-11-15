@@ -17,6 +17,7 @@ final readonly class Approval
      *                                        désigne cette demande-là, et aucune autre du même travail
      * @param string               $tool      l'outil que l'agent veut appeler
      * @param array<string, mixed> $arguments avec quoi il veut l'appeler
+     * @param ?string              $gesture   le geste dit en clair, quand l'outil sait le dire
      * @param \DateTimeImmutable   $expiresAt l'heure après laquelle, sans décision, le travail est annulé
      */
     public function __construct(
@@ -27,6 +28,7 @@ final readonly class Approval
         public array $arguments,
         public \DateTimeImmutable $requestedAt,
         public \DateTimeImmutable $expiresAt,
+        public ?string $gesture = null,
     ) {
     }
 }

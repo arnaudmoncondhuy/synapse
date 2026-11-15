@@ -21,6 +21,9 @@ enum ProgressKind: string
     /** Un outil a échoué, ou a été interrompu. */
     case ToolFailed = 'tool_failed';
 
+    /** Le début du fil vient d'être résumé, parce qu'il devenait trop long. */
+    case Summarized = 'summarized';
+
     /** Un outil attend la décision d'une personne : le travail s'arrête là. */
     case ApprovalRequested = 'approval_requested';
 }

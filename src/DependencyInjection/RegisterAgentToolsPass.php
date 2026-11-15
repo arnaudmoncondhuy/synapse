@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\DependencyInjection;
 
+use ArnaudMoncondhuy\Synapse\DescribesGesture;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -21,6 +22,11 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
      * L'étiquette que porte un service pour chacun des outils qu'il déclare, avec le nom de l'outil.
      */
     public const string TOOL_TAG = 'synapse.tool';
+
+    /**
+     * Le rang, dans la définition d'un agent, de ceux de ses outils qui savent dire leur geste.
+     */
+    private const int DESCRIBERS_ARGUMENT = 12;
 
     public function process(ContainerBuilder $container): void
     {
@@ -46,6 +52,7 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
         $faults = [];
         foreach ($agents as $agent => $names) {
             $references = [];
+            $describers = [];
             foreach ($names as $name) {
                 if (!isset($services[$name])) {
                     $faults[] = \sprintf('l\'agent « %s » nomme l\'outil « %s »', $agent, $name);
@@ -54,9 +61,15 @@ final class RegisterAgentToolsPass implements CompilerPassInterface
                 }
 
                 $references[$services[$name]] = new Reference($services[$name]);
+
+                $class = $container->getParameterBag()->resolveValue($container->getDefinition($services[$name])->getClass() ?? $services[$name]);
+                if (\is_string($class) && is_a($class, DescribesGesture::class, true)) {
+                    $describers[$name] = new Reference($services[$name]);
+                }
             }
 
             $container->getDefinition('synapse.toolbox.'.$agent)->setArgument(0, array_values($references));
+            $container->getDefinition('synapse.agent.'.$agent)->setArgument(self::DESCRIBERS_ARGUMENT, $describers);
         }
 
         if ([] !== $faults) {

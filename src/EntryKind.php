@@ -27,6 +27,12 @@ enum EntryKind: string
     /** La décision rendue : accordé, refusé, ou jamais répondu. Le modèle ne lit pas cette ligne. */
     case ApprovalDecided = 'approval_decided';
 
+    /**
+     * Le résumé du début du fil, écrit quand il devient trop long. Le modèle le lit à la place des
+     * lignes qu'il couvre, qui restent dans le fil.
+     */
+    case Summary = 'summary';
+
     /** Une note du moteur : un plafond atteint, une erreur. Le modèle ne la lit pas. */
     case Note = 'note';
 

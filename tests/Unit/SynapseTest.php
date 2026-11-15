@@ -458,6 +458,7 @@ final class SynapseTest extends TestCase
         self::assertSame(['lend_copy'], $asked);
         self::assertSame('lend_copy', $approval?->tool);
         self::assertSame(['title' => 'Germinal'], $approval->arguments);
+        self::assertSame('Prêter un exemplaire de « Germinal ».', $approval->gesture);
         self::assertSame(3, $approval->request);
         self::assertEquals($this->clock->now()->modify('+1 day'), $approval->expiresAt);
         self::assertStringContainsString('Ces outils ne partent qu\'avec l\'accord d\'une personne : lend_copy, burn_shelf.', $script->inputs[0]);
@@ -598,6 +599,7 @@ final class SynapseTest extends TestCase
         self::assertSame(1, $this->shelf->lent);
         self::assertSame(RunStatus::AwaitingApproval, $run->status);
         self::assertSame('burn_shelf', $synapse->approvalOf($run->id)?->tool);
+        self::assertNull($synapse->approvalOf($run->id)->gesture, 'Un outil qui ne sait pas dire son geste laisse la demande sans phrase.');
         self::assertStringContainsString('l\'accord d\'une personne : burn_shelf.', $script->inputs[0]);
     }
 
@@ -639,6 +641,67 @@ final class SynapseTest extends TestCase
         self::assertSame(1, $run->recoveries);
         self::assertSame(0, $this->shelf->lent);
         self::assertTrue($this->store->entries($run->threadId)[5]->payload['interrupted']);
+    }
+
+    public function testAThreadGrownTooLongIsSummarisedAndItsEndKeptWordForWord(): void
+    {
+        $script = new Script(
+            Script::says('Bonjour Claire, je note que votre neveu aime Jules Verne.', promptTokens: 50),
+            Script::calls('count_copies', ['title' => 'Germinal'], promptTokens: 1500),
+            Script::says('Claire cherche un cadeau pour son neveu, qui aime Jules Verne.', promptTokens: 400, completionTokens: 100),
+            Script::says('Trois exemplaires.', promptTokens: 300),
+        );
+        $synapse = $this->synapse($script, price: new Price(1.0, 1.0, 1.0), summarizeAbove: 1000);
+
+        $first = $synapse->drive($synapse->start('librarian', 'Je cherche un cadeau pour mon neveu.', Actor::person('claire'))->id);
+        $heard = [];
+        $run = $synapse->drive($synapse->start('librarian', 'Combien de Germinal ?', Actor::person('claire'), $first->threadId)->id, static function (Progress $progress) use (&$heard): void {
+            $heard[] = $progress->kind;
+        });
+        $entries = $this->store->entries($run->threadId);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame(2, $run->steps, 'Un résumé n\'est pas un pas du travail.');
+        self::assertSame(1500 + 500 + 300, $run->costMicros, 'Un résumé se paie.');
+        self::assertContains(ProgressKind::Summarized, $heard);
+        self::assertSame(
+            [EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::ToolStarted, EntryKind::ToolResult, EntryKind::Summary, EntryKind::AssistantMessage],
+            $this->kinds($run->threadId),
+        );
+        self::assertSame(3, $entries[6]->payload['covers']);
+        self::assertStringEndsWith('La demande en cours, mot pour mot : « Combien de Germinal ? »', $entries[6]->payload['text']);
+
+        // Le modèle qui résume lit le récit du début, avec l'heure des demandes.
+        self::assertStringContainsString('Demande [dimanche 15 novembre 2026, 10:00] : Je cherche un cadeau pour mon neveu.', $script->inputs[2]);
+        self::assertStringContainsString('Agent : Bonjour Claire, je note que votre neveu aime Jules Verne.', $script->inputs[2]);
+        self::assertStringNotContainsString('count_copies', $script->inputs[2], 'La fin du fil n\'est pas résumée.');
+
+        // Le modèle qui poursuit lit le résumé, puis la fin du fil mot pour mot, et plus le début.
+        self::assertStringContainsString('Voici le résumé du début de ce fil', $script->inputs[3]);
+        self::assertStringContainsString('Claire cherche un cadeau pour son neveu, qui aime Jules Verne.', $script->inputs[3]);
+        self::assertStringContainsString('count_copies', $script->inputs[3]);
+        self::assertStringContainsString('copies', $script->inputs[3]);
+        self::assertStringNotContainsString('Bonjour Claire', $script->inputs[3]);
+
+        // Une demande suivante ne résume pas de nouveau : le fil relu est redevenu court.
+        $again = new Script(Script::says('Avec plaisir.', promptTokens: 300));
+        $next = $this->synapse($again, summarizeAbove: 1000);
+        $next->drive($next->start('librarian', 'Merci.', Actor::person('claire'), $run->threadId)->id);
+
+        self::assertStringContainsString('Voici le résumé du début de ce fil', $again->inputs[0]);
+        self::assertStringContainsString('Trois exemplaires.', $again->inputs[0]);
+        self::assertCount(1, array_filter($this->kinds($run->threadId), static fn (EntryKind $kind): bool => EntryKind::Summary === $kind));
+    }
+
+    public function testEachRequestTellsTheModelWhenItWasMade(): void
+    {
+        $script = new Script(Script::says('Bonjour.'));
+        $synapse = $this->synapse($script);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
+
+        self::assertStringContainsString('[dimanche 15 novembre 2026, 10:00]', $script->inputs[0]);
+        self::assertSame('Bonjour ?', $this->store->entries($run->threadId)[0]->payload['message']['content'], 'La ligne garde la demande telle qu\'elle a été posée.');
     }
 
     public function testARunWhoseAccountIsUnknownFails(): void
@@ -728,6 +791,7 @@ final class SynapseTest extends TestCase
         ?Actor $actsAs = null,
         ?DailyCeiling $dailyCeiling = null,
         ?ApprovalRule $approval = null,
+        int $summarizeAbove = 100_000,
     ): Synapse {
         $definition = new AgentDefinition(
             'librarian',
@@ -741,6 +805,8 @@ final class SynapseTest extends TestCase
             $actsAs,
             $dailyCeiling,
             $approval ?? ApprovalRule::nothing(),
+            $summarizeAbove,
+            ['lend_copy' => $this->shelf, 'burn_shelf' => $this->shelf],
         );
 
         return new Synapse(

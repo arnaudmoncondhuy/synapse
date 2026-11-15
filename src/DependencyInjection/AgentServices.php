@@ -41,7 +41,7 @@ final class AgentServices
     public const string APPROVALS_PARAMETER = 'synapse.agent_approvals';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>                                                                                                   $tiers
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                             $tiers
      * @param int                                                                                                                                                                                                                                               $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
      * @param array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
      */
@@ -108,6 +108,7 @@ final class AgentServices
                     (new Definition(ApprovalScope::class, [$approval['for'] ?? ApprovalScope::Nothing->value]))->setFactory([ApprovalScope::class, 'from']),
                     ($approval['hours'] ?? 0) * 3600,
                 ]),
+                $tier['summarize_above'],
             ]));
             $definitions[$name] = new Reference('synapse.agent.'.$name);
         }

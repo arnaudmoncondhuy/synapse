@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DbalThreadStore;
+use ArnaudMoncondhuy\Synapse\Entry;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\LeaseLost;
 use ArnaudMoncondhuy\Synapse\Limit;
@@ -179,6 +180,10 @@ final class DbalThreadStoreTest extends TestCase
         self::assertSame(EntryKind::UserMessage, $entries[0]->kind);
         self::assertSame(['message' => ['content' => 'Combien d\'exemplaires ?']], $entries[0]->payload);
         self::assertSame(['code' => 'limit_reached', 'limit' => 'steps'], $entries[1]->payload);
+
+        // Seule la suite du fil se lit, quand on dit après quel rang.
+        self::assertSame([2], array_map(static fn (Entry $entry): int => $entry->sequence, $this->store->entries($thread, 1)));
+        self::assertSame([], $this->store->entries($thread, 2));
     }
 
     /**

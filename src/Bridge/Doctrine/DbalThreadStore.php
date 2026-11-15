@@ -224,10 +224,10 @@ final readonly class DbalThreadStore implements ThreadStore
         });
     }
 
-    public function entries(string $threadId): array
+    public function entries(string $threadId, int $after = 0): array
     {
         $entries = [];
-        $rows = $this->connection->fetchAllAssociative('SELECT * FROM '.self::ENTRIES.' WHERE thread_id = ? ORDER BY sequence', [$threadId]);
+        $rows = $this->connection->fetchAllAssociative('SELECT * FROM '.self::ENTRIES.' WHERE thread_id = ? AND sequence > ? ORDER BY sequence', [$threadId, $after]);
 
         foreach ($rows as $row) {
             $payload = $this->connection->convertToPHPValue($row['payload'], Types::JSON);

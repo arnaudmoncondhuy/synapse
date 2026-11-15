@@ -85,6 +85,14 @@ final readonly class Run
     }
 
     /**
+     * Ce qu'a coûté un résumé du fil : une dépense, mais pas un pas du travail.
+     */
+    public function afterSummary(int $costMicros): self
+    {
+        return $this->with(status: $this->status, startedAt: $this->startedAt, costMicros: $this->costMicros + $costMicros);
+    }
+
+    /**
      * Le travail arrêté sur un geste qui attend une décision, jusqu'à l'heure dite.
      */
     public function awaitingApproval(\DateTimeImmutable $now, \DateTimeImmutable $until): self

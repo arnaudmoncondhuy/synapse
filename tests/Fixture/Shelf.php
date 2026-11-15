@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Fixture;
 
+use ArnaudMoncondhuy\Synapse\DescribesGesture;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Platform\Tool\ToolEffectHints;
 
@@ -14,7 +15,7 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
 #[AsTool('count_copies', 'Rend le nombre d\'exemplaires d\'un titre.', method: 'count', effectHints: new ToolEffectHints(readOnlyHint: true))]
 #[AsTool('lend_copy', 'Prête un exemplaire d\'un titre.', method: 'lend', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false))]
 #[AsTool('burn_shelf', 'Échoue toujours.', method: 'burn', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: true))]
-final class Shelf
+final class Shelf implements DescribesGesture
 {
     public int $counted = 0;
 
@@ -40,6 +41,14 @@ final class Shelf
         ++$this->lent;
 
         return \sprintf('« %s » est prêté.', $title);
+    }
+
+    public function describeGesture(string $tool, array $arguments): string
+    {
+        return match ($tool) {
+            'lend_copy' => \sprintf('Prêter un exemplaire de « %s ».', \is_string($arguments['title'] ?? null) ? $arguments['title'] : '?'),
+            default => throw new \DomainException('Ce geste ne se dit pas.'),
+        };
     }
 
     public function burn(): never

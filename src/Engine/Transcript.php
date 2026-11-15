@@ -7,9 +7,11 @@ namespace ArnaudMoncondhuy\Synapse\Engine;
 use ArnaudMoncondhuy\Synapse\Entry;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
+use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Serializer\MessageNormalizer;
 use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
@@ -37,22 +39,193 @@ final readonly class Transcript
         return $this->normalizer->normalize($message, null, [AbstractNormalizer::IGNORED_ATTRIBUTES => ['metadata']]);
     }
 
+    private const array WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+
+    private const array MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
     /**
-     * Ce que le modèle reçoit : la consigne, puis les messages du fil dans leur ordre.
+     * Ce que le modèle reçoit : la consigne, le résumé du début du fil s'il y en a un, puis les
+     * messages qui le suivent, dans leur ordre.
+     *
+     * Rien ne dépend de l'heure de l'appel : le même fil rend les mêmes messages, et le
+     * fournisseur peut garder leur début en cache. Chaque demande porte l'heure où elle a été
+     * posée, lue dans sa ligne.
      *
      * @param list<Entry> $entries
      */
     public function messages(array $entries, string $instructions): MessageBag
     {
         $messages = [Message::forSystem($instructions)];
+        $summary = $this->lastSummary($entries);
 
-        foreach ($entries as $entry) {
-            if ($entry->kind->isMessage()) {
-                $messages[] = $this->read($entry);
+        if (null !== $summary) {
+            $messages[] = Message::ofUser("Voici le résumé du début de ce fil, devenu trop long pour être relu en entier :\n\n".self::text($summary->payload['text'] ?? null));
+        }
+
+        foreach ($this->live($entries) as $entry) {
+            if (!$entry->kind->isMessage()) {
+                continue;
             }
+
+            $message = $this->read($entry);
+            $messages[] = $message instanceof UserMessage
+                ? new UserMessage(new Text(self::stamp($entry->createdAt)), ...$message->getContent())
+                : $message;
         }
 
         return new MessageBag(...$messages);
+    }
+
+    /**
+     * Le dernier résumé du fil, s'il y en a un.
+     *
+     * @param list<Entry> $entries
+     */
+    public function lastSummary(array $entries): ?Entry
+    {
+        for ($i = \count($entries) - 1; $i >= 0; --$i) {
+            if (EntryKind::Summary === $entries[$i]->kind) {
+                return $entries[$i];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Les lignes que le dernier résumé ne couvre pas : celles que le modèle relit encore.
+     *
+     * @param list<Entry> $entries
+     *
+     * @return list<Entry>
+     */
+    public function live(array $entries): array
+    {
+        $summary = $this->lastSummary($entries);
+        $covered = null === $summary || !\is_int($summary->payload['covers'] ?? null) ? 0 : $summary->payload['covers'];
+
+        return array_values(array_filter($entries, static fn (Entry $entry): bool => $entry->sequence > $covered && EntryKind::Summary !== $entry->kind));
+    }
+
+    /**
+     * Le nombre de tokens que le dernier appel au modèle a envoyés, s'il a eu lieu depuis le
+     * dernier résumé : la taille de ce que le modèle relit.
+     *
+     * @param list<Entry> $entries
+     */
+    public function lastPromptSize(array $entries): int
+    {
+        for ($i = \count($entries) - 1; $i >= 0; --$i) {
+            if (EntryKind::Summary === $entries[$i]->kind) {
+                return 0;
+            }
+
+            if (EntryKind::AssistantMessage === $entries[$i]->kind) {
+                $usage = $entries[$i]->payload['usage'] ?? null;
+
+                return \is_array($usage) && \is_int($usage['input'] ?? null) ? $usage['input'] : 0;
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * Le rang jusqu'où résumer le fil pour n'en garder, mot pour mot, que la fin.
+     *
+     * La coupe tombe juste avant une demande ou une réponse du modèle : jamais entre un appel
+     * d'outil et son résultat. La fin gardée est la plus longue qui tienne dans la taille dite,
+     * et au moins la dernière réponse du modèle avec ses outils.
+     *
+     * @param list<Entry> $entries
+     * @param int         $keptSize la taille de la fin à garder, en caractères de ses lignes
+     *
+     * @return ?int le rang de la dernière ligne à résumer, ou rien quand il n'y a rien à résumer
+     */
+    public function cut(array $entries, int $keptSize): ?int
+    {
+        $live = $this->live($entries);
+        $cut = null;
+        $size = 0;
+
+        for ($i = \count($live) - 1; $i > 0; --$i) {
+            $size += \strlen(json_encode($live[$i]->payload, \JSON_UNESCAPED_UNICODE) ?: '');
+
+            if (EntryKind::UserMessage !== $live[$i]->kind && EntryKind::AssistantMessage !== $live[$i]->kind) {
+                continue;
+            }
+
+            if (null !== $cut && $size > $keptSize) {
+                break;
+            }
+
+            $cut = $live[$i - 1]->sequence;
+        }
+
+        return $cut;
+    }
+
+    /**
+     * Le récit, en texte, des lignes à résumer : ce qu'un modèle lit pour en écrire le résumé.
+     *
+     * @param list<Entry> $entries
+     * @param int         $until      le rang de la dernière ligne à raconter
+     * @param int         $resultSize la taille au-delà de laquelle un résultat d'outil est coupé
+     */
+    public function narrate(array $entries, int $until, int $resultSize = 1500): string
+    {
+        $lines = [];
+        $summary = $this->lastSummary($entries);
+
+        if (null !== $summary) {
+            $lines[] = "Résumé déjà écrit du tout début :\n".self::text($summary->payload['text'] ?? null);
+        }
+
+        foreach ($this->live($entries) as $entry) {
+            if ($entry->sequence > $until || !$entry->kind->isMessage()) {
+                continue;
+            }
+
+            $content = self::text($entry->payload['message']['content'] ?? null);
+
+            if (EntryKind::UserMessage === $entry->kind) {
+                $lines[] = \sprintf('Demande %s : %s', self::stamp($entry->createdAt), $content);
+            } elseif (EntryKind::ToolResult === $entry->kind) {
+                $lines[] = 'Résultat de l\'outil : '.(mb_strlen($content) > $resultSize ? mb_substr($content, 0, $resultSize).' […]' : $content);
+            } else {
+                $message = $this->read($entry);
+                \assert($message instanceof AssistantMessage);
+
+                if ('' !== $content) {
+                    $lines[] = 'Agent : '.$content;
+                }
+
+                foreach ($message->getToolCalls() as $call) {
+                    $lines[] = \sprintf('L\'agent appelle l\'outil %s avec %s', $call->getName(), json_encode($call->getArguments(), \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES) ?: '{}');
+                }
+            }
+        }
+
+        return implode("\n\n", $lines);
+    }
+
+    /**
+     * La dernière demande posée sur le fil, mot pour mot, quand elle fait partie de ce qui est résumé.
+     *
+     * @param list<Entry> $entries
+     * @param int         $until   le rang de la dernière ligne résumée
+     */
+    public function requestWithin(array $entries, int $until): ?string
+    {
+        $request = null;
+
+        foreach ($entries as $entry) {
+            if (EntryKind::UserMessage === $entry->kind) {
+                $request = $entry->sequence <= $until ? self::text($entry->payload['message']['content'] ?? null) : null;
+            }
+        }
+
+        return $request;
     }
 
     /**
@@ -134,6 +307,19 @@ final readonly class Transcript
         }
 
         return false;
+    }
+
+    /**
+     * L'heure d'une demande, telle que le modèle la lit.
+     */
+    private static function stamp(\DateTimeImmutable $at): string
+    {
+        return \sprintf('[%s %d %s %d, %s]', self::WEEKDAYS[(int) $at->format('w')], (int) $at->format('j'), self::MONTHS[(int) $at->format('n') - 1], (int) $at->format('Y'), $at->format('H:i'));
+    }
+
+    private static function text(mixed $value): string
+    {
+        return \is_string($value) ? $value : '';
     }
 
     private function read(Entry $entry): MessageInterface

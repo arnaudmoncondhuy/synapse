@@ -105,9 +105,11 @@ interface ThreadStore
     /**
      * Les lignes d'un fil, dans l'ordre où elles ont été écrites.
      *
+     * @param int $after le rang après lequel lire : zéro pour tout le fil
+     *
      * @return list<Entry>
      */
-    public function entries(string $threadId): array;
+    public function entries(string $threadId, int $after = 0): array;
 
     /**
      * Exécute plusieurs écritures d'un bloc : toutes, ou aucune.
