@@ -20,14 +20,21 @@
     "prefer-stable": true,
     "require": {
         "php": ">=8.4",
+        "psr/container": "^2.0",
         "symfony/ai-agent": "^1.0@beta",
         "symfony/ai-platform": "^1.0@beta",
+        "symfony/clock": "^8.1",
         "symfony/config": "^8.1",
         "symfony/dependency-injection": "^8.1",
-        "symfony/http-kernel": "^8.1"
+        "symfony/http-client-contracts": "^3.6",
+        "symfony/http-kernel": "^8.1",
+        "symfony/serializer": "^8.1",
+        "symfony/uid": "^8.1"
     },
     "require-dev": {
         "deptrac/deptrac": "^4.7",
+        "doctrine/dbal": "^4.5",
+        "doctrine/orm": "^3.6",
         "friendsofphp/php-cs-fixer": "^3.95",
         "phpstan/extension-installer": "^1.4",
         "phpstan/phpstan": "^2.2",

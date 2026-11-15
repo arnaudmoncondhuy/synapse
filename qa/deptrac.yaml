@@ -18,6 +18,12 @@ deptrac:
             - type: classLike
               value: '^ArnaudMoncondhuy\\Synapse\\SynapseBundle$'
 
+    # ── Engine : la boucle, et ce qu'elle sait de Symfony AI ────────────────────────────
+    - name: Engine
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Engine\\.+$'
+
     # ── Testing : les aides livrées aux applications pour éprouver leurs agents ──────────
     - name: Testing
       collectors:
@@ -48,8 +54,12 @@ deptrac:
     Testing:
       - Contract
 
+    Engine:
+      - Contract
+
     DependencyInjection:
       - Contract
+      - Engine
 
     Bridge:
       - Contract

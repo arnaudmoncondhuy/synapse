@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\DependencyInjection;
+
+use ArnaudMoncondhuy\Synapse\Ceiling;
+use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
+use ArnaudMoncondhuy\Synapse\Engine\Agents;
+use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
+use ArnaudMoncondhuy\Synapse\Engine\Price;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
+use Symfony\Component\DependencyInjection\Exception\LogicException;
+use Symfony\Component\DependencyInjection\Reference;
+
+/**
+ * Change les agents déclarés en services, et refuse ceux qui ne tiennent pas debout.
+ *
+ * Toutes les fautes sont dites d'un coup, chacune avec son remède.
+ */
+final class AgentServices
+{
+    /**
+     * Le paramètre où chaque agent laisse les noms de ses outils, que {@see RegisterAgentToolsPass}
+     * relie aux services une fois ceux-ci tous connus.
+     */
+    public const string TOOLS_PARAMETER = 'synapse.agent_tools';
+
+    /**
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}> $tiers
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, ceiling: array{cost: float, steps: int, minutes: int}}>            $agents
+     */
+    public static function register(ContainerBuilder $container, array $tiers, array $agents): void
+    {
+        $projectDir = $container->getParameter('kernel.project_dir');
+        \assert(\is_string($projectDir));
+
+        $faults = [];
+        $definitions = [];
+        $tools = [];
+
+        foreach ($agents as $name => $agent) {
+            $tier = $tiers[$agent['tier']] ?? null;
+            if (null === $tier) {
+                $faults[] = \sprintf('l\'agent « %s » nomme le cran « %s », qui n\'existe pas (crans déclarés : %s)', $name, $agent['tier'], [] === $tiers ? 'aucun' : implode(', ', array_keys($tiers)));
+
+                continue;
+            }
+
+            $instructions = str_starts_with($agent['instructions'], '/') ? $agent['instructions'] : $projectDir.'/'.$agent['instructions'];
+            if (!is_file($instructions)) {
+                $faults[] = \sprintf('l\'agent « %s » n\'a pas de consigne : le fichier « %s » n\'existe pas', $name, $agent['instructions']);
+
+                continue;
+            }
+
+            $toolbox = 'synapse.toolbox.'.$name;
+            $container->setDefinition($toolbox, new Definition(Toolbox::class, [[]]));
+            $tools[$name] = $agent['tools'];
+
+            $container->setDefinition('synapse.agent.'.$name, new Definition(AgentDefinition::class, [
+                $name,
+                $instructions,
+                new Reference($tier['platform']),
+                $tier['model'],
+                $tier['options'],
+                new Definition(Price::class, [$tier['price']['input'], $tier['price']['cached'] ?? $tier['price']['input'], $tier['price']['output']]),
+                new Definition(Ceiling::class, [(int) round($agent['ceiling']['cost'] * 1_000_000), $agent['ceiling']['steps'], $agent['ceiling']['minutes'] * 60]),
+                new Definition(NamedToolbox::class, [new Reference($toolbox), $agent['tools']]),
+            ]));
+            $definitions[$name] = new Reference('synapse.agent.'.$name);
+        }
+
+        if ([] !== $faults) {
+            throw new LogicException(\sprintf("Ces agents ne peuvent pas être montés :\n  - %s\nCorriger la configuration « synapse.agents ».", implode("\n  - ", $faults)));
+        }
+
+        $container->setParameter(self::TOOLS_PARAMETER, $tools);
+        $container->getDefinition(Agents::class)->setArgument(0, ServiceLocatorTagPass::register($container, $definitions));
+    }
+}

@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Engine;
+
+use ArnaudMoncondhuy\Synapse\Ceiling;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Platform\PlatformInterface;
+
+/**
+ * Ce qu'une application a déclaré d'un agent, prêt à servir.
+ */
+final readonly class AgentDefinition
+{
+    /**
+     * @param string               $instructionsPath le fichier de la consigne
+     * @param non-empty-string     $model
+     * @param array<string, mixed> $options          les réglages propres au fournisseur, passés tels quels
+     */
+    public function __construct(
+        public string $name,
+        private string $instructionsPath,
+        public PlatformInterface $platform,
+        public string $model,
+        public array $options,
+        public Price $price,
+        public Ceiling $ceiling,
+        public ToolboxInterface $toolbox,
+    ) {
+    }
+
+    /**
+     * La consigne, relue à chaque appel : la corriger n'oblige pas à redémarrer un worker.
+     */
+    public function instructions(): string
+    {
+        $instructions = @file_get_contents($this->instructionsPath);
+
+        if (false === $instructions) {
+            throw new \RuntimeException(\sprintf('La consigne de l\'agent « %s » est illisible : %s.', $this->name, $this->instructionsPath));
+        }
+
+        return trim($instructions);
+    }
+}

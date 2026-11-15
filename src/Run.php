@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse;
+
+/**
+ * Une mise en route d'un agent sur un fil, d'un déclencheur à un état de fin.
+ *
+ * L'objet est une photo : chaque changement en rend une nouvelle, que le magasin enregistre.
+ */
+final readonly class Run
+{
+    /**
+     * @param int     $steps      le nombre d'appels au modèle déjà faits
+     * @param int     $costMicros la dépense, en millionièmes de dollar
+     * @param ?Limit  $limit      le plafond atteint, quand c'est lui qui a arrêté le travail
+     * @param ?string $error      ce qui a mis le travail en panne
+     */
+    public function __construct(
+        public string $id,
+        public string $threadId,
+        public string $agent,
+        public RunStatus $status,
+        public int $steps,
+        public int $costMicros,
+        public ?Limit $limit,
+        public ?string $error,
+        public \DateTimeImmutable $createdAt,
+        public ?\DateTimeImmutable $startedAt,
+        public ?\DateTimeImmutable $endedAt,
+    ) {
+    }
+
+    public static function pending(string $id, string $threadId, string $agent, \DateTimeImmutable $now): self
+    {
+        return new self($id, $threadId, $agent, RunStatus::Pending, 0, 0, null, null, $now, null, null);
+    }
+
+    public function started(\DateTimeImmutable $now): self
+    {
+        return new self($this->id, $this->threadId, $this->agent, RunStatus::Running, $this->steps, $this->costMicros, null, null, $this->createdAt, $this->startedAt ?? $now, null);
+    }
+
+    /**
+     * Un appel au modèle de plus, et ce qu'il a coûté.
+     */
+    public function afterModelCall(int $costMicros): self
+    {
+        return new self($this->id, $this->threadId, $this->agent, $this->status, $this->steps + 1, $this->costMicros + $costMicros, $this->limit, $this->error, $this->createdAt, $this->startedAt, $this->endedAt);
+    }
+
+    public function completed(\DateTimeImmutable $now): self
+    {
+        return $this->ended(RunStatus::Completed, null, null, $now);
+    }
+
+    public function stoppedBy(Limit $limit, \DateTimeImmutable $now): self
+    {
+        return $this->ended(RunStatus::LimitReached, $limit, null, $now);
+    }
+
+    public function failed(string $error, \DateTimeImmutable $now): self
+    {
+        return $this->ended(RunStatus::Failed, null, $error, $now);
+    }
+
+    private function ended(RunStatus $status, ?Limit $limit, ?string $error, \DateTimeImmutable $now): self
+    {
+        return new self($this->id, $this->threadId, $this->agent, $status, $this->steps, $this->costMicros, $limit, $error, $this->createdAt, $this->startedAt, $now);
+    }
+}
