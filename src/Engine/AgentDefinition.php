@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Briefing;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\DescribesGesture;
+use ArnaudMoncondhuy\Synapse\Thinking;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -34,6 +35,7 @@ final readonly class AgentDefinition
      * @param ?Memory                         $memory           ses notes, quand il en tient
      * @param ?Briefing                       $briefing         ce que l'application lui dit d'office du sujet d'un fil
      * @param Delegation                      $delegation       les agents à qui il peut confier une tâche
+     * @param ?Thinking                       $thinking         le niveau de réflexion demandé au modèle, déjà traduit dans ses réglages
      */
     public function __construct(
         public string $name,
@@ -53,6 +55,7 @@ final readonly class AgentDefinition
         public ?Memory $memory = null,
         public ?Briefing $briefing = null,
         public Delegation $delegation = new Delegation(),
+        public ?Thinking $thinking = null,
     ) {
     }
 

@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Shelf;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Silent;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -278,6 +279,46 @@ final class BundleWiringTest extends TestCase
             'coordinator' => $agent + ['delegates_to' => ['librarian']],
             'librarian' => $agent + ['purpose' => 'Lit le catalogue.'],
         ]]);
+    }
+
+    public function testAThinkingLevelIsTranslatedForTheModelOrStopsTheCompilation(): void
+    {
+        $agent = ['instructions' => $this->instructions, 'ceiling' => self::CEILING];
+        $price = ['input' => 1.0, 'output' => 5.0];
+
+        $refusal = $this->refusalOf(fn () => $this->boot([
+            'tiers' => ['standard' => self::TIER + ['thinking' => 'high']],
+            'agents' => ['librarian' => $agent + ['tier' => 'standard']],
+        ]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('demande un niveau de réflexion que le moteur ne sait pas dire au modèle « scripted »', $refusal->getMessage());
+
+        $kernel = new SynapseTestKernel([
+            'tiers' => [
+                'quick' => ['model' => 'gemini-test', 'price' => $price, 'thinking' => 'low', 'options' => ['generationConfig' => ['temperature' => 0.2]]],
+                'plain' => ['model' => 'gemini-test', 'price' => $price],
+            ],
+            'agents' => [
+                'quick' => $agent + ['tier' => 'quick'],
+                'deep' => $agent + ['tier' => 'quick', 'thinking' => 'high'],
+                'plain' => $agent + ['tier' => 'plain'],
+            ],
+        ]);
+        $kernel->boot();
+
+        try {
+            $agents = $kernel->getContainer()->get(Agents::class);
+            self::assertInstanceOf(Agents::class, $agents);
+
+            self::assertSame(['generationConfig' => ['temperature' => 0.2, 'thinkingConfig' => ['thinkingLevel' => 'low']]], $agents->get('quick')->options);
+            self::assertSame(Thinking::Low, $agents->get('quick')->thinking);
+            self::assertSame('high', $agents->get('deep')->options['generationConfig']['thinkingConfig']['thinkingLevel']);
+            self::assertSame([], $agents->get('plain')->options);
+            self::assertNull($agents->get('plain')->thinking);
+        } finally {
+            $kernel->shutdown();
+        }
     }
 
     /**

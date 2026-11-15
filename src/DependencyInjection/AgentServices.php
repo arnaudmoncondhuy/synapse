@@ -19,6 +19,8 @@ use ArnaudMoncondhuy\Synapse\Engine\Price;
 use ArnaudMoncondhuy\Synapse\Engine\Skills;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\NoteStore;
+use ArnaudMoncondhuy\Synapse\Thinking;
+use ArnaudMoncondhuy\Synapse\ThinkingDialect;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -52,17 +54,28 @@ final class AgentServices
     public const string MEMORY_PARAMETER = 'synapse.agents_with_memory';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                                                                                                                                    $tiers
-     * @param int                                                                                                                                                                                                                                                                                                                                                                                      $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
-     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                                                                                                                                      $skills          les fiches de méthode, par nom
-     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, memory?: array{per: string, notebook: ?string}, briefing: ?string, purpose: ?string, delegates_to: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
+     * Le paramètre où le moteur nomme les classes qui disent un niveau de réflexion aux familles de
+     * modèles qu'il connaît.
      */
-    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds, array $skills = []): void
+    public const string DIALECTS_PARAMETER = 'synapse.thinking_dialects';
+
+    /**
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, thinking: ?string, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                                                                                                                                    $tiers
+     * @param int                                                                                                                                                                                                                                                                                                                                                                                                         $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
+     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                                                                                                                                                         $skills          les fiches de méthode, par nom
+     * @param list<string>                                                                                                                                                                                                                                                                                                                                                                                                $dialects        les classes qui disent un niveau de réflexion à une famille de modèles, en plus de celles du moteur
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, memory?: array{per: string, notebook: ?string}, briefing: ?string, thinking: ?string, purpose: ?string, delegates_to: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
+     */
+    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds, array $skills = [], array $dialects = []): void
     {
         $container->getDefinition(Synapse::class)->setArgument(4, $toolResultLimit)->setArgument(5, $leaseSeconds);
 
         $projectDir = $container->getParameter('kernel.project_dir');
         \assert(\is_string($projectDir));
+
+        // Les dialectes de l'application passent devant ceux que le moteur connaît déjà.
+        $builtin = $container->hasParameter(self::DIALECTS_PARAMETER) ? $container->getParameter(self::DIALECTS_PARAMETER) : [];
+        $known = [...$dialects, ...array_values(array_filter(\is_array($builtin) ? $builtin : [], \is_string(...)))];
 
         $faults = [];
         $definitions = [];
@@ -128,6 +141,20 @@ final class AgentServices
                 continue;
             }
 
+            $options = $tier['options'];
+            $thinking = $agent['thinking'] ?? $tier['thinking'];
+            if (null !== $thinking) {
+                $dialect = self::dialectFor($tier['model'], $known);
+
+                if (null === $dialect) {
+                    $faults[] = \sprintf('l\'agent « %s » demande un niveau de réflexion que le moteur ne sait pas dire au modèle « %s » : retirer « thinking », ou déclarer la classe qui le traduit sous « synapse.thinking_dialects »', $name, $tier['model']);
+
+                    continue;
+                }
+
+                $options = array_replace_recursive($options, $dialect::optionsFor(Thinking::from($thinking)));
+            }
+
             $approval = $agent['approval'] ?? null;
             if (null !== $approval && ApprovalScope::Nothing->value !== $approval['for'] && null === $approval['hours']) {
                 $faults[] = \sprintf('l\'agent « %s » fait attendre des gestes sans dire combien de temps : déclarer « approval.hours »', $name);
@@ -148,7 +175,7 @@ final class AgentServices
                 $instructions,
                 new Reference($tier['platform']),
                 $tier['model'],
-                $tier['options'],
+                $options,
                 new Definition(Price::class, [$tier['price']['input'], $tier['price']['cached'] ?? $tier['price']['input'], $tier['price']['output']]),
                 new Definition(Ceiling::class, [(int) round($agent['ceiling']['cost'] * 1_000_000), $agent['ceiling']['steps'], $agent['ceiling']['minutes'] * 60]),
                 new Definition(NamedToolbox::class, [new Reference($toolbox), $agent['tools']]),
@@ -168,6 +195,7 @@ final class AgentServices
                 ]) : null,
                 null === $agent['briefing'] ? null : new Reference($agent['briefing']),
                 new Definition(Delegation::class, [$delegates]),
+                null === $thinking ? null : (new Definition(Thinking::class, [$thinking]))->setFactory([Thinking::class, 'from']),
             ]));
             if (isset($agent['memory'])) {
                 $remembering[] = $name;
@@ -184,5 +212,27 @@ final class AgentServices
         $container->setParameter(self::APPROVALS_PARAMETER, $approvals);
         $container->setParameter(self::MEMORY_PARAMETER, $remembering);
         $container->getDefinition(Agents::class)->setArgument(0, ServiceLocatorTagPass::register($container, $definitions));
+    }
+
+    /**
+     * La classe qui sait dire un niveau de réflexion à ce modèle, la première de la liste qui le peut.
+     *
+     * @param list<string> $declared
+     *
+     * @return ?class-string<ThinkingDialect>
+     */
+    private static function dialectFor(string $model, array $declared): ?string
+    {
+        foreach ($declared as $dialect) {
+            if (!is_a($dialect, ThinkingDialect::class, true)) {
+                throw new LogicException(\sprintf('« %s », déclarée sous « synapse.thinking_dialects », ne tient pas le contrat « %s ».', $dialect, ThinkingDialect::class));
+            }
+
+            if ($dialect::speaksTo($model)) {
+                return $dialect;
+            }
+        }
+
+        return null;
     }
 }

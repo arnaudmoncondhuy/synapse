@@ -471,6 +471,7 @@ final readonly class Synapse
             $this->store->append($run->threadId, $run->id, EntryKind::AssistantMessage, [
                 'message' => $this->transcript->record($message),
                 'model' => $agent->model,
+                'thinking' => $agent->thinking?->value,
                 'usage' => self::tokens($usage),
                 'cost_micros' => $cost,
                 'duration_ms' => $milliseconds,

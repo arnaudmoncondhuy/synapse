@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use ArnaudMoncondhuy\Synapse\Bridge\Gemini\GeminiThinking;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\Engine\Transcript;
@@ -17,6 +18,9 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
  * Les services du moteur, déclarés un à un : rien n'est découvert par balayage.
  */
 return static function (ContainerConfigurator $container): void {
+    // Les familles de modèles auxquelles le moteur sait dire un niveau de réflexion.
+    $container->parameters()->set('synapse.thinking_dialects', [GeminiThinking::class]);
+
     $container->services()
         ->set('synapse.clock', Clock::class)
 

@@ -44,6 +44,7 @@ synapse:
             model: 'gemini-3.8-flash'
             price: { input: 0.75, cached: 0.075, output: 3.75 }
             summarize_above: 100000     # en tokens : au-delà, le début du fil est résumé
+            thinking: medium            # low, medium ou high : combien le modèle réfléchit avant de répondre
 
     agents:
         return_desk:
@@ -55,6 +56,11 @@ synapse:
             daily_ceiling: { runs: 200, cost: 2.00 }
             approval: { for: writes, hours: 48 }
 ```
+
+`thinking` se dit par cran, et se redit sur un agent quand le sien doit différer. Les trois niveaux
+sont les mêmes pour tous les modèles ; le moteur les traduit pour Gemini, et une application ajoute
+la traduction d'une autre famille en nommant une classe sous `synapse.thinking_dialects` (contrat
+`ThinkingDialect`). Demander un niveau à un modèle qu'aucune classe ne sait traduire empêche de démarrer.
 
 Une fiche de méthode est un texte que l'agent ouvre quand il en a besoin. Le modèle n'en garde
 sous les yeux que la ligne de présentation ; le moteur lui offre l'outil `open_skill` pour la lire :
