@@ -159,11 +159,19 @@ final readonly class Synapse
             $run = $this->save($run->started($this->clock->now()));
         }
 
-        // Le modèle ne voit que les outils que son acteur a le droit d'appeler.
-        $tools = array_values(array_filter(
-            $agent->toolbox->getTools(),
-            fn (Tool $tool): bool => null === $this->gate->refusalOf($tool->getName()),
-        ));
+        // Le modèle ne reçoit que les outils que son acteur a le droit d'appeler. Les autres lui sont
+        // nommés avec la raison du refus : il peut ainsi dire ce qui manque, au lieu de l'ignorer.
+        $tools = [];
+        $withheld = [];
+        foreach ($agent->toolbox->getTools() as $tool) {
+            $refusal = $this->gate->refusalOf($tool->getName());
+
+            if (null === $refusal) {
+                $tools[] = $tool;
+            } else {
+                $withheld[$tool->getName()] = $refusal;
+            }
+        }
 
         while (true) {
             $entries = $this->store->entries($run->threadId);
@@ -188,7 +196,7 @@ final readonly class Synapse
             }
 
             try {
-                [$message, $usage, $milliseconds] = $this->ask($agent, $tools, $entries, $listener);
+                [$message, $usage, $milliseconds] = $this->ask($agent, $tools, $withheld, $entries, $listener);
             } catch (PlatformException|TransportException $failure) {
                 $error = \sprintf('%s : %s', $failure::class, $failure->getMessage());
                 $this->store->append($run->threadId, $run->id, EntryKind::Note, ['code' => 'failed', 'error' => $error]);
@@ -216,14 +224,15 @@ final readonly class Synapse
      * a déjà été transmis à qui écoute.
      *
      * @param list<Tool>                            $tools    les outils offerts au modèle
+     * @param array<string, string>                 $withheld la raison du refus de chaque outil retenu
      * @param list<\ArnaudMoncondhuy\Synapse\Entry> $entries
      * @param (\Closure(Progress): void)|null       $listener
      *
      * @return array{AssistantMessage, ?TokenUsageInterface, int}
      */
-    private function ask(AgentDefinition $agent, array $tools, array $entries, ?\Closure $listener): array
+    private function ask(AgentDefinition $agent, array $tools, array $withheld, array $entries, ?\Closure $listener): array
     {
-        $messages = $this->transcript->messages($entries, $agent->instructions());
+        $messages = $this->transcript->messages($entries, $agent->instructions().self::withheldNote($withheld));
         $options = ['stream' => true] + $agent->options;
 
         if ([] !== $tools) {
@@ -393,6 +402,26 @@ final readonly class Synapse
             $this->toolResultLimit,
             $length,
         );
+    }
+
+    /**
+     * Ce que la consigne dit des outils retenus. Rien, quand l'acteur a droit à tous.
+     *
+     * @param array<string, string> $withheld
+     */
+    private static function withheldNote(array $withheld): string
+    {
+        if ([] === $withheld) {
+            return '';
+        }
+
+        $lines = [];
+        foreach ($withheld as $tool => $refusal) {
+            $lines[] = \sprintf('- %s : %s', $tool, $refusal);
+        }
+
+        return "\n\nCes outils existent, mais ils te sont refusés pour ce travail :\n".implode("\n", $lines)
+            ."\nSi la demande en dépend, dis ce qui est refusé et pourquoi, sans chercher à le contourner.";
     }
 
     private static function sentence(string $message): string

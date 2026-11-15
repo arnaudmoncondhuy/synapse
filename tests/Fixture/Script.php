@@ -23,6 +23,9 @@ final class Script
 {
     public int $calls = 0;
 
+    /** @var list<string> ce que le modèle a reçu à chaque appel, consigne et messages, en JSON */
+    public array $inputs = [];
+
     /** @var list<list<string>> les noms des outils offerts au modèle, à chaque appel */
     public array $offeredTools = [];
 
@@ -64,6 +67,8 @@ final class Script
     public function platform(): Platform
     {
         return MockPlatformFactory::createPlatform(function (Model $model, array|string|object $input, array $options): ResultInterface {
+            $this->inputs[] = (string) json_encode($input, \JSON_UNESCAPED_UNICODE);
+
             $offered = [];
             foreach (\is_array($options['tools'] ?? null) ? $options['tools'] : [] as $tool) {
                 $name = \is_array($tool) ? ($tool['function']['name'] ?? $tool['name'] ?? null) : null;

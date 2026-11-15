@@ -240,6 +240,7 @@ final class SynapseTest extends TestCase
         self::assertTrue($entries[2]->payload['refused']);
         self::assertSame('L\'outil « lend_copy » t\'est refusé : ce compte ne prête pas de livres. Rien n\'a été fait.', $entries[2]->payload['message']['content']);
         self::assertSame(['count_copies', 'burn_shelf'], $script->offeredTools[0]);
+        self::assertStringContainsString('- lend_copy : ce compte ne prête pas de livres', $script->inputs[0]);
     }
 
     public function testAToolResultThatOverflowsIsCutAndSaysSo(): void
