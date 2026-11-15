@@ -84,6 +84,18 @@ Le sommaire des notes et le contexte du sujet sont lus quand la demande est pos�
 avec elle : le fil dit ce que l'agent savait. Le moteur offre à l'agent les outils `write_note` et
 `read_note`, qui n'attendent l'accord de personne.
 
+Un agent peut confier une tâche à un autre. Le travail confié tourne sur un fil à part, au nom du
+même acteur, et ne rend que son compte rendu ; ce qu'il dépense compte dans le plafond de celui qui
+délègue :
+
+```yaml
+        coordinator:
+            delegates_to: [librarian]
+
+        librarian:
+            purpose: 'Cherche dans le catalogue et lit les fiches des livres.'
+```
+
 `approval` est la règle d'accord de l'agent, obligatoire dès qu'un de ses outils écrit : `nothing`
 (il agit seul), `destructive` (ce qui ne se rattrape pas attend une personne) ou `writes` (toute
 écriture attend une personne). `hours` est le temps laissé à la décision.
@@ -129,6 +141,7 @@ Les arguments d'un outil sont souvent des identifiants. Un outil qui tient le co
 | Un refus s'explique | arguments à corriger, droit qui manque, règle du métier, panne : quatre réponses que le modèle distingue |
 | Un fil ne grossit pas sans fin | au-delà du seuil de son cran, le début du fil est résumé en une ligne ; les lignes résumées restent en base, la fin du fil et la demande en cours sont gardées mot pour mot |
 | Le fournisseur peut garder le début en cache | ce que le modèle reçoit ne dépend que du fil : consigne, outils, résumé, puis les messages dans leur ordre ; chaque demande porte l'heure où elle a été posée |
+| Une tâche large ne remplit pas le fil | l'outil `delegate` du moteur : le travail confié a son fil, et seul son compte rendu revient ; rejoué après une coupure, l'appel retrouve le même travail |
 | Aucun travail sans borne | plafonds de coût, de pas et de durée par travail ; plafond du jour pour un agent qui se déclenche seul |
 | N'importe quel modèle | tout appel passe par Symfony AI |
 
@@ -137,7 +150,8 @@ Les arguments d'un outil sont souvent des identifiants. Un outil qui tient le co
 Un agent qui nomme un cran, une consigne ou un outil qui n'existe pas ; un cran sans prix ; un
 agent sans plafond ; un agent à compte de service sans plafond du jour ; un outil qui ne dit pas
 s'il lit ou s'il écrit ; un agent qui nomme une fiche qui n'existe pas ; un agent qui tient des
-notes sans magasin où les ranger ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
+notes sans magasin où les ranger ; un agent qui délègue à un agent inconnu, à lui-même, à un agent qui
+ne dit pas ce qu'il fait ou dont des gestes attendent une personne ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
 combien de temps ; l'absence de magasin pour les fils ; l'absence de juge des droits. Chaque
 refus nomme toutes les fautes, et le remède.
 

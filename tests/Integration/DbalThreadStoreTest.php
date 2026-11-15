@@ -134,6 +134,10 @@ final class DbalThreadStoreTest extends TestCase
         $this->store->createRun(Run::pending('018f0000-0000-7000-8000-00000000000b', self::THREAD, 'librarian', Actor::person('claire'), $now));
         $this->store->createRun(Run::pending('018f0000-0000-7000-8000-00000000000c', self::THREAD, 'librarian', Actor::person('claire'), $now));
 
+        $handed = Run::pending('018f0000-0000-7000-8000-00000000000d', self::THREAD, 'desk', Actor::person('claire'), $now, 'delegated:1', self::RUN);
+        $this->store->createRun($handed);
+        self::assertSame(self::RUN, $this->store->run($handed->id)?->parentId);
+
         self::assertSame(['runs' => 3, 'costMicros' => 0], $this->store->spending('librarian', $now));
         self::assertSame(['runs' => 0, 'costMicros' => 0], $this->store->spending('librarian', $now->modify('+1 second')));
     }

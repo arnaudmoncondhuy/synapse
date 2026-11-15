@@ -287,6 +287,7 @@ final readonly class DbalThreadStore implements ThreadStore
                 ->addColumn(self::column('started_at', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addColumn(self::column('ended_at', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addColumn(self::column('unique_key', Types::STRING, nullable: true, length: 190))
+                ->addColumn(self::column('parent_id', Types::GUID, nullable: true))
                 ->addColumn(self::column('recoveries', Types::INTEGER))
                 ->addColumn(self::column('waits_until', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addColumn(self::column('waited_seconds', Types::INTEGER))
@@ -294,6 +295,7 @@ final readonly class DbalThreadStore implements ThreadStore
                 ->addColumn(self::column('lease_until', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addPrimaryKeyConstraint(self::primaryKey('id'))
                 ->addIndex(Index::editor()->setUnquotedName('synapse_runs_thread')->setUnquotedColumnNames('thread_id')->create())
+                ->addIndex(Index::editor()->setUnquotedName('synapse_runs_parent')->setUnquotedColumnNames('parent_id')->create())
                 ->addIndex(Index::editor()->setUnquotedName('synapse_runs_status')->setUnquotedColumnNames('status', 'lease_until')->create())
                 ->addIndex(Index::editor()->setUnquotedName('synapse_runs_agent_day')->setUnquotedColumnNames('agent', 'created_at')->create())
                 ->addIndex(Index::editor()->setUnquotedName('synapse_runs_key')->setUnquotedColumnNames('agent', 'unique_key')->setType(IndexType::UNIQUE)->create())
@@ -336,6 +338,7 @@ final readonly class DbalThreadStore implements ThreadStore
             is_numeric($row['recoveries']) ? (int) $row['recoveries'] : 0,
             $this->date($row['waits_until']),
             is_numeric($row['waited_seconds']) ? (int) $row['waited_seconds'] : 0,
+            self::nullableText($row['parent_id']),
         );
     }
 
@@ -375,6 +378,7 @@ final readonly class DbalThreadStore implements ThreadStore
             'started_at' => $run->startedAt,
             'ended_at' => $run->endedAt,
             'unique_key' => $run->key,
+            'parent_id' => $run->parentId,
             'recoveries' => $run->recoveries,
             'waits_until' => $run->waitsUntil,
             'waited_seconds' => $run->waitedSeconds,

@@ -291,7 +291,7 @@ final readonly class Synapse
 
         try {
             $this->store->append($run->threadId, $run->id, EntryKind::ApprovalDecided, ['request' => $request, 'decision' => 'granted', 'by' => $by->identifier], $token);
-            $this->perform($run, $agent, $token, $call, false, $listener);
+            $run = $this->perform($run, $agent, $token, $call, false, $listener);
 
             return $this->end($run->readyAgain(), $token);
         } catch (LeaseLost) {
@@ -414,7 +414,7 @@ final readonly class Synapse
         }
 
         // Les outils du moteur lui-même : ils ne touchent pas aux données de l'application.
-        array_push($tools, ...$agent->ownTools(null !== $this->notebookOf($agent, $run)));
+        array_push($tools, ...$agent->ownTools(null !== $this->notebookOf($agent, $run), null === $run->parentId));
 
         $entries = [];
 
@@ -428,7 +428,10 @@ final readonly class Synapse
             // Un outil demandé reçoit toujours une réponse, plafond atteint ou non.
             $next = $this->transcript->nextToolCall($entries);
             if (null !== $next) {
-                if (null === $next['request'] && $this->settle($run, $agent, $token, $next['call'], $next['started'], $listener)) {
+                $settled = null === $next['request'] ? $this->settle($run, $agent, $token, $next['call'], $next['started'], $listener) : null;
+                if (null !== $settled) {
+                    $run = $settled;
+
                     continue;
                 }
 
@@ -492,7 +495,13 @@ final readonly class Synapse
      */
     private function ask(AgentDefinition $agent, array $tools, array $withheld, array $entries, ?\Closure $listener): array
     {
-        $messages = $this->transcript->messages($entries, $agent->instructions().$agent->skills->note().($agent->memory?->note() ?? '').self::withheldNote($withheld).self::approvalNote($agent, $tools));
+        // Un travail lui-même confié ne délègue pas : l'outil ne lui est pas offert, et la consigne n'en dit rien.
+        $delegates = [] !== array_filter($tools, static fn (Tool $tool): bool => Delegation::TOOL === $tool->getName());
+
+        $messages = $this->transcript->messages(
+            $entries,
+            $agent->instructions().$agent->skills->note().($agent->memory?->note() ?? '').($delegates ? $agent->delegation->note() : '').self::withheldNote($withheld).self::approvalNote($agent, $tools),
+        );
         $options = ['stream' => true] + $agent->options;
 
         if ([] !== $tools) {
@@ -548,7 +557,7 @@ final readonly class Synapse
             'duration_ms' => $milliseconds,
         ], $token);
 
-        return $run->afterSummary($cost);
+        return $run->afterSpending($cost);
     }
 
     /**
@@ -614,9 +623,10 @@ final readonly class Synapse
      *
      * @param (\Closure(Progress): void)|null $listener
      *
-     * @return bool vrai quand l'appel a reçu sa réponse, faux quand il attend une décision
+     * @return ?Run le travail, avec ce que l'outil a dépensé, quand l'appel a reçu sa réponse ; rien
+     *              quand il attend une décision
      */
-    private function settle(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): bool
+    private function settle(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): ?Run
     {
         if ($started && !self::canBeReplayed($agent, $call)) {
             $this->answer($run, $token, $call, \sprintf(
@@ -625,7 +635,7 @@ final readonly class Synapse
             ), ['failed' => true, 'interrupted' => true]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
-            return true;
+            return $run;
         }
 
         // Le droit est jugé de nouveau au moment d'agir : la liste montrée au modèle ne suffit pas.
@@ -634,7 +644,7 @@ final readonly class Synapse
             $this->answer($run, $token, $call, \sprintf('L\'outil « %s » t\'est refusé : %s. Rien n\'a été fait.', $call->getName(), $refusal), ['failed' => true, 'refused' => true]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
-            return true;
+            return $run;
         }
 
         if (!$started && self::needsApproval($agent, $call)) {
@@ -649,20 +659,20 @@ final readonly class Synapse
             $this->store->append($run->threadId, $run->id, EntryKind::ApprovalRequested, ['tool' => $call->getName(), 'call' => $call->getId(), 'arguments' => $call->getArguments()] + $gesture, $token);
             $listener?->__invoke(new Progress(ProgressKind::ApprovalRequested, $call->getName()));
 
-            return false;
+            return null;
         }
 
-        $this->perform($run, $agent, $token, $call, $started, $listener);
-
-        return true;
+        return $this->perform($run, $agent, $token, $call, $started, $listener);
     }
 
     /**
      * Exécute un outil sous l'identité en place, et écrit ce qu'il rend ou pourquoi il n'a rien rendu.
      *
      * @param (\Closure(Progress): void)|null $listener
+     *
+     * @return Run le travail, avec ce que l'outil a dépensé
      */
-    private function perform(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): void
+    private function perform(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): Run
     {
         if (!$started) {
             $this->store->append($run->threadId, $run->id, EntryKind::ToolStarted, ['tool' => $call->getName(), 'call' => $call->getId()], $token);
@@ -670,16 +680,21 @@ final readonly class Synapse
 
         $listener?->__invoke(new Progress(ProgressKind::ToolStarted, $call->getName()));
 
+        $facts = [];
+
         try {
-            $content = $agent->owns($call->getName())
-                ? $this->own($run, $agent, $call)
-                : $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
+            if ($agent->owns($call->getName())) {
+                [$content, $spent, $facts] = $this->own($run, $agent, $token, $call);
+                $run = $run->afterSpending($spent);
+            } else {
+                $content = $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
+            }
         } catch (\DomainException $refused) {
             // Un outil du moteur qui dit non : le modèle lit pourquoi, et rien n'a été fait.
             $this->answer($run, $token, $call, \sprintf('L\'outil « %s » a refusé : %s Rien n\'a été fait.', $call->getName(), self::sentence($refused->getMessage())), ['failed' => true]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
-            return;
+            return $run;
         } catch (ToolboxException|AgentException $failure) {
             $this->answer($run, $token, $call, $this->explain($agent, $call, $failure), [
                 'failed' => true,
@@ -687,11 +702,13 @@ final readonly class Synapse
             ]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
-            return;
+            return $run;
         }
 
-        $this->answer($run, $token, $call, $this->bounded($content), ['failed' => false]);
+        $this->answer($run, $token, $call, $this->bounded($content), ['failed' => false] + $facts);
         $listener?->__invoke(new Progress(ProgressKind::ToolFinished, $call->getName()));
+
+        return $run;
     }
 
     /**
@@ -707,14 +724,21 @@ final readonly class Synapse
     /**
      * Exécute un outil que le moteur offre lui-même.
      *
+     * @return array{string, int, array<string, mixed>} ce que l'outil rend, ce qu'il a dépensé en
+     *                                                  millionièmes de dollar, et ce que le fil en retient
+     *
      * @throws \DomainException quand l'outil refuse ce qu'on lui demande
      */
-    private function own(Run $run, AgentDefinition $agent, ToolCall $call): string
+    private function own(Run $run, AgentDefinition $agent, string $token, ToolCall $call): array
     {
         $text = static fn (string $name): string => \is_string($call->getArguments()[$name] ?? null) ? $call->getArguments()[$name] : '';
 
         if (Skills::TOOL === $call->getName()) {
-            return $agent->skills->open($text('name'));
+            return [$agent->skills->open($text('name')), 0, []];
+        }
+
+        if (Delegation::TOOL === $call->getName()) {
+            return $this->delegate($run, $agent, $token, $text('agent'), $text('task'));
         }
 
         $notebook = $this->notebookOf($agent, $run);
@@ -722,11 +746,77 @@ final readonly class Synapse
             throw new \DomainException('Ce fil n\'a pas de carnet de notes');
         }
 
-        return match ($call->getName()) {
+        return [match ($call->getName()) {
             Memory::WRITE => $agent->memory->write($notebook, $text('name'), $text('summary'), $text('text'), $this->clock->now()),
             Memory::READ => $agent->memory->read($notebook, $text('name')),
             default => throw new \DomainException('Cet outil n\'existe pas'),
+        }, 0, []];
+    }
+
+    /**
+     * Confie une tâche à un autre agent, mène son travail sur place et rend son compte rendu.
+     *
+     * Le travail confié a son propre fil et agit au nom du même acteur. Il porte une clé tirée
+     * de l'appel qui le demande : rejoué après une coupure, l'appel retrouve le même travail au
+     * lieu d'en lancer un second. Tant qu'il tourne, le bail de celui qui délègue est prolongé.
+     *
+     * @return array{string, int, array<string, mixed>} le compte rendu, ce que le travail confié a
+     *                                                  coûté, et où le retrouver
+     *
+     * @throws \DomainException quand la tâche ne peut pas être confiée
+     */
+    private function delegate(Run $run, AgentDefinition $agent, string $token, string $to, string $task): array
+    {
+        if (null !== $run->parentId || !$agent->delegation->allows($to)) {
+            throw new \DomainException(\sprintf('Tu ne peux pas confier de tâche à « %s »', $to));
+        }
+
+        if ('' === trim($task)) {
+            throw new \DomainException('Une tâche confiée dit ce qu\'il faut faire');
+        }
+
+        $entries = $this->store->entries($run->threadId);
+        $key = \sprintf('delegated:%s:%d', $run->id, [] === $entries ? 0 : $entries[\count($entries) - 1]->sequence);
+        $child = $this->store->runByKey($to, $key);
+
+        if (null === $child) {
+            $definition = $this->agents->get($to);
+            $parent = $this->store->thread($run->threadId);
+            $now = $this->clock->now();
+
+            $child = $this->store->transactional(function () use ($definition, $to, $task, $run, $parent, $key, $now): Run {
+                $thread = new Thread(self::newId(), $to, $parent?->subject, $parent?->owner, $now);
+                $this->store->openThread($thread);
+
+                $child = Run::pending(self::newId(), $thread->id, $to, $run->actor, $now, $key, $run->id);
+                $this->store->createRun($child);
+                $this->store->append($thread->id, $child->id, EntryKind::UserMessage, [
+                    'message' => $this->transcript->record(Message::ofUser(trim($task))),
+                ] + $this->contextOf($definition, $thread, $run->actor));
+
+                return $child;
+            });
+        }
+
+        // Chaque signe de vie du travail confié prolonge le bail de celui qui l'attend.
+        $child = $this->drive($child->id, function () use ($run, $token): void {
+            $this->store->keep($run, $token, $this->leaseEnd());
+        });
+
+        $report = '';
+        foreach ($this->store->entries($child->threadId) as $entry) {
+            if (EntryKind::AssistantMessage === $entry->kind && \is_string($entry->payload['message']['content'] ?? null) && '' !== $entry->payload['message']['content']) {
+                $report = $entry->payload['message']['content'];
+            }
+        }
+
+        $content = match ($child->status) {
+            RunStatus::Completed => $report,
+            RunStatus::LimitReached => \sprintf("L'agent « %s » s'est arrêté avant d'avoir fini : il a atteint un plafond. Son dernier mot :\n%s", $to, '' === $report ? '(rien)' : $report),
+            default => \sprintf('L\'agent « %s » n\'a pas pu faire ce travail : %s', $to, $child->error ?? 'il ne l\'a pas terminé.'),
         };
+
+        return [$content, $child->costMicros, ['child_run' => $child->id, 'child_thread' => $child->threadId]];
     }
 
     /**

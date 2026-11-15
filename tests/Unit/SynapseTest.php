@@ -16,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalRule;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
+use ArnaudMoncondhuy\Synapse\Engine\Delegation;
 use ArnaudMoncondhuy\Synapse\Engine\Memory;
 use ArnaudMoncondhuy\Synapse\Engine\MemoryScope;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
@@ -817,6 +818,85 @@ final class SynapseTest extends TestCase
         self::assertStringContainsString('Ce que l\'application sait du sujet :\nFiche member:7, lue au nom de claire : deux emprunts en cours.\n\nLa demande :', $script->inputs[0]);
     }
 
+    public function testATaskHandedToAnotherAgentRunsOnItsOwnThreadAndOnlyItsReportComesBack(): void
+    {
+        $parent = new Script(
+            Script::calls(Delegation::TOOL, ['agent' => 'librarian', 'task' => 'Compte les exemplaires de Germinal.'], promptTokens: 1000),
+            Script::says('Nous en avons trois.', promptTokens: 2000),
+        );
+        $child = new Script(
+            Script::calls('count_copies', ['title' => 'Germinal'], promptTokens: 100),
+            Script::says('Trois exemplaires de Germinal.', promptTokens: 200),
+        );
+        $synapse = $this->team($parent, $child);
+
+        $run = $synapse->drive($synapse->start('coordinator', 'Combien de Germinal ?', Actor::person('claire'), subject: 'book:12', owner: 'claire')->id);
+        $entries = $this->store->entries($run->threadId);
+        $handed = $this->store->run($entries[3]->payload['child_run']);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame([EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::ToolStarted, EntryKind::ToolResult, EntryKind::AssistantMessage], $this->kinds($run->threadId));
+        self::assertSame('Trois exemplaires de Germinal.', $entries[3]->payload['message']['content']);
+        self::assertSame(2, $run->steps);
+        self::assertSame(1000 + 2000 + 100 + 200, $run->costMicros, 'Ce que le travail confié dépense compte dans le plafond de celui qui délègue.');
+
+        // Le travail confié : un autre fil, le même acteur, et le lien vers celui qui l'a demandé.
+        self::assertSame(RunStatus::Completed, $handed?->status);
+        self::assertSame($run->id, $handed->parentId);
+        self::assertSame('librarian', $handed->agent);
+        self::assertSame('claire', $handed->actor->identifier);
+        self::assertNotSame($run->threadId, $handed->threadId);
+        self::assertSame($handed->threadId, $entries[3]->payload['child_thread']);
+        self::assertSame('book:12', $this->store->thread($handed->threadId)?->subject);
+        self::assertSame(1, $this->shelf->counted);
+
+        // Celui qui délègue ne lit que le compte rendu ; celui qui reçoit ne délègue pas à son tour.
+        self::assertStringContainsString('- librarian : Lit le catalogue.', $parent->inputs[0]);
+        self::assertStringNotContainsString('copies', $parent->inputs[1]);
+        self::assertStringContainsString('Compte les exemplaires de Germinal.', $child->inputs[0]);
+        self::assertStringNotContainsString('Combien de Germinal ?', $child->inputs[0]);
+        self::assertSame([Delegation::TOOL], $parent->offeredTools[0]);
+        self::assertSame(['count_copies'], $child->offeredTools[0]);
+    }
+
+    public function testATaskHandedOverIsNotHandedTwiceWhenTheProgramDiesBeforeTheReportIsWritten(): void
+    {
+        $events = new EventDispatcher();
+        $dies = true;
+        $events->addListener(RunFinished::class, static function (RunFinished $event) use (&$dies): void {
+            if ($dies && null !== $event->run->parentId) {
+                $dies = false;
+
+                throw new \RuntimeException('Le programme tombe.');
+            }
+        });
+        $parent = new Script(Script::calls(Delegation::TOOL, ['agent' => 'librarian', 'task' => 'Compte les Germinal.']), Script::says('Trois.'));
+        $child = new Script(Script::calls('count_copies', ['title' => 'Germinal']), Script::says('Trois exemplaires.'));
+        $synapse = $this->team($parent, $child, $events);
+        $run = $synapse->start('coordinator', 'Combien de Germinal ?', Actor::person('claire'));
+
+        self::assertSame('Le programme tombe.', $this->failureOf(static fn (): Run => $synapse->drive($run->id))->getMessage());
+
+        $this->store->expireLease($run->id);
+        $run = $synapse->drive($run->id);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame(1, $this->shelf->counted, 'Le travail confié n\'a tourné qu\'une fois.');
+        self::assertSame('Trois exemplaires.', $this->store->entries($run->threadId)[3]->payload['message']['content']);
+    }
+
+    public function testATaskCannotBeHandedToAnAgentOutsideTheList(): void
+    {
+        $parent = new Script(Script::calls(Delegation::TOOL, ['agent' => 'coordinator', 'task' => 'Fais-le toi-même.']), Script::says('Je ne peux pas.'));
+        $synapse = $this->team($parent, new Script());
+
+        $run = $synapse->drive($synapse->start('coordinator', 'Délègue.', Actor::person('claire'))->id);
+        $result = $this->store->entries($run->threadId)[3]->payload;
+
+        self::assertTrue($result['failed']);
+        self::assertStringContainsString('Tu ne peux pas confier de tâche à « coordinator »', $result['message']['content']);
+    }
+
     public function testEachRequestTellsTheModelWhenItWasMade(): void
     {
         $script = new Script(Script::says('Bonjour.'));
@@ -947,6 +1027,32 @@ final class SynapseTest extends TestCase
             $toolResultLimit,
             300,
             $queue,
+            $events,
+        );
+    }
+
+    /**
+     * Un moteur à deux agents : un coordinateur sans outil, qui délègue à un bibliothécaire.
+     */
+    private function team(Script $coordinator, Script $librarian, ?EventDispatcher $events = null): Synapse
+    {
+        $price = new Price(1.0, 1.0, 1.0);
+        $ceiling = new Ceiling(1_000_000, 20, 600);
+        $both = new Delegation(['librarian' => 'Lit le catalogue.']);
+
+        $agents = [
+            'coordinator' => new AgentDefinition('coordinator', $this->instructions, $coordinator->platform(), 'scripted', [], $price, $ceiling, new NamedToolbox(new Toolbox([$this->shelf]), []), delegation: $both),
+            'librarian' => new AgentDefinition('librarian', $this->instructions, $librarian->platform(), 'scripted', [], $price, $ceiling, new NamedToolbox(new Toolbox([$this->shelf]), ['count_copies']), delegation: new Delegation(['coordinator' => 'Coordonne.'])),
+        ];
+
+        return new Synapse(
+            $this->store,
+            new Agents(new ServiceLocator(array_map(static fn (AgentDefinition $agent): \Closure => static fn (): AgentDefinition => $agent, $agents))),
+            new FixedGate(),
+            $this->clock,
+            24000,
+            300,
+            null,
             $events,
         );
     }

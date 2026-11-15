@@ -25,6 +25,7 @@ final readonly class Run
      * @param ?\DateTimeImmutable $waitsUntil    l'heure après laquelle la décision attendue ne viendra plus
      * @param int                 $waitedSeconds le temps passé à attendre des décisions, qui ne compte pas
      *                                           dans la durée du travail
+     * @param ?string             $parentId      le travail qui a confié celui-ci à son agent, quand il est délégué
      */
     public function __construct(
         public string $id,
@@ -43,12 +44,13 @@ final readonly class Run
         public int $recoveries = 0,
         public ?\DateTimeImmutable $waitsUntil = null,
         public int $waitedSeconds = 0,
+        public ?string $parentId = null,
     ) {
     }
 
-    public static function pending(string $id, string $threadId, string $agent, Actor $actor, \DateTimeImmutable $now, ?string $key = null): self
+    public static function pending(string $id, string $threadId, string $agent, Actor $actor, \DateTimeImmutable $now, ?string $key = null, ?string $parentId = null): self
     {
-        return new self($id, $threadId, $agent, $actor, RunStatus::Pending, 0, 0, null, null, $now, null, null, $key);
+        return new self($id, $threadId, $agent, $actor, RunStatus::Pending, 0, 0, null, null, $now, null, null, $key, parentId: $parentId);
     }
 
     /**
@@ -85,9 +87,9 @@ final readonly class Run
     }
 
     /**
-     * Ce qu'a coûté un résumé du fil : une dépense, mais pas un pas du travail.
+     * Une dépense qui n'est pas un pas du travail : un résumé du fil, ou le travail confié à un autre agent.
      */
-    public function afterSummary(int $costMicros): self
+    public function afterSpending(int $costMicros): self
     {
         return $this->with(status: $this->status, startedAt: $this->startedAt, costMicros: $this->costMicros + $costMicros);
     }
@@ -173,6 +175,7 @@ final readonly class Run
             $recoveries ?? $this->recoveries,
             $waitsUntil,
             $waitedSeconds ?? $this->waitedSeconds,
+            $this->parentId,
         );
     }
 }

@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalRule;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
+use ArnaudMoncondhuy\Synapse\Engine\Delegation;
 use ArnaudMoncondhuy\Synapse\Engine\Memory;
 use ArnaudMoncondhuy\Synapse\Engine\MemoryScope;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
@@ -51,10 +52,10 @@ final class AgentServices
     public const string MEMORY_PARAMETER = 'synapse.agents_with_memory';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                                                                                      $tiers
-     * @param int                                                                                                                                                                                                                                                                                                                                        $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
-     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                                                                                        $skills          les fiches de méthode, par nom
-     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, memory?: array{per: string, notebook: ?string}, briefing: ?string, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                                                                                                                                    $tiers
+     * @param int                                                                                                                                                                                                                                                                                                                                                                                      $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
+     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                                                                                                                                      $skills          les fiches de méthode, par nom
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, memory?: array{per: string, notebook: ?string}, briefing: ?string, purpose: ?string, delegates_to: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
      */
     public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds, array $skills = []): void
     {
@@ -108,6 +109,25 @@ final class AgentServices
                 continue;
             }
 
+            $delegates = [];
+            foreach ($agent['delegates_to'] as $delegate) {
+                $target = $agents[$delegate] ?? null;
+
+                if (null === $target || $delegate === $name) {
+                    $faults[] = \sprintf('l\'agent « %s » délègue à « %s », qui %s', $name, $delegate, null === $target ? 'n\'existe pas' : 'est lui-même');
+                } elseif (null === $target['purpose'] || '' === trim($target['purpose'])) {
+                    $faults[] = \sprintf('l\'agent « %s » délègue à « %s », qui ne dit pas ce qu\'il fait : déclarer « purpose » sur « %s »', $name, $delegate, $delegate);
+                } elseif (ApprovalScope::Nothing->value !== ($target['approval']['for'] ?? ApprovalScope::Nothing->value)) {
+                    $faults[] = \sprintf('l\'agent « %s » délègue à « %s », dont des gestes attendent une personne : un travail confié ne fait rien attendre', $name, $delegate);
+                } else {
+                    $delegates[$delegate] = trim($target['purpose']);
+                }
+            }
+
+            if (\count($delegates) !== \count($agent['delegates_to'])) {
+                continue;
+            }
+
             $approval = $agent['approval'] ?? null;
             if (null !== $approval && ApprovalScope::Nothing->value !== $approval['for'] && null === $approval['hours']) {
                 $faults[] = \sprintf('l\'agent « %s » fait attendre des gestes sans dire combien de temps : déclarer « approval.hours »', $name);
@@ -147,6 +167,7 @@ final class AgentServices
                     $agent['memory']['notebook'] ?? $name,
                 ]) : null,
                 null === $agent['briefing'] ? null : new Reference($agent['briefing']),
+                new Definition(Delegation::class, [$delegates]),
             ]));
             if (isset($agent['memory'])) {
                 $remembering[] = $name;

@@ -258,6 +258,28 @@ final class BundleWiringTest extends TestCase
         self::assertStringContainsString('Ces agents tiennent des notes, et le moteur n\'a nulle part où les ranger : librarian.', $refusal->getMessage());
     }
 
+    public function testAnAgentDelegatesOnlyToAgentsThatCanTakeATask(): void
+    {
+        $agent = ['instructions' => $this->instructions, 'tier' => 'standard', 'ceiling' => self::CEILING];
+
+        $refusal = $this->refusalOf(fn () => $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => [
+            'coordinator' => $agent + ['delegates_to' => ['librarian', 'nobody', 'coordinator', 'lender']],
+            'librarian' => $agent,
+            'lender' => $agent + ['purpose' => 'Prête les livres.', 'tools' => ['lend_copy'], 'approval' => ['for' => 'writes', 'hours' => 1]],
+        ]], [Shelf::class]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('délègue à « librarian », qui ne dit pas ce qu\'il fait', $refusal->getMessage());
+        self::assertStringContainsString('délègue à « nobody », qui n\'existe pas', $refusal->getMessage());
+        self::assertStringContainsString('délègue à « coordinator », qui est lui-même', $refusal->getMessage());
+        self::assertStringContainsString('délègue à « lender », dont des gestes attendent une personne', $refusal->getMessage());
+
+        $this->boot(['tiers' => ['standard' => self::TIER], 'agents' => [
+            'coordinator' => $agent + ['delegates_to' => ['librarian']],
+            'librarian' => $agent + ['purpose' => 'Lit le catalogue.'],
+        ]]);
+    }
+
     /**
      * Ce qui a empêché une application de démarrer.
      *

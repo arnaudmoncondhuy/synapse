@@ -33,6 +33,7 @@ final readonly class AgentDefinition
      * @param Skills                          $skills           ses fiches de méthode
      * @param ?Memory                         $memory           ses notes, quand il en tient
      * @param ?Briefing                       $briefing         ce que l'application lui dit d'office du sujet d'un fil
+     * @param Delegation                      $delegation       les agents à qui il peut confier une tâche
      */
     public function __construct(
         public string $name,
@@ -51,21 +52,28 @@ final readonly class AgentDefinition
         public Skills $skills = new Skills(),
         public ?Memory $memory = null,
         public ?Briefing $briefing = null,
+        public Delegation $delegation = new Delegation(),
     ) {
     }
 
     /**
      * Les outils que le moteur offre lui-même à l'agent, en plus de ceux de l'application.
      *
-     * @param bool $withNotes faux quand le fil n'a pas de carnet où ranger des notes
+     * @param bool $withNotes   faux quand le fil n'a pas de carnet où ranger des notes
+     * @param bool $canDelegate faux pour un travail lui-même confié par un autre : il ne délègue pas à son tour
      *
      * @return list<Tool>
      */
-    public function ownTools(bool $withNotes = true): array
+    public function ownTools(bool $withNotes = true, bool $canDelegate = true): array
     {
         $open = $this->skills->tool();
+        $delegate = $canDelegate ? $this->delegation->tool() : null;
 
-        return [...(null === $open ? [] : [$open]), ...(null === $this->memory || !$withNotes ? [] : $this->memory->tools())];
+        return [
+            ...(null === $open ? [] : [$open]),
+            ...(null === $this->memory || !$withNotes ? [] : $this->memory->tools()),
+            ...(null === $delegate ? [] : [$delegate]),
+        ];
     }
 
     /**
