@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
+use ArnaudMoncondhuy\Synapse\Gate;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
+use ArnaudMoncondhuy\Synapse\Testing\FixedGate;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryThreadStore;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use Symfony\AI\Platform\PlatformInterface;
@@ -30,11 +32,13 @@ final class SynapseTestKernel extends Kernel implements CompilerPassInterface
      * @param array<string, mixed> $synapse la configuration du moteur
      * @param list<class-string>   $tools   les classes d'outils que l'application déclare
      * @param bool                 $store   faux pour une application qui n'a nulle part où écrire
+     * @param bool                 $gate    faux pour une application sans juge des droits
      */
     public function __construct(
         private readonly array $synapse = [],
         private readonly array $tools = [],
         private readonly bool $store = true,
+        private readonly bool $gate = true,
     ) {
         parent::__construct('test', true);
     }
@@ -72,6 +76,11 @@ final class SynapseTestKernel extends Kernel implements CompilerPassInterface
                 $container->register(InMemoryThreadStore::class);
                 $container->setAlias(ThreadStore::class, InMemoryThreadStore::class);
             }
+
+            if ($this->gate) {
+                $container->register(FixedGate::class);
+                $container->setAlias(Gate::class, FixedGate::class);
+            }
         });
     }
 
@@ -100,6 +109,6 @@ final class SynapseTestKernel extends Kernel implements CompilerPassInterface
 
     public function getCacheDir(): string
     {
-        return $this->getProjectDir().'/var/cache/'.hash('xxh128', serialize([$this->synapse, $this->tools, $this->store]));
+        return $this->getProjectDir().'/var/cache/'.hash('xxh128', serialize([$this->synapse, $this->tools, $this->store, $this->gate]));
     }
 }

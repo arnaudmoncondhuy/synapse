@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Engine;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\EntryKind;
+use ArnaudMoncondhuy\Synapse\Gate;
 use ArnaudMoncondhuy\Synapse\NothingToResume;
 use ArnaudMoncondhuy\Synapse\Progress;
 use ArnaudMoncondhuy\Synapse\ProgressKind;
@@ -13,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Thread;
 use ArnaudMoncondhuy\Synapse\ThreadIsBusy;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
+use ArnaudMoncondhuy\Synapse\UnknownActor;
 use ArnaudMoncondhuy\Synapse\UnknownRun;
 use ArnaudMoncondhuy\Synapse\UnknownThread;
 use Symfony\AI\Agent\Exception\ExceptionInterface as AgentException;
@@ -54,7 +57,9 @@ final readonly class Synapse
     public function __construct(
         private ThreadStore $store,
         private Agents $agents,
+        private Gate $gate,
         private ClockInterface $clock,
+        private int $toolResultLimit = 24000,
         private Transcript $transcript = new Transcript(),
         private ToolResultConverter $toolResults = new ToolResultConverter(),
     ) {
@@ -63,6 +68,7 @@ final readonly class Synapse
     /**
      * Pose une demande sur un fil et crée le travail qui y répondra, sans le faire avancer.
      *
+     * @param Actor   $actor    au nom de qui le travail agira
      * @param ?string $threadId le fil à poursuivre, ou rien pour en ouvrir un
      * @param ?string $subject  ce sur quoi porte un fil qu'on ouvre, au choix de l'application
      * @param ?string $owner    à qui appartient un fil qu'on ouvre, au choix de l'application
@@ -70,7 +76,7 @@ final readonly class Synapse
      * @throws UnknownThread quand le fil nommé n'existe pas
      * @throws ThreadIsBusy  quand le dernier travail du fil n'est pas fini
      */
-    public function start(string $agent, string $input, ?string $threadId = null, ?string $subject = null, ?string $owner = null): Run
+    public function start(string $agent, string $input, Actor $actor, ?string $threadId = null, ?string $subject = null, ?string $owner = null): Run
     {
         $this->agents->get($agent);
         $now = $this->clock->now();
@@ -83,7 +89,7 @@ final readonly class Synapse
             $this->refuseBusy($thread);
         }
 
-        $run = Run::pending(self::newId(), $thread->id, $agent, $now);
+        $run = Run::pending(self::newId(), $thread->id, $agent, $actor, $now);
         $this->store->saveRun($run);
         $this->store->append($thread->id, $run->id, EntryKind::UserMessage, [
             'message' => $this->transcript->record(Message::ofUser($input)),
@@ -97,11 +103,13 @@ final readonly class Synapse
      *
      * Rien n'est ajouté au fil : le modèle y retrouve ce qui a été fait, et continue.
      *
+     * @param ?Actor $actor au nom de qui poursuivre ; le même acteur que le travail arrêté, à défaut
+     *
      * @throws UnknownThread   quand le fil n'existe pas
      * @throws ThreadIsBusy    quand le dernier travail du fil n'est pas fini
      * @throws NothingToResume quand le fil s'est terminé sur une réponse
      */
-    public function resume(string $threadId): Run
+    public function resume(string $threadId, ?Actor $actor = null): Run
     {
         $thread = $this->store->thread($threadId) ?? throw UnknownThread::of($threadId);
         $last = $this->refuseBusy($thread);
@@ -110,7 +118,7 @@ final readonly class Synapse
             throw NothingToResume::of($threadId);
         }
 
-        $run = Run::pending(self::newId(), $thread->id, $last->agent, $this->clock->now());
+        $run = Run::pending(self::newId(), $thread->id, $last->agent, $actor ?? $last->actor, $this->clock->now());
         $this->store->saveRun($run);
 
         return $run;
@@ -124,7 +132,8 @@ final readonly class Synapse
      *
      * @param (\Closure(Progress): void)|null $listener appelé à chaque signe de vie du travail
      *
-     * @throws UnknownRun quand le travail n'existe pas
+     * @throws UnknownRun   quand le travail n'existe pas
+     * @throws UnknownActor quand le compte au nom duquel il agit n'existe pas
      */
     public function drive(string $runId, ?\Closure $listener = null): Run
     {
@@ -136,9 +145,24 @@ final readonly class Synapse
 
         $agent = $this->agents->get($run->agent);
 
+        // Tout le travail tourne sous l'identité de son acteur : les outils, et les droits qu'on y juge.
+        return $this->gate->during($run->actor, fn (): Run => $this->advance($run, $agent, $listener));
+    }
+
+    /**
+     * @param (\Closure(Progress): void)|null $listener
+     */
+    private function advance(Run $run, AgentDefinition $agent, ?\Closure $listener): Run
+    {
         if (RunStatus::Pending === $run->status) {
             $run = $this->save($run->started($this->clock->now()));
         }
+
+        // Le modèle ne voit que les outils que son acteur a le droit d'appeler.
+        $tools = array_values(array_filter(
+            $agent->toolbox->getTools(),
+            fn (Tool $tool): bool => null === $this->gate->refusalOf($tool->getName()),
+        ));
 
         while (true) {
             $entries = $this->store->entries($run->threadId);
@@ -163,7 +187,7 @@ final readonly class Synapse
             }
 
             try {
-                [$message, $usage, $milliseconds] = $this->ask($agent, $entries, $listener);
+                [$message, $usage, $milliseconds] = $this->ask($agent, $tools, $entries, $listener);
             } catch (PlatformException|TransportException $failure) {
                 $error = \sprintf('%s : %s', $failure::class, $failure->getMessage());
                 $this->store->append($run->threadId, $run->id, EntryKind::Note, ['code' => 'failed', 'error' => $error]);
@@ -189,17 +213,17 @@ final readonly class Synapse
      * Une panne passagère du fournisseur fait redemander, après une attente. Le texte arrivé
      * avant la panne a déjà été transmis à qui écoute.
      *
+     * @param list<Tool>                            $tools    les outils offerts au modèle
      * @param list<\ArnaudMoncondhuy\Synapse\Entry> $entries
      * @param (\Closure(Progress): void)|null       $listener
      *
      * @return array{AssistantMessage, ?TokenUsageInterface, int}
      */
-    private function ask(AgentDefinition $agent, array $entries, ?\Closure $listener): array
+    private function ask(AgentDefinition $agent, array $tools, array $entries, ?\Closure $listener): array
     {
         $messages = $this->transcript->messages($entries, $agent->instructions());
         $options = ['stream' => true] + $agent->options;
 
-        $tools = $agent->toolbox->getTools();
         if ([] !== $tools) {
             $options['tools'] = $tools;
         }
@@ -262,6 +286,15 @@ final readonly class Synapse
             return;
         }
 
+        // Le droit est jugé de nouveau au moment d'agir : la liste montrée au modèle ne suffit pas.
+        $refusal = $this->gate->refusalOf($call->getName());
+        if (null !== $refusal) {
+            $this->answer($run, $call, \sprintf('L\'outil « %s » t\'est refusé : %s. Rien n\'a été fait.', $call->getName(), $refusal), ['failed' => true, 'refused' => true]);
+            $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
+
+            return;
+        }
+
         if (!$started) {
             $this->store->append($run->threadId, $run->id, EntryKind::ToolStarted, ['tool' => $call->getName(), 'call' => $call->getId()]);
         }
@@ -271,7 +304,7 @@ final readonly class Synapse
         try {
             $content = $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
         } catch (ToolboxException|AgentException $failure) {
-            $this->answer($run, $call, self::explain($agent, $call, $failure), [
+            $this->answer($run, $call, $this->explain($agent, $call, $failure), [
                 'failed' => true,
                 'error' => \sprintf('%s : %s', ($failure->getPrevious() ?? $failure)::class, ($failure->getPrevious() ?? $failure)->getMessage()),
             ]);
@@ -280,7 +313,7 @@ final readonly class Synapse
             return;
         }
 
-        $this->answer($run, $call, $content, ['failed' => false]);
+        $this->answer($run, $call, $this->bounded($content), ['failed' => false]);
         $listener?->__invoke(new Progress(ProgressKind::ToolFinished, $call->getName()));
     }
 
@@ -295,29 +328,83 @@ final readonly class Synapse
     }
 
     /**
-     * Ce que le modèle lit quand un outil n'a pas pu rendre de résultat.
+     * Ce que le modèle lit quand un outil n'a pas rendu de résultat.
+     *
+     * Quatre cas, et le modèle doit pouvoir les distinguer : des arguments à corriger, un droit
+     * qui manque, une règle du métier qui dit non — rien n'a été fait dans ces trois cas —, et une
+     * panne, après laquelle on ne sait pas ce qui a été fait.
      */
-    private static function explain(AgentDefinition $agent, ToolCall $call, \Throwable $failure): string
+    private function explain(AgentDefinition $agent, ToolCall $call, \Throwable $failure): string
     {
+        $name = $call->getName();
+
         if ($failure instanceof ToolNotFoundException) {
             $names = array_map(static fn (Tool $tool): string => $tool->getName(), $agent->toolbox->getTools());
 
-            return \sprintf('L\'outil « %s » n\'existe pas. Outils disponibles : %s.', $call->getName(), [] === $names ? 'aucun' : implode(', ', $names));
+            return \sprintf('L\'outil « %s » n\'existe pas. Outils disponibles : %s.', $name, [] === $names ? 'aucun' : implode(', ', $names));
         }
 
-        if ($failure instanceof InvalidToolCallArgumentsException) {
-            return \sprintf('L\'outil « %s » a refusé ces arguments : %s Corrige-les et rappelle-le.', $call->getName(), rtrim($failure->getMessage(), '.').'.');
-        }
+        $cause = $failure->getPrevious() ?? $failure;
 
-        if ($failure instanceof ToolExecutionExceptionInterface && null !== $failure->getPrevious()) {
+        if ($failure instanceof InvalidToolCallArgumentsException || $cause instanceof \TypeError) {
             return \sprintf(
-                'L\'outil « %s » a échoué : %s Rien ne garantit que l\'action a eu lieu : vérifie avant de recommencer.',
-                $call->getName(),
-                rtrim($failure->getPrevious()->getMessage(), '.').'.',
+                'L\'outil « %s » n\'a pas pu lire ces arguments : %s Rien n\'a été fait. Paramètres attendus : %s. Corrige-les et rappelle-le.',
+                $name,
+                self::sentence($cause instanceof \TypeError ? 'une valeur manque ou n\'a pas le bon type' : $failure->getMessage()),
+                self::parametersOf($agent, $name),
             );
         }
 
-        return \sprintf('L\'outil « %s » n\'a pas pu rendre de résultat : %s', $call->getName(), rtrim($failure->getMessage(), '.').'.');
+        $refusal = $this->gate->refusalIn($cause);
+        if (null !== $refusal) {
+            return \sprintf('L\'outil « %s » t\'est refusé : %s. Rien n\'a été fait.', $name, $refusal);
+        }
+
+        if ($cause instanceof \DomainException) {
+            return \sprintf('L\'outil « %s » a refusé : %s Rien n\'a été fait.', $name, self::sentence($cause->getMessage()));
+        }
+
+        if ($failure instanceof ToolExecutionExceptionInterface) {
+            return \sprintf('L\'outil « %s » est tombé en panne. Rien ne garantit que l\'action a eu lieu : vérifie l\'état avant de recommencer.', $name);
+        }
+
+        return \sprintf('L\'outil « %s » n\'a pas pu rendre de résultat : %s', $name, self::sentence($failure->getMessage()));
+    }
+
+    /**
+     * Coupe un résultat trop long, et le dit : un résultat qui déborde chasse le reste du fil.
+     */
+    private function bounded(string $content): string
+    {
+        $length = mb_strlen($content);
+
+        if ($length <= $this->toolResultLimit) {
+            return $content;
+        }
+
+        return mb_substr($content, 0, $this->toolResultLimit).\sprintf(
+            "\n[Résultat coupé : %d caractères rendus sur %d. Précise ta demande pour en recevoir moins.]",
+            $this->toolResultLimit,
+            $length,
+        );
+    }
+
+    private static function sentence(string $message): string
+    {
+        return rtrim(trim($message), '.').'.';
+    }
+
+    private static function parametersOf(AgentDefinition $agent, string $name): string
+    {
+        foreach ($agent->toolbox->getTools() as $tool) {
+            if ($tool->getName() === $name) {
+                $parameters = json_encode($tool->getParameters()['properties'] ?? new \stdClass(), \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+
+                return false === $parameters ? 'inconnus' : $parameters;
+            }
+        }
+
+        return 'inconnus';
     }
 
     private static function canBeReplayed(AgentDefinition $agent, ToolCall $call): bool

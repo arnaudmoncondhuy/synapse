@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Entry;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\Limit;
@@ -71,6 +72,8 @@ final readonly class DbalThreadStore implements ThreadStore
         $values = [
             'thread_id' => $run->threadId,
             'agent' => $run->agent,
+            'actor' => $run->actor->identifier,
+            'actor_is_service' => $run->actor->isService,
             'status' => $run->status->value,
             'steps' => $run->steps,
             'cost_micros' => $run->costMicros,
@@ -81,6 +84,7 @@ final readonly class DbalThreadStore implements ThreadStore
             'ended_at' => $run->endedAt,
         ];
         $types = [
+            'actor_is_service' => Types::BOOLEAN,
             'created_at' => Types::DATETIME_IMMUTABLE,
             'started_at' => Types::DATETIME_IMMUTABLE,
             'ended_at' => Types::DATETIME_IMMUTABLE,
@@ -174,6 +178,8 @@ final readonly class DbalThreadStore implements ThreadStore
                 ->addColumn(self::column('id', Types::GUID))
                 ->addColumn(self::column('thread_id', Types::GUID))
                 ->addColumn(self::column('agent', Types::STRING, length: 190))
+                ->addColumn(self::column('actor', Types::STRING, length: 190))
+                ->addColumn(self::column('actor_is_service', Types::BOOLEAN))
                 ->addColumn(self::column('status', Types::STRING, length: 32))
                 ->addColumn(self::column('steps', Types::INTEGER))
                 ->addColumn(self::column('cost_micros', Types::BIGINT))
@@ -209,6 +215,9 @@ final readonly class DbalThreadStore implements ThreadStore
             self::text($row['id']),
             self::text($row['thread_id']),
             self::text($row['agent']),
+            true === $this->connection->convertToPHPValue($row['actor_is_service'], Types::BOOLEAN)
+                ? Actor::service(self::text($row['actor']))
+                : Actor::person(self::text($row['actor'])),
             RunStatus::from(self::text($row['status'])),
             is_numeric($row['steps']) ? (int) $row['steps'] : 0,
             is_numeric($row['cost_micros']) ? (int) $row['cost_micros'] : 0,

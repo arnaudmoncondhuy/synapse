@@ -16,6 +16,12 @@
             "email": "arnaudmoncondhuy@gmail.com"
         }
     ],
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/arnaudmoncondhuy/authorization"
+        }
+    ],
     "minimum-stability": "beta",
     "prefer-stable": true,
     "require": {
@@ -32,6 +38,7 @@
         "symfony/uid": "^8.1"
     },
     "require-dev": {
+        "arnaudmoncondhuy/authorization": "^0.15",
         "deptrac/deptrac": "^4.7",
         "doctrine/dbal": "^4.5",
         "doctrine/orm": "^3.6",
@@ -42,7 +49,12 @@
         "phpstan/phpstan-phpunit": "^2.0",
         "phpunit/phpunit": "^13.3",
         "rector/rector": "^2.6",
-        "symfony/framework-bundle": "^8.1"
+        "symfony/framework-bundle": "^8.1",
+        "symfony/security-core": "^8.1"
+    },
+    "suggest": {
+        "arnaudmoncondhuy/authorization": "Pour le juge des droits livré : il se monte seul quand ce bundle est installé.",
+        "doctrine/doctrine-bundle": "Pour le magasin en base livré : il se monte seul quand Doctrine est installé."
     },
     "autoload": {
         "psr-4": {

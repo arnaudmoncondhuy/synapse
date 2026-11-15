@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Fixture;
 
+use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\TextResult;
@@ -20,6 +21,9 @@ use Symfony\AI\Platform\TokenUsage\TokenUsage;
 final class Script
 {
     public int $calls = 0;
+
+    /** @var list<list<string>> les noms des outils offerts au modèle, à chaque appel */
+    public array $offeredTools = [];
 
     /** @var list<ResultInterface> */
     private array $answers;
@@ -50,7 +54,16 @@ final class Script
 
     public function platform(): Platform
     {
-        return MockPlatformFactory::createPlatform(function (): ResultInterface {
+        return MockPlatformFactory::createPlatform(function (Model $model, array|string|object $input, array $options): ResultInterface {
+            $offered = [];
+            foreach (\is_array($options['tools'] ?? null) ? $options['tools'] : [] as $tool) {
+                $name = \is_array($tool) ? ($tool['function']['name'] ?? $tool['name'] ?? null) : null;
+                if (\is_string($name)) {
+                    $offered[] = $name;
+                }
+            }
+            $this->offeredTools[] = $offered;
+
             return $this->answers[$this->calls++] ?? throw new \LogicException('Le faux modèle a été appelé une fois de trop.');
         });
     }

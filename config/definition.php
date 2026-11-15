@@ -14,6 +14,11 @@ use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 return static function (DefinitionConfigurator $definition): void {
     $definition->rootNode()
         ->children()
+            ->integerNode('tool_result_limit')
+                ->info('Le nombre de caractères au-delà duquel le résultat d\'un outil est coupé avant d\'être rendu au modèle.')
+                ->defaultValue(24000)
+                ->min(1000)
+            ->end()
             ->arrayNode('tiers')
                 ->info('Les crans : un niveau de modèle, que la configuration relie à un modèle réel et à son prix.')
                 ->useAttributeAsKey('name')

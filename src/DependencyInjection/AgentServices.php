@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
+use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -31,10 +32,13 @@ final class AgentServices
 
     /**
      * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}> $tiers
+     * @param int                                                                                                                                             $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
      * @param array<string, array{instructions: string, tier: string, tools: list<string>, ceiling: array{cost: float, steps: int, minutes: int}}>            $agents
      */
-    public static function register(ContainerBuilder $container, array $tiers, array $agents): void
+    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit): void
     {
+        $container->getDefinition(Synapse::class)->setArgument(4, $toolResultLimit);
+
         $projectDir = $container->getParameter('kernel.project_dir');
         \assert(\is_string($projectDir));
 

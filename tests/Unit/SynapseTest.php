@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
@@ -18,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\NothingToResume;
 use ArnaudMoncondhuy\Synapse\Progress;
 use ArnaudMoncondhuy\Synapse\Run;
 use ArnaudMoncondhuy\Synapse\RunStatus;
+use ArnaudMoncondhuy\Synapse\Testing\FixedGate;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryThreadStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Script;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Shelf;
@@ -64,7 +66,7 @@ final class SynapseTest extends TestCase
         $synapse = $this->synapse($script);
 
         $heard = [];
-        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?')->id, static function (Progress $progress) use (&$heard): void {
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id, static function (Progress $progress) use (&$heard): void {
             $heard[] = $progress->kind->value.':'.$progress->detail;
         });
 
@@ -79,7 +81,7 @@ final class SynapseTest extends TestCase
         $script = new Script(Script::calls('count_copies', ['title' => 'Germinal']), Script::says('Trois exemplaires.'));
         $synapse = $this->synapse($script);
 
-        $run = $synapse->drive($synapse->start('librarian', 'Combien de Germinal ?')->id);
+        $run = $synapse->drive($synapse->start('librarian', 'Combien de Germinal ?', Actor::person('claire'))->id);
 
         self::assertSame(RunStatus::Completed, $run->status);
         self::assertSame(2, $run->steps);
@@ -103,7 +105,7 @@ final class SynapseTest extends TestCase
         );
         $synapse = $this->synapse($script, new Ceiling(1_000_000, 2, 600));
 
-        $first = $synapse->drive($synapse->start('librarian', 'Prête Germinal puis compte.')->id);
+        $first = $synapse->drive($synapse->start('librarian', 'Prête Germinal puis compte.', Actor::person('claire'))->id);
 
         self::assertSame(RunStatus::LimitReached, $first->status);
         self::assertSame(Limit::Steps, $first->limit);
@@ -128,7 +130,7 @@ final class SynapseTest extends TestCase
         // 1000 × 1 + 100 × 5 = 1500 millionièmes de dollar, pour un plafond de 1000.
         $synapse = $this->synapse($script, new Ceiling(1000, 10, 600), new Price(1.0, 0.1, 5.0));
 
-        $run = $synapse->drive($synapse->start('librarian', 'Combien ?')->id);
+        $run = $synapse->drive($synapse->start('librarian', 'Combien ?', Actor::person('claire'))->id);
 
         self::assertSame(RunStatus::LimitReached, $run->status);
         self::assertSame(Limit::Cost, $run->limit);
@@ -142,9 +144,9 @@ final class SynapseTest extends TestCase
         $shelf = $this->shelf;
         $clock = $this->clock;
         $script = new Script(Script::calls('count_copies', ['title' => 'Germinal']), Script::says('Jamais dit.'));
-        $synapse = $this->synapse($script, new Ceiling(1_000_000, 10, 60), listener: null);
+        $synapse = $this->synapse($script, new Ceiling(1_000_000, 10, 60));
 
-        $run = $synapse->start('librarian', 'Combien ?');
+        $run = $synapse->start('librarian', 'Combien ?', Actor::person('claire'));
         $run = $synapse->drive($run->id, static function (Progress $progress) use ($clock): void {
             $clock->sleep(61);
         });
@@ -159,12 +161,12 @@ final class SynapseTest extends TestCase
         $script = new Script(Script::calls('burn_shelf'), Script::says('L\'étagère a brûlé.'));
         $synapse = $this->synapse($script);
 
-        $run = $synapse->drive($synapse->start('librarian', 'Brûle.')->id);
+        $run = $synapse->drive($synapse->start('librarian', 'Brûle.', Actor::person('claire'))->id);
 
         self::assertSame(RunStatus::Completed, $run->status);
         $result = $this->store->entries($run->threadId)[3];
         self::assertTrue($result->payload['failed']);
-        self::assertStringContainsString('L\'étagère a pris feu.', $result->payload['message']['content']);
+        self::assertSame('L\'outil « burn_shelf » a refusé : L\'étagère a pris feu. Rien n\'a été fait.', $result->payload['message']['content']);
         self::assertStringContainsString(\DomainException::class, $result->payload['error']);
     }
 
@@ -173,12 +175,13 @@ final class SynapseTest extends TestCase
         $script = new Script(Script::calls('fly_away'), Script::calls('count_copies', []), Script::says('Tant pis.'));
         $synapse = $this->synapse($script);
 
-        $run = $synapse->drive($synapse->start('librarian', 'Essaie.')->id);
+        $run = $synapse->drive($synapse->start('librarian', 'Essaie.', Actor::person('claire'))->id);
         $entries = $this->store->entries($run->threadId);
 
         self::assertSame(RunStatus::Completed, $run->status);
         self::assertStringContainsString('Outils disponibles : count_copies, lend_copy, burn_shelf.', $entries[3]->payload['message']['content']);
-        self::assertStringContainsString('a refusé ces arguments', $entries[6]->payload['message']['content']);
+        self::assertStringContainsString('n\'a pas pu lire ces arguments', $entries[6]->payload['message']['content']);
+        self::assertStringContainsString('Paramètres attendus : {"title":', $entries[6]->payload['message']['content']);
         self::assertSame(0, $this->shelf->counted);
     }
 
@@ -211,11 +214,52 @@ final class SynapseTest extends TestCase
         );
     }
 
+    public function testTheRunActsInTheNameOfItsActor(): void
+    {
+        $gate = new FixedGate();
+        $synapse = $this->synapse(new Script(Script::says('Bonjour.')), gate: $gate);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::service('return-desk'))->id);
+
+        self::assertSame(['return-desk'], $gate->actors);
+        self::assertTrue($run->actor->isService);
+    }
+
+    public function testARefusedToolIsNeitherShownNorRunAndTheModelIsToldWhy(): void
+    {
+        $gate = new FixedGate(['lend_copy' => 'ce compte ne prête pas de livres']);
+        $script = new Script(Script::calls('lend_copy', ['title' => 'Germinal']), Script::says('Je ne peux pas prêter.'));
+        $synapse = $this->synapse($script, gate: $gate);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Prête Germinal.', Actor::person('bruno'))->id);
+        $entries = $this->store->entries($run->threadId);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame(0, $this->shelf->lent);
+        self::assertSame([EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::ToolResult, EntryKind::AssistantMessage], $this->kinds($run->threadId));
+        self::assertTrue($entries[2]->payload['refused']);
+        self::assertSame('L\'outil « lend_copy » t\'est refusé : ce compte ne prête pas de livres. Rien n\'a été fait.', $entries[2]->payload['message']['content']);
+        self::assertSame(['count_copies', 'burn_shelf'], $script->offeredTools[0]);
+    }
+
+    public function testAToolResultThatOverflowsIsCutAndSaysSo(): void
+    {
+        $script = new Script(Script::calls('count_copies', ['title' => str_repeat('Germinal ', 200)]), Script::says('Trop long.'));
+        $synapse = $this->synapse($script, toolResultLimit: 1000);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Combien ?', Actor::person('claire'))->id);
+        $content = $this->store->entries($run->threadId)[3]->payload['message']['content'];
+
+        self::assertStringEndsWith('Précise ta demande pour en recevoir moins.]', $content);
+        self::assertStringContainsString('[Résultat coupé : 1000 caractères rendus sur ', $content);
+        self::assertLessThan(1200, mb_strlen($content));
+    }
+
     public function testAFinishedRunIsNotDrivenAgain(): void
     {
         $script = new Script(Script::says('Bonjour.'));
         $synapse = $this->synapse($script);
-        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?')->id);
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
 
         self::assertSame($run->endedAt, $synapse->drive($run->id)->endedAt);
         self::assertSame(1, $script->calls);
@@ -226,8 +270,8 @@ final class SynapseTest extends TestCase
         $script = new Script(Script::says('Bonjour.'), Script::says('Trois.'));
         $synapse = $this->synapse($script);
 
-        $first = $synapse->drive($synapse->start('librarian', 'Bonjour ?')->id);
-        $second = $synapse->drive($synapse->start('librarian', 'Combien ?', $first->threadId)->id);
+        $first = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
+        $second = $synapse->drive($synapse->start('librarian', 'Combien ?', Actor::person('claire'), $first->threadId)->id);
 
         self::assertSame($first->threadId, $second->threadId);
         self::assertCount(4, $this->store->entries($first->threadId));
@@ -236,16 +280,16 @@ final class SynapseTest extends TestCase
     public function testABusyThreadRefusesANewRun(): void
     {
         $synapse = $this->synapse(new Script());
-        $run = $synapse->start('librarian', 'Bonjour ?');
+        $run = $synapse->start('librarian', 'Bonjour ?', Actor::person('claire'));
 
         $this->expectException(ThreadIsBusy::class);
-        $synapse->start('librarian', 'Encore ?', $run->threadId);
+        $synapse->start('librarian', 'Encore ?', Actor::person('claire'), $run->threadId);
     }
 
     public function testAThreadEndedOnAnAnswerHasNothingToResume(): void
     {
         $synapse = $this->synapse(new Script(Script::says('Bonjour.')));
-        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?')->id);
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
 
         $this->expectException(NothingToResume::class);
         $synapse->resume($run->threadId);
@@ -254,7 +298,7 @@ final class SynapseTest extends TestCase
     public function testAnUnknownAgentIsRefused(): void
     {
         $this->expectException(UnknownAgent::class);
-        $this->synapse(new Script())->start('nobody', 'Bonjour ?');
+        $this->synapse(new Script())->start('nobody', 'Bonjour ?', Actor::person('claire'));
     }
 
     /**
@@ -266,7 +310,7 @@ final class SynapseTest extends TestCase
         $transcript = new Transcript();
         $now = $this->clock->now();
         $thread = new Thread('thread-1', 'librarian', null, null, $now);
-        $run = Run::pending('run-1', $thread->id, 'librarian', $now)->started($now)->afterModelCall(0);
+        $run = Run::pending('run-1', $thread->id, 'librarian', Actor::person('claire'), $now)->started($now)->afterModelCall(0);
 
         $this->store->openThread($thread);
         $this->store->saveRun($run);
@@ -277,7 +321,7 @@ final class SynapseTest extends TestCase
         return $run;
     }
 
-    private function synapse(Script $script, ?Ceiling $ceiling = null, ?Price $price = null, mixed $listener = null): Synapse
+    private function synapse(Script $script, ?Ceiling $ceiling = null, ?Price $price = null, ?FixedGate $gate = null, int $toolResultLimit = 24000): Synapse
     {
         $definition = new AgentDefinition(
             'librarian',
@@ -290,7 +334,7 @@ final class SynapseTest extends TestCase
             new NamedToolbox(new Toolbox([$this->shelf]), ['count_copies', 'lend_copy', 'burn_shelf']),
         );
 
-        return new Synapse($this->store, new Agents(new ServiceLocator(['librarian' => static fn (): AgentDefinition => $definition])), $this->clock);
+        return new Synapse($this->store, new Agents(new ServiceLocator(['librarian' => static fn (): AgentDefinition => $definition])), $gate ?? new FixedGate(), $this->clock, $toolResultLimit);
     }
 
     /**

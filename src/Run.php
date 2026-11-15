@@ -12,6 +12,7 @@ namespace ArnaudMoncondhuy\Synapse;
 final readonly class Run
 {
     /**
+     * @param Actor   $actor      au nom de qui le travail agit
      * @param int     $steps      le nombre d'appels au modèle déjà faits
      * @param int     $costMicros la dépense, en millionièmes de dollar
      * @param ?Limit  $limit      le plafond atteint, quand c'est lui qui a arrêté le travail
@@ -21,6 +22,7 @@ final readonly class Run
         public string $id,
         public string $threadId,
         public string $agent,
+        public Actor $actor,
         public RunStatus $status,
         public int $steps,
         public int $costMicros,
@@ -32,14 +34,14 @@ final readonly class Run
     ) {
     }
 
-    public static function pending(string $id, string $threadId, string $agent, \DateTimeImmutable $now): self
+    public static function pending(string $id, string $threadId, string $agent, Actor $actor, \DateTimeImmutable $now): self
     {
-        return new self($id, $threadId, $agent, RunStatus::Pending, 0, 0, null, null, $now, null, null);
+        return new self($id, $threadId, $agent, $actor, RunStatus::Pending, 0, 0, null, null, $now, null, null);
     }
 
     public function started(\DateTimeImmutable $now): self
     {
-        return new self($this->id, $this->threadId, $this->agent, RunStatus::Running, $this->steps, $this->costMicros, null, null, $this->createdAt, $this->startedAt ?? $now, null);
+        return new self($this->id, $this->threadId, $this->agent, $this->actor, RunStatus::Running, $this->steps, $this->costMicros, null, null, $this->createdAt, $this->startedAt ?? $now, null);
     }
 
     /**
@@ -47,7 +49,7 @@ final readonly class Run
      */
     public function afterModelCall(int $costMicros): self
     {
-        return new self($this->id, $this->threadId, $this->agent, $this->status, $this->steps + 1, $this->costMicros + $costMicros, $this->limit, $this->error, $this->createdAt, $this->startedAt, $this->endedAt);
+        return new self($this->id, $this->threadId, $this->agent, $this->actor, $this->status, $this->steps + 1, $this->costMicros + $costMicros, $this->limit, $this->error, $this->createdAt, $this->startedAt, $this->endedAt);
     }
 
     public function completed(\DateTimeImmutable $now): self
@@ -67,6 +69,6 @@ final readonly class Run
 
     private function ended(RunStatus $status, ?Limit $limit, ?string $error, \DateTimeImmutable $now): self
     {
-        return new self($this->id, $this->threadId, $this->agent, $status, $this->steps, $this->costMicros, $limit, $error, $this->createdAt, $this->startedAt, $now);
+        return new self($this->id, $this->threadId, $this->agent, $this->actor, $status, $this->steps, $this->costMicros, $limit, $error, $this->createdAt, $this->startedAt, $now);
     }
 }

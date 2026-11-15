@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Shelf;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Silent;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use PHPUnit\Framework\TestCase;
@@ -49,7 +51,7 @@ final class BundleWiringTest extends TestCase
             self::assertInstanceOf(Synapse::class, $synapse);
             self::assertInstanceOf(ThreadStore::class, $store);
 
-            $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?')->id);
+            $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
 
             self::assertSame(RunStatus::Completed, $run->status);
             self::assertSame(EntryKind::AssistantMessage, $store->entries($run->threadId)[1]->kind);
@@ -116,6 +118,26 @@ final class BundleWiringTest extends TestCase
 
         self::assertInstanceOf(LogicException::class, $refusal);
         self::assertStringContainsString('Le moteur n\'a nulle part où écrire ses fils', $refusal->getMessage());
+    }
+
+    public function testAnApplicationWithoutAJudgeOfRightsStopsTheCompilation(): void
+    {
+        $refusal = $this->refusalOf(static fn () => (new SynapseTestKernel(gate: false))->boot());
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('Aucun juge des droits n\'est branché', $refusal->getMessage());
+    }
+
+    public function testAToolThatDoesNotSayItsEffectStopsTheCompilation(): void
+    {
+        $refusal = $this->refusalOf(fn () => $this->boot([
+            'tiers' => ['standard' => self::TIER],
+            'agents' => ['librarian' => ['instructions' => $this->instructions, 'tier' => 'standard', 'tools' => ['shrug', 'scribble'], 'ceiling' => self::CEILING]],
+        ], [Silent::class]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('« shrug » ('.Silent::class.') ne dit pas s\'il lit ou s\'il écrit', $refusal->getMessage());
+        self::assertStringContainsString('« scribble » ('.Silent::class.') écrit sans dire si son geste se rattrape', $refusal->getMessage());
     }
 
     /**

@@ -12,8 +12,8 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
  * le dernier casse. Elle compte ses appels, pour qu'un test sache ce qui a vraiment tourné.
  */
 #[AsTool('count_copies', 'Rend le nombre d\'exemplaires d\'un titre.', method: 'count', effectHints: new ToolEffectHints(readOnlyHint: true))]
-#[AsTool('lend_copy', 'Prête un exemplaire d\'un titre.', method: 'lend', effectHints: new ToolEffectHints(readOnlyHint: false))]
-#[AsTool('burn_shelf', 'Échoue toujours.', method: 'burn', effectHints: new ToolEffectHints(readOnlyHint: false))]
+#[AsTool('lend_copy', 'Prête un exemplaire d\'un titre.', method: 'lend', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false))]
+#[AsTool('burn_shelf', 'Échoue toujours.', method: 'burn', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: true))]
 final class Shelf
 {
     public int $counted = 0;

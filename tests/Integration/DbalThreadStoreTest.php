@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DbalThreadStore;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\Limit;
@@ -43,7 +44,7 @@ final class DbalThreadStoreTest extends TestCase
     public function testARunIsInsertedThenUpdated(): void
     {
         $now = new \DateTimeImmutable('2026-11-15 10:00:00');
-        $run = Run::pending('018f0000-0000-7000-8000-000000000002', '018f0000-0000-7000-8000-000000000001', 'librarian', $now);
+        $run = Run::pending('018f0000-0000-7000-8000-000000000002', '018f0000-0000-7000-8000-000000000001', 'librarian', Actor::service('return-desk'), $now);
         $this->store->saveRun($run);
         self::assertEquals($run, $this->store->run($run->id));
 
@@ -58,8 +59,8 @@ final class DbalThreadStoreTest extends TestCase
     {
         $now = new \DateTimeImmutable('2026-11-15 10:00:00');
         $thread = '018f0000-0000-7000-8000-000000000001';
-        $this->store->saveRun(Run::pending('018f0000-0000-7000-8000-000000000002', $thread, 'librarian', $now));
-        $this->store->saveRun(Run::pending('018f0000-0000-7000-8000-000000000003', $thread, 'librarian', $now));
+        $this->store->saveRun(Run::pending('018f0000-0000-7000-8000-000000000002', $thread, 'librarian', Actor::service('return-desk'), $now));
+        $this->store->saveRun(Run::pending('018f0000-0000-7000-8000-000000000003', $thread, 'librarian', Actor::service('return-desk'), $now));
 
         self::assertSame('018f0000-0000-7000-8000-000000000003', $this->store->lastRun($thread)?->id);
         self::assertNull($this->store->lastRun('018f0000-0000-7000-8000-00000000dead'));

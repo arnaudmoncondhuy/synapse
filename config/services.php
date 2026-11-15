@@ -5,6 +5,7 @@ declare(strict_types=1);
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
 use ArnaudMoncondhuy\Synapse\Engine\Transcript;
+use ArnaudMoncondhuy\Synapse\Gate;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -28,7 +29,9 @@ return static function (ContainerConfigurator $container): void {
             ->args([
                 service(ThreadStore::class),
                 service(Agents::class),
+                service(Gate::class),
                 service('synapse.clock'),
+                abstract_arg('la taille au-delà de laquelle un résultat d\'outil est coupé, posée par le bundle'),
                 service(Transcript::class),
             ]);
 };
