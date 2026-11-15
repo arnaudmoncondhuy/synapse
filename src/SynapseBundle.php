@@ -34,7 +34,9 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->import('../config/services.php');
 
-        if ($builder->hasExtension('doctrine')) {
+        // Le magasin en base se monte seul quand l'application a Doctrine.
+        $bundles = $builder->getParameter('kernel.bundles');
+        if (\is_array($bundles) && isset($bundles['DoctrineBundle'])) {
             $container->import('../config/doctrine.php');
         }
 
