@@ -61,8 +61,10 @@ deptrac:
       - Contract
       - Engine
 
+    # Un adaptateur branche le moteur sur ce qui l'entoure : il le connaît, l'inverse n'est pas vrai.
     Bridge:
       - Contract
+      - Engine
 
     Bundle:
       - Contract

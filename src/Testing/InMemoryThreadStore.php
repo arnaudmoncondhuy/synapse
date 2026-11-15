@@ -6,7 +6,10 @@ namespace ArnaudMoncondhuy\Synapse\Testing;
 
 use ArnaudMoncondhuy\Synapse\Entry;
 use ArnaudMoncondhuy\Synapse\EntryKind;
+use ArnaudMoncondhuy\Synapse\LeaseLost;
 use ArnaudMoncondhuy\Synapse\Run;
+use ArnaudMoncondhuy\Synapse\RunAlreadyStarted;
+use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Thread;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 
@@ -20,6 +23,9 @@ final class InMemoryThreadStore implements ThreadStore
 
     /** @var array<string, Run> */
     private array $runs = [];
+
+    /** @var array<string, array{token: string, until: \DateTimeImmutable}> le bail de chaque travail pris en charge */
+    private array $leases = [];
 
     /** @var array<string, list<Entry>> */
     private array $entries = [];
@@ -35,7 +41,7 @@ final class InMemoryThreadStore implements ThreadStore
     public function openThread(Thread $thread): void
     {
         $this->threads[$thread->id] = $thread;
-        $this->entries[$thread->id] = [];
+        $this->entries[$thread->id] ??= [];
     }
 
     public function thread(string $id): ?Thread
@@ -43,8 +49,12 @@ final class InMemoryThreadStore implements ThreadStore
         return $this->threads[$id] ?? null;
     }
 
-    public function saveRun(Run $run): void
+    public function createRun(Run $run): void
     {
+        if (null !== $run->key && null !== $this->runByKey($run->agent, $run->key)) {
+            throw RunAlreadyStarted::of($run->agent, $run->key);
+        }
+
         $this->runs[$run->id] = $run;
     }
 
@@ -65,8 +75,79 @@ final class InMemoryThreadStore implements ThreadStore
         return $last;
     }
 
-    public function append(string $threadId, string $runId, EntryKind $kind, array $payload): Entry
+    public function runByKey(string $agent, string $key): ?Run
     {
+        foreach ($this->runs as $run) {
+            if ($run->agent === $agent && $run->key === $key) {
+                return $run;
+            }
+        }
+
+        return null;
+    }
+
+    public function claim(string $runId, string $token, \DateTimeImmutable $now, \DateTimeImmutable $until): ?Run
+    {
+        $run = $this->runs[$runId] ?? null;
+        $lease = $this->leases[$runId] ?? null;
+
+        $free = null !== $run && (RunStatus::Pending === $run->status || (RunStatus::Running === $run->status && (null === $lease || $lease['until'] < $now)));
+        if (!$free) {
+            return null;
+        }
+
+        $this->leases[$runId] = ['token' => $token, 'until' => $until];
+
+        return $this->runs[$runId] = $run->started($now);
+    }
+
+    public function keep(Run $run, string $token, \DateTimeImmutable $until): void
+    {
+        $this->holding($run->id, $token);
+        $this->runs[$run->id] = $run;
+        $this->leases[$run->id] = ['token' => $token, 'until' => $until];
+    }
+
+    public function release(Run $run, string $token): void
+    {
+        $this->holding($run->id, $token);
+        $this->runs[$run->id] = $run;
+        unset($this->leases[$run->id]);
+    }
+
+    public function abandoned(\DateTimeImmutable $now, int $limit): array
+    {
+        $abandoned = [];
+        foreach ($this->runs as $run) {
+            $lease = $this->leases[$run->id] ?? null;
+            if (RunStatus::Running === $run->status && (null === $lease || $lease['until'] < $now)) {
+                $abandoned[] = $run->id;
+            }
+        }
+
+        return \array_slice($abandoned, 0, $limit);
+    }
+
+    public function spending(string $agent, \DateTimeImmutable $since): array
+    {
+        $runs = 0;
+        $cost = 0;
+        foreach ($this->runs as $run) {
+            if ($run->agent === $agent && $run->createdAt >= $since) {
+                ++$runs;
+                $cost += $run->costMicros;
+            }
+        }
+
+        return ['runs' => $runs, 'costMicros' => $cost];
+    }
+
+    public function append(string $threadId, string $runId, EntryKind $kind, array $payload, ?string $token = null): Entry
+    {
+        if (null !== $token) {
+            $this->holding($runId, $token);
+        }
+
         $now = null === $this->now ? new \DateTimeImmutable() : ($this->now)();
 
         $entry = new Entry($threadId, $runId, \count($this->entries[$threadId] ?? []) + 1, $kind, $payload, $now);
@@ -78,5 +159,33 @@ final class InMemoryThreadStore implements ThreadStore
     public function entries(string $threadId): array
     {
         return $this->entries[$threadId] ?? [];
+    }
+
+    public function transactional(\Closure $work): mixed
+    {
+        $before = [$this->threads, $this->runs, $this->leases, $this->entries];
+
+        try {
+            return $work();
+        } catch (\Throwable $failure) {
+            [$this->threads, $this->runs, $this->leases, $this->entries] = $before;
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * Fait échoir le bail d'un travail, comme si son programme avait disparu depuis longtemps.
+     */
+    public function expireLease(string $runId): void
+    {
+        unset($this->leases[$runId]);
+    }
+
+    private function holding(string $runId, string $token): void
+    {
+        if (($this->leases[$runId]['token'] ?? null) !== $token) {
+            throw LeaseLost::of($runId);
+        }
     }
 }

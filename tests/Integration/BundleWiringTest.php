@@ -120,6 +120,50 @@ final class BundleWiringTest extends TestCase
         self::assertStringContainsString('Le moteur n\'a nulle part où écrire ses fils', $refusal->getMessage());
     }
 
+    public function testARunHandedToTheQueueIsDrivenByItsHandler(): void
+    {
+        $kernel = new SynapseTestKernel([
+            'tiers' => ['standard' => self::TIER],
+            'agents' => ['return_desk' => [
+                'instructions' => $this->instructions,
+                'tier' => 'standard',
+                'ceiling' => self::CEILING,
+                'acts_as' => 'return-desk',
+                'daily_ceiling' => ['runs' => 10, 'cost' => 1.0],
+            ]],
+        ], messenger: true);
+        $kernel->boot();
+
+        try {
+            $synapse = $kernel->getContainer()->get(Synapse::class);
+            $store = $kernel->getContainer()->get(ThreadStore::class);
+            self::assertInstanceOf(Synapse::class, $synapse);
+            self::assertInstanceOf(ThreadStore::class, $store);
+
+            $run = $synapse->start('return_desk', 'Un livre est rendu.', key: 'return:42');
+            $synapse->defer($run->id);
+
+            // Sans routage, la file remet le message sur-le-champ : le travail est déjà mené.
+            $run = $store->run($run->id);
+            self::assertSame(RunStatus::Completed, $run?->status);
+            self::assertSame('return-desk', $run->actor->identifier);
+            self::assertTrue($run->actor->isService);
+        } finally {
+            $kernel->shutdown();
+        }
+    }
+
+    public function testAnAgentActingAloneWithoutADailyCeilingStopsTheCompilation(): void
+    {
+        $refusal = $this->refusalOf(fn () => $this->boot([
+            'tiers' => ['standard' => self::TIER],
+            'agents' => ['return_desk' => ['instructions' => $this->instructions, 'tier' => 'standard', 'ceiling' => self::CEILING, 'acts_as' => 'return-desk']],
+        ]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('agit seul sous le compte « return-desk » sans plafond du jour', $refusal->getMessage());
+    }
+
     public function testAnApplicationWithoutAJudgeOfRightsStopsTheCompilation(): void
     {
         $refusal = $this->refusalOf(static fn () => (new SynapseTestKernel(gate: false))->boot());

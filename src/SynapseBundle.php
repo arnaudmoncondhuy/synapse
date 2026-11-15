@@ -8,13 +8,16 @@ use ArnaudMoncondhuy\Synapse\DependencyInjection\AgentServices;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseMissingGatePass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseMissingThreadStorePass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RegisterAgentToolsPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RegisterRunQueuePass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RegisterToolPermissionsPass;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * Le point de montage du moteur dans une application.
@@ -30,7 +33,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{tool_result_limit: int, tiers: array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>, agents: array<string, array{instructions: string, tier: string, tools: list<string>, ceiling: array{cost: float, steps: int, minutes: int}}>} $config
+     * @param array{tool_result_limit: int, lease_seconds: int, tiers: array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>, agents: array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, ceiling: array{cost: float, steps: int, minutes: int}}>} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -47,7 +50,16 @@ final class SynapseBundle extends AbstractBundle
             $container->import('../config/authorization.php');
         }
 
-        AgentServices::register($builder, $config['tiers'], $config['agents'], $config['tool_result_limit']);
+        // La file et la commande de reprise se montent quand leurs composants sont installés.
+        if (interface_exists(MessageBusInterface::class)) {
+            $container->import('../config/messenger.php');
+        }
+
+        if (class_exists(Command::class)) {
+            $container->import('../config/console.php');
+        }
+
+        AgentServices::register($builder, $config['tiers'], $config['agents'], $config['tool_result_limit'], $config['lease_seconds']);
 
         $builder->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition, AsTool $tool): void {
             $definition->addTag(RegisterAgentToolsPass::TOOL_TAG, ['name' => $tool->name]);
@@ -61,5 +73,6 @@ final class SynapseBundle extends AbstractBundle
         $container->addCompilerPass(new RegisterAgentToolsPass());
         $container->addCompilerPass(new RefuseMissingThreadStorePass());
         $container->addCompilerPass(new RefuseMissingGatePass());
+        $container->addCompilerPass(new RegisterRunQueuePass());
     }
 }

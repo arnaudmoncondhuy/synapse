@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\DependencyInjection;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
+use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
@@ -31,13 +33,13 @@ final class AgentServices
     public const string TOOLS_PARAMETER = 'synapse.agent_tools';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}> $tiers
-     * @param int                                                                                                                                             $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
-     * @param array<string, array{instructions: string, tier: string, tools: list<string>, ceiling: array{cost: float, steps: int, minutes: int}}>            $agents
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, price: array{input: float, cached: ?float, output: float}}>                                                       $tiers
+     * @param int                                                                                                                                                                                                   $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
      */
-    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit): void
+    public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds): void
     {
-        $container->getDefinition(Synapse::class)->setArgument(4, $toolResultLimit);
+        $container->getDefinition(Synapse::class)->setArgument(4, $toolResultLimit)->setArgument(5, $leaseSeconds);
 
         $projectDir = $container->getParameter('kernel.project_dir');
         \assert(\is_string($projectDir));
@@ -61,6 +63,12 @@ final class AgentServices
                 continue;
             }
 
+            if (null !== $agent['acts_as'] && !isset($agent['daily_ceiling'])) {
+                $faults[] = \sprintf('l\'agent « %s » agit seul sous le compte « %s » sans plafond du jour : déclarer « daily_ceiling »', $name, $agent['acts_as']);
+
+                continue;
+            }
+
             $toolbox = 'synapse.toolbox.'.$name;
             $container->setDefinition($toolbox, new Definition(Toolbox::class, [[]]));
             $tools[$name] = $agent['tools'];
@@ -74,6 +82,8 @@ final class AgentServices
                 new Definition(Price::class, [$tier['price']['input'], $tier['price']['cached'] ?? $tier['price']['input'], $tier['price']['output']]),
                 new Definition(Ceiling::class, [(int) round($agent['ceiling']['cost'] * 1_000_000), $agent['ceiling']['steps'], $agent['ceiling']['minutes'] * 60]),
                 new Definition(NamedToolbox::class, [new Reference($toolbox), $agent['tools']]),
+                null === $agent['acts_as'] ? null : (new Definition(Actor::class, [$agent['acts_as']]))->setFactory([Actor::class, 'service']),
+                isset($agent['daily_ceiling']) ? new Definition(DailyCeiling::class, [$agent['daily_ceiling']['runs'], (int) round($agent['daily_ceiling']['cost'] * 1_000_000)]) : null,
             ]));
             $definitions[$name] = new Reference('synapse.agent.'.$name);
         }

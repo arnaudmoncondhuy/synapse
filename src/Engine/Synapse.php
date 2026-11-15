@@ -5,19 +5,25 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Engine;
 
 use ArnaudMoncondhuy\Synapse\Actor;
+use ArnaudMoncondhuy\Synapse\ActorRequired;
+use ArnaudMoncondhuy\Synapse\DailyCeilingReached;
 use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\Gate;
+use ArnaudMoncondhuy\Synapse\LeaseLost;
 use ArnaudMoncondhuy\Synapse\NothingToResume;
 use ArnaudMoncondhuy\Synapse\Progress;
 use ArnaudMoncondhuy\Synapse\ProgressKind;
 use ArnaudMoncondhuy\Synapse\Run;
-use ArnaudMoncondhuy\Synapse\RunStatus;
+use ArnaudMoncondhuy\Synapse\RunAlreadyStarted;
+use ArnaudMoncondhuy\Synapse\RunFinished;
+use ArnaudMoncondhuy\Synapse\RunQueue;
 use ArnaudMoncondhuy\Synapse\Thread;
 use ArnaudMoncondhuy\Synapse\ThreadIsBusy;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use ArnaudMoncondhuy\Synapse\UnknownActor;
 use ArnaudMoncondhuy\Synapse\UnknownRun;
 use ArnaudMoncondhuy\Synapse\UnknownThread;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\AI\Agent\Exception\ExceptionInterface as AgentException;
 use Symfony\AI\Agent\Toolbox\Exception\ExceptionInterface as ToolboxException;
 use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
@@ -55,12 +61,26 @@ final readonly class Synapse
      */
     private const array RETRY_DELAYS = [2, 6];
 
+    /**
+     * Combien de fois un travail peut être pris en charge avant d'être déclaré en panne : un
+     * travail qui fait tomber son programme à chaque reprise ne doit pas tourner sans fin.
+     */
+    private const int MAX_CLAIMS = 5;
+
+    /**
+     * @param int $toolResultLimit la taille au-delà de laquelle le résultat d'un outil est coupé
+     * @param int $leaseSeconds    la durée du bail d'un travail en cours, prolongé à chaque pas ; passé ce
+     *                             délai sans nouvelle, un autre programme peut le reprendre
+     */
     public function __construct(
         private ThreadStore $store,
         private Agents $agents,
         private Gate $gate,
         private ClockInterface $clock,
         private int $toolResultLimit = 24000,
+        private int $leaseSeconds = 300,
+        private ?RunQueue $queue = null,
+        private ?EventDispatcherInterface $events = null,
         private Transcript $transcript = new Transcript(),
         private ToolResultConverter $toolResults = new ToolResultConverter(),
     ) {
@@ -69,34 +89,60 @@ final readonly class Synapse
     /**
      * Pose une demande sur un fil et crée le travail qui y répondra, sans le faire avancer.
      *
-     * @param Actor   $actor    au nom de qui le travail agira
+     * @param ?Actor  $actor    au nom de qui le travail agira ; le compte de service de l'agent, à défaut
      * @param ?string $threadId le fil à poursuivre, ou rien pour en ouvrir un
      * @param ?string $subject  ce sur quoi porte un fil qu'on ouvre, au choix de l'application
      * @param ?string $owner    à qui appartient un fil qu'on ouvre, au choix de l'application
+     * @param ?string $key      ce qui identifie l'événement déclencheur : reçu deux fois sous la même clé,
+     *                          il ne lance qu'un travail, et c'est ce travail qui est rendu
      *
-     * @throws UnknownThread quand le fil nommé n'existe pas
-     * @throws ThreadIsBusy  quand le dernier travail du fil n'est pas fini
+     * @throws ActorRequired       quand ni l'appel ni l'agent ne disent au nom de qui agir
+     * @throws DailyCeilingReached quand l'agent a atteint son plafond du jour
+     * @throws UnknownThread       quand le fil nommé n'existe pas
+     * @throws ThreadIsBusy        quand le dernier travail du fil n'est pas fini
      */
-    public function start(string $agent, string $input, Actor $actor, ?string $threadId = null, ?string $subject = null, ?string $owner = null): Run
+    public function start(string $agent, string $input, ?Actor $actor = null, ?string $threadId = null, ?string $subject = null, ?string $owner = null, ?string $key = null): Run
     {
-        $this->agents->get($agent);
+        $definition = $this->agents->get($agent);
+        $actor ??= $definition->actsAs ?? throw ActorRequired::of($agent);
         $now = $this->clock->now();
 
-        if (null === $threadId) {
-            $thread = new Thread(self::newId(), $agent, $subject, $owner, $now);
-            $this->store->openThread($thread);
-        } else {
-            $thread = $this->store->thread($threadId) ?? throw UnknownThread::of($threadId);
-            $this->refuseBusy($thread);
+        if (null !== $key) {
+            $known = $this->store->runByKey($agent, $key);
+            if (null !== $known) {
+                return $known;
+            }
         }
 
-        $run = Run::pending(self::newId(), $thread->id, $agent, $actor, $now);
-        $this->store->saveRun($run);
-        $this->store->append($thread->id, $run->id, EntryKind::UserMessage, [
-            'message' => $this->transcript->record(Message::ofUser($input)),
-        ]);
+        if (null !== $definition->dailyCeiling) {
+            $spent = $this->store->spending($agent, $now->setTime(0, 0));
+            if ($definition->dailyCeiling->isReachedBy($spent['runs'], $spent['costMicros'])) {
+                throw DailyCeilingReached::of($agent);
+            }
+        }
 
-        return $run;
+        try {
+            return $this->store->transactional(function () use ($agent, $input, $actor, $threadId, $subject, $owner, $key, $now): Run {
+                if (null === $threadId) {
+                    $thread = new Thread(self::newId(), $agent, $subject, $owner, $now);
+                    $this->store->openThread($thread);
+                } else {
+                    $thread = $this->store->thread($threadId) ?? throw UnknownThread::of($threadId);
+                    $this->refuseBusy($thread);
+                }
+
+                $run = Run::pending(self::newId(), $thread->id, $agent, $actor, $now, $key);
+                $this->store->createRun($run);
+                $this->store->append($thread->id, $run->id, EntryKind::UserMessage, [
+                    'message' => $this->transcript->record(Message::ofUser($input)),
+                ]);
+
+                return $run;
+            });
+        } catch (RunAlreadyStarted $duplicate) {
+            // Le même événement est arrivé par deux programmes à la fois : l'autre a gagné.
+            return $this->store->runByKey($agent, $key ?? '') ?? throw $duplicate;
+        }
     }
 
     /**
@@ -120,45 +166,102 @@ final readonly class Synapse
         }
 
         $run = Run::pending(self::newId(), $thread->id, $last->agent, $actor ?? $last->actor, $this->clock->now());
-        $this->store->saveRun($run);
+        $this->store->createRun($run);
 
         return $run;
     }
 
     /**
+     * Confie un travail à la file : un autre programme le mènera, sans personne devant l'écran.
+     *
+     * @throws \LogicException quand l'application n'a pas de file
+     */
+    public function defer(string $runId): void
+    {
+        if (null === $this->queue) {
+            throw new \LogicException(\sprintf('Aucune file n\'est branchée : aucun service ne tient le contrat « %s ». Activer Symfony Messenger, ou mener le travail sur place.', RunQueue::class));
+        }
+
+        $this->queue->push($runId);
+    }
+
+    /**
+     * Remet en route les travaux dont le programme a disparu, et rend leur nombre.
+     *
+     * À appeler à intervalle régulier. Les travaux retrouvés repartent par la file s'il y en a
+     * une, sur place sinon.
+     */
+    public function recover(int $limit = 50): int
+    {
+        $abandoned = $this->store->abandoned($this->clock->now(), $limit);
+
+        foreach ($abandoned as $runId) {
+            if (null !== $this->queue) {
+                $this->queue->push($runId);
+            } else {
+                $this->drive($runId);
+            }
+        }
+
+        return \count($abandoned);
+    }
+
+    /**
      * Fait avancer un travail jusqu'à un état de fin, et rend cet état.
      *
-     * Mener un travail déjà fini ne fait rien. Mener un travail resté « en cours » le reprend
-     * là où le fil s'arrête.
+     * Le programme prend d'abord le travail en charge : un seul le mène à la fois. Mener un
+     * travail déjà fini, ou qu'un autre programme mène, ne fait rien et rend son état du moment.
+     * Mener un travail dont le programme a disparu le reprend là où le fil s'arrête.
      *
      * @param (\Closure(Progress): void)|null $listener appelé à chaque signe de vie du travail
      *
-     * @throws UnknownRun   quand le travail n'existe pas
-     * @throws UnknownActor quand le compte au nom duquel il agit n'existe pas
+     * @throws UnknownRun quand le travail n'existe pas
      */
     public function drive(string $runId, ?\Closure $listener = null): Run
     {
-        $run = $this->store->run($runId) ?? throw UnknownRun::of($runId);
+        $token = self::newId();
+        $run = $this->store->claim($runId, $token, $this->clock->now(), $this->leaseEnd());
 
-        if ($run->status->isFinished()) {
-            return $run;
+        if (null === $run) {
+            return $this->store->run($runId) ?? throw UnknownRun::of($runId);
         }
 
-        $agent = $this->agents->get($run->agent);
+        try {
+            $run = $this->finish($run, $token, $listener);
+        } catch (LeaseLost) {
+            // Un autre programme a repris le travail : celui-ci s'efface, sans rien écrire de plus.
+            return $this->store->run($runId) ?? throw UnknownRun::of($runId);
+        }
 
-        // Tout le travail tourne sous l'identité de son acteur : les outils, et les droits qu'on y juge.
-        return $this->gate->during($run->actor, fn (): Run => $this->advance($run, $agent, $listener));
+        $this->events?->dispatch(new RunFinished($run));
+
+        return $run;
     }
 
     /**
      * @param (\Closure(Progress): void)|null $listener
      */
-    private function advance(Run $run, AgentDefinition $agent, ?\Closure $listener): Run
+    private function finish(Run $run, string $token, ?\Closure $listener = null): Run
     {
-        if (RunStatus::Pending === $run->status) {
-            $run = $this->save($run->started($this->clock->now()));
+        if ($run->claims > self::MAX_CLAIMS) {
+            return $this->fail($run, $token, \sprintf('Le travail a été repris %d fois sans aboutir : il est abandonné.', self::MAX_CLAIMS));
         }
 
+        $agent = $this->agents->get($run->agent);
+
+        try {
+            // Tout le travail tourne sous l'identité de son acteur : les outils, et les droits qu'on y juge.
+            return $this->gate->during($run->actor, fn (): Run => $this->advance($run, $agent, $token, $listener));
+        } catch (UnknownActor $unknown) {
+            return $this->fail($run, $token, $unknown->getMessage());
+        }
+    }
+
+    /**
+     * @param (\Closure(Progress): void)|null $listener
+     */
+    private function advance(Run $run, AgentDefinition $agent, string $token, ?\Closure $listener): Run
+    {
         // Le modèle ne reçoit que les outils que son acteur a le droit d'appeler. Les autres lui sont
         // nommés avec la raison du refus : il peut ainsi dire ce qui manque, au lieu de l'ignorer.
         $tools = [];
@@ -174,34 +277,33 @@ final readonly class Synapse
         }
 
         while (true) {
+            // Le bail est prolongé à chaque tour : tant que le programme vit, le travail reste le sien.
+            $this->store->keep($run, $token, $this->leaseEnd());
             $entries = $this->store->entries($run->threadId);
 
             // Un outil demandé reçoit toujours une réponse, plafond atteint ou non.
             $next = $this->transcript->nextToolCall($entries);
             if (null !== $next) {
-                $this->settle($run, $agent, $next['call'], $next['started'], $listener);
+                $this->settle($run, $agent, $token, $next['call'], $next['started'], $listener);
 
                 continue;
             }
 
             if ($this->transcript->endsWithAnswerOf($entries, $run->id)) {
-                return $this->save($run->completed($this->clock->now()));
+                return $this->end($run->completed($this->clock->now()), $token);
             }
 
             $limit = $agent->ceiling->reachedBy($run, $this->clock->now());
             if (null !== $limit) {
-                $this->store->append($run->threadId, $run->id, EntryKind::Note, ['code' => 'limit_reached', 'limit' => $limit->value]);
+                $this->store->append($run->threadId, $run->id, EntryKind::Note, ['code' => 'limit_reached', 'limit' => $limit->value], $token);
 
-                return $this->save($run->stoppedBy($limit, $this->clock->now()));
+                return $this->end($run->stoppedBy($limit, $this->clock->now()), $token);
             }
 
             try {
                 [$message, $usage, $milliseconds] = $this->ask($agent, $tools, $withheld, $entries, $listener);
             } catch (PlatformException|TransportException $failure) {
-                $error = \sprintf('%s : %s', $failure::class, $failure->getMessage());
-                $this->store->append($run->threadId, $run->id, EntryKind::Note, ['code' => 'failed', 'error' => $error]);
-
-                return $this->save($run->failed($error, $this->clock->now()));
+                return $this->fail($run, $token, \sprintf('%s : %s', $failure::class, $failure->getMessage()));
             }
 
             $cost = $agent->price->costMicros($usage);
@@ -211,8 +313,8 @@ final readonly class Synapse
                 'usage' => self::tokens($usage),
                 'cost_micros' => $cost,
                 'duration_ms' => $milliseconds,
-            ]);
-            $run = $this->save($run->afterModelCall($cost));
+            ], $token);
+            $run = $run->afterModelCall($cost);
         }
     }
 
@@ -289,10 +391,10 @@ final readonly class Synapse
      *
      * @param (\Closure(Progress): void)|null $listener
      */
-    private function settle(Run $run, AgentDefinition $agent, ToolCall $call, bool $started, ?\Closure $listener): void
+    private function settle(Run $run, AgentDefinition $agent, string $token, ToolCall $call, bool $started, ?\Closure $listener): void
     {
         if ($started && !self::canBeReplayed($agent, $call)) {
-            $this->answer($run, $call, \sprintf(
+            $this->answer($run, $token, $call, \sprintf(
                 'L\'outil « %s » a été interrompu avant de rendre son résultat : on ne sait pas s\'il a agi. Vérifie l\'état avant de le rappeler.',
                 $call->getName(),
             ), ['failed' => true, 'interrupted' => true]);
@@ -304,14 +406,14 @@ final readonly class Synapse
         // Le droit est jugé de nouveau au moment d'agir : la liste montrée au modèle ne suffit pas.
         $refusal = $this->gate->refusalOf($call->getName());
         if (null !== $refusal) {
-            $this->answer($run, $call, \sprintf('L\'outil « %s » t\'est refusé : %s. Rien n\'a été fait.', $call->getName(), $refusal), ['failed' => true, 'refused' => true]);
+            $this->answer($run, $token, $call, \sprintf('L\'outil « %s » t\'est refusé : %s. Rien n\'a été fait.', $call->getName(), $refusal), ['failed' => true, 'refused' => true]);
             $listener?->__invoke(new Progress(ProgressKind::ToolFailed, $call->getName()));
 
             return;
         }
 
         if (!$started) {
-            $this->store->append($run->threadId, $run->id, EntryKind::ToolStarted, ['tool' => $call->getName(), 'call' => $call->getId()]);
+            $this->store->append($run->threadId, $run->id, EntryKind::ToolStarted, ['tool' => $call->getName(), 'call' => $call->getId()], $token);
         }
 
         $listener?->__invoke(new Progress(ProgressKind::ToolStarted, $call->getName()));
@@ -319,7 +421,7 @@ final readonly class Synapse
         try {
             $content = $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
         } catch (ToolboxException|AgentException $failure) {
-            $this->answer($run, $call, $this->explain($agent, $call, $failure), [
+            $this->answer($run, $token, $call, $this->explain($agent, $call, $failure), [
                 'failed' => true,
                 'error' => \sprintf('%s : %s', ($failure->getPrevious() ?? $failure)::class, ($failure->getPrevious() ?? $failure)->getMessage()),
             ]);
@@ -328,18 +430,18 @@ final readonly class Synapse
             return;
         }
 
-        $this->answer($run, $call, $this->bounded($content), ['failed' => false]);
+        $this->answer($run, $token, $call, $this->bounded($content), ['failed' => false]);
         $listener?->__invoke(new Progress(ProgressKind::ToolFinished, $call->getName()));
     }
 
     /**
      * @param array<string, mixed> $facts
      */
-    private function answer(Run $run, ToolCall $call, string $content, array $facts): void
+    private function answer(Run $run, string $token, ToolCall $call, string $content, array $facts): void
     {
         $this->store->append($run->threadId, $run->id, EntryKind::ToolResult, [
             'message' => $this->transcript->record(Message::ofToolCall($call, new Text($content))),
-        ] + $facts);
+        ] + $facts, $token);
     }
 
     /**
@@ -467,11 +569,29 @@ final readonly class Synapse
         return $last;
     }
 
-    private function save(Run $run): Run
+    /**
+     * Enregistre l'état de fin d'un travail et rend son bail.
+     */
+    private function end(Run $run, string $token): Run
     {
-        $this->store->saveRun($run);
+        $this->store->release($run, $token);
 
         return $run;
+    }
+
+    /**
+     * Met un travail en panne, et écrit pourquoi dans son fil.
+     */
+    private function fail(Run $run, string $token, string $error): Run
+    {
+        $this->store->append($run->threadId, $run->id, EntryKind::Note, ['code' => 'failed', 'error' => $error], $token);
+
+        return $this->end($run->failed($error, $this->clock->now()), $token);
+    }
+
+    private function leaseEnd(): \DateTimeImmutable
+    {
+        return $this->clock->now()->modify(\sprintf('+%d seconds', $this->leaseSeconds));
     }
 
     /**

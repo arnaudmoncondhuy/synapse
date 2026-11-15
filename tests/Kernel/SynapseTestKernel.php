@@ -29,16 +29,18 @@ use Symfony\Component\HttpKernel\Kernel;
 final class SynapseTestKernel extends Kernel implements CompilerPassInterface
 {
     /**
-     * @param array<string, mixed> $synapse la configuration du moteur
-     * @param list<class-string>   $tools   les classes d'outils que l'application déclare
-     * @param bool                 $store   faux pour une application qui n'a nulle part où écrire
-     * @param bool                 $gate    faux pour une application sans juge des droits
+     * @param array<string, mixed> $synapse   la configuration du moteur
+     * @param list<class-string>   $tools     les classes d'outils que l'application déclare
+     * @param bool                 $store     faux pour une application qui n'a nulle part où écrire
+     * @param bool                 $gate      faux pour une application sans juge des droits
+     * @param bool                 $messenger vrai pour une application qui a une file de messages
      */
     public function __construct(
         private readonly array $synapse = [],
         private readonly array $tools = [],
         private readonly bool $store = true,
         private readonly bool $gate = true,
+        private readonly bool $messenger = false,
     ) {
         parent::__construct('test', true);
     }
@@ -61,6 +63,7 @@ final class SynapseTestKernel extends Kernel implements CompilerPassInterface
                 'http_method_override' => false,
                 'handle_all_throwables' => true,
                 'php_errors' => ['log' => true],
+                'messenger' => ['enabled' => $this->messenger],
             ]);
             $container->loadFromExtension('synapse', $this->synapse);
 
@@ -109,6 +112,6 @@ final class SynapseTestKernel extends Kernel implements CompilerPassInterface
 
     public function getCacheDir(): string
     {
-        return $this->getProjectDir().'/var/cache/'.hash('xxh128', serialize([$this->synapse, $this->tools, $this->store, $this->gate]));
+        return $this->getProjectDir().'/var/cache/'.hash('xxh128', serialize([$this->synapse, $this->tools, $this->store, $this->gate, $this->messenger]));
     }
 }

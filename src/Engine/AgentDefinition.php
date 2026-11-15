@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Engine;
 
+use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\PlatformInterface;
@@ -16,6 +17,9 @@ final readonly class AgentDefinition
     /**
      * @param string               $instructionsPath le fichier de la consigne
      * @param non-empty-string     $model
+     * @param ?Actor               $actsAs           le compte de service sous lequel l'agent agit quand personne
+     *                                               ne lui parle
+     * @param ?DailyCeiling        $dailyCeiling     ce qu'il peut lancer et dépenser en une journée
      * @param array<string, mixed> $options          les réglages propres au fournisseur, passés tels quels
      */
     public function __construct(
@@ -27,6 +31,8 @@ final readonly class AgentDefinition
         public Price $price,
         public Ceiling $ceiling,
         public ToolboxInterface $toolbox,
+        public ?Actor $actsAs = null,
+        public ?DailyCeiling $dailyCeiling = null,
     ) {
     }
 

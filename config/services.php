@@ -32,6 +32,9 @@ return static function (ContainerConfigurator $container): void {
                 service(Gate::class),
                 service('synapse.clock'),
                 abstract_arg('la taille au-delà de laquelle un résultat d\'outil est coupé, posée par le bundle'),
+                abstract_arg('la durée du bail d\'un travail, posée par le bundle'),
+                null,
+                null,
                 service(Transcript::class),
             ]);
 };

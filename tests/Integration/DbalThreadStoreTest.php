@@ -7,8 +7,10 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DbalThreadStore;
 use ArnaudMoncondhuy\Synapse\EntryKind;
+use ArnaudMoncondhuy\Synapse\LeaseLost;
 use ArnaudMoncondhuy\Synapse\Limit;
 use ArnaudMoncondhuy\Synapse\Run;
+use ArnaudMoncondhuy\Synapse\RunAlreadyStarted;
 use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Thread;
 use Doctrine\DBAL\DriverManager;
@@ -20,6 +22,9 @@ use PHPUnit\Framework\TestCase;
  */
 final class DbalThreadStoreTest extends TestCase
 {
+    private const string THREAD = '018f0000-0000-7000-8000-000000000001';
+    private const string RUN = '018f0000-0000-7000-8000-000000000002';
+
     private DbalThreadStore $store;
 
     protected function setUp(): void
@@ -41,26 +46,88 @@ final class DbalThreadStoreTest extends TestCase
         self::assertNull($this->store->thread('018f0000-0000-7000-8000-00000000dead'));
     }
 
-    public function testARunIsInsertedThenUpdated(): void
+    public function testARunIsTakenUpByOneProgramAtATime(): void
     {
         $now = new \DateTimeImmutable('2026-11-15 10:00:00');
-        $run = Run::pending('018f0000-0000-7000-8000-000000000002', '018f0000-0000-7000-8000-000000000001', 'librarian', Actor::service('return-desk'), $now);
-        $this->store->saveRun($run);
+        $run = Run::pending(self::RUN, self::THREAD, 'librarian', Actor::service('return-desk'), $now, 'return:42');
+        $this->store->createRun($run);
         self::assertEquals($run, $this->store->run($run->id));
 
-        $stopped = $run->started($now)->afterModelCall(1500)->stoppedBy(Limit::Cost, $now->modify('+3 seconds'));
-        $this->store->saveRun($stopped);
+        $claimed = $this->store->claim($run->id, 'first', $now, $now->modify('+300 seconds'));
 
-        self::assertEquals($stopped, $this->store->run($run->id));
-        self::assertSame(RunStatus::LimitReached, $this->store->run($run->id)?->status);
+        self::assertSame(RunStatus::Running, $claimed?->status);
+        self::assertSame(1, $claimed->claims);
+        self::assertEquals($now, $claimed->startedAt);
+        self::assertNull($this->store->claim($run->id, 'second', $now->modify('+10 seconds'), $now->modify('+310 seconds')));
+        self::assertSame([], $this->store->abandoned($now->modify('+10 seconds'), 10));
+
+        // Le bail échu, le travail est à reprendre : un autre programme l'obtient.
+        self::assertSame([$run->id], $this->store->abandoned($now->modify('+301 seconds'), 10));
+        self::assertSame(2, $this->store->claim($run->id, 'second', $now->modify('+301 seconds'), $now->modify('+601 seconds'))?->claims);
+    }
+
+    public function testOnlyTheHolderOfTheLeaseWrites(): void
+    {
+        $now = new \DateTimeImmutable('2026-11-15 10:00:00');
+        $this->store->createRun(Run::pending(self::RUN, self::THREAD, 'librarian', Actor::person('claire'), $now));
+        $run = $this->store->claim(self::RUN, 'holder', $now, $now->modify('+300 seconds'));
+        self::assertNotNull($run);
+
+        $this->store->keep($run->afterModelCall(1500), 'holder', $now->modify('+400 seconds'));
+        $this->store->append(self::THREAD, self::RUN, EntryKind::Note, [], 'holder');
+        self::assertSame(1500, $this->store->run(self::RUN)?->costMicros);
+
+        self::assertInstanceOf(LeaseLost::class, $this->failureOf(fn () => $this->store->keep($run, 'intruder', $now)));
+        self::assertInstanceOf(LeaseLost::class, $this->failureOf(fn () => $this->store->append(self::THREAD, self::RUN, EntryKind::Note, [], 'intruder')));
+        self::assertInstanceOf(LeaseLost::class, $this->failureOf(fn () => $this->store->release($run, 'intruder')));
+
+        $stopped = $run->afterModelCall(1500)->stoppedBy(Limit::Cost, $now->modify('+3 seconds'));
+        $this->store->release($stopped, 'holder');
+
+        self::assertEquals($stopped, $this->store->run(self::RUN));
+        self::assertNull($this->store->claim(self::RUN, 'late', $now->modify('+1 day'), $now->modify('+2 days')), 'Un travail fini ne se reprend pas.');
+    }
+
+    public function testAKeyStartsOneRunPerAgent(): void
+    {
+        $now = new \DateTimeImmutable('2026-11-15 10:00:00');
+        $this->store->createRun(Run::pending(self::RUN, self::THREAD, 'librarian', Actor::service('return-desk'), $now, 'return:42'));
+
+        self::assertSame(self::RUN, $this->store->runByKey('librarian', 'return:42')?->id);
+        self::assertNull($this->store->runByKey('librarian', 'return:43'));
+        self::assertInstanceOf(RunAlreadyStarted::class, $this->failureOf(fn () => $this->store->createRun(
+            Run::pending('018f0000-0000-7000-8000-000000000009', self::THREAD, 'librarian', Actor::service('return-desk'), $now, 'return:42'),
+        )));
+
+        // La même clé chez un autre agent, et l'absence de clé, ne se gênent pas.
+        $this->store->createRun(Run::pending('018f0000-0000-7000-8000-00000000000a', self::THREAD, 'desk', Actor::service('return-desk'), $now, 'return:42'));
+        $this->store->createRun(Run::pending('018f0000-0000-7000-8000-00000000000b', self::THREAD, 'librarian', Actor::person('claire'), $now));
+        $this->store->createRun(Run::pending('018f0000-0000-7000-8000-00000000000c', self::THREAD, 'librarian', Actor::person('claire'), $now));
+
+        self::assertSame(['runs' => 3, 'costMicros' => 0], $this->store->spending('librarian', $now));
+        self::assertSame(['runs' => 0, 'costMicros' => 0], $this->store->spending('librarian', $now->modify('+1 second')));
+    }
+
+    public function testWritesOfABlockAreAllKeptOrAllDropped(): void
+    {
+        $failure = $this->failureOf(function (): void {
+            $this->store->transactional(function (): never {
+                $this->store->openThread(new Thread(self::THREAD, 'librarian', null, null, new \DateTimeImmutable('2026-11-15 10:00:00')));
+
+                throw new \DomainException('Tout s\'arrête.');
+            });
+        });
+
+        self::assertInstanceOf(\DomainException::class, $failure);
+        self::assertNull($this->store->thread(self::THREAD));
     }
 
     public function testTheLastRunOfAThreadIsTheMostRecentOne(): void
     {
         $now = new \DateTimeImmutable('2026-11-15 10:00:00');
         $thread = '018f0000-0000-7000-8000-000000000001';
-        $this->store->saveRun(Run::pending('018f0000-0000-7000-8000-000000000002', $thread, 'librarian', Actor::service('return-desk'), $now));
-        $this->store->saveRun(Run::pending('018f0000-0000-7000-8000-000000000003', $thread, 'librarian', Actor::service('return-desk'), $now));
+        $this->store->createRun(Run::pending('018f0000-0000-7000-8000-000000000002', $thread, 'librarian', Actor::service('return-desk'), $now));
+        $this->store->createRun(Run::pending('018f0000-0000-7000-8000-000000000003', $thread, 'librarian', Actor::service('return-desk'), $now));
 
         self::assertSame('018f0000-0000-7000-8000-000000000003', $this->store->lastRun($thread)?->id);
         self::assertNull($this->store->lastRun('018f0000-0000-7000-8000-00000000dead'));
@@ -83,5 +150,19 @@ final class DbalThreadStoreTest extends TestCase
         self::assertSame(EntryKind::UserMessage, $entries[0]->kind);
         self::assertSame(['message' => ['content' => 'Combien d\'exemplaires ?']], $entries[0]->payload);
         self::assertSame(['code' => 'limit_reached', 'limit' => 'steps'], $entries[1]->payload);
+    }
+
+    /**
+     * @param \Closure(): mixed $work
+     */
+    private function failureOf(\Closure $work): ?\Throwable
+    {
+        try {
+            $work();
+        } catch (\Throwable $failure) {
+            return $failure;
+        }
+
+        return null;
     }
 }

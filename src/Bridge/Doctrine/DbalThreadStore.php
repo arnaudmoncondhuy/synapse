@@ -7,14 +7,18 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Entry;
 use ArnaudMoncondhuy\Synapse\EntryKind;
+use ArnaudMoncondhuy\Synapse\LeaseLost;
 use ArnaudMoncondhuy\Synapse\Limit;
 use ArnaudMoncondhuy\Synapse\Run;
+use ArnaudMoncondhuy\Synapse\RunAlreadyStarted;
 use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Thread;
 use ArnaudMoncondhuy\Synapse\ThreadStore;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\Schema\Column;
 use Doctrine\DBAL\Schema\Index;
+use Doctrine\DBAL\Schema\Index\IndexType;
 use Doctrine\DBAL\Schema\Name\Identifier;
 use Doctrine\DBAL\Schema\Name\UnqualifiedName;
 use Doctrine\DBAL\Schema\PrimaryKeyConstraint;
@@ -33,6 +37,13 @@ final readonly class DbalThreadStore implements ThreadStore
     public const string THREADS = 'synapse_threads';
     public const string RUNS = 'synapse_runs';
     public const string ENTRIES = 'synapse_entries';
+
+    private const array RUN_TYPES = [
+        'actor_is_service' => Types::BOOLEAN,
+        'created_at' => Types::DATETIME_IMMUTABLE,
+        'started_at' => Types::DATETIME_IMMUTABLE,
+        'ended_at' => Types::DATETIME_IMMUTABLE,
+    ];
 
     public function __construct(
         private Connection $connection,
@@ -67,32 +78,16 @@ final readonly class DbalThreadStore implements ThreadStore
         );
     }
 
-    public function saveRun(Run $run): void
+    public function createRun(Run $run): void
     {
-        $values = [
-            'thread_id' => $run->threadId,
-            'agent' => $run->agent,
-            'actor' => $run->actor->identifier,
-            'actor_is_service' => $run->actor->isService,
-            'status' => $run->status->value,
-            'steps' => $run->steps,
-            'cost_micros' => $run->costMicros,
-            'limit_reached' => $run->limit?->value,
-            'error' => $run->error,
-            'created_at' => $run->createdAt,
-            'started_at' => $run->startedAt,
-            'ended_at' => $run->endedAt,
-        ];
-        $types = [
-            'actor_is_service' => Types::BOOLEAN,
-            'created_at' => Types::DATETIME_IMMUTABLE,
-            'started_at' => Types::DATETIME_IMMUTABLE,
-            'ended_at' => Types::DATETIME_IMMUTABLE,
-        ];
+        try {
+            $this->connection->insert(self::RUNS, ['id' => $run->id] + self::valuesOf($run), self::RUN_TYPES);
+        } catch (UniqueConstraintViolationException $duplicate) {
+            if (null === $run->key) {
+                throw $duplicate;
+            }
 
-        if (0 === $this->connection->update(self::RUNS, $values, ['id' => $run->id], $types)
-            && false === $this->connection->fetchOne('SELECT 1 FROM '.self::RUNS.' WHERE id = ?', [$run->id])) {
-            $this->connection->insert(self::RUNS, ['id' => $run->id] + $values, $types);
+            throw RunAlreadyStarted::of($run->agent, $run->key);
         }
     }
 
@@ -111,9 +106,68 @@ final readonly class DbalThreadStore implements ThreadStore
         return false === $row ? null : $this->toRun($row);
     }
 
-    public function append(string $threadId, string $runId, EntryKind $kind, array $payload): Entry
+    public function runByKey(string $agent, string $key): ?Run
     {
-        return $this->connection->transactional(function () use ($threadId, $runId, $kind, $payload): Entry {
+        $row = $this->connection->fetchAssociative('SELECT * FROM '.self::RUNS.' WHERE agent = ? AND unique_key = ?', [$agent, $key]);
+
+        return false === $row ? null : $this->toRun($row);
+    }
+
+    public function claim(string $runId, string $token, \DateTimeImmutable $now, \DateTimeImmutable $until): ?Run
+    {
+        // Une seule requête décide : de deux programmes qui tentent ensemble, un seul la voit modifier une ligne.
+        $claimed = $this->connection->executeStatement(
+            'UPDATE '.self::RUNS.' SET status = :running, started_at = COALESCE(started_at, :now), claims = claims + 1, lease_token = :token, lease_until = :until'
+            .' WHERE id = :id AND (status = :pending OR (status = :running AND (lease_until IS NULL OR lease_until < :now)))',
+            ['running' => RunStatus::Running->value, 'pending' => RunStatus::Pending->value, 'now' => $now, 'until' => $until, 'token' => $token, 'id' => $runId],
+            ['now' => Types::DATETIME_IMMUTABLE, 'until' => Types::DATETIME_IMMUTABLE],
+        );
+
+        return 1 === $claimed ? $this->run($runId) : null;
+    }
+
+    public function keep(Run $run, string $token, \DateTimeImmutable $until): void
+    {
+        $this->saveHeld($run, $token, $token, $until);
+    }
+
+    public function release(Run $run, string $token): void
+    {
+        $this->saveHeld($run, $token, null, null);
+    }
+
+    public function abandoned(\DateTimeImmutable $now, int $limit): array
+    {
+        $ids = $this->connection->fetchFirstColumn(
+            'SELECT id FROM '.self::RUNS.' WHERE status = :running AND (lease_until IS NULL OR lease_until < :now) ORDER BY id LIMIT '.max(1, $limit),
+            ['running' => RunStatus::Running->value, 'now' => $now],
+            ['now' => Types::DATETIME_IMMUTABLE],
+        );
+
+        return array_map(self::text(...), $ids);
+    }
+
+    public function spending(string $agent, \DateTimeImmutable $since): array
+    {
+        $row = $this->connection->fetchNumeric(
+            'SELECT COUNT(*), COALESCE(SUM(cost_micros), 0) FROM '.self::RUNS.' WHERE agent = :agent AND created_at >= :since',
+            ['agent' => $agent, 'since' => $since],
+            ['since' => Types::DATETIME_IMMUTABLE],
+        );
+
+        return [
+            'runs' => is_numeric($row[0] ?? null) ? (int) $row[0] : 0,
+            'costMicros' => is_numeric($row[1] ?? null) ? (int) $row[1] : 0,
+        ];
+    }
+
+    public function append(string $threadId, string $runId, EntryKind $kind, array $payload, ?string $token = null): Entry
+    {
+        return $this->connection->transactional(function () use ($threadId, $runId, $kind, $payload, $token): Entry {
+            if (null !== $token && $token !== $this->connection->fetchOne('SELECT lease_token FROM '.self::RUNS.' WHERE id = ?', [$runId])) {
+                throw LeaseLost::of($runId);
+            }
+
             $last = $this->connection->fetchOne('SELECT MAX(sequence) FROM '.self::ENTRIES.' WHERE thread_id = ?', [$threadId]);
             $entry = new Entry($threadId, $runId, (is_numeric($last) ? (int) $last : 0) + 1, $kind, $payload, new \DateTimeImmutable());
 
@@ -152,6 +206,11 @@ final readonly class DbalThreadStore implements ThreadStore
         return $entries;
     }
 
+    public function transactional(\Closure $work): mixed
+    {
+        return $this->connection->transactional($work);
+    }
+
     /**
      * Ajoute les trois tables à un schéma qui ne les porte pas encore.
      */
@@ -188,9 +247,15 @@ final readonly class DbalThreadStore implements ThreadStore
                 ->addColumn(self::column('created_at', Types::DATETIME_IMMUTABLE))
                 ->addColumn(self::column('started_at', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addColumn(self::column('ended_at', Types::DATETIME_IMMUTABLE, nullable: true))
+                ->addColumn(self::column('unique_key', Types::STRING, nullable: true, length: 190))
+                ->addColumn(self::column('claims', Types::INTEGER))
+                ->addColumn(self::column('lease_token', Types::STRING, nullable: true, length: 36))
+                ->addColumn(self::column('lease_until', Types::DATETIME_IMMUTABLE, nullable: true))
                 ->addPrimaryKeyConstraint(self::primaryKey('id'))
                 ->addIndex(Index::editor()->setUnquotedName('synapse_runs_thread')->setUnquotedColumnNames('thread_id')->create())
-                ->addIndex(Index::editor()->setUnquotedName('synapse_runs_status')->setUnquotedColumnNames('status')->create())
+                ->addIndex(Index::editor()->setUnquotedName('synapse_runs_status')->setUnquotedColumnNames('status', 'lease_until')->create())
+                ->addIndex(Index::editor()->setUnquotedName('synapse_runs_agent_day')->setUnquotedColumnNames('agent', 'created_at')->create())
+                ->addIndex(Index::editor()->setUnquotedName('synapse_runs_key')->setUnquotedColumnNames('agent', 'unique_key')->setType(IndexType::UNIQUE)->create())
                 ->create())
             ->addTable(Table::editor()
                 ->setUnquotedName(self::ENTRIES)
@@ -226,7 +291,49 @@ final readonly class DbalThreadStore implements ThreadStore
             $this->date($row['created_at']) ?? throw new \LogicException('Un travail sans date de création ne peut pas exister.'),
             $this->date($row['started_at']),
             $this->date($row['ended_at']),
+            self::nullableText($row['unique_key']),
+            is_numeric($row['claims']) ? (int) $row['claims'] : 0,
         );
+    }
+
+    /**
+     * Enregistre un travail que ce jeton tient, et pose le bail qui suit.
+     */
+    private function saveHeld(Run $run, string $token, ?string $nextToken, ?\DateTimeImmutable $until): void
+    {
+        $saved = $this->connection->update(
+            self::RUNS,
+            self::valuesOf($run) + ['lease_token' => $nextToken, 'lease_until' => $until],
+            ['id' => $run->id, 'lease_token' => $token],
+            self::RUN_TYPES + ['lease_until' => Types::DATETIME_IMMUTABLE],
+        );
+
+        if (1 !== $saved) {
+            throw LeaseLost::of($run->id);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function valuesOf(Run $run): array
+    {
+        return [
+            'thread_id' => $run->threadId,
+            'agent' => $run->agent,
+            'actor' => $run->actor->identifier,
+            'actor_is_service' => $run->actor->isService,
+            'status' => $run->status->value,
+            'steps' => $run->steps,
+            'cost_micros' => $run->costMicros,
+            'limit_reached' => $run->limit?->value,
+            'error' => $run->error,
+            'created_at' => $run->createdAt,
+            'started_at' => $run->startedAt,
+            'ended_at' => $run->endedAt,
+            'unique_key' => $run->key,
+            'claims' => $run->claims,
+        ];
     }
 
     private function date(mixed $value): ?\DateTimeImmutable

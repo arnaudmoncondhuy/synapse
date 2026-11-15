@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Testing;
 
 use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\Gate;
+use ArnaudMoncondhuy\Synapse\UnknownActor;
 
 /**
  * Un juge aux réponses écrites d'avance, pour éprouver un agent sans monter de droits.
@@ -19,14 +20,20 @@ final class FixedGate implements Gate
 
     /**
      * @param array<string, string> $refusals la raison du refus, par nom d'outil
+     * @param list<string>          $unknown  les identifiants des comptes que l'application ne connaît pas
      */
     public function __construct(
         private readonly array $refusals = [],
+        private readonly array $unknown = [],
     ) {
     }
 
     public function during(Actor $actor, \Closure $work): mixed
     {
+        if (\in_array($actor->identifier, $this->unknown, true)) {
+            throw UnknownActor::of($actor->identifier);
+        }
+
         $this->actors[] = $actor->identifier;
 
         return $work();

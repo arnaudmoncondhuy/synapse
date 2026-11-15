@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Actor;
+use ArnaudMoncondhuy\Synapse\ActorRequired;
 use ArnaudMoncondhuy\Synapse\Ceiling;
+use ArnaudMoncondhuy\Synapse\DailyCeilingReached;
 use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
 use ArnaudMoncondhuy\Synapse\Engine\Agents;
+use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
@@ -17,7 +20,10 @@ use ArnaudMoncondhuy\Synapse\EntryKind;
 use ArnaudMoncondhuy\Synapse\Limit;
 use ArnaudMoncondhuy\Synapse\NothingToResume;
 use ArnaudMoncondhuy\Synapse\Progress;
+use ArnaudMoncondhuy\Synapse\ProgressKind;
 use ArnaudMoncondhuy\Synapse\Run;
+use ArnaudMoncondhuy\Synapse\RunFinished;
+use ArnaudMoncondhuy\Synapse\RunQueue;
 use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Testing\FixedGate;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryThreadStore;
@@ -32,6 +38,7 @@ use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 
 /**
  * La boucle, éprouvée sur un faux modèle et un magasin en mémoire.
@@ -284,6 +291,154 @@ final class SynapseTest extends TestCase
         self::assertSame(RunStatus::Completed, $resumed->status);
     }
 
+    public function testTheSameEventReceivedTwiceStartsOneRun(): void
+    {
+        $synapse = $this->synapse(new Script(Script::says('Rangé.')));
+
+        $first = $synapse->start('librarian', 'Un livre est rendu.', Actor::service('return-desk'), key: 'return:42');
+        $second = $synapse->start('librarian', 'Un livre est rendu.', Actor::service('return-desk'), key: 'return:42');
+        $other = $synapse->start('librarian', 'Un livre est rendu.', Actor::service('return-desk'), key: 'return:43');
+
+        self::assertSame($first->id, $second->id);
+        self::assertNotSame($first->id, $other->id);
+        self::assertCount(1, $this->store->entries($first->threadId));
+    }
+
+    public function testAnAgentWithAServiceAccountActsUnderItWhenNobodyIsNamed(): void
+    {
+        $withAccount = $this->synapse(new Script(), actsAs: Actor::service('return-desk'));
+
+        self::assertSame('return-desk', $withAccount->start('librarian', 'Un livre est rendu.')->actor->identifier);
+
+        $this->expectException(ActorRequired::class);
+        $this->synapse(new Script())->start('librarian', 'Un livre est rendu.');
+    }
+
+    public function testADailyCeilingRefusesOneRunTooMany(): void
+    {
+        $synapse = $this->synapse(new Script(), dailyCeiling: new DailyCeiling(2, 1_000_000));
+        $synapse->start('librarian', 'Un.', Actor::service('return-desk'));
+        $synapse->start('librarian', 'Deux.', Actor::service('return-desk'));
+
+        $this->clock->modify('+1 day');
+        $synapse->start('librarian', 'Le lendemain.', Actor::service('return-desk'));
+
+        $this->clock->modify('-1 day');
+        $this->expectException(DailyCeilingReached::class);
+        $synapse->start('librarian', 'Trois.', Actor::service('return-desk'));
+    }
+
+    public function testARunHeldByAnotherProgramIsLeftAloneUntilItsLeaseExpires(): void
+    {
+        $script = new Script(Script::says('Bonjour.'));
+        $synapse = $this->synapse($script);
+        $run = $synapse->start('librarian', 'Bonjour ?', Actor::person('claire'));
+        $this->store->claim($run->id, 'another-program', $this->clock->now(), $this->clock->now()->modify('+300 seconds'));
+
+        self::assertSame(RunStatus::Running, $synapse->drive($run->id)->status);
+        self::assertSame(0, $script->calls);
+
+        $this->clock->sleep(301);
+
+        self::assertSame(RunStatus::Completed, $synapse->drive($run->id)->status);
+        self::assertSame(1, $script->calls);
+    }
+
+    public function testAProgramThatLostItsLeaseStopsWithoutWritingAnything(): void
+    {
+        $script = new Script(Script::calls('count_copies', ['title' => 'Germinal']), Script::says('Jamais dit.'));
+        $events = new EventDispatcher();
+        $finished = 0;
+        $events->addListener(RunFinished::class, static function () use (&$finished): void {
+            ++$finished;
+        });
+        $synapse = $this->synapse($script, events: $events);
+        $run = $synapse->start('librarian', 'Combien ?', Actor::person('claire'));
+
+        $store = $this->store;
+        $clock = $this->clock;
+        $run = $synapse->drive($run->id, static function (Progress $progress) use ($store, $clock, $run): void {
+            if (ProgressKind::ToolStarted === $progress->kind) {
+                // Pendant que l'outil tourne, le bail échoit et un autre programme reprend le travail.
+                $store->expireLease($run->id);
+                $store->claim($run->id, 'another-program', $clock->now(), $clock->now()->modify('+300 seconds'));
+            }
+        });
+
+        self::assertSame(RunStatus::Running, $run->status);
+        self::assertSame(1, $script->calls);
+        self::assertSame(0, $finished);
+        self::assertSame([EntryKind::UserMessage, EntryKind::AssistantMessage, EntryKind::ToolStarted], $this->kinds($run->threadId));
+    }
+
+    public function testAbandonedRunsAreRecoveredOnTheSpotOrThroughTheQueue(): void
+    {
+        $run = $this->interruptedDuring('count_copies');
+
+        $queue = new class implements RunQueue {
+            /** @var list<string> */
+            public array $pushed = [];
+
+            public function push(string $runId): void
+            {
+                $this->pushed[] = $runId;
+            }
+        };
+        self::assertSame(1, $this->synapse(new Script(), queue: $queue)->recover());
+        self::assertSame([$run->id], $queue->pushed);
+
+        self::assertSame(1, $this->synapse(new Script(Script::says('Trois.')))->recover());
+        self::assertSame(RunStatus::Completed, $this->store->run($run->id)?->status);
+        self::assertSame(0, $this->synapse(new Script())->recover());
+    }
+
+    public function testDeferringNeedsAQueue(): void
+    {
+        $this->expectException(\LogicException::class);
+        $this->synapse(new Script())->defer('run-1');
+    }
+
+    public function testTheApplicationIsToldOnceWhenARunFinishes(): void
+    {
+        $events = new EventDispatcher();
+        $heard = [];
+        $events->addListener(RunFinished::class, static function (RunFinished $event) use (&$heard): void {
+            $heard[] = $event->run->status;
+        });
+        $synapse = $this->synapse(new Script(Script::says('Bonjour.')), events: $events);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
+        $synapse->drive($run->id);
+
+        self::assertSame([RunStatus::Completed], $heard);
+    }
+
+    public function testARunTakenUpTooManyTimesIsAbandoned(): void
+    {
+        $synapse = $this->synapse(new Script());
+        $run = $synapse->start('librarian', 'Bonjour ?', Actor::person('claire'));
+
+        for ($i = 0; $i < 5; ++$i) {
+            $this->store->claim($run->id, 'crashing-program', $this->clock->now(), $this->clock->now());
+            $this->clock->sleep(1);
+        }
+
+        $run = $synapse->drive($run->id);
+
+        self::assertSame(RunStatus::Failed, $run->status);
+        self::assertStringContainsString('repris 5 fois sans aboutir', (string) $run->error);
+    }
+
+    public function testARunWhoseAccountIsUnknownFails(): void
+    {
+        $synapse = $this->synapse(new Script(), gate: new FixedGate(unknown: ['ghost']));
+
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('ghost'))->id);
+
+        self::assertSame(RunStatus::Failed, $run->status);
+        self::assertStringContainsString('« ghost »', (string) $run->error);
+    }
+
     public function testAFinishedRunIsNotDrivenAgain(): void
     {
         $script = new Script(Script::says('Bonjour.'));
@@ -342,7 +497,7 @@ final class SynapseTest extends TestCase
         $run = Run::pending('run-1', $thread->id, 'librarian', Actor::person('claire'), $now)->started($now)->afterModelCall(0);
 
         $this->store->openThread($thread);
-        $this->store->saveRun($run);
+        $this->store->createRun($run);
         $this->store->append($thread->id, $run->id, EntryKind::UserMessage, ['message' => $transcript->record(Message::ofUser('Occupe-toi de Germinal.'))]);
         $this->store->append($thread->id, $run->id, EntryKind::AssistantMessage, ['message' => $transcript->record(Message::ofAssistant(new ToolCall('', $tool, ['title' => 'Germinal'])))]);
         $this->store->append($thread->id, $run->id, EntryKind::ToolStarted, ['tool' => $tool, 'call' => '']);
@@ -350,8 +505,17 @@ final class SynapseTest extends TestCase
         return $run;
     }
 
-    private function synapse(Script $script, ?Ceiling $ceiling = null, ?Price $price = null, ?FixedGate $gate = null, int $toolResultLimit = 24000): Synapse
-    {
+    private function synapse(
+        Script $script,
+        ?Ceiling $ceiling = null,
+        ?Price $price = null,
+        ?FixedGate $gate = null,
+        int $toolResultLimit = 24000,
+        ?RunQueue $queue = null,
+        ?EventDispatcher $events = null,
+        ?Actor $actsAs = null,
+        ?DailyCeiling $dailyCeiling = null,
+    ): Synapse {
         $definition = new AgentDefinition(
             'librarian',
             $this->instructions,
@@ -361,9 +525,20 @@ final class SynapseTest extends TestCase
             $price ?? new Price(0.0, 0.0, 0.0),
             $ceiling ?? new Ceiling(1_000_000, 20, 600),
             new NamedToolbox(new Toolbox([$this->shelf]), ['count_copies', 'lend_copy', 'burn_shelf']),
+            $actsAs,
+            $dailyCeiling,
         );
 
-        return new Synapse($this->store, new Agents(new ServiceLocator(['librarian' => static fn (): AgentDefinition => $definition])), $gate ?? new FixedGate(), $this->clock, $toolResultLimit);
+        return new Synapse(
+            $this->store,
+            new Agents(new ServiceLocator(['librarian' => static fn (): AgentDefinition => $definition])),
+            $gate ?? new FixedGate(),
+            $this->clock,
+            $toolResultLimit,
+            300,
+            $queue,
+            $events,
+        );
     }
 
     /**
