@@ -50,6 +50,7 @@
         "phpunit/phpunit": "^13.3",
         "rector/rector": "^2.6",
         "symfony/framework-bundle": "^8.1",
+        "symfony/http-client": "^8.1",
         "symfony/security-core": "^8.1"
     },
     "suggest": {

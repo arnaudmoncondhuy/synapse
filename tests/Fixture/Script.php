@@ -12,6 +12,7 @@ use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockPlatformFactory;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\HttpClient\Exception\TransportException;
 
 /**
  * Un faux modèle qui rejoue, dans l'ordre, des réponses écrites d'avance.
@@ -31,6 +32,14 @@ final class Script
     public function __construct(ResultInterface ...$answers)
     {
         $this->answers = array_values($answers);
+    }
+
+    /**
+     * Un appel resté muet jusqu'à la coupure de la connexion.
+     */
+    public static function stalls(): Outage
+    {
+        return new Outage();
     }
 
     public static function says(string $text, int $promptTokens = 0, int $completionTokens = 0): TextResult
@@ -64,7 +73,13 @@ final class Script
             }
             $this->offeredTools[] = $offered;
 
-            return $this->answers[$this->calls++] ?? throw new \LogicException('Le faux modèle a été appelé une fois de trop.');
+            $answer = $this->answers[$this->calls++] ?? throw new \LogicException('Le faux modèle a été appelé une fois de trop.');
+
+            if ($answer instanceof Outage) {
+                throw new TransportException('Idle timeout reached.');
+            }
+
+            return $answer;
         });
     }
 }

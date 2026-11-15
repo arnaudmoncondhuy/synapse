@@ -37,6 +37,7 @@ use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as TransportException;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 
 /**
  * Le moteur : il lance des travaux et les fait avancer, pas à pas.
@@ -210,8 +211,9 @@ final readonly class Synapse
     /**
      * Demande au modèle la suite du fil.
      *
-     * Une panne passagère du fournisseur fait redemander, après une attente. Le texte arrivé
-     * avant la panne a déjà été transmis à qui écoute.
+     * Une panne passagère du fournisseur ou du réseau fait redemander, après une attente : un
+     * appel au modèle n'agit sur rien, le refaire est sans risque. Le texte arrivé avant la panne
+     * a déjà été transmis à qui écoute.
      *
      * @param list<Tool>                            $tools    les outils offerts au modèle
      * @param list<\ArnaudMoncondhuy\Synapse\Entry> $entries
@@ -255,8 +257,12 @@ final readonly class Synapse
                 $usage = $result->getMetadata()->get('token_usage');
 
                 return [$message, $usage instanceof TokenUsageInterface ? $usage : null, (int) ((hrtime(true) - $startedAt) / 1_000_000)];
-            } catch (PlatformException $failure) {
-                if (!$failure instanceof RetryableExceptionInterface || !isset(self::RETRY_DELAYS[$attempt])) {
+            } catch (PlatformException|TransportExceptionInterface $failure) {
+                // Passager : ce que la plateforme dit pouvoir redemander, et toute coupure du réseau,
+                // dont un appel resté muet jusqu'au délai du client HTTP.
+                $transient = $failure instanceof RetryableExceptionInterface || $failure instanceof TransportExceptionInterface;
+
+                if (!$transient || !isset(self::RETRY_DELAYS[$attempt])) {
                     throw $failure;
                 }
 

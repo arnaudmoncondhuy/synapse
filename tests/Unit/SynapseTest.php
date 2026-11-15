@@ -255,6 +255,34 @@ final class SynapseTest extends TestCase
         self::assertLessThan(1200, mb_strlen($content));
     }
 
+    public function testASilentCallIsAskedAgainAndTheRunGoesOn(): void
+    {
+        $script = new Script(Script::stalls(), Script::says('Bonjour.'));
+        $synapse = $this->synapse($script);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
+
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame(1, $run->steps);
+        self::assertSame(2, $script->calls);
+    }
+
+    public function testACallThatStaysSilentThreeTimesFailsTheRunWhichCanBeResumed(): void
+    {
+        $script = new Script(Script::stalls(), Script::stalls(), Script::stalls(), Script::says('Bonjour.'));
+        $synapse = $this->synapse($script);
+
+        $failed = $synapse->drive($synapse->start('librarian', 'Bonjour ?', Actor::person('claire'))->id);
+
+        self::assertSame(RunStatus::Failed, $failed->status);
+        self::assertStringContainsString('Idle timeout reached.', (string) $failed->error);
+        self::assertSame(EntryKind::Note, $this->store->entries($failed->threadId)[1]->kind);
+
+        $resumed = $synapse->drive($synapse->resume($failed->threadId)->id);
+
+        self::assertSame(RunStatus::Completed, $resumed->status);
+    }
+
     public function testAFinishedRunIsNotDrivenAgain(): void
     {
         $script = new Script(Script::says('Bonjour.'));
