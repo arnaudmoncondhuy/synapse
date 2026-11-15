@@ -213,7 +213,12 @@ final readonly class Synapse
      * travail déjà fini, ou qu'un autre programme mène, ne fait rien et rend son état du moment.
      * Mener un travail dont le programme a disparu le reprend là où le fil s'arrête.
      *
+     * Une erreur levée par qui écoute traverse cet appel : le travail reste pris en charge jusqu'à
+     * l'échéance de son bail, puis se reprend comme après une coupure.
+     *
      * @param (\Closure(Progress): void)|null $listener appelé à chaque signe de vie du travail
+     *
+     * @param-immediately-invoked-callable $listener
      *
      * @throws UnknownRun quand le travail n'existe pas
      */
