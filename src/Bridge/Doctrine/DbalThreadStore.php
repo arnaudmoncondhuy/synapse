@@ -25,6 +25,8 @@ use Doctrine\DBAL\Schema\PrimaryKeyConstraint;
 use Doctrine\DBAL\Schema\Schema;
 use Doctrine\DBAL\Schema\Table;
 use Doctrine\DBAL\Types\Types;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Clock\NativeClock;
 
 /**
  * Les fils, leurs travaux et leurs lignes, dans trois tables de la base de l'application.
@@ -46,8 +48,12 @@ final readonly class DbalThreadStore implements ThreadStore
         'waits_until' => Types::DATETIME_IMMUTABLE,
     ];
 
+    /**
+     * @param ClockInterface $clock l'heure qu'il est, pour dater les lignes : celle de la machine, à défaut
+     */
     public function __construct(
         private Connection $connection,
+        private ClockInterface $clock = new NativeClock(),
     ) {
     }
 
@@ -208,7 +214,7 @@ final readonly class DbalThreadStore implements ThreadStore
             }
 
             $last = $this->connection->fetchOne('SELECT MAX(sequence) FROM '.self::ENTRIES.' WHERE thread_id = ?', [$threadId]);
-            $entry = new Entry($threadId, $runId, (is_numeric($last) ? (int) $last : 0) + 1, $kind, $payload, new \DateTimeImmutable());
+            $entry = new Entry($threadId, $runId, (is_numeric($last) ? (int) $last : 0) + 1, $kind, $payload, $this->clock->now());
 
             // Deux programmes qui écriraient le même rang sont départagés par la clé primaire.
             $this->connection->insert(self::ENTRIES, [

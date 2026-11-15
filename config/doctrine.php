@@ -18,7 +18,7 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 return static function (ContainerConfigurator $container): void {
     $container->services()
         ->set(DbalThreadStore::class)
-            ->args([service('doctrine.dbal.default_connection')])
+            ->args([service('doctrine.dbal.default_connection'), service('synapse.clock')])
         ->alias(ThreadStore::class, DbalThreadStore::class)
 
         ->set(DbalNoteStore::class)

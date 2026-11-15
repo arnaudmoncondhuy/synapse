@@ -14,9 +14,11 @@ use ArnaudMoncondhuy\Synapse\Run;
 use ArnaudMoncondhuy\Synapse\RunAlreadyStarted;
 use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Thread;
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Schema\Schema;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\MockClock;
 
 /**
  * Le magasin en base, éprouvé sur une vraie base, en mémoire.
@@ -28,9 +30,12 @@ final class DbalThreadStoreTest extends TestCase
 
     private DbalThreadStore $store;
 
+    private Connection $connection;
+
     protected function setUp(): void
     {
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $this->connection = $connection;
         $this->store = new DbalThreadStore($connection);
 
         foreach ($this->store->configureSchema(new Schema())->toSql($connection->getDatabasePlatform()) as $statement) {
@@ -184,6 +189,10 @@ final class DbalThreadStoreTest extends TestCase
         self::assertSame(EntryKind::UserMessage, $entries[0]->kind);
         self::assertSame(['message' => ['content' => 'Combien d\'exemplaires ?']], $entries[0]->payload);
         self::assertSame(['code' => 'limit_reached', 'limit' => 'steps'], $entries[1]->payload);
+
+        // Une ligne porte l'heure de l'horloge qu'on donne au magasin.
+        $dated = new DbalThreadStore($this->connection, new MockClock('2026-11-16 09:30:00'));
+        self::assertEquals(new \DateTimeImmutable('2026-11-16 09:30:00'), $dated->append('018f0000-0000-7000-8000-00000000feed', $run, EntryKind::Note, [])->createdAt);
 
         // Seule la suite du fil se lit, quand on dit après quel rang.
         self::assertSame([2], array_map(static fn (Entry $entry): int => $entry->sequence, $this->store->entries($thread, 1)));

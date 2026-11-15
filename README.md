@@ -146,6 +146,7 @@ Les arguments d'un outil sont souvent des identifiants. Un outil qui tient le co
 | Un geste sensible attend une personne | la règle d'accord de l'agent ; qui accorde exécute, sous son identité et avec ses droits ; sans réponse dans le délai, le geste n'est pas fait et le travail est annulé |
 | Un refus s'explique | arguments à corriger, droit qui manque, règle du métier, panne : quatre réponses que le modèle distingue |
 | Un fil ne grossit pas sans fin | au-delà du seuil de son cran, le début du fil est résumé en une ligne ; les lignes résumées restent en base, la fin du fil et la demande en cours sont gardées mot pour mot |
+| L'heure est celle qu'on lui donne | tout ce que le moteur date vient du service `synapse.clock` : une application le remplace pour rejouer un jour donné |
 | Le fournisseur peut garder le début en cache | ce que le modèle reçoit ne dépend que du fil : consigne, outils, résumé, puis les messages dans leur ordre ; chaque demande porte l'heure où elle a été posée |
 | Une tâche large ne remplit pas le fil | l'outil `delegate` du moteur : le travail confié a son fil, et seul son compte rendu revient ; rejoué après une coupure, l'appel retrouve le même travail |
 | Aucun travail sans borne | plafonds de coût, de pas et de durée par travail ; plafond du jour pour un agent qui se déclenche seul |
