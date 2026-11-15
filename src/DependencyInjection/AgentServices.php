@@ -11,10 +11,13 @@ use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalRule;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
+use ArnaudMoncondhuy\Synapse\Engine\Memory;
+use ArnaudMoncondhuy\Synapse\Engine\MemoryScope;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
 use ArnaudMoncondhuy\Synapse\Engine\Skills;
 use ArnaudMoncondhuy\Synapse\Engine\Synapse;
+use ArnaudMoncondhuy\Synapse\NoteStore;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -42,10 +45,16 @@ final class AgentServices
     public const string APPROVALS_PARAMETER = 'synapse.agent_approvals';
 
     /**
-     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                   $tiers
-     * @param int                                                                                                                                                                                                                                                                     $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
-     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                     $skills          les fiches de méthode, par nom
-     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
+     * Le paramètre où sont nommés les agents qui tiennent des notes, pour que
+     * {@see RefuseMissingNoteStorePass} refuse une application qui n'a nulle part où les ranger.
+     */
+    public const string MEMORY_PARAMETER = 'synapse.agents_with_memory';
+
+    /**
+     * @param array<string, array{platform: string, model: string, options: array<string, mixed>, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>                                                                                                                                                                      $tiers
+     * @param int                                                                                                                                                                                                                                                                                                                                        $toolResultLimit la taille au-delà de laquelle un résultat d'outil est coupé
+     * @param array<string, array{file: string, summary: string}>                                                                                                                                                                                                                                                                                        $skills          les fiches de méthode, par nom
+     * @param array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, memory?: array{per: string, notebook: ?string}, briefing: ?string, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}> $agents
      */
     public static function register(ContainerBuilder $container, array $tiers, array $agents, int $toolResultLimit, int $leaseSeconds, array $skills = []): void
     {
@@ -58,6 +67,7 @@ final class AgentServices
         $definitions = [];
         $tools = [];
         $approvals = [];
+        $remembering = [];
 
         foreach ($agents as $name => $agent) {
             $tier = $tiers[$agent['tier']] ?? null;
@@ -131,7 +141,17 @@ final class AgentServices
                 $tier['summarize_above'],
                 [],
                 new Definition(Skills::class, [$opened]),
+                isset($agent['memory']) ? new Definition(Memory::class, [
+                    new Reference(NoteStore::class),
+                    (new Definition(MemoryScope::class, [$agent['memory']['per']]))->setFactory([MemoryScope::class, 'from']),
+                    $agent['memory']['notebook'] ?? $name,
+                ]) : null,
+                null === $agent['briefing'] ? null : new Reference($agent['briefing']),
             ]));
+            if (isset($agent['memory'])) {
+                $remembering[] = $name;
+            }
+
             $definitions[$name] = new Reference('synapse.agent.'.$name);
         }
 
@@ -141,6 +161,7 @@ final class AgentServices
 
         $container->setParameter(self::TOOLS_PARAMETER, $tools);
         $container->setParameter(self::APPROVALS_PARAMETER, $approvals);
+        $container->setParameter(self::MEMORY_PARAMETER, $remembering);
         $container->getDefinition(Agents::class)->setArgument(0, ServiceLocatorTagPass::register($container, $definitions));
     }
 }

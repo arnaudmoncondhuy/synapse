@@ -69,7 +69,7 @@ final readonly class Transcript
 
             $message = $this->read($entry);
             $messages[] = $message instanceof UserMessage
-                ? new UserMessage(new Text(self::stamp($entry->createdAt)), ...$message->getContent())
+                ? new UserMessage(new Text(self::preamble($entry)), ...$message->getContent())
                 : $message;
         }
 
@@ -194,7 +194,7 @@ final readonly class Transcript
             $content = self::text($entry->payload['message']['content'] ?? null);
 
             if (EntryKind::UserMessage === $entry->kind) {
-                $lines[] = \sprintf('Demande %s : %s', self::stamp($entry->createdAt), $content);
+                $lines[] = \sprintf('Demande %s : %s', self::preamble($entry), $content);
             } elseif (EntryKind::ToolResult === $entry->kind) {
                 $lines[] = 'Résultat de l\'outil : '.(mb_strlen($content) > $resultSize ? mb_substr($content, 0, $resultSize).' […]' : $content);
             } else {
@@ -227,6 +227,11 @@ final readonly class Transcript
         foreach ($entries as $entry) {
             if (EntryKind::UserMessage === $entry->kind) {
                 $request = $entry->sequence <= $until ? self::text($entry->payload['message']['content'] ?? null) : null;
+                $context = self::context($entry);
+
+                if (null !== $request && '' !== $context) {
+                    $request .= " »\n\nAvec elle, tu avais reçu ceci :\n".$context."\n« fin de ce que tu avais reçu";
+                }
             }
         }
 
@@ -312,6 +317,42 @@ final readonly class Transcript
         }
 
         return false;
+    }
+
+    /**
+     * Ce qui précède une demande dans ce que lit le modèle : son heure, puis ce que l'agent a
+     * reçu d'office avec elle.
+     */
+    private static function preamble(Entry $entry): string
+    {
+        $context = self::context($entry);
+
+        return self::stamp($entry->createdAt).('' === $context ? '' : "\n".$context."\n\nLa demande :");
+    }
+
+    /**
+     * Le contexte du sujet et le sommaire des notes enregistrés avec une demande.
+     */
+    private static function context(Entry $entry): string
+    {
+        $parts = [];
+
+        if (\is_string($entry->payload['briefing'] ?? null)) {
+            $parts[] = "Ce que l'application sait du sujet :\n".$entry->payload['briefing'];
+        }
+
+        if (\is_array($entry->payload['notes'] ?? null)) {
+            $lines = [];
+            foreach ($entry->payload['notes'] as $note) {
+                if (\is_array($note) && \is_string($note['name'] ?? null) && \is_string($note['summary'] ?? null)) {
+                    $lines[] = \sprintf('- %s : %s', $note['name'], $note['summary']);
+                }
+            }
+
+            $parts[] = [] === $lines ? "Tu n'as encore aucune note." : "Le sommaire de tes notes :\n".implode("\n", $lines);
+        }
+
+        return implode("\n\n", $parts);
     }
 
     /**

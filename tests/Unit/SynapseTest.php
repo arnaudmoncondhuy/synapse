@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Actor;
 use ArnaudMoncondhuy\Synapse\ActorRequired;
 use ArnaudMoncondhuy\Synapse\ApprovalNotAllowed;
 use ArnaudMoncondhuy\Synapse\ApprovalRequested;
+use ArnaudMoncondhuy\Synapse\Briefing;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\DailyCeilingReached;
 use ArnaudMoncondhuy\Synapse\Engine\AgentDefinition;
@@ -15,6 +16,8 @@ use ArnaudMoncondhuy\Synapse\Engine\Agents;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalRule;
 use ArnaudMoncondhuy\Synapse\Engine\ApprovalScope;
 use ArnaudMoncondhuy\Synapse\Engine\DailyCeiling;
+use ArnaudMoncondhuy\Synapse\Engine\Memory;
+use ArnaudMoncondhuy\Synapse\Engine\MemoryScope;
 use ArnaudMoncondhuy\Synapse\Engine\NamedToolbox;
 use ArnaudMoncondhuy\Synapse\Engine\Price;
 use ArnaudMoncondhuy\Synapse\Engine\Skills;
@@ -31,6 +34,7 @@ use ArnaudMoncondhuy\Synapse\RunFinished;
 use ArnaudMoncondhuy\Synapse\RunQueue;
 use ArnaudMoncondhuy\Synapse\RunStatus;
 use ArnaudMoncondhuy\Synapse\Testing\FixedGate;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryNoteStore;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryThreadStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Script;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Shelf;
@@ -748,6 +752,71 @@ final class SynapseTest extends TestCase
         self::assertStringContainsString('Aucune fiche ne s\'appelle « lost_book ». Fiches disponibles : damaged_book.', $entries[6]->payload['message']['content']);
     }
 
+    public function testAFactNotedInOneThreadIsRecalledInAnotherOfTheSameOwner(): void
+    {
+        $memory = new Memory(new InMemoryNoteStore(), MemoryScope::Owner, 'librarian');
+        $rule = new ApprovalRule(ApprovalScope::Writes, 3600);
+
+        $first = new Script(
+            Script::calls(Memory::WRITE, ['name' => 'gouts-de-lecture', 'summary' => 'Elle préfère les romans courts.', 'text' => 'Moins de deux cents pages, et pas de poésie.']),
+            Script::calls(Memory::WRITE, ['name' => 'Goûts !', 'summary' => 'x', 'text' => 'y']),
+            Script::says('Entendu.'),
+        );
+        $synapse = $this->synapse($first, approval: $rule, memory: $memory);
+        $run = $synapse->drive($synapse->start('librarian', 'Je préfère les romans courts.', Actor::person('claire'), owner: 'claire')->id);
+        $entries = $this->store->entries($run->threadId);
+
+        self::assertSame(RunStatus::Completed, $run->status, 'Écrire une note ne demande l\'accord de personne.');
+        self::assertSame([], $entries[0]->payload['notes']);
+        self::assertStringContainsString('Tu n\'as encore aucune note.', $first->inputs[0]);
+        self::assertStringContainsString('Tu tiens des notes d\'un échange à l\'autre.', $first->inputs[0]);
+        self::assertSame('La note « gouts-de-lecture » est écrite.', $entries[3]->payload['message']['content']);
+        self::assertTrue($entries[6]->payload['failed']);
+        self::assertStringContainsString('Le nom d\'une note s\'écrit en minuscules sans accent', $entries[6]->payload['message']['content']);
+
+        // Un autre fil de la même personne : le sommaire lui est rappelé, et la note s'ouvre.
+        $second = new Script(Script::calls(Memory::READ, ['name' => 'gouts-de-lecture']), Script::says('Voici un roman court.'));
+        $synapse = $this->synapse($second, approval: $rule, memory: $memory);
+        $run = $synapse->drive($synapse->start('librarian', 'Conseille-moi un livre.', Actor::person('claire'), owner: 'claire')->id);
+
+        self::assertStringContainsString('Le sommaire de tes notes :\n- gouts-de-lecture : Elle préfère les romans courts.', $second->inputs[0]);
+        self::assertStringNotContainsString('accord d\'une personne : lend_copy, burn_shelf, write_note', $second->inputs[0], 'Un outil du moteur n\'attend personne.');
+        self::assertSame('Moins de deux cents pages, et pas de poésie.', $this->store->entries($run->threadId)[3]->payload['message']['content']);
+
+        // Le fil d'une autre personne ne voit pas ces notes ; un fil sans propriétaire n'a pas de carnet.
+        $other = new Script(Script::says('Bonjour.'));
+        $this->synapse($other, memory: $memory)->drive($this->synapse($other, memory: $memory)->start('librarian', 'Bonjour ?', Actor::person('bruno'), owner: 'bruno')->id);
+        $nobody = new Script(Script::says('Bonjour.'));
+        $this->synapse($nobody, memory: $memory)->drive($this->synapse($nobody, memory: $memory)->start('librarian', 'Bonjour ?', Actor::person('bruno'))->id);
+
+        self::assertStringContainsString('Tu n\'as encore aucune note.', $other->inputs[0]);
+        self::assertContains(Memory::WRITE, $other->offeredTools[0]);
+        self::assertStringNotContainsString('sommaire de tes notes', $nobody->inputs[0]);
+        self::assertNotContains(Memory::WRITE, $nobody->offeredTools[0]);
+    }
+
+    public function testTheApplicationTellsTheAgentWhatItKnowsOfTheSubjectWithEachRequest(): void
+    {
+        $gate = new FixedGate();
+        $briefing = new class($gate) implements Briefing {
+            public function __construct(private readonly FixedGate $gate)
+            {
+            }
+
+            public function about(Thread $thread, Actor $actor): string
+            {
+                return \sprintf('Fiche %s, lue au nom de %s : deux emprunts en cours.', $thread->subject ?? '?', $this->gate->actor()->identifier ?? 'personne');
+            }
+        };
+        $script = new Script(Script::says('Elle a deux emprunts.'));
+        $synapse = $this->synapse($script, gate: $gate, briefing: $briefing);
+
+        $run = $synapse->drive($synapse->start('librarian', 'Où en est-elle ?', Actor::person('claire'), subject: 'member:7')->id);
+
+        self::assertSame('Fiche member:7, lue au nom de claire : deux emprunts en cours.', $this->store->entries($run->threadId)[0]->payload['briefing']);
+        self::assertStringContainsString('Ce que l\'application sait du sujet :\nFiche member:7, lue au nom de claire : deux emprunts en cours.\n\nLa demande :', $script->inputs[0]);
+    }
+
     public function testEachRequestTellsTheModelWhenItWasMade(): void
     {
         $script = new Script(Script::says('Bonjour.'));
@@ -848,6 +917,8 @@ final class SynapseTest extends TestCase
         ?ApprovalRule $approval = null,
         int $summarizeAbove = 100_000,
         ?Skills $skills = null,
+        ?Memory $memory = null,
+        ?Briefing $briefing = null,
     ): Synapse {
         $definition = new AgentDefinition(
             'librarian',
@@ -864,6 +935,8 @@ final class SynapseTest extends TestCase
             $summarizeAbove,
             ['lend_copy' => $this->shelf, 'burn_shelf' => $this->shelf],
             $skills ?? new Skills(),
+            $memory,
+            $briefing,
         );
 
         return new Synapse(

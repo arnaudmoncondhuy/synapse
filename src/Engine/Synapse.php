@@ -148,7 +148,7 @@ final readonly class Synapse
         }
 
         try {
-            return $this->store->transactional(function () use ($agent, $input, $actor, $threadId, $subject, $owner, $key, $now): Run {
+            return $this->store->transactional(function () use ($agent, $definition, $input, $actor, $threadId, $subject, $owner, $key, $now): Run {
                 if (null === $threadId) {
                     $thread = new Thread(self::newId(), $agent, $subject, $owner, $now);
                     $this->store->openThread($thread);
@@ -161,7 +161,7 @@ final readonly class Synapse
                 $this->store->createRun($run);
                 $this->store->append($thread->id, $run->id, EntryKind::UserMessage, [
                     'message' => $this->transcript->record(Message::ofUser($input)),
-                ]);
+                ] + $this->contextOf($definition, $thread, $actor));
 
                 return $run;
             });
@@ -414,7 +414,7 @@ final readonly class Synapse
         }
 
         // Les outils du moteur lui-même : ils ne touchent pas aux données de l'application.
-        array_push($tools, ...$agent->ownTools());
+        array_push($tools, ...$agent->ownTools(null !== $this->notebookOf($agent, $run)));
 
         $entries = [];
 
@@ -492,7 +492,7 @@ final readonly class Synapse
      */
     private function ask(AgentDefinition $agent, array $tools, array $withheld, array $entries, ?\Closure $listener): array
     {
-        $messages = $this->transcript->messages($entries, $agent->instructions().$agent->skills->note().self::withheldNote($withheld).self::approvalNote($agent, $tools));
+        $messages = $this->transcript->messages($entries, $agent->instructions().$agent->skills->note().($agent->memory?->note() ?? '').self::withheldNote($withheld).self::approvalNote($agent, $tools));
         $options = ['stream' => true] + $agent->options;
 
         if ([] !== $tools) {
@@ -672,7 +672,7 @@ final readonly class Synapse
 
         try {
             $content = $agent->owns($call->getName())
-                ? $this->own($agent, $call)
+                ? $this->own($run, $agent, $call)
                 : $this->toolResults->convert($agent->toolbox->execute($call)) ?? '';
         } catch (\DomainException $refused) {
             // Un outil du moteur qui dit non : le modèle lit pourquoi, et rien n'a été fait.
@@ -709,14 +709,70 @@ final readonly class Synapse
      *
      * @throws \DomainException quand l'outil refuse ce qu'on lui demande
      */
-    private function own(AgentDefinition $agent, ToolCall $call): string
+    private function own(Run $run, AgentDefinition $agent, ToolCall $call): string
     {
-        $arguments = $call->getArguments();
+        $text = static fn (string $name): string => \is_string($call->getArguments()[$name] ?? null) ? $call->getArguments()[$name] : '';
+
+        if (Skills::TOOL === $call->getName()) {
+            return $agent->skills->open($text('name'));
+        }
+
+        $notebook = $this->notebookOf($agent, $run);
+        if (null === $agent->memory || null === $notebook) {
+            throw new \DomainException('Ce fil n\'a pas de carnet de notes');
+        }
 
         return match ($call->getName()) {
-            Skills::TOOL => $agent->skills->open(\is_string($arguments['name'] ?? null) ? $arguments['name'] : ''),
-            default => throw new \DomainException('Cet outil n\'existe pas.'),
+            Memory::WRITE => $agent->memory->write($notebook, $text('name'), $text('summary'), $text('text'), $this->clock->now()),
+            Memory::READ => $agent->memory->read($notebook, $text('name')),
+            default => throw new \DomainException('Cet outil n\'existe pas'),
         };
+    }
+
+    /**
+     * Le carnet où un travail range ses notes. Rien, pour un agent sans mémoire ou un fil sans le
+     * repère que sa mémoire réclame.
+     */
+    private function notebookOf(AgentDefinition $agent, Run $run): ?string
+    {
+        if (null === $agent->memory) {
+            return null;
+        }
+
+        $thread = $this->store->thread($run->threadId);
+
+        return null === $thread ? null : $agent->memory->notebookOf($thread);
+    }
+
+    /**
+     * Ce que l'agent reçoit d'office avec une demande : le contexte du sujet, dit par
+     * l'application, et le sommaire de ses notes.
+     *
+     * Les deux sont lus au moment où la demande est posée et enregistrés avec elle : le fil dit
+     * ainsi ce que l'agent savait, et ce que le modèle relit ne change plus.
+     *
+     * @return array{briefing?: string, notes?: list<array{name: string, summary: string}>}
+     */
+    private function contextOf(AgentDefinition $agent, Thread $thread, Actor $actor): array
+    {
+        $context = [];
+        $briefing = $agent->briefing;
+
+        if (null !== $briefing) {
+            // Sous l'identité de l'acteur : l'agent ne reçoit que ce que son acteur a le droit de lire.
+            $said = $this->gate->during($actor, static fn (): ?string => $briefing->about($thread, $actor));
+
+            if (null !== $said && '' !== trim($said)) {
+                $context['briefing'] = trim($said);
+            }
+        }
+
+        $notebook = $agent->memory?->notebookOf($thread);
+        if (null !== $agent->memory && null !== $notebook) {
+            $context['notes'] = $agent->memory->index($notebook);
+        }
+
+        return $context;
     }
 
     /**
@@ -903,7 +959,8 @@ final readonly class Synapse
     {
         $names = [];
         foreach ($tools as $tool) {
-            if ($agent->approval->covers($tool)) {
+            // Les outils du moteur ne touchent pas aux données de l'application : ils n'attendent personne.
+            if (!$agent->owns($tool->getName()) && $agent->approval->covers($tool)) {
                 $names[] = $tool->getName();
             }
         }

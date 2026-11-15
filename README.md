@@ -71,6 +71,19 @@ synapse:
             skills: [late_return]
 ```
 
+Un agent peut tenir des notes, qu'il écrit lui-même et retrouve d'un fil à l'autre, et recevoir de
+l'application ce qu'elle sait du sujet du fil :
+
+```yaml
+        desk:
+            memory: { per: owner }                  # ou agent, ou subject
+            briefing: App\Agent\MemberBriefing      # un service qui tient le contrat Briefing
+```
+
+Le sommaire des notes et le contexte du sujet sont lus quand la demande est posée, et enregistrés
+avec elle : le fil dit ce que l'agent savait. Le moteur offre à l'agent les outils `write_note` et
+`read_note`, qui n'attendent l'accord de personne.
+
 `approval` est la règle d'accord de l'agent, obligatoire dès qu'un de ses outils écrit : `nothing`
 (il agit seul), `destructive` (ce qui ne se rattrape pas attend une personne) ou `writes` (toute
 écriture attend une personne). `hours` est le temps laissé à la décision.
@@ -123,7 +136,8 @@ Les arguments d'un outil sont souvent des identifiants. Un outil qui tient le co
 
 Un agent qui nomme un cran, une consigne ou un outil qui n'existe pas ; un cran sans prix ; un
 agent sans plafond ; un agent à compte de service sans plafond du jour ; un outil qui ne dit pas
-s'il lit ou s'il écrit ; un agent qui nomme une fiche qui n'existe pas ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
+s'il lit ou s'il écrit ; un agent qui nomme une fiche qui n'existe pas ; un agent qui tient des
+notes sans magasin où les ranger ; un agent qui écrit sans règle d'accord, ou qui fait attendre sans dire
 combien de temps ; l'absence de magasin pour les fils ; l'absence de juge des droits. Chaque
 refus nomme toutes les fautes, et le remède.
 
@@ -140,10 +154,10 @@ garde les siens.
 | `symfony/config`, `symfony/dependency-injection`, `symfony/http-kernel` | la classe de bundle et ses refus de compilation |
 | `symfony/clock`, `symfony/uid`, `symfony/serializer` | l'heure, les identifiants, l'enregistrement des messages |
 
-Trois ponts se montent seuls quand leur paquet est installé : le magasin en base
-(`doctrine/doctrine-bundle`), le juge des droits (`arnaudmoncondhuy/authorization`) et la file
-(`symfony/messenger`). Une application qui fait autrement déclare son propre service sous le
-contrat : `ThreadStore`, `Gate`, `RunQueue`.
+Trois ponts se montent seuls quand leur paquet est installé : les magasins en base, pour les fils
+et pour les notes (`doctrine/doctrine-bundle`), le juge des droits (`arnaudmoncondhuy/authorization`)
+et la file (`symfony/messenger`). Une application qui fait autrement déclare son propre service sous
+le contrat : `ThreadStore`, `NoteStore`, `Gate`, `RunQueue`.
 
 ## Qualité
 

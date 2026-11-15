@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Engine;
 
 use ArnaudMoncondhuy\Synapse\Actor;
+use ArnaudMoncondhuy\Synapse\Briefing;
 use ArnaudMoncondhuy\Synapse\Ceiling;
 use ArnaudMoncondhuy\Synapse\DescribesGesture;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -30,6 +31,8 @@ final readonly class AgentDefinition
      * @param array<string, DescribesGesture> $describers       ceux de ses outils qui savent dire leur geste en
      *                                                          clair, par nom d'outil
      * @param Skills                          $skills           ses fiches de méthode
+     * @param ?Memory                         $memory           ses notes, quand il en tient
+     * @param ?Briefing                       $briefing         ce que l'application lui dit d'office du sujet d'un fil
      */
     public function __construct(
         public string $name,
@@ -46,19 +49,23 @@ final readonly class AgentDefinition
         public int $summarizeAbove = 100_000,
         private array $describers = [],
         public Skills $skills = new Skills(),
+        public ?Memory $memory = null,
+        public ?Briefing $briefing = null,
     ) {
     }
 
     /**
      * Les outils que le moteur offre lui-même à l'agent, en plus de ceux de l'application.
      *
+     * @param bool $withNotes faux quand le fil n'a pas de carnet où ranger des notes
+     *
      * @return list<Tool>
      */
-    public function ownTools(): array
+    public function ownTools(bool $withNotes = true): array
     {
         $open = $this->skills->tool();
 
-        return null === $open ? [] : [$open];
+        return [...(null === $open ? [] : [$open]), ...(null === $this->memory || !$withNotes ? [] : $this->memory->tools())];
     }
 
     /**

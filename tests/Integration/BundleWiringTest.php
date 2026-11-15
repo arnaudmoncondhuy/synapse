@@ -247,6 +247,17 @@ final class BundleWiringTest extends TestCase
         ]);
     }
 
+    public function testAnAgentThatKeepsNotesNeedsSomewhereToKeepThem(): void
+    {
+        $refusal = $this->refusalOf(fn () => $this->boot([
+            'tiers' => ['standard' => self::TIER],
+            'agents' => ['librarian' => ['instructions' => $this->instructions, 'tier' => 'standard', 'ceiling' => self::CEILING, 'memory' => ['per' => 'owner']]],
+        ]));
+
+        self::assertInstanceOf(LogicException::class, $refusal);
+        self::assertStringContainsString('Ces agents tiennent des notes, et le moteur n\'a nulle part où les ranger : librarian.', $refusal->getMessage());
+    }
+
     /**
      * Ce qui a empêché une application de démarrer.
      *

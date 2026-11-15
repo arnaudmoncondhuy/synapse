@@ -16,11 +16,12 @@ final readonly class SchemaListener
 {
     public function __construct(
         private DbalThreadStore $store,
+        private DbalNoteStore $notes,
     ) {
     }
 
     public function postGenerateSchema(GenerateSchemaEventArgs $event): void
     {
-        $event->setSchema($this->store->configureSchema($event->getSchema()));
+        $event->setSchema($this->notes->configureSchema($this->store->configureSchema($event->getSchema())));
     }
 }
