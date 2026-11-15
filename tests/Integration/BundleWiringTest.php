@@ -313,6 +313,8 @@ final class BundleWiringTest extends TestCase
 
             self::assertSame(['generationConfig' => ['temperature' => 0.2, 'thinkingConfig' => ['thinkingLevel' => 'low']]], $agents->get('quick')->options);
             self::assertSame(Thinking::Low, $agents->get('quick')->thinking);
+            self::assertTrue($agents->has('deep'));
+            self::assertFalse($agents->has('nobody'));
             self::assertSame('high', $agents->get('deep')->options['generationConfig']['thinkingConfig']['thinkingLevel']);
             self::assertSame([], $agents->get('plain')->options);
             self::assertNull($agents->get('plain')->thinking);

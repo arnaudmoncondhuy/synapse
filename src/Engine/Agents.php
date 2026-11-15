@@ -17,6 +17,14 @@ final readonly class Agents
     ) {
     }
 
+    public function has(string $name): bool
+    {
+        return $this->definitions->has($name);
+    }
+
+    /**
+     * @throws UnknownAgent quand aucun agent ne porte ce nom
+     */
     public function get(string $name): AgentDefinition
     {
         if (!$this->definitions->has($name)) {
