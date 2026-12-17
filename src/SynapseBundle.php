@@ -185,8 +185,9 @@ final class SynapseBundle extends AbstractBundle
 
         $builder->prependExtensionConfig('doctrine', [
             'orm' => [
+                // Sous le nom du bundle, la déclaration remplace celle que `auto_mapping` devinerait.
                 'mappings' => [
-                    'Synapse' => [
+                    'SynapseBundle' => [
                         'type' => 'xml',
                         'dir' => $this->getPath().'/config/doctrine',
                         'prefix' => __NAMESPACE__,

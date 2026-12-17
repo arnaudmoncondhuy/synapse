@@ -137,7 +137,7 @@ final class SynapseTestKernel extends Kernel
 
         $container->extension('doctrine', [
             'dbal' => ['url' => 'sqlite:///:memory:'],
-            'orm' => ['use_schema_editor_api' => true],
+            'orm' => ['use_schema_editor_api' => true, 'auto_mapping' => true],
         ]);
 
         $synapse = array_replace(self::baseConfig(), $this->synapse);
