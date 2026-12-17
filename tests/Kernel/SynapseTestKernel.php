@@ -170,6 +170,10 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.conversations', Conversations::class)->public();
         $services->set(LookUpTool::class)->autoconfigure();
 
+        if (true === ($this->synapse['mcp_server'] ?? false)) {
+            $services->alias('test.mcp_loader', 'synapse.mcp.loader')->public();
+        }
+
         if ($this->withBackends) {
             $services->set(BusyTimes::class, FixedBusyTimes::class);
             $services->set(ImageStore::class, KeptImages::class);

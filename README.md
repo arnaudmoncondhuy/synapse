@@ -48,7 +48,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **La réponse en direct au navigateur** (`Bridge\Http\LiveAnswer`), en événements envoyés par le
   serveur, et **la relance d'un appel muet** (`Bridge\Http\StalledCallRelauncher`), à poser sur le
   client HTTP d'une plateforme.
-- **Le serveur MCP** : les mêmes outils, avec les mêmes droits (`Bridge\Mcp\ToolboxMcpLoader`).
+- **Le serveur MCP** : les mêmes outils, avec les mêmes droits (`Bridge\Mcp\ToolboxMcpLoader`), quand l'application le demande (`mcp_server: true`).
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).

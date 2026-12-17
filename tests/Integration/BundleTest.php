@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTally;
@@ -400,6 +401,25 @@ final class BundleTest extends TestCase
         $this->kernel->boot();
 
         self::assertSame(['ask_person', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+    }
+
+    public function testTheMcpServerReceivesTheAssistantsToolsOnlyWhenTheApplicationAsks(): void
+    {
+        $this->kernel = new SynapseTestKernel();
+        $this->kernel->boot();
+        $container = $this->kernel->getContainer()->get('test.service_container');
+        \assert($container instanceof ContainerInterface);
+
+        self::assertFalse($container->has('synapse.mcp.loader'));
+        self::assertFalse($container->has('test.mcp_loader'));
+
+        $this->kernel->shutdown();
+        $this->kernel = new SynapseTestKernel(['mcp_server' => true]);
+        $this->kernel->boot();
+        $container = $this->kernel->getContainer()->get('test.service_container');
+        \assert($container instanceof ContainerInterface);
+
+        self::assertInstanceOf(ToolboxMcpLoader::class, $container->get('test.mcp_loader'));
     }
 
     public function testACommonToolAskedForWithoutWhatItNeedsStopsTheApplication(): void

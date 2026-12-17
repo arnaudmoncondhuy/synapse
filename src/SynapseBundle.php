@@ -139,6 +139,10 @@ final class SynapseBundle extends AbstractBundle
                     ->normalizeKeys(false)
                     ->scalarPrototype()->cannotBeEmpty()->end()
                 ->end()
+                ->booleanNode('mcp_server')
+                    ->info('Si le serveur MCP de l\'application reçoit les outils de l\'assistant, avec les mêmes droits. Faux par défaut : une application qui sert déjà ses outils par MCP ne les verrait pas en double.')
+                    ->defaultFalse()
+                ->end()
                 ->arrayNode('common_tools')
                     ->info('Les outils du paquet que l\'application propose au modèle, par leur nom. Aucun par défaut : un outil commun ne se montre que demandé ici.')
                     ->enumPrototype()->values(self::COMMON_TOOLS)->end()
@@ -220,7 +224,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -331,7 +335,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, missing_reports: string, conversations: string, summary_purpose: ?string, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, missing_reports: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -432,7 +436,11 @@ final class SynapseBundle extends AbstractBundle
                 null === $config['summary_purpose'] ? null : service('synapse.summarizer'),
             ]);
 
-        if (interface_exists(LoaderInterface::class)) {
+        if ($config['mcp_server']) {
+            if (!interface_exists(LoaderInterface::class)) {
+                throw new InvalidConfigurationException('synapse.mcp_server demande le paquet symfony/mcp-bundle.');
+            }
+
             $services->set('synapse.mcp.loader', ToolboxMcpLoader::class)
                 ->args([service('synapse.toolbox'), service(ToolAccess::class)])
                 ->tag('mcp.loader');
