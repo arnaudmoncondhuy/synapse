@@ -155,7 +155,7 @@ final class ChatTest extends TestCase
         self::assertCount(2, $this->log->records(), 'chaque aller-retour en flux se compte une fois');
     }
 
-    public function testAGeminiAnswerThatMaySearchTheWebArrivesWholeSoItsSearchesAreCounted(): void
+    public function testAGeminiAnswerThatMaySearchTheWebIsGivenLiveToo(): void
     {
         $chat = $this->chat([new TextResult('Il fera beau.')]);
         $thread = $chat->open(TestPurpose::Chat, 'compte-1');
@@ -163,7 +163,7 @@ final class ChatTest extends TestCase
         $answer = self::drain($chat->say($thread, 'Quel temps demain ?', capabilities: [Capability::WebSearch]));
 
         self::assertSame('Il fera beau.', $answer->text());
-        self::assertFalse($this->client->getCalls()[0]['options']['stream'] ?? false);
+        self::assertTrue($this->client->getCalls()[0]['options']['stream'] ?? false);
     }
 
     public function testAnAnswerWaitingForAGestureSurvivesAndResumesFromTheKeptThread(): void

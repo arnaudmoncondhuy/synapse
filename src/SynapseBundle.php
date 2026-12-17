@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
 use ArnaudMoncondhuy\Synapse\Tool\GenerateImageTool;
@@ -45,6 +46,7 @@ use League\CommonMark\MarkdownConverter;
 use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Event\ResultEvent;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -283,6 +285,9 @@ final class SynapseBundle extends AbstractBundle
                 $config['safeguards'],
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set(StreamedSearches::class)
+            ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
 
         $this->loadAgent($config, $services, $clock);
         $this->loadChat($config['chat'], $services);

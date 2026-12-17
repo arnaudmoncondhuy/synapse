@@ -73,22 +73,6 @@ final readonly class Gateway
     }
 
     /**
-     * Si une réponse en flux de cet usage se compte entière. Les recherches sur internet de Gemini
-     * ne se comptent que dans une réponse entière : un appel qui peut en faire se demande donc
-     * entier.
-     *
-     * @param list<Capability> $capabilities
-     */
-    public function countsWhenStreamed(Purpose $purpose, array $capabilities): bool
-    {
-        if (!\in_array(Capability::WebSearch, $capabilities, true)) {
-            return true;
-        }
-
-        return Family::Gemini !== $this->settings->current()?->settings()->routeFor($purpose)?->family;
-    }
-
-    /**
      * Envoie et attend la réponse entière.
      *
      * @param array<mixed>|string|object $input        ce qu'attend la plateforme : un sac de messages, le plus souvent
@@ -161,8 +145,11 @@ final readonly class Gateway
                 throw new ArrivedAnswer(new \LogicException(\sprintf('Le modèle « %s » n\'a pas répondu en flux.', $call->route->model)));
             }
 
+            $raw = $deferred->getRawResult();
+            $tally = $raw instanceof SearchTally ? $raw : null;
+
             $result->addListener(new StreamRecorder(
-                fn (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) => $this->close($call, $outcome, $usage, $error),
+                fn (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) => $this->close($call, $outcome, $usage, $error, $tally?->searched()),
             ));
 
             return $result;
@@ -407,7 +394,7 @@ final readonly class Gateway
     }
 
     /**
-     * @param array<mixed>|null $raw la réponse brute, quand elle est entière
+     * @param array<mixed>|null $raw la réponse brute entière, ou ce qu'un flux en a relevé
      */
     private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null): void
     {

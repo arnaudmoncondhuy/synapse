@@ -50,7 +50,7 @@ final readonly class PurposePlatform implements PlatformInterface
 
         unset($options['stream']);
 
-        if ($this->live && $this->gateway->countsWhenStreamed($this->purpose, $this->capabilities)) {
+        if ($this->live) {
             $stream = $this->gateway->stream($this->purpose, $input, $options, $this->context, $this->capabilities);
 
             // Un flux neuf, qui relit celui de la porte : la boucle y pose ses propres écouteurs, et

@@ -24,7 +24,7 @@ use Symfony\AI\Platform\Result\StreamResult;
  * L'usage voyage dans les options de l'appel, sous {@see self::PURPOSE}, avec au besoin son
  * contexte sous {@see self::CONTEXT} et ce que le fournisseur doit savoir faire sous
  * {@see self::CAPABILITIES}. Le modèle que la boucle nomme est ignoré. Un appel demandé en flux
- * part en flux, sauf quand la porte ne compterait pas sa réponse entière : il part alors entier.
+ * part en flux.
  *
  * ```php
  * $agent->call($messages, [
@@ -66,7 +66,7 @@ final readonly class GatewayPlatform implements PlatformInterface
         $streamed = true === ($options['stream'] ?? false);
         unset($options[self::PURPOSE], $options[self::CONTEXT], $options[self::CAPABILITIES], $options['stream'], $options['model']);
 
-        if ($streamed && $this->gateway->countsWhenStreamed($purpose, $capabilities)) {
+        if ($streamed) {
             $stream = $this->gateway->stream($purpose, $input, $options, $context, $capabilities);
 
             // Un flux neuf, qui relit celui de la porte : la boucle y pose ses propres écouteurs, et
