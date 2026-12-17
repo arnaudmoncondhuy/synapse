@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des messages des fils de discussion, chacun à sa place dans son fil. Le paquet y écrit
+    par la connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="https://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="https://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\ConversationMessage" table="synapse_conversation_message" read-only="true">
+        <unique-constraints>
+            <unique-constraint name="synapse_conversation_message_place" columns="conversation,position"/>
+        </unique-constraints>
+        <id name="id" type="guid" column="id"/>
+        <field name="conversation" type="guid" column="conversation"/>
+        <field name="position" type="integer" column="position"/>
+        <field name="role" type="string" column="role" length="16" enum-type="ArnaudMoncondhuy\Synapse\MessageRole"/>
+        <field name="content" type="json" column="content"/>
+        <field name="createdAt" type="datetime_immutable" column="created_at"/>
+    </entity>
+</doctrine-mapping>

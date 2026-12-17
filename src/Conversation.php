@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse;
+
+/**
+ * Un fil de discussion entre une personne et l'assistant.
+ *
+ * Le fil appartient au compte qui l'a ouvert, et peut porter sur une fiche de l'application. Ses
+ * messages anciens se résument quand le fil devient long : le résumé remplace, pour le modèle,
+ * les messages jusqu'à la place qu'il couvre. Le fil garde aussi l'étape en cours pendant que
+ * l'assistant travaille, et la réponse arrêtée sur des gestes qui attendent l'accord de la
+ * personne.
+ */
+final readonly class Conversation
+{
+    public const int TITLE_LENGTH = 120;
+
+    public const int DOING_LENGTH = 80;
+
+    /**
+     * @param int|null                  $summaryThrough la place du dernier message que le résumé couvre
+     * @param array<string, mixed>|null $paused         la réponse arrêtée sur des gestes, de quoi la reprendre
+     */
+    public function __construct(
+        public string $id,
+        public ?string $account,
+        public ?string $subject,
+        public string $purpose,
+        public string $title,
+        public \DateTimeImmutable $createdAt,
+        public \DateTimeImmutable $lastActiveAt,
+        public ?\DateTimeImmutable $trashedAt = null,
+        public ?string $summary = null,
+        public ?int $summaryThrough = null,
+        public ?string $doing = null,
+        public ?\DateTimeImmutable $doingSince = null,
+        public ?array $paused = null,
+    ) {
+        if (mb_strlen($title) > self::TITLE_LENGTH) {
+            throw new \InvalidArgumentException(\sprintf('Le titre d\'une conversation compte au plus %d caractères.', self::TITLE_LENGTH));
+        }
+    }
+
+    public function titled(string $title): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+    }
+
+    public function activeAt(\DateTimeImmutable $at): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $at, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+    }
+
+    public function trashed(?\DateTimeImmutable $at): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $at, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+    }
+
+    public function summarized(string $summary, int $through): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $summary, $through, $this->doing, $this->doingSince, $this->paused);
+    }
+
+    public function doing(?string $step, ?\DateTimeImmutable $since): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, null === $step ? null : mb_substr($step, 0, self::DOING_LENGTH), null === $step ? null : $since, $this->paused);
+    }
+
+    /**
+     * @param array<string, mixed>|null $paused
+     */
+    public function paused(?array $paused): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $paused);
+    }
+}

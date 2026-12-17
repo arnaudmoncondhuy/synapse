@@ -1,0 +1,229 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Conversation;
+
+use ArnaudMoncondhuy\Synapse\ImageMetadata;
+use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\UncleanableImage;
+use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\Audio;
+use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Document;
+use Symfony\AI\Platform\Message\Content\DocumentUrl;
+use Symfony\AI\Platform\Message\Content\File;
+use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Content\ImageUrl;
+use Symfony\AI\Platform\Message\Content\Text;
+use Symfony\AI\Platform\Message\Content\Thinking;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageInterface;
+use Symfony\AI\Platform\Message\ToolCallMessage;
+use Symfony\AI\Platform\Message\UserMessage;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
+
+/**
+ * La forme écrite d'un message, et le message qu'elle redonne.
+ *
+ * Seul ce qui sert à reprendre la conversation s'écrit : le texte, les pièces jointes, les appels
+ * d'outils et leurs réponses. Ce que le modèle a pensé avant de répondre ne s'écrit que devant des
+ * appels d'outils, et la consigne de l'application pas du tout : elle est redonnée à chaque réponse. Une photo s'écrit
+ * nettoyée de ce qu'elle dit du lieu et de l'appareil.
+ *
+ * @internal
+ */
+final class MessageCodec
+{
+    /**
+     * @return array{MessageRole, array<string, mixed>}|null nul pour une consigne
+     *
+     * @throws UncleanableImage
+     */
+    public static function encode(MessageInterface $message): ?array
+    {
+        return match (true) {
+            $message instanceof UserMessage => [MessageRole::User, ['parts' => array_values(array_filter(array_map(self::part(...), $message->getContent())))]],
+            $message instanceof AssistantMessage => self::assistantContent($message),
+            $message instanceof ToolCallMessage => [MessageRole::Tool, [
+                'call' => self::call($message->getToolCall()),
+                'result' => $message->asText() ?? '',
+            ]],
+            default => null,
+        };
+    }
+
+    /**
+     * Une réponse sans texte ni appel d'outil ne s'écrit pas : relue, elle serait un message vide,
+     * que certains fournisseurs refusent. Ce que le modèle a pensé ne s'écrit que devant des appels
+     * d'outils, où il le demande pour continuer.
+     *
+     * @return array{MessageRole, array<string, mixed>}|null
+     */
+    private static function assistantContent(AssistantMessage $message): ?array
+    {
+        $text = $message->asText() ?? '';
+        $calls = array_map(self::call(...), $message->getToolCalls());
+
+        if ('' === trim($text) && [] === $calls) {
+            return null;
+        }
+
+        $content = ['text' => $text, 'calls' => $calls];
+
+        if ([] !== $calls && $message->hasThinking()) {
+            $content['thinking'] = array_map(static fn (Thinking $thinking): array => ['text' => $thinking->getContent(), 'signature' => $thinking->getSignature()], $message->getThinking());
+        }
+
+        return [MessageRole::Assistant, $content];
+    }
+
+    /**
+     * @param array<string, mixed> $content
+     */
+    public static function decode(MessageRole $role, array $content): MessageInterface
+    {
+        return match ($role) {
+            MessageRole::User => Message::ofUser(...array_map(self::contentOf(...), self::listOf($content['parts'] ?? []))),
+            MessageRole::Assistant => self::assistant($content),
+            MessageRole::Tool => Message::ofToolCall(self::callOf(self::mapOf($content['call'] ?? [])), self::text($content['result'] ?? '')),
+        };
+    }
+
+    /**
+     * Le texte que la personne lit dans un message, sans ses pièces jointes ni ses appels d'outils.
+     *
+     * @param array<string, mixed> $content
+     */
+    public static function readable(MessageRole $role, array $content): string
+    {
+        return match ($role) {
+            MessageRole::User => implode("\n", array_filter(array_map(
+                static fn (array $part): string => 'text' === ($part['type'] ?? null) ? self::text($part['text'] ?? '') : '',
+                self::listOf($content['parts'] ?? []),
+            ), static fn (string $text): bool => '' !== $text)),
+            MessageRole::Assistant => self::text($content['text'] ?? ''),
+            MessageRole::Tool => '',
+        };
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     *
+     * @throws UncleanableImage
+     */
+    private static function part(ContentInterface $part): ?array
+    {
+        return match (true) {
+            $part instanceof Text => ['type' => 'text', 'text' => $part->getText()],
+            $part instanceof Image => self::file('image', $part, ImageMetadata::strip($part->asBinary(), $part->getFormat()) ?? throw UncleanableImage::of($part->getFormat())),
+            $part instanceof Document => self::file('document', $part, $part->asBinary()),
+            $part instanceof Audio => self::file('audio', $part, $part->asBinary()),
+            $part instanceof File => self::file('file', $part, $part->asBinary()),
+            $part instanceof ImageUrl => ['type' => 'image_url', 'url' => $part->getUrl()],
+            $part instanceof DocumentUrl => ['type' => 'document_url', 'url' => $part->getUrl()],
+            default => null,
+        };
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function file(string $type, File $file, string $bytes): array
+    {
+        return ['type' => $type, 'format' => $file->getFormat(), 'name' => $file->getFilename(), 'data' => base64_encode($bytes)];
+    }
+
+    /**
+     * @param array<mixed> $part
+     */
+    private static function contentOf(array $part): ContentInterface
+    {
+        $data = static fn (): string => (string) base64_decode(self::text($part['data'] ?? ''), true);
+        $format = self::text($part['format'] ?? 'application/octet-stream');
+
+        return match ($part['type'] ?? null) {
+            'image' => new Image($data(), $format),
+            'document' => new Document($data(), $format),
+            'audio' => new Audio($data(), $format),
+            'file' => new File($data(), $format),
+            'image_url' => new ImageUrl(self::text($part['url'] ?? '')),
+            'document_url' => new DocumentUrl(self::text($part['url'] ?? '')),
+            default => new Text(self::text($part['text'] ?? '')),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $content
+     */
+    private static function assistant(array $content): AssistantMessage
+    {
+        $text = self::text($content['text'] ?? '');
+        $calls = array_map(static fn (array $call): ToolCall => self::callOf($call), self::listOf($content['calls'] ?? []));
+        $parts = array_map(static function (array $thinking): Thinking {
+            $signature = $thinking['signature'] ?? null;
+
+            return new Thinking(self::text($thinking['text'] ?? ''), \is_string($signature) ? $signature : null);
+        }, self::listOf($content['thinking'] ?? []));
+
+        if ('' !== $text) {
+            $parts[] = $text;
+        }
+
+        if ([] !== $calls) {
+            $parts[] = new ToolCallResult($calls);
+        }
+
+        return Message::ofAssistant(...$parts);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function call(ToolCall $call): array
+    {
+        return ['id' => $call->getId(), 'name' => $call->getName(), 'arguments' => $call->getArguments(), 'signature' => $call->getSignature()];
+    }
+
+    /**
+     * @param array<mixed> $call
+     */
+    private static function callOf(array $call): ToolCall
+    {
+        $signature = $call['signature'] ?? null;
+
+        return new ToolCall(self::text($call['id'] ?? ''), self::text($call['name'] ?? ''), self::mapOf($call['arguments'] ?? []), \is_string($signature) ? $signature : null);
+    }
+
+    private static function text(mixed $value): string
+    {
+        return \is_string($value) ? $value : '';
+    }
+
+    /**
+     * @return list<array<mixed>>
+     */
+    private static function listOf(mixed $value): array
+    {
+        return \is_array($value) ? array_values(array_filter($value, \is_array(...))) : [];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function mapOf(mixed $value): array
+    {
+        if (!\is_array($value)) {
+            return [];
+        }
+
+        $map = [];
+
+        foreach ($value as $key => $item) {
+            $map[(string) $key] = $item;
+        }
+
+        return $map;
+    }
+}

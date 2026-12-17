@@ -1,0 +1,397 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Conversation;
+
+use ArnaudMoncondhuy\Synapse\Agent\Answer;
+use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Agent\Step;
+use ArnaudMoncondhuy\Synapse\Agent\Text;
+use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\Capability;
+use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\HistoryBudget;
+use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
+use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
+use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use PHPUnit\Framework\TestCase;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
+use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
+use Symfony\AI\Platform\Platform;
+use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
+use Symfony\AI\Platform\Result\StreamResult;
+use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
+use Symfony\AI\Platform\Test\MockModelClient;
+use Symfony\AI\Platform\Test\MockResultConverter;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\DependencyInjection\ServiceLocator;
+
+final class ChatTest extends TestCase
+{
+    private InMemoryConversations $conversations;
+
+    private InMemoryCallLog $log;
+
+    private MockModelClient $client;
+
+    private LookUpTool $lookUp;
+
+    private DeleteNoteTool $deleteNote;
+
+    /** @var list<ResultInterface|\Throwable> */
+    private array $script = [];
+
+    protected function setUp(): void
+    {
+        $this->conversations = new InMemoryConversations();
+        $this->log = new InMemoryCallLog();
+        $this->lookUp = new LookUpTool();
+        $this->deleteNote = new DeleteNoteTool();
+    }
+
+    public function testThePersonsMessageIsKeptBeforeTheAnswerLeaves(): void
+    {
+        $chat = $this->chat([new \RuntimeException('panne')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        try {
+            self::drain($chat->say($thread, 'Bonjour'));
+            self::fail('La panne doit remonter.');
+        } catch (\RuntimeException) {
+        }
+
+        $messages = $chat->messages($thread);
+        self::assertCount(1, $messages);
+        self::assertSame(MessageRole::User, $messages[0]->role);
+        self::assertNull($this->conversations->find($thread->id)?->doing, 'l\'étape en cours s\'efface même quand la réponse échoue');
+    }
+
+    public function testWhatToolsDidIsKeptEvenWhenTheAnswerFailsAfterThem(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new \RuntimeException('panne')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        try {
+            self::drain($chat->say($thread, 'Montre-moi Paul'));
+            self::fail('La panne doit remonter.');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame(
+            [MessageRole::User, MessageRole::Assistant, MessageRole::Tool],
+            array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $chat->messages($thread)),
+        );
+        self::assertSame('Fiche de Paul', $chat->messages($thread)[2]->content['result']);
+    }
+
+    public function testAnAnswerAndItsToolCallsAreKeptInTheThreadAndSentNextTime(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici la fiche de Paul.'), new TextResult('Il habite Rouen.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        $answer = self::drain($chat->say($thread, 'Montre-moi Paul', 'Tu aides la personne.'));
+        self::drain($chat->say($thread, 'Où habite-t-il ?', 'Tu aides la personne.'));
+
+        self::assertSame('Voici la fiche de Paul.', $answer->text());
+        self::assertSame(
+            [MessageRole::User, MessageRole::Assistant, MessageRole::Tool, MessageRole::Assistant, MessageRole::User, MessageRole::Assistant],
+            array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $chat->messages($thread)),
+        );
+        self::assertSame([0, 1, 2, 3, 4, 5], array_map(static fn (ConversationMessage $message): int => $message->position, $chat->messages($thread)));
+        $last = self::sent($this->client->getCalls()[2]);
+        self::assertStringContainsString('Fiche de Paul', $last);
+        self::assertStringContainsString('Voici la fiche de Paul.', $last);
+        self::assertStringContainsString('Tu aides la personne.', $last);
+    }
+
+    public function testTheAnswerIsGivenLiveAndStepsAreShownAndKeptWhileTheAssistantWorks(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        $events = [];
+        $doing = [];
+        $live = $chat->say($thread, 'Montre-moi Paul');
+
+        foreach ($live as $event) {
+            $events[] = $event instanceof Step ? 'step:'.$event->label : 'text:'.$event->text;
+            $doing[] = $this->conversations->find($thread->id)?->doing;
+        }
+
+        self::assertSame(['step:'.Step::THINKING, 'step:Je regarde la fiche', 'step:'.Step::THINKING, 'text:Voici ', 'text:Paul.'], $events);
+        self::assertSame([Step::THINKING, 'Je regarde la fiche', Step::THINKING, Step::THINKING, Step::THINKING], $doing);
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertSame('Voici Paul.', $live->getReturn()->text());
+        self::assertTrue($this->client->getCalls()[0]['options']['stream'] ?? false, 'la réponse part en flux');
+        self::assertCount(2, $this->log->records(), 'chaque aller-retour en flux se compte une fois');
+    }
+
+    public function testAGeminiAnswerThatMaySearchTheWebArrivesWholeSoItsSearchesAreCounted(): void
+    {
+        $chat = $this->chat([new TextResult('Il fera beau.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        $answer = self::drain($chat->say($thread, 'Quel temps demain ?', capabilities: [Capability::WebSearch]));
+
+        self::assertSame('Il fera beau.', $answer->text());
+        self::assertFalse($this->client->getCalls()[0]['options']['stream'] ?? false);
+    }
+
+    public function testAnAnswerWaitingForAGestureSurvivesAndResumesFromTheKeptThread(): void
+    {
+        $first = $this->chat([self::calls('delete_note', ['id' => 42])]);
+        $thread = $first->open(TestPurpose::Chat, 'compte-1');
+
+        $paused = self::drain($first->say($thread, 'Supprime la note 42'));
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        self::assertNotNull($this->conversations->find($thread->id)?->paused);
+
+        // Une autre requête : un service neuf, qui ne connaît que ce qui est gardé.
+        $chat = $this->chat([new TextResult('La note est supprimée.')]);
+        $answer = self::drain($chat->decide($thread, [$paused->pending[0]->id() => true]));
+
+        self::assertSame([42], $this->deleteNote->deleted);
+        self::assertSame('La note est supprimée.', $answer->text());
+        self::assertNull($this->conversations->find($thread->id)?->paused);
+        self::assertSame($paused->run(), $answer->run());
+        $tool = $chat->messages($thread)[2];
+        self::assertSame(MessageRole::Tool, $tool->role);
+        self::assertStringNotContainsString('attend', (string) json_encode($tool->content, \JSON_UNESCAPED_UNICODE));
+    }
+
+    public function testAnAcceptedGestureIsMadeOnceEvenWhenTheAnswerFailsAfterIt(): void
+    {
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42]), new \RuntimeException('panne')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $paused = self::drain($chat->say($thread, 'Supprime la note 42'));
+
+        try {
+            self::drain($chat->decide($thread, [$paused->pending[0]->id() => true]));
+            self::fail('La panne doit remonter.');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame([42], $this->deleteNote->deleted);
+        self::assertNull($this->conversations->find($thread->id)?->paused, 'le geste fait ne s\'accepte plus');
+        self::assertSame('Note supprimée.', $chat->messages($thread)[2]->content['result']);
+
+        $this->expectException(\LogicException::class);
+        self::drain($chat->decide($thread, [$paused->pending[0]->id() => true]));
+    }
+
+    public function testAGestureStillWaitsWhenTheDecisionFailsBeforeMakingIt(): void
+    {
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42])]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        self::drain($chat->say($thread, 'Supprime la note 42'));
+
+        try {
+            self::drain($chat->decide($thread, []));
+            self::fail('Une décision manquante doit être refusée.');
+        } catch (\LogicException) {
+        }
+
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertNotNull($this->conversations->find($thread->id)?->paused);
+    }
+
+    public function testAnAnswerWithoutAWordTakesNoPlaceInTheThread(): void
+    {
+        $chat = $this->chat([new TextResult(''), new TextResult('')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        self::drain($chat->say($thread, 'Bonjour'));
+
+        self::assertSame([MessageRole::User], array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $chat->messages($thread)));
+    }
+
+    public function testANewMessageSentWhileAGestureWaitsRefusesIt(): void
+    {
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42]), new TextResult('Bien, je la garde.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        self::drain($chat->say($thread, 'Supprime la note 42'));
+        self::drain($chat->say($thread, 'Non, finalement garde-la'));
+
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertNull($this->conversations->find($thread->id)?->paused);
+        self::assertSame(Assistant::REFUSED, $chat->messages($thread)[2]->content['result']);
+        self::assertStringContainsString('refusé', self::sent($this->client->getCalls()[1]));
+    }
+
+    public function testTheTitleComesFromTheFirstMessage(): void
+    {
+        $chat = $this->chat([new TextResult('ok'), new TextResult('ok')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        self::drain($chat->say($thread, "Prépare le devis de la cuisine\net envoie-le"));
+        self::drain($chat->say($thread, 'Autre chose'));
+
+        self::assertSame('Prépare le devis de la cuisine', $this->conversations->find($thread->id)?->title);
+    }
+
+    public function testOnlyTheAccountThatOpenedAThreadFindsIt(): void
+    {
+        $chat = $this->chat([]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        self::assertNotNull($chat->find($thread->id, 'compte-1'));
+        self::assertNull($chat->find($thread->id, 'compte-2'));
+        self::assertNull($chat->find($thread->id, null));
+    }
+
+    public function testALongThreadIsSummarizedAndTheSummaryReplacesItsOldMessages(): void
+    {
+        $chat = $this->chat([new TextResult('Décidé : rien.'), new TextResult('Suite.')], summarize: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $this->fill($thread, 40);
+
+        self::drain($chat->say($thread, 'Et maintenant ?'));
+
+        $kept = $this->conversations->find($thread->id);
+        self::assertSame('Décidé : rien.', $kept?->summary);
+        self::assertNotNull($kept->summaryThrough);
+        self::assertStringContainsString('Tu tiens le résumé', self::sent($this->client->getCalls()[0]));
+        $answer = self::sent($this->client->getCalls()[1]);
+        self::assertStringContainsString(Chat::SUMMARY_HEADING, $answer);
+        self::assertStringNotContainsString('message 0 ', $answer);
+        self::assertStringContainsString('Et maintenant ?', $answer);
+        self::assertLessThanOrEqual(HistoryBudget::KEPT + HistoryBudget::tokensOf('Et maintenant ?') + 100, HistoryBudget::weightOf($this->conversations->messages($thread->id, $kept->summaryThrough + 1)));
+    }
+
+    public function testWithoutSummaryAnOverlongThreadDropsItsStartAndTheModelIsTold(): void
+    {
+        $chat = $this->chat([new TextResult('Suite.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $this->fill($thread, 60);
+
+        self::drain($chat->say($thread, 'Et maintenant ?'));
+
+        $sent = self::sent($this->client->getCalls()[0]);
+        self::assertCount(1, $this->client->getCalls());
+        self::assertStringContainsString('ne t\'est plus montré', $sent);
+        self::assertStringNotContainsString('message 0 ', $sent);
+        self::assertCount(122, $chat->messages($thread), 'rien ne s\'efface du fil');
+    }
+
+    /**
+     * @param list<ResultInterface|\Throwable> $script
+     */
+    private function chat(array $script, bool $summarize = false): Chat
+    {
+        $this->script = $script;
+        $this->client = new MockModelClient(function ($model, $payload, array $options): ResultInterface {
+            $next = array_shift($this->script) ?? new TextResult('fin du script');
+
+            if ($next instanceof \Throwable) {
+                throw $next;
+            }
+
+            return true === ($options['stream'] ?? false) ? self::streamed($next) : $next;
+        });
+        $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+            'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
+            'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+        ])));
+
+        $clock = new MockClock('2026-12-17 10:00:00');
+        $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
+        $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote]), new PermissionToolAccess(), $store, $this->log, new RunScope());
+
+        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null);
+    }
+
+    private static function streamed(ResultInterface $result): StreamResult
+    {
+        $usage = new TokenUsage(promptTokens: 100, completionTokens: 10);
+
+        if ($result instanceof ToolCallResult) {
+            return new StreamResult((static function () use ($result, $usage): \Generator {
+                yield new ToolCallComplete(array_values($result->getContent()));
+                yield $usage;
+            })());
+        }
+
+        $content = $result->getContent();
+        $words = preg_split('/(?<= )/', \is_string($content) ? $content : '') ?: [];
+
+        return new StreamResult((static function () use ($words, $usage): \Generator {
+            foreach ($words as $word) {
+                yield new TextDelta($word);
+            }
+
+            yield $usage;
+        })());
+    }
+
+    /**
+     * Des échanges anciens, chacun assez long pour peser.
+     */
+    private function fill(Conversation $thread, int $exchanges): void
+    {
+        $rows = [];
+        $text = str_repeat('mot ', 900);
+
+        for ($i = 0; $i < $exchanges; ++$i) {
+            $rows[] = new ConversationMessage('u'.$i, $thread->id, 2 * $i, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'message '.$i.' '.$text]]], new \DateTimeImmutable());
+            $rows[] = new ConversationMessage('a'.$i, $thread->id, 2 * $i + 1, MessageRole::Assistant, ['text' => 'réponse '.$i, 'calls' => []], new \DateTimeImmutable());
+        }
+
+        $this->conversations->replaceFrom($thread->id, 0, $rows);
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private static function calls(string $tool, array $arguments): ToolCallResult
+    {
+        $result = new ToolCallResult([new ToolCall('call-'.$tool, $tool, $arguments)]);
+        $result->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 100, completionTokens: 10));
+
+        return $result;
+    }
+
+    /**
+     * @param \Generator<int, Step|Text, mixed, Answer> $live
+     */
+    private static function drain(\Generator $live): Answer
+    {
+        foreach ($live as $ignored) {
+        }
+
+        return $live->getReturn();
+    }
+
+    /**
+     * @param array{payload: mixed, options: array<string, mixed>} $call
+     */
+    private static function sent(array $call): string
+    {
+        return (string) json_encode([$call['payload'], $call['options']], \JSON_UNESCAPED_UNICODE);
+    }
+}
