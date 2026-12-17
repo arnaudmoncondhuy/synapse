@@ -10,7 +10,7 @@
 #}
 <div {{ include('@Synapse/chat/_wiring.html.twig', {chat: chat, form: 'embedded'}, with_context = false) }}>
     {{ include('@Synapse/chat/elements/_list_drawer.html.twig', {chat: chat}, with_context = false) }}
-    <section class="synapse-chat-main" data-synapse-chat-target="body">
+    <section class="app-card app-chat synapse-chat-main" data-synapse-chat-target="body">
         {{ include('@Synapse/chat/_conversation.html.twig', {chat: chat}, with_context = false) }}
     </section>
     {{ include('@Synapse/chat/elements/_note.html.twig', {note: note|default('')}, with_context = false) }}

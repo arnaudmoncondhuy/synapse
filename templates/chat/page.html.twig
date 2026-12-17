@@ -21,7 +21,7 @@
             {{ include('@Synapse/chat/elements/_list.html.twig', {chat: chat}, with_context = false) }}
         </aside>
         {{ include('@Synapse/chat/elements/_list_drawer.html.twig', {chat: chat}, with_context = false) }}
-        <section class="synapse-chat-main" data-synapse-chat-target="body">
+        <section class="app-card app-chat synapse-chat-main" data-synapse-chat-target="body">
             {{ include('@Synapse/chat/_conversation.html.twig', {chat: chat}, with_context = false) }}
         </section>
     </div>

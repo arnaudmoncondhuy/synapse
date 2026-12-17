@@ -554,8 +554,8 @@ export default class extends Controller {
 
         // Un fil qui vient de naître reçoit le menu qui le renomme et le jette, et la liste son nom.
         await Promise.all([
-            this.replaceFrom(`${this.threadUrlValue}?${query}`, '.synapse-head'),
-            this.hasListTarget ? this.replaceFrom(`${this.listUrlValue}?${query}`, '.synapse-list') : null,
+            this.replaceFrom(`${this.threadUrlValue}?${query}`, '[data-synapse-part="head"]'),
+            this.hasListTarget ? this.replaceFrom(`${this.listUrlValue}?${query}`, '[data-synapse-part="list"]') : null,
         ]);
         this.fresh = false;
         this.fillBack();
@@ -642,7 +642,7 @@ export default class extends Controller {
     }
 
     markCurrent() {
-        this.element.querySelectorAll('.synapse-list-item').forEach((item) => {
+        this.element.querySelectorAll('a[data-conversation]').forEach((item) => {
             item.toggleAttribute('aria-current', false);
 
             if (item.dataset.conversation === this.conversationValue && this.conversationValue !== '') {

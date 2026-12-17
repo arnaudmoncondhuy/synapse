@@ -229,11 +229,11 @@ le fil peut lire.
 {% if chat %}{{ include('@Synapse/chat/_embedded.html.twig', {chat: chat}) }}{% endif %}
 ```
 
-**Les éléments**, dans `@Synapse/chat/elements/`, pour composer une autre forme : `_bubble`
+**Les éléments**, dans `@Synapse/chat/elements/`, bâtis sur les composants `app-chat` du design system (0.16 au moins), pour composer une autre forme : `_bubble`
 (un message), `_step` (ce que fait l'assistant), `_gesture` (un geste qui attend l'accord),
 `_error`, `_thread` (le fil, qui place les quatre précédents), `_file` (une pièce jointe d'un
 message), `_composer` (la saisie et les pièces jointes), `_list` et `_list_drawer` (les fils), `_head` (le nom du fil, le renommer, le
-jeter), `_panel_toggle` et `_panel_head`, `_note`, `_icon` (les icônes de Lucide employées). Un cadre qui les porte reçoit ses attributs de
+jeter), `_panel_toggle` et `_panel_head`, `_note`, `_avatar` (la pastille de l'assistant), `_icon` (les icônes de Lucide employées). Un cadre qui les porte reçoit ses attributs de
 `@Synapse/chat/_wiring.html.twig`.
 
 Seules les images et les PDF se joignent. La démonstration, sur un faux modèle, se lance par

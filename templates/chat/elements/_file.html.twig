@@ -14,9 +14,10 @@
     </a>
 </li>
 {% else %}
-<li class="synapse-file">
-    <a class="app-badge synapse-file-link" data-slot="link"{% if url|default %} href="{{ url }}" target="_blank" rel="noopener"{% endif %}>
-        <span data-slot="name">{{ name|default('') }}</span>
+<li>
+    <a class="app-chat-file" data-slot="link"{% if url|default %} href="{{ url }}" target="_blank" rel="noopener"{% endif %}>
+        {{- include('@Synapse/chat/elements/_icon.html.twig', {name: 'file-text'}, with_context = false) -}}
+        <span class="app-chat-file-name" data-slot="name">{{ name|default('') }}</span>
     </a>
 </li>
 {% endif %}

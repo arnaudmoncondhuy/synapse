@@ -126,7 +126,7 @@ final class ChatPagesTest extends TestCase
         $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
 
         $this->browser->request('GET', '/assistant/fil', ['conversation' => $id]);
-        $item = $this->browser->getCrawler()->filter('[data-role="user"] .synapse-bubble-files li');
+        $item = $this->browser->getCrawler()->filter('[data-role="user"] .app-chat-files li');
         self::assertCount(1, $item);
         self::assertSame('rouge.png', $item->filter('img')->attr('alt'), 'la vignette se nomme par le nom du fichier');
         $url = (string) $item->filter('img')->attr('src');
@@ -153,7 +153,7 @@ final class ChatPagesTest extends TestCase
 
         $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
 
-        $card = $this->browser->getCrawler()->filter('.synapse-thread > .synapse-gesture');
+        $card = $this->browser->getCrawler()->filter('.app-chat-thread > [data-gesture]');
         self::assertCount(1, $card);
         self::assertSame('call-1', $card->attr('data-gesture'));
         self::assertStringContainsString('Supprimer la note 4.', $card->text());

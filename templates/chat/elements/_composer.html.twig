@@ -1,8 +1,8 @@
 {#
     Là où la personne écrit, et ce qu'elle joint à son message.
 
-    Un seul cadre, qui s'allume quand on y écrit : le champ n'a pas de bord à lui. Dessous, à
-    gauche ce qu'on ajoute au message, à droite l'envoi, seul. Les commandes ne portent pas de
+    La zone de saisie du design system : un seul cadre, qui s'allume quand on y écrit. Au-dessus du
+    champ, les fichiers choisis ; dessous, à gauche ce qu'on ajoute au message, à droite l'envoi. Les commandes ne portent pas de
     texte : leur étiquette accessible porte le sens, et l'infobulle le rend à qui survole.
 
     Entrée envoie, Maj + Entrée passe à la ligne. Une capture collée dans le champ, ou un fichier
@@ -12,17 +12,18 @@
     Attendus :
       chat  la discussion, telle que synapse_chat() la rend
 #}
-<form class="synapse-composer" method="post" action="{{ path('synapse_chat_send') }}" enctype="multipart/form-data"
+<form class="app-chat-composer" method="post" action="{{ path('synapse_chat_send') }}" enctype="multipart/form-data"
       data-synapse-chat-target="form" data-action="submit->synapse-chat#send">
     <input type="hidden" name="_token" value="{{ synapse_chat_token() }}">
     <input type="hidden" name="subject" value="{{ chat.subject }}">
     <input type="hidden" name="conversation" value="{{ chat.conversation ? chat.conversation.id : '' }}" data-synapse-chat-target="conversationField">
 
-    <ul class="synapse-composer-files" data-synapse-chat-target="chosen" hidden></ul>
+    <ul class="app-chat-files synapse-chosen" data-synapse-chat-target="chosen" hidden></ul>
     <template data-synapse-chat-target="chosenTemplate">
-        <li class="app-badge synapse-composer-file">
-            <span data-slot="name"></span>
-            <button type="button" class="synapse-composer-unchoose" aria-label="Retirer ce fichier" data-tooltip="Retirer ce fichier"
+        <li class="app-chat-file">
+            {{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'file-text'}, with_context = false) }}
+            <span class="app-chat-file-name" data-slot="name"></span>
+            <button type="button" class="synapse-unchoose" aria-label="Retirer ce fichier" data-tooltip="Retirer ce fichier"
                     data-action="synapse-chat#unchoose">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'x'}, with_context = false) }}</button>
         </li>
     </template>
@@ -35,19 +36,17 @@
         </li>
     </template>
 
-    <textarea class="synapse-composer-input" name="message" rows="1" aria-label="Votre message"
+    <textarea name="message" rows="1" aria-label="Votre message"
               placeholder="Écrivez votre message…" data-synapse-chat-target="input"
               data-action="keydown->synapse-chat#keydown input->synapse-chat#typed paste->synapse-chat#paste"></textarea>
 
-    <div class="synapse-composer-tools">
-        <div class="synapse-composer-start">
-            <button type="button" class="synapse-composer-tool" aria-label="Joindre une image ou un PDF" data-tooltip="Joindre une image ou un PDF"
-                    data-action="synapse-chat#browse">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'paperclip'}, with_context = false) }}</button>
-            <input class="app-sr-only" type="file" multiple tabindex="-1" aria-hidden="true"
-                   accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"
-                   data-synapse-chat-target="files" data-action="change->synapse-chat#choose">
-        </div>
-        <button type="submit" class="synapse-composer-send" aria-label="Envoyer" data-tooltip="Envoyer (Entrée) — Maj + Entrée pour aller à la ligne"
+    <div class="app-chat-composer-bar">
+        <button type="button" class="app-btn" data-variant="ghost" data-icon aria-label="Joindre une image ou un PDF" data-tooltip="Joindre une image ou un PDF"
+                data-action="synapse-chat#browse">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'paperclip'}, with_context = false) }}</button>
+        <input class="app-sr-only" type="file" multiple tabindex="-1" aria-hidden="true"
+               accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"
+               data-synapse-chat-target="files" data-action="change->synapse-chat#choose">
+        <button type="submit" class="app-btn" data-tone="accent" data-icon aria-label="Envoyer" data-tooltip="Envoyer (Entrée) — Maj + Entrée pour aller à la ligne"
                 data-synapse-chat-target="sendButton" disabled>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'send'}, with_context = false) }}</button>
     </div>
 </form>

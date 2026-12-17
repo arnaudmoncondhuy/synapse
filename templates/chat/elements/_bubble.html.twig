@@ -1,15 +1,24 @@
 {#
-    Un message : celui de la personne, ou la réponse de l'assistant.
+    Un message : celui de la personne, à droite, ou la réponse de l'assistant, à gauche derrière sa
+    pastille.
 
     Attendus :
       role   « user » pour la personne, « assistant » pour l'assistant
       html   le texte prêt pour la page, déjà échappé ; vide dans le modèle que la page remplit
       files  les fichiers joints, chacun avec name, conversation, message, place et image ; facultatif
 #}
-<article class="synapse-bubble" data-role="{{ role }}">
-    <p class="app-sr-only">{{ role == 'user' ? 'Vous' : 'Assistant' }}</p>
-    <div class="synapse-bubble-text" data-slot="text">{{ html|default('')|raw }}</div>
-    <ul class="synapse-bubble-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
-        {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), image: file.image}, with_context = false) }}{% endfor -%}
-    </ul>
-</article>
+{% set mine = role == 'user' %}
+<div class="app-chat-turn" data-role="{{ role }}"{% if mine %} data-side="end"{% endif %}>
+    {% if not mine %}{{ include('@Synapse/chat/elements/_avatar.html.twig', with_context = false) }}{% endif %}
+    <div class="app-chat-body">
+        {% if mine %}
+            <p class="app-sr-only">Vous</p>
+        {% else %}
+            <p class="app-chat-meta"><span class="app-chat-author">Assistant</span></p>
+        {% endif %}
+        <ul class="app-chat-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
+            {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), image: file.image}, with_context = false) }}{% endfor -%}
+        </ul>
+        <div class="app-chat-bubble{% if mine %} synapse-plain{% endif %}" data-slot="text">{{ html|default('')|raw }}</div>
+    </div>
+</div>

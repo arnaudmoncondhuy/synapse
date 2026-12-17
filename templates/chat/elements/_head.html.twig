@@ -5,13 +5,13 @@
       chat  la discussion, telle que synapse_chat() la rend
       back  l'adresse où revenir après avoir renommé ou jeté ; facultatif, la page entière sinon
 #}
-<header class="synapse-head">
-    <h2 class="synapse-head-title" data-synapse-chat-target="title">{{ chat.title ?: 'Nouvelle conversation' }}</h2>
+<header class="app-chat-head" data-synapse-part="head">
+    <h2 class="app-chat-title" data-synapse-chat-target="title">{{ chat.title ?: 'Nouvelle conversation' }}</h2>
     {% if chat.conversation %}
-        <details class="app-menu" data-controller="menu">
+        <details class="app-menu app-chat-tools" data-controller="menu">
             <summary class="app-btn" data-variant="ghost" data-size="sm">Gérer</summary>
             <div class="app-menu-panel">
-                <form class="synapse-rename" method="post" action="{{ path('synapse_chat_rename', {id: chat.conversation.id}) }}">
+                <form class="app-stack synapse-rename" method="post" action="{{ path('synapse_chat_rename', {id: chat.conversation.id}) }}">
                     <input type="hidden" name="_token" value="{{ synapse_chat_token() }}">
                     <input type="hidden" name="back" value="{{ back|default('') }}">
                     <div class="app-field">

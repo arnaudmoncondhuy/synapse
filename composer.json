@@ -33,7 +33,7 @@
         "symfony/uid": "^8.1"
     },
     "require-dev": {
-        "arnaudmoncondhuy/design-system": "^0.15",
+        "arnaudmoncondhuy/design-system": "^0.16",
         "deptrac/deptrac": "^4.7",
         "doctrine/doctrine-bundle": "^3.0",
         "friendsofphp/php-cs-fixer": "^3.95",

@@ -23,7 +23,7 @@
     {% endif %}
     <aside class="synapse-panel" id="{{ panel }}" aria-label="{{ title|default('Assistant') }}" data-synapse-chat-target="panel" hidden>
         {{ include('@Synapse/chat/elements/_panel_head.html.twig', {chat: chat, title: title|default('Assistant')}, with_context = false) }}
-        <section class="synapse-chat-main" data-synapse-chat-target="body">
+        <section class="app-card app-chat synapse-chat-main" data-synapse-chat-target="body">
             {{ include('@Synapse/chat/_conversation.html.twig', {chat: chat}, with_context = false) }}
         </section>
         {{ include('@Synapse/chat/elements/_note.html.twig', {note: note|default('')}, with_context = false) }}

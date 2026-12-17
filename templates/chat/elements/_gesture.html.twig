@@ -1,5 +1,6 @@
 {#
-    Un geste que l'assistant propose et qui attend l'accord de la personne.
+    Un geste que l'assistant propose et qui attend l'accord de la personne : un message de
+    l'assistant, suivi des deux réponses possibles.
 
     La réponse reprend quand chaque geste en attente a reçu sa décision.
 
@@ -7,13 +8,18 @@
       id           l'identifiant du geste ; vide dans le modèle que la page remplit
       description  ce que le geste fera, dit par l'assistant
 #}
-<article class="app-card synapse-gesture" data-synapse-chat-target="gesture" data-gesture="{{ id|default('') }}">
-    <p class="synapse-gesture-label">L'assistant attend votre accord</p>
-    <p class="synapse-gesture-text" data-slot="description">{{ description|default('') }}</p>
-    <div class="synapse-gesture-actions" data-slot="actions">
-        <button type="button" class="app-btn" data-tone="accent" data-action="synapse-chat#accept">Accepter</button>
-        <button type="button" class="app-btn" data-variant="subtle" data-action="synapse-chat#refuse">Refuser</button>
+<div class="app-chat-turn" data-synapse-chat-target="gesture" data-gesture="{{ id|default('') }}">
+    {{ include('@Synapse/chat/elements/_avatar.html.twig', with_context = false) }}
+    <div class="app-chat-body">
+        <p class="app-chat-meta"><span class="app-chat-author">L'assistant attend votre accord</span></p>
+        <div class="app-chat-bubble">
+            <p data-slot="description">{{ description|default('') }}</p>
+            <div class="app-chat-actions" data-slot="actions">
+                <button type="button" class="app-btn" data-tone="accent" data-size="sm" data-action="synapse-chat#accept">Accepter</button>
+                <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="synapse-chat#refuse">Refuser</button>
+            </div>
+        </div>
+        <p class="app-chat-meta" data-slot="accepted" hidden>Vous avez accepté.</p>
+        <p class="app-chat-meta" data-slot="refused" hidden>Vous avez refusé.</p>
     </div>
-    <p class="synapse-gesture-decided" data-slot="accepted" hidden>Vous avez accepté.</p>
-    <p class="synapse-gesture-decided" data-slot="refused" hidden>Vous avez refusé.</p>
-</article>
+</div>

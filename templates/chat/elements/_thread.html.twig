@@ -7,9 +7,9 @@
     Attendus :
       chat  la discussion, telle que synapse_chat() la rend
 #}
-<div class="synapse-thread" data-synapse-chat-target="log" aria-live="polite">
+<div class="app-chat-thread" role="log" data-synapse-chat-target="log" aria-live="polite">
     {% if chat.bubbles is empty %}
-        <p class="synapse-thread-empty" data-synapse-chat-target="blank">Posez votre question : l'assistant vous répond ici.</p>
+        <p class="app-chat-note synapse-blank" data-synapse-chat-target="blank">Posez votre question : l'assistant vous répond ici.</p>
     {% endif %}
     {% for bubble in chat.bubbles %}
         {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files}, with_context = false) }}

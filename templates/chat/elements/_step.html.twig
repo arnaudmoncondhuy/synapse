@@ -1,10 +1,14 @@
 {#
-    Ce que l'assistant est en train de faire, tant qu'il n'a pas répondu.
+    Ce que l'assistant est en train de faire, tant qu'il n'a pas répondu : trois points qui
+    s'allument tour à tour, et l'étape en toutes lettres.
 
     Attendus :
       label  l'étape en cours, ou rien : l'élément est alors caché, prêt à servir
 #}
-<p class="synapse-step" role="status" data-synapse-chat-target="step"{% if not label|default(null) %} hidden{% endif %}>
-    <span class="synapse-step-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-    <span data-synapse-chat-target="stepLabel">{{ label|default('') }}</span>
-</p>
+<div class="app-chat-turn" role="status" data-synapse-chat-target="step"{% if not label|default(null) %} hidden{% endif %}>
+    {{ include('@Synapse/chat/elements/_avatar.html.twig', with_context = false) }}
+    <div class="app-chat-body">
+        <span class="app-chat-typing"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></span>
+        <p class="app-chat-meta" data-synapse-chat-target="stepLabel">{{ label|default('') }}</p>
+    </div>
+</div>
