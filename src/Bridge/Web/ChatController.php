@@ -1,0 +1,274 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
+
+use ArnaudMoncondhuy\Synapse\Agent\Answer;
+use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
+use ArnaudMoncondhuy\Synapse\ChatSetup;
+use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Document;
+use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Security\Csrf\CsrfToken;
+use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Twig\Environment;
+
+/**
+ * Les adresses de la fenêtre de discussion.
+ *
+ * Les pages se lisent sans jeton ; tout ce qui écrit — parler, décider, renommer, jeter — en
+ * demande un, celui que les éléments posent sur leurs formulaires.
+ */
+final readonly class ChatController
+{
+    public const string TOKEN = 'synapse_chat';
+
+    public const int MAX_FILES = 5;
+
+    public const int MAX_BYTES = 10 * 1024 * 1024;
+
+    public const string EMPTY = 'Écrivez un message ou joignez un fichier.';
+
+    public const string EXPIRED = 'La page a expiré. Rechargez-la, puis renvoyez votre message.';
+
+    public const string TOO_MANY = 'Vous pouvez joindre cinq fichiers au plus à un message.';
+
+    public const string NOT_ACCEPTED = 'Ce fichier ne peut pas être joint : seules les images (JPEG, PNG, GIF, WebP) et les PDF de 10 Mo au plus le peuvent.';
+
+    public const string NOTHING_WAITING = 'Rien n\'attend plus votre accord dans cette conversation : rechargez la page.';
+
+    /** Les formats qu'un fichier joint peut avoir, et ce qu'il devient pour le modèle. */
+    private const array ACCEPTED = [
+        'image/jpeg' => Image::class,
+        'image/png' => Image::class,
+        'image/gif' => Image::class,
+        'image/webp' => Image::class,
+        'application/pdf' => Document::class,
+    ];
+
+    /**
+     * @param string $layout le gabarit que la page entière étend
+     */
+    public function __construct(
+        private Chat $chat,
+        private ChatScreen $screen,
+        private ChatSetup $setup,
+        private Environment $twig,
+        private CsrfTokenManagerInterface $tokens,
+        private UrlGeneratorInterface $urls,
+        private string $layout,
+        private ?Pulse $pulse = null,
+        private LoggerInterface $logger = new NullLogger(),
+    ) {
+    }
+
+    public function page(Request $request): Response
+    {
+        $view = $this->view($request);
+
+        return new Response($this->twig->render('@Synapse/chat/page.html.twig', ['chat' => $view, 'synapse_layout' => $this->layout]));
+    }
+
+    /**
+     * La conversation seule, pour la page qui change de fil sans se recharger.
+     */
+    public function thread(Request $request): Response
+    {
+        return new Response($this->twig->render('@Synapse/chat/_conversation.html.twig', ['chat' => $this->view($request)]));
+    }
+
+    /**
+     * La liste des fils seule, pour la page qui la redessine quand un fil change de nom.
+     */
+    public function list(Request $request): Response
+    {
+        return new Response($this->twig->render('@Synapse/chat/elements/_list.html.twig', ['chat' => $this->view($request)]));
+    }
+
+    public function send(Request $request): Response
+    {
+        if (!$this->tokenValid($request)) {
+            return self::refused(self::EXPIRED, Response::HTTP_FORBIDDEN);
+        }
+
+        $subject = self::subjectOf($request->request->getString('subject'));
+        $text = trim($request->request->getString('message'));
+        $contents = $this->attachments($request);
+
+        if (\is_string($contents)) {
+            return self::refused($contents);
+        }
+
+        if ('' === $text && [] === $contents) {
+            return self::refused(self::EMPTY);
+        }
+
+        $id = $request->request->getString('conversation');
+        $conversation = '' === $id ? $this->opened($subject) : $this->screen->find($id, $subject);
+
+        if (!$conversation instanceof Conversation) {
+            throw new NotFoundHttpException();
+        }
+
+        $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
+        $live = $this->chat->say($conversation, $said, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation));
+
+        return $this->live($live, $conversation);
+    }
+
+    public function decide(Request $request, string $id): Response
+    {
+        if (!$this->tokenValid($request)) {
+            return self::refused(self::EXPIRED, Response::HTTP_FORBIDDEN);
+        }
+
+        $conversation = $this->screen->owned($id) ?? throw new NotFoundHttpException();
+        $decisions = [];
+
+        foreach ($request->request->all('decisions') as $gesture => $accepted) {
+            $decisions[(string) $gesture] = '1' === $accepted;
+        }
+
+        $waiting = null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): string => $gesture->id(), PausedAnswer::pending($conversation->paused));
+
+        // Les décisions se vérifient avant que le flux ne s'ouvre : une décision qui manque se dit
+        // en réponse ordinaire, et non au milieu d'une réponse déjà commencée.
+        if ([] === $waiting || [] !== array_diff($waiting, array_keys($decisions))) {
+            return self::refused(self::NOTHING_WAITING, Response::HTTP_CONFLICT);
+        }
+
+        return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation)), $conversation);
+    }
+
+    public function rename(Request $request, string $id): Response
+    {
+        $conversation = $this->written($request, $id);
+        $this->chat->rename($conversation, $request->request->getString('title'));
+
+        return $this->back($request, $conversation->subject, $conversation->id);
+    }
+
+    public function trash(Request $request, string $id): Response
+    {
+        $conversation = $this->written($request, $id);
+        $this->chat->trash($conversation);
+
+        return $this->back($request, $conversation->subject, null);
+    }
+
+    /**
+     * @param \Generator<int, object, mixed, Answer> $live
+     */
+    private function live(\Generator $live, Conversation $conversation): Response
+    {
+        $screen = $this->screen;
+        $chat = $this->chat;
+        $id = $conversation->id;
+        $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $id, $conversation): array {
+            $kept = $chat->find($id, $conversation->account);
+
+            return ['html' => $screen->answerHtml($answer->text()), 'conversation' => $id, 'title' => null === $kept ? '' : $kept->title];
+        }, $this->logger, $this->pulse);
+        $response->headers->set('Synapse-Conversation', $id);
+
+        return $response;
+    }
+
+    private function view(Request $request): ChatView
+    {
+        $id = $request->query->getString('conversation');
+
+        return $this->screen->view(
+            self::subjectOf($request->query->getString('subject')),
+            '' === $id ? null : $id,
+            $request->query->getBoolean('fresh'),
+        ) ?? throw new NotFoundHttpException();
+    }
+
+    private function opened(?string $subject): ?Conversation
+    {
+        return $this->setup->allows($subject) ? $this->chat->open($this->setup->purpose($subject), $this->setup->account(), $subject) : null;
+    }
+
+    private function written(Request $request, string $id): Conversation
+    {
+        if (!$this->tokenValid($request)) {
+            throw new NotFoundHttpException();
+        }
+
+        return $this->screen->owned($id) ?? throw new NotFoundHttpException();
+    }
+
+    /**
+     * Retour à la page d'où vient le formulaire, quand elle est de ce site ; sinon à la page entière.
+     */
+    private function back(Request $request, ?string $subject, ?string $conversation): Response
+    {
+        $back = $request->request->getString('back');
+
+        if ('' !== $back && str_starts_with($back, '/') && !str_starts_with($back, '//')) {
+            return new RedirectResponse($back);
+        }
+
+        return new RedirectResponse($this->urls->generate('synapse_chat', array_filter(['subject' => $subject, 'conversation' => $conversation], static fn (?string $value): bool => null !== $value)));
+    }
+
+    private function tokenValid(Request $request): bool
+    {
+        return $this->tokens->isTokenValid(new CsrfToken(self::TOKEN, $request->request->getString('_token')));
+    }
+
+    /**
+     * @return list<ContentInterface>|string les pièces jointes, ou la phrase qui dit pourquoi elles sont refusées
+     */
+    private function attachments(Request $request): array|string
+    {
+        $files = array_values(array_filter($request->files->all('files'), static fn (mixed $file): bool => $file instanceof UploadedFile));
+
+        if (\count($files) > self::MAX_FILES) {
+            return self::TOO_MANY;
+        }
+
+        $contents = [];
+
+        foreach ($files as $file) {
+            $format = $file->isValid() && $file->getSize() <= self::MAX_BYTES ? mime_content_type($file->getPathname()) : false;
+            $class = false === $format ? null : (self::ACCEPTED[$format] ?? null);
+
+            if (null === $class) {
+                return self::NOT_ACCEPTED;
+            }
+
+            // Le chemin ne sert qu'à garder le nom du fichier tel que la personne l'a choisi.
+            $contents[] = new $class((string) file_get_contents($file->getPathname()), $format, $file->getClientOriginalName());
+        }
+
+        return $contents;
+    }
+
+    private static function subjectOf(string $subject): ?string
+    {
+        return '' === $subject ? null : $subject;
+    }
+
+    private static function refused(string $message, int $status = Response::HTTP_UNPROCESSABLE_ENTITY): Response
+    {
+        return new JsonResponse(['message' => $message], $status);
+    }
+}

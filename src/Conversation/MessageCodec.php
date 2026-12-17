@@ -109,6 +109,30 @@ final class MessageCodec
     }
 
     /**
+     * Le nom des fichiers que la personne a joints à un message, dans l'ordre où elle les a mis.
+     *
+     * @param array<string, mixed> $content
+     *
+     * @return list<string>
+     */
+    public static function attachments(MessageRole $role, array $content): array
+    {
+        if (MessageRole::User !== $role) {
+            return [];
+        }
+
+        $names = [];
+
+        foreach (self::listOf($content['parts'] ?? []) as $part) {
+            if (\in_array($part['type'] ?? null, ['image', 'document', 'audio', 'file'], true)) {
+                $names[] = self::text($part['name'] ?? '');
+            }
+        }
+
+        return $names;
+    }
+
+    /**
      * @return array<string, mixed>|null
      *
      * @throws UncleanableImage

@@ -1,0 +1,11 @@
+{#
+    La liste des conversations, repliée derrière un bouton : pour une fenêtre trop étroite pour
+    la tenir à côté du fil.
+
+    Attendus :
+      chat  la discussion, telle que synapse_chat() la rend
+#}
+<details class="synapse-list-drawer" data-synapse-chat-target="drawer">
+    <summary class="app-btn" data-variant="ghost" data-size="sm">Conversations</summary>
+    {{ include('@Synapse/chat/elements/_list.html.twig', {chat: chat}, with_context = false) }}
+</details>

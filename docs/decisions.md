@@ -95,6 +95,20 @@ avec ce qu'elle remplace.
 | 17/12/2026 | La personne qui ferme la page n'arrête pas la réponse : elle va jusqu'au bout et se garde. Une panne se dit à la personne en une phrase qu'elle peut lire. | `LiveAnswerTest::testAPersonWhoClosesThePageDoesNotStopTheAnswer`, `LiveAnswerTest::testAFailureIsToldInASentenceThePersonCanRead` |
 | 17/12/2026 | Un appel qui reste muet avant d'avoir rien rendu est relancé, au plus deux fois ; un appel qui a commencé de répondre ne l'est jamais. | `StalledCallRelauncherTest::testRelaunchesACallThatStaysSilentAndSaysSo`, `StalledCallRelauncherTest::testNeverRelaunchesACallThatHasStartedToAnswer` |
 
+## La fenêtre de discussion
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Synapse livre la fenêtre de discussion en éléments — une bulle, l'étape en cours, la carte d'un geste, la saisie, la liste des fils, le haut d'un fil — et en assemblages tout prêts (page entière, onglet d'une page, panneau contre le bord droit) faits seulement de ces éléments. Une application prend un assemblage, ou compose le sien avec les éléments. (Décision d'Arnaud.) | `ChatElementsTest::testAnAssemblyOnlyPlacesElements`, `ChatElementsTest::testEveryElementIsPlacedByAnAssembly` |
+| 17/12/2026 | La fenêtre ne cite que des alias du design system : aucune couleur ni taille écrite en dur. | `ChatElementsTest::testTheChatStylesheetCitesOnlyDesignSystemAliases` |
+| 17/12/2026 | Rien de ce que dit une réponse ne s'exécute ni ne se charge dans la page : le HTML s'affiche en toutes lettres, un lien qui lancerait du code perd son adresse, une image se lit par son texte. | `ChatElementsTest::testNothingAnAnswerSaysRunsOrLoadsInThePage` |
+| 17/12/2026 | Tout ce qui s'affiche vient des gabarits : le comportement remplit les modèles des éléments et n'écrit aucune balise de son cru. | `ChatElementsTest::testTheScriptWritesNoMarkupOfItsOwn` |
+| 17/12/2026 | Une personne ne voit, ne renomme et ne jette que ses propres fils, sur un sujet dont elle peut parler ; un fil ne reçoit de réponse que sur son propre sujet. | `ChatPagesTest::testAPersonSeesOnlyHerOwnThreads`, `ChatPagesTest::testASubjectThePersonCannotTalkAboutIsNotFound`, `ChatPagesTest::testAThreadIsAnsweredOnlyOnItsOwnSubject` |
+| 17/12/2026 | Tout ce qui écrit demande le jeton du formulaire. | `ChatPagesTest::testEverythingThatWritesAsksForTheFormToken` |
+| 17/12/2026 | Seules les images (JPEG, PNG, GIF, WebP) et les PDF se joignent, cinq au plus, de 10 Mo chacun. | `ChatPagesTest::testOnlyImagesAndPdfCanBeAttached` |
+| 17/12/2026 | Une décision qui laisse un geste sans réponse est refusée avant que rien ne commence : le geste attend toujours. | `ChatPagesTest::testADecisionThatLeavesAGestureUndecidedIsRefusedBeforeAnythingStarts` |
+| 17/12/2026 | Après avoir renommé ou jeté un fil, on revient à la page d'où vient le formulaire, jamais à une adresse d'un autre site. | `ChatPagesTest::testRenamingAndTrashingGoBackToThePageTheFormCameFrom` |
+
 ## Les tables
 
 | Date | Règle | Test |

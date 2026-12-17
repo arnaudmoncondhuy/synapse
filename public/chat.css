@@ -1,0 +1,614 @@
+/*
+ * La fenêtre de discussion.
+ *
+ * Cette feuille ne cite que des alias du design system : aucune couleur, taille ni espacement
+ * n'y est écrit. Elle se charge après les feuilles du design system, dont elle suit les thèmes.
+ *
+ * Trois formes, portées par `data-form` sur le cadre : `page` (la liste à côté du fil), `embedded`
+ * (la largeur que la page lui donne, la liste derrière un bouton) et `panel` (contre le bord droit).
+ */
+
+/* ═══ Le cadre ═════════════════════════════════════════════════════════════════════════ */
+
+.synapse-chat {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-gap);
+    min-height: 0;
+}
+
+.synapse-chat-main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--app-card-bg);
+    border: var(--app-line-width) solid var(--app-card-line);
+    border-radius: var(--app-radius);
+    box-shadow: var(--app-card-shadow);
+    overflow: hidden;
+}
+
+/* La page entière tient dans la fenêtre : c'est le fil qui défile, pas la page, et la saisie
+   reste sous les yeux. */
+.synapse-chat[data-form="page"] {
+    display: grid;
+    grid-template-columns: var(--app-sidebar-width) minmax(0, 1fr);
+    height: calc(100vh - var(--app-topbar-height) - 2 * var(--app-space-2xl));
+    height: calc(100dvh - var(--app-topbar-height) - 2 * var(--app-space-2xl));
+    min-height: calc(var(--app-touch) * 10);
+}
+
+.synapse-chat-side {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* La page entière tient la liste à côté du fil, et derrière un bouton quand la place manque. */
+.synapse-chat[data-form="page"] > .synapse-list-drawer {
+    display: none;
+}
+
+@media (max-width: 48em) {
+    .synapse-chat[data-form="page"] {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .synapse-chat[data-form="page"] > .synapse-chat-side {
+        display: none;
+    }
+
+    .synapse-chat[data-form="page"] > .synapse-list-drawer {
+        display: block;
+    }
+}
+
+/* Posée dans une page, la discussion prend la hauteur que l'application lui donne par
+   `--synapse-chat-height` ; à défaut, les deux tiers de la fenêtre. */
+.synapse-chat[data-form="embedded"] .synapse-chat-main {
+    height: var(--synapse-chat-height, 66vh);
+}
+
+/* ═══ Le haut d'une conversation ═══════════════════════════════════════════════════════ */
+
+.synapse-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--app-space-sm);
+    padding: var(--app-space-sm) var(--app-space-md);
+    border-bottom: var(--app-line-width) solid var(--app-line);
+}
+
+.synapse-head-title {
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--app-text-lg);
+    font-weight: var(--app-weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.synapse-rename {
+    display: grid;
+    min-width: var(--app-sidebar-width);
+    gap: var(--app-space-sm);
+    padding: var(--app-space-sm);
+}
+
+/* ═══ Le fil ═══════════════════════════════════════════════════════════════════════════ */
+
+.synapse-thread {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--app-space-md);
+    min-height: 0;
+    padding: var(--app-space-md);
+    overflow-y: auto;
+}
+
+.synapse-thread-empty {
+    margin: auto;
+    color: var(--app-ink-muted);
+    text-align: center;
+}
+
+.synapse-bubble {
+    max-width: 85%;
+    padding: var(--app-space-sm) var(--app-space-md);
+    border-radius: var(--app-radius);
+    overflow-wrap: anywhere;
+}
+
+.synapse-bubble[data-role="user"] {
+    align-self: flex-end;
+    background: var(--app-accent-soft);
+    color: var(--app-accent-ink);
+}
+
+.synapse-bubble[data-role="assistant"] {
+    align-self: flex-start;
+    background: var(--app-raised);
+    color: var(--app-ink);
+}
+
+/* Ce que la personne a écrit garde ses retours à la ligne, sans être mis en forme. */
+.synapse-bubble[data-role="user"] .synapse-bubble-text {
+    white-space: pre-wrap;
+}
+
+.synapse-bubble-text > :first-child {
+    margin-top: 0;
+}
+
+.synapse-bubble-text > :last-child {
+    margin-bottom: 0;
+}
+
+.synapse-bubble-text :is(p, ul, ol, pre, table, blockquote) {
+    margin-block: var(--app-space-sm);
+}
+
+.synapse-bubble-text :is(ul, ol) {
+    padding-left: var(--app-space-xl);
+}
+
+.synapse-bubble-text :is(code, pre) {
+    font-family: var(--app-font-mono);
+    font-size: var(--app-text-sm);
+}
+
+.synapse-bubble-text pre {
+    padding: var(--app-space-sm);
+    overflow-x: auto;
+    background: var(--app-surface);
+    border-radius: var(--app-radius-ui);
+}
+
+.synapse-bubble-text blockquote {
+    padding-left: var(--app-space-md);
+    border-left: var(--app-line-width) solid var(--app-line-strong);
+    color: var(--app-ink-soft);
+}
+
+.synapse-bubble-text table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+}
+
+.synapse-bubble-text :is(th, td) {
+    padding: var(--app-space-2xs) var(--app-space-sm);
+    border: var(--app-line-width) solid var(--app-line);
+}
+
+.synapse-bubble-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-xs);
+    margin: var(--app-space-xs) 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* ═══ L'étape en cours ═════════════════════════════════════════════════════════════════ */
+
+.synapse-step {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-sm);
+    margin: 0;
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-sm);
+}
+
+.synapse-step-dots {
+    display: inline-flex;
+    gap: var(--app-space-2xs);
+}
+
+.synapse-step-dots > span {
+    width: var(--app-space-xs);
+    height: var(--app-space-xs);
+    border-radius: var(--app-radius-pill);
+    background: currentColor;
+    animation: synapse-step 1.2s var(--app-ease) infinite;
+}
+
+.synapse-step-dots > span:nth-child(2) {
+    animation-delay: .2s;
+}
+
+.synapse-step-dots > span:nth-child(3) {
+    animation-delay: .4s;
+}
+
+@keyframes synapse-step {
+    0%, 80%, 100% { opacity: .25; }
+    40% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .synapse-step-dots > span {
+        animation: none;
+    }
+}
+
+/* ═══ Le geste qui attend l'accord ═════════════════════════════════════════════════════ */
+
+.synapse-gesture {
+    display: grid;
+    gap: var(--app-space-sm);
+    align-self: stretch;
+    border-left: var(--app-line-width) solid var(--app-accent);
+}
+
+.synapse-gesture p {
+    margin: 0;
+}
+
+.synapse-gesture-label {
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-sm);
+    font-weight: var(--app-weight-semibold);
+}
+
+.synapse-gesture-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-sm);
+}
+
+.synapse-gesture-decided {
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-sm);
+}
+
+.synapse-error {
+    align-self: stretch;
+}
+
+.synapse-error p {
+    margin: 0;
+}
+
+/* ═══ La saisie ════════════════════════════════════════════════════════════════════════ */
+
+/* Un seul cadre, sur le fond de la page plutôt que celui de la carte, pour qu'il ne se fonde
+   pas dans ce qui le porte. Le champ n'a pas de bord à lui : c'est le cadre entier qui
+   s'allume quand on y écrit, faute de quoi rien ne dirait où se trouve le curseur. */
+.synapse-composer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-xs);
+    margin: var(--app-space-sm) var(--app-space-md) var(--app-space-md);
+    padding: var(--app-space-sm) var(--app-space-md);
+    background: var(--app-bg);
+    border: var(--app-line-width) solid var(--app-line-control);
+    border-radius: var(--app-radius);
+    box-shadow: var(--app-shadow-sm);
+    transition: border-color var(--app-speed) var(--app-ease), box-shadow var(--app-speed) var(--app-ease);
+}
+
+.synapse-composer:hover {
+    border-color: var(--app-line-strong);
+}
+
+.synapse-composer:focus-within {
+    border-color: var(--app-accent);
+    box-shadow: var(--app-shadow-focus);
+}
+
+/* Le champ ne descend pas sous la taille qui empêche Safari d'agrandir la page quand on le touche. */
+.synapse-composer-input {
+    width: 100%;
+    min-height: calc(var(--app-touch) * .75);
+    max-height: calc(var(--app-touch) * 5);
+    padding: var(--app-space-2xs) 0;
+    border: 0;
+    background: none;
+    color: var(--app-ink);
+    font: inherit;
+    font-size: max(1rem, var(--app-text));
+    line-height: var(--app-leading);
+    resize: none;
+}
+
+.synapse-composer-input::placeholder {
+    color: var(--app-ink-muted);
+}
+
+.synapse-composer-input:focus,
+.synapse-composer-input:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.synapse-composer-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-xs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.synapse-composer-file {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--app-space-2xs);
+    max-width: 100%;
+}
+
+.synapse-composer-file > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.synapse-composer-unchoose {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-pill);
+    background: none;
+    color: inherit;
+    cursor: pointer;
+}
+
+.synapse-composer-unchoose:hover {
+    background: var(--app-hover);
+}
+
+/* Sous le champ : ce qu'on ajoute au message d'un côté, l'envoi de l'autre. */
+.synapse-composer-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--app-space-sm);
+}
+
+.synapse-composer-start {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-2xs);
+}
+
+/* Une commande discrète : sans fond, elle ne s'allume qu'au survol. */
+.synapse-composer-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--app-touch) * .75);
+    height: calc(var(--app-touch) * .75);
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-ui);
+    background: none;
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-lg);
+    cursor: pointer;
+    transition: background var(--app-speed) var(--app-ease), color var(--app-speed) var(--app-ease);
+}
+
+.synapse-composer-tool:hover {
+    background: var(--app-hover);
+    color: var(--app-ink);
+}
+
+/* L'envoi, seul en couleur : c'est le geste qui compte. */
+.synapse-composer-send {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--app-touch) * .8);
+    height: calc(var(--app-touch) * .8);
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-pill);
+    background: var(--app-accent-fill);
+    color: var(--app-on-accent);
+    font-size: var(--app-text);
+    cursor: pointer;
+    transition: background var(--app-speed) var(--app-ease), transform var(--app-speed) var(--app-ease);
+}
+
+.synapse-composer-send:hover:not(:disabled) {
+    background: var(--app-accent-fill-hover);
+    transform: scale(1.06);
+}
+
+.synapse-composer-send:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .synapse-composer-send:hover:not(:disabled) {
+        transform: none;
+    }
+}
+
+/* Au doigt, chaque commande a la taille d'une cible qu'on ne rate pas. */
+@media (pointer: coarse) {
+    .synapse-composer-tool,
+    .synapse-composer-send {
+        width: var(--app-touch);
+        height: var(--app-touch);
+    }
+}
+
+.synapse-icon {
+    width: 1.15em;
+    height: 1.15em;
+}
+
+.synapse-note {
+    margin: 0;
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-xs);
+    text-align: center;
+}
+
+/* Un fichier porté au-dessus de la fenêtre : elle s'allume, pour dire où le lâcher. */
+.synapse-chat[data-over] .synapse-chat-main {
+    outline: var(--app-focus-width) dashed var(--app-accent);
+    outline-offset: calc(var(--app-focus-width) * -2);
+}
+
+/* ═══ La liste des conversations ═══════════════════════════════════════════════════════ */
+
+.synapse-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-sm);
+    min-height: 0;
+}
+
+.synapse-list-empty {
+    margin: 0;
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-sm);
+}
+
+.synapse-list-items {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-2xs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.synapse-list-item {
+    display: grid;
+    gap: var(--app-space-2xs);
+    padding: var(--app-space-xs) var(--app-space-sm);
+    border-radius: var(--app-radius-ui);
+    color: var(--app-ink);
+    text-decoration: none;
+}
+
+.synapse-list-item:hover {
+    background: var(--app-hover);
+}
+
+.synapse-list-item[aria-current="page"] {
+    background: var(--app-accent-soft);
+    color: var(--app-accent-ink);
+}
+
+.synapse-list-title {
+    overflow: hidden;
+    font-weight: var(--app-weight-medium);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.synapse-list-meta {
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-xs);
+}
+
+.synapse-list-item[aria-current="page"] .synapse-list-meta {
+    color: inherit;
+}
+
+/* Derrière son bouton, la liste s'ouvre par-dessus le fil, sans le pousser. */
+.synapse-list-drawer {
+    position: relative;
+}
+
+.synapse-list-drawer > summary {
+    list-style: none;
+}
+
+.synapse-list-drawer > summary::-webkit-details-marker {
+    display: none;
+}
+
+.synapse-list-drawer > .synapse-list {
+    position: absolute;
+    top: calc(100% + var(--app-space-xs));
+    left: 0;
+    z-index: var(--app-z-dropdown);
+    width: min(var(--app-content-narrow), 100%);
+    max-height: 50vh;
+    padding: var(--app-space-sm);
+    overflow-y: auto;
+    background: var(--app-surface);
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius-ui);
+    box-shadow: var(--app-shadow-pop);
+}
+
+/* ═══ Le panneau contre le bord droit ══════════════════════════════════════════════════ */
+
+/* Sous la barre du haut, un cran sous elle : les menus qui en descendent passent devant. */
+.synapse-panel {
+    position: fixed;
+    top: var(--app-topbar-height);
+    right: 0;
+    bottom: 0;
+    z-index: calc(var(--app-z-sticky) - 1);
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-sm);
+    width: min(var(--app-content-narrow), 100vw);
+    padding: var(--app-space-sm);
+    background: var(--app-bg);
+    border-left: var(--app-line-width) solid var(--app-line);
+    box-shadow: var(--app-shadow-pop);
+}
+
+/* La règle du navigateur pour `hidden` perd contre la moindre classe. */
+.synapse-panel[hidden] {
+    display: none;
+}
+
+.synapse-panel-head {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-sm);
+}
+
+.synapse-panel-title {
+    flex: 1 1 auto;
+    margin: 0;
+    font-weight: var(--app-weight-semibold);
+}
+
+.synapse-panel-head .synapse-list-drawer > .synapse-list {
+    right: 0;
+    left: auto;
+    width: calc(var(--app-content-narrow) - 2 * var(--app-space-md));
+    max-width: calc(100vw - 2 * var(--app-space-md));
+}
+
+.synapse-panel-toggle {
+    position: fixed;
+    right: var(--app-space-lg);
+    bottom: var(--app-space-lg);
+    z-index: calc(var(--app-z-sticky) - 1);
+    box-shadow: var(--app-shadow-pop);
+}
+
+.synapse-panel-toggle[aria-expanded="true"] {
+    display: none;
+}
+
+/* Sur un téléphone, le panneau prend tout l'écran, barre du haut comprise. */
+@media (max-width: 40em) {
+    .synapse-panel {
+        top: 0;
+        left: 0;
+        z-index: calc(var(--app-z-sticky) + 1);
+        width: auto;
+        border-left: 0;
+    }
+}

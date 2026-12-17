@@ -1,0 +1,10 @@
+{#
+    Ce que l'assistant est en train de faire, tant qu'il n'a pas répondu.
+
+    Attendus :
+      label  l'étape en cours, ou rien : l'élément est alors caché, prêt à servir
+#}
+<p class="synapse-step" role="status" data-synapse-chat-target="step"{% if not label|default(null) %} hidden{% endif %}>
+    <span class="synapse-step-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+    <span data-synapse-chat-target="stepLabel">{{ label|default('') }}</span>
+</p>

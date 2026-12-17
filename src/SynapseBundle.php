@@ -16,6 +16,10 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
@@ -32,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
 use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
+use League\CommonMark\MarkdownConverter;
 use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -47,6 +52,9 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ReferenceConfigura
 use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurator;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Twig\Environment;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
@@ -121,6 +129,21 @@ final class SynapseBundle extends AbstractBundle
                     ->info('La valeur de l\'usage qui dessine les images, dont le rôle est « image ». Nul : pas d\'outil generate_image.')
                     ->defaultNull()
                 ->end()
+                ->arrayNode('chat')
+                    ->info('La fenêtre de discussion : ses pages et les éléments que les gabarits posent.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('setup')
+                            ->info('Le service qui implémente ArnaudMoncondhuy\\Synapse\\ChatSetup. Nul : pas de fenêtre de discussion.')
+                            ->defaultNull()
+                        ->end()
+                        ->scalarNode('layout')
+                            ->info('Le gabarit de l\'application que la page entière de discussion étend.')
+                            ->defaultValue('base.html.twig')
+                            ->cannotBeEmpty()
+                        ->end()
+                    ->end()
+                ->end()
                 ->arrayNode('working_hours')
                     ->info('Les heures où un rendez-vous peut se prendre, pour l\'outil find_free_slots.')
                     ->addDefaultsIfNotSet()
@@ -134,8 +157,27 @@ final class SynapseBundle extends AbstractBundle
             ->end();
     }
 
+    /**
+     * Range les tables du paquet auprès de Doctrine, et son comportement de discussion parmi ceux
+     * que StimulusBundle balaye.
+     *
+     * Le défaut de StimulusBundle — `assets/controllers` — cesse de s'appliquer dès qu'une
+     * configuration nomme la clé : on le reprend quand personne ne l'a encore nommée.
+     */
     public function prependExtension(ContainerConfigurator $container, ContainerBuilder $builder): void
     {
+        if ($builder->hasExtension('stimulus')) {
+            $named = false;
+
+            foreach ($builder->getExtensionConfig('stimulus') as $stimulus) {
+                $named = $named || (\is_array($stimulus) && isset($stimulus['controller_paths']));
+            }
+
+            $paths = $named ? [] : ['%kernel.project_dir%/assets/controllers'];
+            $paths[] = $this->getPath().'/public/controllers';
+            $builder->prependExtensionConfig('stimulus', ['controller_paths' => $paths]);
+        }
+
         if (!$builder->hasExtension('doctrine')) {
             return;
         }
@@ -155,7 +197,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -202,6 +244,7 @@ final class SynapseBundle extends AbstractBundle
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $this->loadAgent($config, $services, $clock);
+        $this->loadChat($config['chat'], $services);
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
             ->args([service(SettingsEditor::class)])
@@ -320,6 +363,52 @@ final class SynapseBundle extends AbstractBundle
                 ->args([service('synapse.toolbox'), service(ToolAccess::class)])
                 ->tag('mcp.loader');
         }
+    }
+
+    /**
+     * La fenêtre de discussion, quand l'application a dit qui parle et de quoi.
+     *
+     * @param array{setup: ?string, layout: string} $chat
+     */
+    private function loadChat(array $chat, ServicesConfigurator $services): void
+    {
+        if (null === $chat['setup']) {
+            return;
+        }
+
+        $missing = array_keys(array_filter([
+            'symfony/twig-bundle' => !class_exists(Environment::class),
+            'symfony/security-csrf' => !interface_exists(CsrfTokenManagerInterface::class),
+            'symfony/routing' => !interface_exists(UrlGeneratorInterface::class),
+            'league/commonmark' => !class_exists(MarkdownConverter::class),
+        ]));
+
+        if ([] !== $missing) {
+            throw new InvalidConfigurationException(\sprintf('synapse.chat.setup demande la fenêtre de discussion, qui a besoin de %s : composer require %s', implode(', ', $missing), implode(' ', $missing)));
+        }
+
+        $services->alias(ChatSetup::class, $chat['setup']);
+        $services->set(Markdown::class);
+        $services->set(ChatScreen::class)
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class)]);
+        $services->set(ChatExtension::class)
+            ->args([service(ChatScreen::class), service('security.csrf.token_manager')])
+            ->tag('twig.extension');
+        $services->set(ChatController::class)
+            ->public()
+            ->args([
+                service(Chat::class),
+                service(ChatScreen::class),
+                service(ChatSetup::class),
+                service('twig'),
+                service('security.csrf.token_manager'),
+                service('router'),
+                $chat['layout'],
+                service(Pulse::class),
+                service('logger')->nullOnInvalid(),
+            ])
+            ->tag('controller.service_arguments')
+            ->tag('monolog.logger', ['channel' => 'synapse']);
     }
 
     /**

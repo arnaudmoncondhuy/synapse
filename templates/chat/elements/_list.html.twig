@@ -1,0 +1,29 @@
+{#
+    Les conversations de la personne sur ce sujet, et la porte d'une nouvelle.
+
+    Chaque lien mène à la page entière ; dans une fenêtre de discussion, il change de fil sans
+    recharger la page.
+
+    Attendus :
+      chat  la discussion, telle que synapse_chat() la rend
+#}
+<nav class="synapse-list" aria-label="Conversations" data-synapse-chat-target="list">
+    <a class="app-btn synapse-list-new" data-size="sm" href="{{ path('synapse_chat', {subject: chat.subject, fresh: 1}) }}"
+       data-action="synapse-chat#open" data-fresh="1">Nouvelle conversation</a>
+    {% if chat.conversations is empty %}
+        <p class="synapse-list-empty">Aucune conversation pour l'instant.</p>
+    {% else %}
+        <ul class="synapse-list-items">
+            {% for conversation in chat.conversations %}
+                <li>
+                    <a class="synapse-list-item" href="{{ path('synapse_chat', {subject: chat.subject, conversation: conversation.id}) }}"
+                       data-action="synapse-chat#open" data-conversation="{{ conversation.id }}"
+                       {%- if chat.conversation and chat.conversation.id == conversation.id %} aria-current="page"{% endif %}>
+                        <span class="synapse-list-title">{{ conversation.title ?: 'Sans titre' }}</span>
+                        <time class="synapse-list-meta" datetime="{{ conversation.lastActiveAt|date('c') }}">{{ conversation.lastActiveAt|date('d/m/Y H:i') }}</time>
+                    </a>
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+</nav>

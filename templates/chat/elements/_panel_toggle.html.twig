@@ -1,0 +1,13 @@
+{#
+    Le bouton qui ouvre et ferme le panneau de discussion. Il se pose où l'on veut dans la page —
+    la barre du haut, un menu — et commande le panneau par son identifiant.
+
+    Attendus :
+      panel     l'identifiant du panneau qu'il commande ; « synapse-panel » par défaut
+      label     son texte ; « Assistant » par défaut
+      floating  vrai pour le bouton qui flotte contre le bord bas de l'écran ; faux par défaut
+#}
+<button type="button" class="app-btn{% if floating|default(false) %} synapse-panel-toggle{% endif %}" data-tone="accent"
+        aria-expanded="false" aria-controls="{{ panel|default('synapse-panel') }}"
+        data-controller="synapse-panel-toggle" data-synapse-panel-toggle-panel-value="{{ panel|default('synapse-panel') }}"
+        data-action="synapse-panel-toggle#toggle">{{ label|default('Assistant') }}</button>

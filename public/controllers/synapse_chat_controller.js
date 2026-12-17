@@ -1,0 +1,650 @@
+import { Controller } from '@hotwired/stimulus';
+import { Marked } from '../vendor/marked.js';
+
+/*
+ * La fenêtre de discussion : envoyer, lire la réponse en direct, décider d'un geste, changer de
+ * conversation.
+ *
+ * Tout ce qui s'affiche vient de la page : les bulles, les cartes de geste et les noms de fichier
+ * se tirent des modèles que les éléments posent, et les phrases d'erreur viennent du serveur. Ce
+ * comportement ne fait que les remplir.
+ *
+ * La réponse arrive en événements envoyés par le serveur, lus au fil de l'eau : `step` dit ce que
+ * l'assistant fait, `text` apporte un morceau du texte, `done` le texte final mis en forme par le
+ * serveur et les gestes qui attendent, `error` la phrase à montrer. Pendant l'arrivée, le texte se
+ * met en forme ici ; une fois fini, c'est la mise en forme du serveur qui reste, la même qu'au
+ * rechargement.
+ */
+
+const SAFE_LINK = /^(https?:|mailto:|\/(?!\/)|#)/i;
+const PLACEHOLDER = '00000000-0000-0000-0000-000000000000';
+
+const escape = (text) => String(text).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[character]));
+
+/*
+ * Rien de ce que dit la réponse ne s'exécute ni ne se charge : le HTML s'affiche en toutes
+ * lettres, un lien qui lancerait du code perd son adresse, et une image se lit par son texte —
+ * charger l'image d'une adresse dictée par la réponse enverrait une requête que personne n'a
+ * voulue.
+ */
+const markdown = new Marked({
+    gfm: true,
+    breaks: false,
+    renderer: {
+        html(token) {
+            return escape(token.text ?? token.raw ?? '');
+        },
+        link(token) {
+            const text = this.parser.parseInline(token.tokens);
+
+            return SAFE_LINK.test(token.href) ? `<a href="${escape(token.href)}" rel="noopener noreferrer">${text}</a>` : text;
+        },
+        image(token) {
+            return escape(token.text ?? '');
+        },
+    },
+});
+
+export default class extends Controller {
+    static targets = [
+        'body', 'log', 'blank', 'step', 'stepLabel', 'error', 'errorText',
+        'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
+        'form', 'input', 'files', 'chosen', 'chosenTemplate', 'fileTemplate', 'sendButton', 'conversationField',
+        'title', 'list', 'drawer', 'panel',
+    ];
+
+    static values = {
+        subject: String,
+        conversation: String,
+        threadUrl: String,
+        listUrl: String,
+        decideUrl: String,
+        token: String,
+        offline: String,
+    };
+
+    connect() {
+        this.busy = false;
+        this.pending = [];
+        this.fillBack();
+
+        if (this.hasPanelTarget) {
+            this.asked = (event) => {
+                if (event.detail.panel === this.panelTarget.id) {
+                    this.toggle();
+                }
+            };
+            window.addEventListener('synapse:toggle-panel', this.asked);
+            this.show(sessionStorage.getItem(this.panelKey()) === 'open', false);
+        }
+
+        this.restoreDraft();
+        this.scrollDown();
+    }
+
+    disconnect() {
+        if (this.asked) {
+            window.removeEventListener('synapse:toggle-panel', this.asked);
+        }
+    }
+
+    keydown(event) {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            this.formTarget.requestSubmit();
+        }
+    }
+
+    typed() {
+        this.grow();
+        this.keepDraft();
+        this.refresh();
+    }
+
+    grow() {
+        const input = this.inputTarget;
+        input.style.height = 'auto';
+        input.style.height = `${input.scrollHeight}px`;
+    }
+
+    browse() {
+        this.filesTarget.click();
+    }
+
+    choose() {
+        const files = Array.from(this.filesTarget.files);
+
+        // Vidé aussitôt : sans cela, choisir de nouveau le même fichier ne déclencherait rien.
+        this.filesTarget.value = '';
+        this.take(files);
+    }
+
+    /*
+     * Une capture collée dans le champ se joint au message. Le presse-papier porte souvent
+     * l'image et un texte à la fois : seule la présence d'un fichier décide, et sans fichier le
+     * champ reçoit le texte comme d'habitude.
+     */
+    paste(event) {
+        const files = Array.from(event.clipboardData?.files ?? []);
+
+        if (files.length === 0) {
+            return;
+        }
+
+        event.preventDefault();
+        this.take(files.map((file) => this.named(file)));
+    }
+
+    hover(event) {
+        if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
+            return;
+        }
+
+        // Sans ce refus, le navigateur ouvrirait le fichier déposé à la place de la page.
+        event.preventDefault();
+        this.element.dataset.over = '';
+    }
+
+    leave(event) {
+        if (!this.element.contains(event.relatedTarget)) {
+            delete this.element.dataset.over;
+        }
+    }
+
+    drop(event) {
+        if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
+            return;
+        }
+
+        event.preventDefault();
+        delete this.element.dataset.over;
+        this.take(Array.from(event.dataTransfer.files));
+        this.inputTarget.focus();
+    }
+
+    unchoose(event) {
+        const item = event.currentTarget.closest('li');
+        const index = Array.from(this.chosenTarget.children).indexOf(item);
+
+        if (index >= 0) {
+            this.pending.splice(index, 1);
+        }
+
+        this.drawPending();
+        this.inputTarget.focus();
+    }
+
+    take(files) {
+        this.pending.push(...files);
+        this.drawPending();
+    }
+
+    drawPending() {
+        this.chosenTarget.replaceChildren(...this.pending.map((file) => {
+            const item = this.chosenTemplateTarget.content.firstElementChild.cloneNode(true);
+            item.querySelector('[data-slot="name"]').textContent = file.name;
+
+            return item;
+        }));
+        this.chosenTarget.hidden = this.pending.length === 0;
+        this.refresh();
+    }
+
+    /*
+     * Le presse-papier ne transporte pas de nom : le navigateur en invente un, le même pour
+     * tous — « image.png ». L'heure de la capture en donne un qui se distingue des autres.
+     */
+    named(file) {
+        if (!/^(image\.\w+)?$/.test(file.name)) {
+            return file;
+        }
+
+        const now = new Date();
+        const pad = (number) => String(number).padStart(2, '0');
+        const extension = (file.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg');
+
+        return new File([file], `capture-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.${extension}`, { type: file.type });
+    }
+
+    refresh() {
+        this.sendButtonTarget.disabled = this.busy || (this.inputTarget.value.trim() === '' && this.pending.length === 0);
+    }
+
+    send(event) {
+        event.preventDefault();
+
+        const text = this.inputTarget.value.trim();
+        const files = [...this.pending];
+
+        if (this.busy || (text === '' && files.length === 0)) {
+            return;
+        }
+
+        const body = new FormData(this.formTarget);
+        files.forEach((file) => body.append('files[]', file, file.name));
+
+        const bubble = this.bubble(this.mineTemplateTarget);
+        bubble.querySelector('[data-slot="text"]').textContent = text;
+        this.fillFiles(bubble, files.map((file) => file.name));
+
+        this.inputTarget.value = '';
+        this.pending = [];
+        this.drawPending();
+        this.grow();
+        this.forgetDraft();
+
+        this.stream(fetch(this.formTarget.action, { method: 'POST', body, headers: { Accept: 'text/event-stream' } }), () => {
+            // Refusé avant d'être lu : le message n'a pas été gardé, il revient dans la saisie.
+            bubble.remove();
+            this.inputTarget.value = text;
+            this.pending = files;
+            this.drawPending();
+            this.grow();
+            this.keepDraft();
+        });
+    }
+
+    /*
+     * Ce qui est écrit et pas encore envoyé se garde dans le navigateur, par conversation. Un
+     * navigateur qui refuse d'écrire — navigation privée, quota — n'empêche pas d'envoyer.
+     */
+    keepDraft() {
+        try {
+            const text = this.inputTarget.value;
+            text.trim() === '' ? localStorage.removeItem(this.draftKey()) : localStorage.setItem(this.draftKey(), text);
+        } catch {
+            // Le brouillon ne se garde pas ; le message, lui, part quand même.
+        }
+    }
+
+    restoreDraft() {
+        try {
+            const text = localStorage.getItem(this.draftKey());
+
+            if (text && this.inputTarget.value === '') {
+                this.inputTarget.value = text;
+                this.grow();
+            }
+        } catch {
+            // Rien à reprendre : le champ reste vide.
+        }
+
+        this.refresh();
+    }
+
+    forgetDraft() {
+        try {
+            localStorage.removeItem(this.draftKey());
+        } catch {
+            // Rien n'avait été gardé.
+        }
+    }
+
+    draftKey() {
+        return `synapse-draft:${this.subjectValue}:${this.conversationValue}`;
+    }
+
+    accept(event) {
+        this.decide(event, true);
+    }
+
+    refuse(event) {
+        this.decide(event, false);
+    }
+
+    decide(event, accepted) {
+        const card = event.currentTarget.closest('[data-gesture]');
+
+        if (this.busy || !card) {
+            return;
+        }
+
+        card.dataset.decision = accepted ? '1' : '0';
+        card.querySelector('[data-slot="actions"]').hidden = true;
+        card.querySelector(`[data-slot="${accepted ? 'accepted' : 'refused'}"]`).hidden = false;
+
+        const waiting = this.gestureTargets.filter((gesture) => !('sent' in gesture.dataset));
+
+        if (waiting.some((gesture) => !('decision' in gesture.dataset))) {
+            return;
+        }
+
+        const body = new FormData();
+        body.append('_token', this.tokenValue);
+        waiting.forEach((gesture) => {
+            body.append(`decisions[${gesture.dataset.gesture}]`, gesture.dataset.decision);
+            gesture.dataset.sent = '';
+        });
+
+        this.stream(fetch(this.decideUrlValue.replace(PLACEHOLDER, this.conversationValue), { method: 'POST', body, headers: { Accept: 'text/event-stream' } }));
+    }
+
+    async open(event) {
+        event.preventDefault();
+
+        if (this.busy) {
+            return;
+        }
+
+        const link = event.currentTarget;
+        const conversation = link.dataset.conversation ?? '';
+        const query = new URLSearchParams();
+
+        if (this.subjectValue !== '') {
+            query.set('subject', this.subjectValue);
+        }
+
+        conversation === '' ? query.set('fresh', '1') : query.set('conversation', conversation);
+
+        try {
+            const response = await fetch(`${this.threadUrlValue}?${query}`, { headers: { Accept: 'text/html' } });
+
+            if (!response.ok) {
+                throw new Error(String(response.status));
+            }
+
+            this.bodyTarget.innerHTML = await response.text();
+        } catch {
+            window.location.assign(link.href);
+            return;
+        }
+
+        this.conversationValue = conversation;
+        this.markCurrent();
+
+        this.drawerTargets.forEach((drawer) => {
+            drawer.open = false;
+        });
+
+        if (this.element.dataset.form === 'page') {
+            history.replaceState(null, '', link.href);
+        }
+
+        this.fillBack();
+        this.pending = [];
+        this.restoreDraft();
+        this.scrollDown();
+        this.inputTarget.focus();
+    }
+
+    toggle() {
+        this.show(this.panelTarget.hidden);
+    }
+
+    show(open, focus = true) {
+        this.panelTarget.hidden = !open;
+        sessionStorage.setItem(this.panelKey(), open ? 'open' : 'closed');
+        window.dispatchEvent(new CustomEvent('synapse:panel', { detail: { panel: this.panelTarget.id, open } }));
+
+        if (!focus) {
+            return;
+        }
+
+        if (open) {
+            this.scrollDown();
+            this.inputTarget.focus();
+        } else {
+            document.querySelector(`[aria-controls="${this.panelTarget.id}"]`)?.focus();
+        }
+    }
+
+    async stream(request, refused = null) {
+        this.setBusy(true);
+        this.errorTarget.hidden = true;
+
+        if (this.hasBlankTarget) {
+            this.blankTarget.remove();
+        }
+
+        const state = { bubble: null, text: '', finished: false };
+
+        try {
+            const response = await request;
+            const conversation = response.headers.get('Synapse-Conversation');
+
+            if (conversation) {
+                this.adopt(conversation);
+            }
+
+            if (!response.ok || !(response.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
+                this.fail(await this.refusal(response));
+                refused?.();
+                return;
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            for (;;) {
+                const { value, done } = await reader.read();
+
+                if (done) {
+                    break;
+                }
+
+                buffer += decoder.decode(value, { stream: true });
+                let cut;
+
+                while ((cut = buffer.indexOf('\n\n')) !== -1) {
+                    this.handle(this.parse(buffer.slice(0, cut)), state);
+                    buffer = buffer.slice(cut + 2);
+                }
+            }
+
+            if (!state.finished) {
+                this.fail(this.offlineValue);
+            }
+        } catch {
+            this.fail(this.offlineValue);
+        } finally {
+            if (state.bubble && state.bubble.querySelector('[data-slot="text"]').innerHTML.trim() === '') {
+                state.bubble.remove();
+            }
+
+            this.stepTarget.hidden = true;
+            this.setBusy(false);
+        }
+    }
+
+    parse(block) {
+        let name = null;
+        let data = '';
+
+        block.split('\n').forEach((line) => {
+            if (line.startsWith('event: ')) {
+                name = line.slice(7);
+            } else if (line.startsWith('data: ')) {
+                data += line.slice(6);
+            }
+        });
+
+        if (name === null) {
+            return null;
+        }
+
+        try {
+            return { name, data: JSON.parse(data) };
+        } catch {
+            return null;
+        }
+    }
+
+    handle(event, state) {
+        if (event === null) {
+            return;
+        }
+
+        switch (event.name) {
+            case 'step':
+                this.stepLabelTarget.textContent = event.data.label;
+                this.stepTarget.hidden = false;
+                this.keepLast(this.stepTarget);
+                break;
+            case 'text':
+                state.bubble ??= this.bubble(this.theirsTemplateTarget);
+                state.text += event.data.text;
+                state.bubble.querySelector('[data-slot="text"]').innerHTML = markdown.parse(state.text);
+                this.stepTarget.hidden = true;
+                break;
+            case 'done':
+                state.finished = true;
+                this.stepTarget.hidden = true;
+
+                if ((event.data.html ?? '').trim() !== '' && (event.data.text ?? '').trim() !== '') {
+                    state.bubble ??= this.bubble(this.theirsTemplateTarget);
+                    state.bubble.querySelector('[data-slot="text"]').innerHTML = event.data.html;
+                }
+
+                (event.data.pending ?? []).forEach((gesture) => this.addGesture(gesture));
+
+                if (event.data.title) {
+                    this.retitle(event.data.title);
+                }
+                break;
+            case 'error':
+                state.finished = true;
+                this.fail(event.data.message);
+                break;
+            default:
+                break;
+        }
+
+        this.scrollDown();
+    }
+
+    adopt(conversation) {
+        if (this.conversationValue === conversation) {
+            return;
+        }
+
+        this.conversationValue = conversation;
+        this.conversationFieldTarget.value = conversation;
+        this.fresh = true;
+    }
+
+    async retitle(title) {
+        const renamed = this.hasTitleTarget && this.titleTarget.textContent !== title;
+
+        if (this.hasTitleTarget) {
+            this.titleTarget.textContent = title;
+        }
+
+        if (!renamed && !this.fresh) {
+            return;
+        }
+
+        const query = new URLSearchParams({ conversation: this.conversationValue });
+
+        if (this.subjectValue !== '') {
+            query.set('subject', this.subjectValue);
+        }
+
+        // Un fil qui vient de naître reçoit le menu qui le renomme et le jette, et la liste son nom.
+        await Promise.all([
+            this.replaceFrom(`${this.threadUrlValue}?${query}`, '.synapse-head'),
+            this.hasListTarget ? this.replaceFrom(`${this.listUrlValue}?${query}`, '.synapse-list') : null,
+        ]);
+        this.fresh = false;
+        this.fillBack();
+    }
+
+    async replaceFrom(url, selector) {
+        try {
+            const response = await fetch(url, { headers: { Accept: 'text/html' } });
+
+            if (!response.ok) {
+                return;
+            }
+
+            const found = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector(selector);
+
+            if (found) {
+                this.element.querySelectorAll(selector).forEach((current) => current.replaceWith(document.importNode(found, true)));
+            }
+        } catch {
+            // La page garde l'ancien nom : il se corrige au prochain chargement.
+        }
+    }
+
+    addGesture(gesture) {
+        const card = this.gestureTemplateTarget.content.firstElementChild.cloneNode(true);
+        card.dataset.gesture = gesture.id;
+        card.querySelector('[data-slot="description"]').textContent = gesture.description;
+        this.stepTarget.before(card);
+    }
+
+    bubble(template) {
+        const bubble = template.content.firstElementChild.cloneNode(true);
+        this.stepTarget.before(bubble);
+
+        return bubble;
+    }
+
+    fillFiles(bubble, names) {
+        const list = bubble.querySelector('[data-slot="files"]');
+        list.replaceChildren(...names.map((name) => {
+            const item = this.fileTemplateTarget.content.firstElementChild.cloneNode(true);
+            item.textContent = name;
+
+            return item;
+        }));
+        list.hidden = names.length === 0;
+    }
+
+    async refusal(response) {
+        try {
+            const body = await response.json();
+
+            return typeof body.message === 'string' ? body.message : this.offlineValue;
+        } catch {
+            return this.offlineValue;
+        }
+    }
+
+    fail(message) {
+        this.errorTextTarget.textContent = message;
+        this.errorTarget.hidden = false;
+        this.keepLast(this.errorTarget);
+        this.scrollDown();
+    }
+
+    keepLast(element) {
+        const templates = this.logTarget.querySelector('template');
+        templates ? templates.before(element) : this.logTarget.append(element);
+    }
+
+    markCurrent() {
+        this.element.querySelectorAll('.synapse-list-item').forEach((item) => {
+            item.toggleAttribute('aria-current', false);
+
+            if (item.dataset.conversation === this.conversationValue && this.conversationValue !== '') {
+                item.setAttribute('aria-current', 'page');
+            }
+        });
+    }
+
+    setBusy(busy) {
+        this.busy = busy;
+        this.refresh();
+        this.element.toggleAttribute('aria-busy', busy);
+    }
+
+    scrollDown() {
+        if (this.hasLogTarget) {
+            this.logTarget.scrollTop = this.logTarget.scrollHeight;
+        }
+    }
+
+    fillBack() {
+        this.element.querySelectorAll('input[name="back"]').forEach((input) => {
+            input.value = window.location.pathname + window.location.search;
+        });
+    }
+
+    panelKey() {
+        return `synapse-panel:${this.panelTarget.id}`;
+    }
+}

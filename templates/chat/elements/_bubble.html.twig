@@ -1,0 +1,15 @@
+{#
+    Un message : celui de la personne, ou la réponse de l'assistant.
+
+    Attendus :
+      role   « user » pour la personne, « assistant » pour l'assistant
+      html   le texte prêt pour la page, déjà échappé ; vide dans le modèle que la page remplit
+      files  le nom des fichiers joints ; facultatif
+#}
+<article class="synapse-bubble" data-role="{{ role }}">
+    <p class="app-sr-only">{{ role == 'user' ? 'Vous' : 'Assistant' }}</p>
+    <div class="synapse-bubble-text" data-slot="text">{{ html|default('')|raw }}</div>
+    <ul class="synapse-bubble-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
+        {%- for file in files|default([]) %}<li class="app-badge">{{ file }}</li>{% endfor -%}
+    </ul>
+</article>

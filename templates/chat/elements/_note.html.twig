@@ -1,0 +1,10 @@
+{#
+    Une ligne discrète sous la fenêtre — « L'assistant peut se tromper : vérifiez ce qui compte »,
+    par exemple. Rien quand elle est vide.
+
+    Attendus :
+      note  la ligne à montrer
+#}
+{% if note|default('') %}
+    <p class="synapse-note">{{ note }}</p>
+{% endif %}

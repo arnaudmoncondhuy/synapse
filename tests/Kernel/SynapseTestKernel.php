@@ -18,7 +18,9 @@ use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Psr\Clock\ClockInterface;
@@ -26,9 +28,11 @@ use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Platform;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
+use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
 /**
  * Un noyau minimal : le cadre, Doctrine sur une base en mémoire, et le paquet.
@@ -45,6 +49,7 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withPlatform = true,
         private readonly bool $withBackends = false,
         private readonly bool $withClock = false,
+        private readonly bool $withChat = false,
     ) {
         parent::__construct('test', true);
     }
@@ -56,12 +61,17 @@ final class SynapseTestKernel extends Kernel
     {
         yield new FrameworkBundle();
         yield new DoctrineBundle();
+
+        if ($this->withChat) {
+            yield new TwigBundle();
+        }
+
         yield new SynapseBundle();
     }
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat]));
     }
 
     public function getProjectDir(): string
@@ -108,6 +118,13 @@ final class SynapseTestKernel extends Kernel
         ];
     }
 
+    private function configureRoutes(RoutingConfigurator $routes): void
+    {
+        if ($this->withChat) {
+            $routes->import(\dirname(__DIR__, 2).'/config/routes/chat.php')->prefix('/assistant');
+        }
+    }
+
     private function configureContainer(ContainerConfigurator $container): void
     {
         $container->extension('framework', [
@@ -123,7 +140,21 @@ final class SynapseTestKernel extends Kernel
             'orm' => ['use_schema_editor_api' => true],
         ]);
 
-        $container->extension('synapse', array_replace(self::baseConfig(), $this->synapse));
+        $synapse = array_replace(self::baseConfig(), $this->synapse);
+
+        if ($this->withChat) {
+            $container->extension('framework', [
+                'session' => ['storage_factory_id' => 'session.storage.factory.mock_file'],
+                'csrf_protection' => true,
+                'router' => ['utf8' => true],
+            ]);
+            $container->extension('twig', ['default_path' => __DIR__.'/../Fixture/templates']);
+            $synapse['chat'] = ['setup' => TestChatSetup::class, 'layout' => 'base.html.twig'];
+            $container->services()->set(TestChatSetup::class)->public();
+            $container->services()->set(DeleteNoteTool::class)->autoconfigure();
+        }
+
+        $container->extension('synapse', $synapse);
 
         $services = $container->services();
         $services->set('logger', NullLogger::class);

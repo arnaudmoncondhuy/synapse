@@ -1,0 +1,34 @@
+{#
+    Le nom de la conversation, et ce qu'on peut en faire : la renommer, la jeter.
+
+    Attendus :
+      chat  la discussion, telle que synapse_chat() la rend
+      back  l'adresse où revenir après avoir renommé ou jeté ; facultatif, la page entière sinon
+#}
+<header class="synapse-head">
+    <h2 class="synapse-head-title" data-synapse-chat-target="title">{{ chat.title ?: 'Nouvelle conversation' }}</h2>
+    {% if chat.conversation %}
+        <details class="app-menu" data-controller="menu">
+            <summary class="app-btn" data-variant="ghost" data-size="sm">Gérer</summary>
+            <div class="app-menu-panel">
+                <form class="synapse-rename" method="post" action="{{ path('synapse_chat_rename', {id: chat.conversation.id}) }}">
+                    <input type="hidden" name="_token" value="{{ synapse_chat_token() }}">
+                    <input type="hidden" name="back" value="{{ back|default('') }}">
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-title-{{ chat.conversation.id }}">Nom de la conversation</label>
+                        <input id="synapse-title-{{ chat.conversation.id }}" name="title" type="text" maxlength="120" value="{{ chat.title }}" required>
+                    </div>
+                    <button type="submit" class="app-btn" data-size="sm">Renommer</button>
+                </form>
+                <hr class="app-menu-separator">
+                <form method="post" action="{{ path('synapse_chat_trash', {id: chat.conversation.id}) }}"
+                      data-controller="confirm" data-confirm-question-value="Mettre la conversation « {{ chat.title ?: 'Sans titre' }} » à la corbeille ?"
+                      data-action="submit->confirm#ask">
+                    <input type="hidden" name="_token" value="{{ synapse_chat_token() }}">
+                    <input type="hidden" name="back" value="{{ back|default('') }}">
+                    <button type="submit" class="app-menu-item" data-tone="danger">Mettre à la corbeille</button>
+                </form>
+            </div>
+        </details>
+    {% endif %}
+</header>

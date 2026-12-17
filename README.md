@@ -176,6 +176,64 @@ navigateur pendant un long silence.
 `summary_purpose` nomme l'usage qui résume les fils trop longs ; sans lui, leur début n'est plus
 montré au modèle.
 
+## La fenêtre de discussion
+
+Le paquet livre aussi la fenêtre où l'on parle à l'assistant, bâtie sur le design system. Elle
+demande `symfony/twig-bundle`, `symfony/security-csrf`, `symfony/stimulus-bundle` et
+`league/commonmark`.
+
+L'application dit qui parle et de quoi, en implémentant `ChatSetup` (le compte, les sujets permis,
+l'usage, la consigne, les outils), puis branche ses adresses d'une ligne :
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    chat:
+        setup: App\Assistant\MyChatSetup
+        layout: base.html.twig   # le gabarit que la page entière étend
+
+# config/routes/synapse.yaml
+synapse_chat:
+    resource: '@SynapseBundle/config/routes/chat.php'
+    prefix: /assistant
+```
+
+Le sujet est un texte que l'application choisit — « projet:42 », « espace » — : un fil ouvert sur
+un sujet ne se montre que là.
+
+**Trois assemblages tout prêts**, faits des mêmes éléments :
+
+- la page entière, à `/assistant/` : la liste des fils à côté du fil ouvert ;
+- l'onglet d'une page, qui prend la largeur qu'on lui donne (`--synapse-chat-height` règle sa
+  hauteur) ;
+- le panneau contre le bord droit, qui reste ouvert d'une page à l'autre. Son bouton flotte contre le
+  bord bas ; pour le poser ailleurs — dans la barre du haut —, passer `toggle: false` au panneau et
+  inclure `@Synapse/chat/elements/_panel_toggle.html.twig` où l'on veut.
+
+Les trois prennent `note`, une ligne discrète sous la saisie (« L'assistant peut se tromper… »).
+
+La saisie prend les images et les PDF par le trombone, par un collage dans le champ (une capture
+d'écran) ou par un dépôt sur la fenêtre ; chaque fichier se retire par sa croix. Ce qui est écrit et
+pas encore envoyé se garde dans le navigateur, par conversation, et un message refusé revient dans
+la saisie avec ses fichiers.
+
+```twig
+{% block stylesheets %}{{ parent() }}<link rel="stylesheet" href="{{ asset('bundles/synapse/chat.css') }}">{% endblock %}
+
+{% set chat = synapse_chat('projet:' ~ project.id) %}
+{% if chat %}{{ include('@Synapse/chat/_embedded.html.twig', {chat: chat}) }}{% endif %}
+```
+
+**Les éléments**, dans `@Synapse/chat/elements/`, pour composer une autre forme : `_bubble`
+(un message), `_step` (ce que fait l'assistant), `_gesture` (un geste qui attend l'accord),
+`_error`, `_thread` (le fil, qui place les quatre précédents), `_composer` (la saisie et les
+pièces jointes), `_list` et `_list_drawer` (les fils), `_head` (le nom du fil, le renommer, le
+jeter), `_panel_toggle` et `_panel_head`, `_note`, `_icon` (les icônes de Lucide employées). Un cadre qui les porte reçoit ses attributs de
+`@Synapse/chat/_wiring.html.twig`.
+
+Seules les images et les PDF se joignent. La démonstration, sur un faux modèle, se lance par
+`demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090>.
+
 ## Les commandes
 
 | Commande | Ce qu'elle fait |

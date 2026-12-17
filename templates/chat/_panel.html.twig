@@ -1,0 +1,31 @@
+{#
+    La discussion dans un panneau contre le bord droit, et le bouton qui l'ouvre. Le panneau ne
+    cache pas la page : elle reste lisible et utilisable pendant qu'on parle. Sur un téléphone, il
+    prend tout l'écran.
+
+    Il garde son identifiant d'une page à l'autre : sous Turbo, il reste ouvert, avec sa
+    conversation et la réponse en train d'arriver, quand on change de page.
+
+    La page qui le pose charge `bundles/synapse/chat.css`.
+
+    Attendus :
+      chat    la discussion, telle que synapse_chat() la rend
+      note    une ligne discrète sous la saisie ; facultatif
+      id      l'identifiant du panneau ; « synapse-panel » par défaut
+      title   le nom du panneau ; « Assistant » par défaut
+      toggle  faux quand la page pose elle-même le bouton qui l'ouvre (`elements/_panel_toggle.html.twig`,
+              dans sa barre du haut par exemple) ; sinon un bouton flotte contre le bord bas
+#}
+{% set panel = id|default('synapse-panel') %}
+<div id="{{ panel }}-frame" data-turbo-permanent {{ include('@Synapse/chat/_wiring.html.twig', {chat: chat, form: 'panel'}, with_context = false) }}>
+    {% if toggle ?? true %}
+        {{ include('@Synapse/chat/elements/_panel_toggle.html.twig', {panel: panel, label: title|default('Assistant'), floating: true}, with_context = false) }}
+    {% endif %}
+    <aside class="synapse-panel" id="{{ panel }}" aria-label="{{ title|default('Assistant') }}" data-synapse-chat-target="panel" hidden>
+        {{ include('@Synapse/chat/elements/_panel_head.html.twig', {chat: chat, title: title|default('Assistant')}, with_context = false) }}
+        <section class="synapse-chat-main" data-synapse-chat-target="body">
+            {{ include('@Synapse/chat/_conversation.html.twig', {chat: chat}, with_context = false) }}
+        </section>
+        {{ include('@Synapse/chat/elements/_note.html.twig', {note: note|default('')}, with_context = false) }}
+    </aside>
+</div>

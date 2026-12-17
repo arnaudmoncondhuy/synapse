@@ -1,0 +1,47 @@
+<?php
+
+declare(strict_types=1);
+
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+
+/*
+ * Les adresses de la fenêtre de discussion. Une application les branche d'une ligne, sous le
+ * préfixe qu'elle choisit :
+ *
+ *     synapse_chat:
+ *         resource: '@SynapseBundle/config/routes/chat.php'
+ *         prefix: /assistant
+ */
+return static function (RoutingConfigurator $routes): void {
+    $routes->add('synapse_chat', '/')
+        ->controller([ChatController::class, 'page'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_chat_thread', '/fil')
+        ->controller([ChatController::class, 'thread'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_chat_list', '/fils')
+        ->controller([ChatController::class, 'list'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_chat_send', '/messages')
+        ->controller([ChatController::class, 'send'])
+        ->methods(['POST']);
+
+    $routes->add('synapse_chat_decide', '/{id}/decision')
+        ->controller([ChatController::class, 'decide'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
+    $routes->add('synapse_chat_rename', '/{id}/nom')
+        ->controller([ChatController::class, 'rename'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
+    $routes->add('synapse_chat_trash', '/{id}/corbeille')
+        ->controller([ChatController::class, 'trash'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+};

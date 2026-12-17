@@ -1,0 +1,22 @@
+{% extends '@DesignSystem/layout.html.twig' %}
+
+{% block layout %}sidebar{% endblock %}
+
+{% block stylesheets %}
+    {{ parent() }}
+    <link rel="stylesheet" href="{{ asset('bundles/synapse/chat.css') }}">
+{% endblock %}
+
+{% block javascripts %}{{ importmap('app') }}{% endblock %}
+
+{% block header_actions %}{{ include('@Synapse/chat/elements/_panel_toggle.html.twig', with_context = false) }}{% endblock %}
+
+{% block brand_label %}Démo Synapse{% endblock %}
+
+{% block sidebar %}
+    <nav class="app-nav" data-orientation="vertical" aria-label="Pages">
+        <a class="app-nav-item" href="{{ path('demo_home') }}"{% if app.request.attributes.get('_route') == 'demo_home' %} aria-current="page"{% endif %}><span class="app-nav-label">Accueil</span></a>
+        <a class="app-nav-item" href="{{ path('synapse_chat') }}"{% if app.request.attributes.get('_route') == 'synapse_chat' %} aria-current="page"{% endif %}><span class="app-nav-label">Page entière</span></a>
+        <a class="app-nav-item" href="{{ path('demo_record') }}"{% if app.request.attributes.get('_route') == 'demo_record' %} aria-current="page"{% endif %}><span class="app-nav-label">Onglet d'une fiche</span></a>
+    </nav>
+{% endblock %}

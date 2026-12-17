@@ -1,0 +1,14 @@
+{
+    "roles": {
+        "light": {"model": "demo-model"},
+        "standard": {"model": "demo-model"},
+        "strong": {"model": "demo-model"}
+    },
+    "models": {
+        "demo-model": {
+            "platform": "demo.platform",
+            "family": "claude",
+            "prices": [{"since": "2026-01-01", "currency": "USD", "input": 1.0, "output": 5.0}]
+        }
+    }
+}

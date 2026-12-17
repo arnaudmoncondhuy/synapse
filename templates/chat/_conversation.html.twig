@@ -1,0 +1,10 @@
+{#
+    Une conversation : son nom, son fil, et la saisie. C'est la partie qui change quand on passe
+    d'un fil à l'autre.
+
+    Attendus :
+      chat  la discussion, telle que synapse_chat() la rend
+#}
+{{ include('@Synapse/chat/elements/_head.html.twig', {chat: chat}, with_context = false) }}
+{{ include('@Synapse/chat/elements/_thread.html.twig', {chat: chat}, with_context = false) }}
+{{ include('@Synapse/chat/elements/_composer.html.twig', {chat: chat}, with_context = false) }}

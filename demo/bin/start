@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Prépare la démo au premier lancement, puis la sert sur http://127.0.0.1:${PORT:-8090}.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ ! -f var/demo.sqlite ]; then
+    mkdir -p var
+    php bin/console doctrine:schema:create --quiet
+    php bin/console synapse:settings:import settings.json
+fi
+
+[ -d assets/vendor ] || php bin/console importmap:install
+
+PHP_CLI_SERVER_WORKERS=4 exec php -S "127.0.0.1:${PORT:-8090}" -t public public/index.php

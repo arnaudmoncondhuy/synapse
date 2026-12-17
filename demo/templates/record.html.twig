@@ -1,0 +1,17 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Dossier D-2026-014{% endblock %}
+
+{% block body %}
+    <h1>Dossier D-2026-014</h1>
+    <nav class="app-tabs" aria-label="Onglets du dossier">
+        <a class="app-tabs-item" href="#">Résumé</a>
+        <a class="app-tabs-item" href="#" aria-current="page">Assistant</a>
+    </nav>
+
+    {% set record_chat = synapse_chat('dossier:D-2026-014') %}
+    {% if record_chat %}{{ include('@Synapse/chat/_embedded.html.twig', {chat: record_chat, note: 'L\'assistant peut se tromper : vérifiez ce qui compte.'}, with_context = false) }}{% endif %}
+
+    {% set panel_chat = synapse_chat('espace') %}
+    {% if panel_chat %}{{ include('@Synapse/chat/_panel.html.twig', {chat: panel_chat, toggle: false, note: 'L\'assistant peut se tromper : vérifiez ce qui compte.'}, with_context = false) }}{% endif %}
+{% endblock %}

@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
+
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Tools\SchemaTool;
+use PHPUnit\Framework\TestCase;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+
+final class ChatPagesTest extends TestCase
+{
+    private SynapseTestKernel $kernel;
+
+    private KernelBrowser $browser;
+
+    protected function setUp(): void
+    {
+        $this->kernel = new SynapseTestKernel(withChat: true);
+        $this->kernel->boot();
+
+        $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);
+        new SchemaTool($manager)->createSchema($manager->getMetadataFactory()->getAllMetadata());
+        $this->service('test.editor', SettingsEditor::class)->save(SynapseTestKernel::settings(), 'compte-7');
+        $this->browser = $this->service('test.client', KernelBrowser::class);
+        $this->browser->disableReboot();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->kernel->shutdown();
+    }
+
+    public function testAPersonSeesOnlyHerOwnThreads(): void
+    {
+        $this->thread('anne', 'Fil d\'Anne');
+        $paul = $this->thread('paul', 'Fil de Paul');
+
+        $this->browser->request('GET', '/assistant/');
+        self::assertSame(200, $this->statusCode());
+        self::assertStringContainsString('Fil d&#039;Anne', $this->content());
+        self::assertStringNotContainsString('Fil de Paul', $this->content());
+
+        $this->browser->request('GET', '/assistant/fil', ['conversation' => $paul->id]);
+        self::assertStringNotContainsString('Fil de Paul', $this->content(), 'le fil d\'un autre ne se montre pas');
+
+        $this->browser->request('POST', '/assistant/'.$paul->id.'/nom', ['_token' => $this->token(), 'title' => 'Pris']);
+        self::assertSame(404, $this->statusCode(), 'ni ne se renomme');
+        self::assertSame('Fil de Paul', $this->chat()->find($paul->id, 'paul')?->title);
+    }
+
+    public function testASubjectThePersonCannotTalkAboutIsNotFound(): void
+    {
+        $this->browser->request('GET', '/assistant/', ['subject' => TestChatSetup::CLOSED]);
+
+        self::assertSame(404, $this->statusCode());
+    }
+
+    public function testEverythingThatWritesAsksForTheFormToken(): void
+    {
+        $thread = $this->thread('anne', 'Mon fil');
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => 'faux', 'message' => 'Bonjour']);
+        self::assertSame(403, $this->statusCode());
+        self::assertSame(ChatController::EXPIRED, $this->refusal());
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/corbeille', ['_token' => 'faux']);
+        self::assertSame(404, $this->statusCode());
+        self::assertNull($this->chat()->find($thread->id, 'anne')?->trashedAt);
+    }
+
+    public function testAMessageOpensAThreadAndItsAnswerArrivesLive(): void
+    {
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'subject' => 'projet:1', 'message' => 'Salut']);
+
+        self::assertSame(200, $this->statusCode());
+        self::assertStringStartsWith('text/event-stream', (string) $this->browser->getResponse()->headers->get('Content-Type'));
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+        self::assertStringContainsString("event: text\ndata: {\"text\":\"Bonjour\"}", $this->content());
+        self::assertStringContainsString('"html":"<p>Bonjour</p>\n"', $this->content(), 'la fin porte le texte mis en forme par le serveur');
+
+        $kept = $this->chat()->find($id, 'anne');
+        self::assertNotNull($kept);
+        self::assertSame('projet:1', $kept->subject);
+        self::assertSame('Salut', $kept->title);
+        self::assertCount(2, $this->chat()->messages($kept));
+    }
+
+    public function testAThreadIsAnsweredOnlyOnItsOwnSubject(): void
+    {
+        $thread = $this->thread('anne', 'Sur le projet', 'projet:1');
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'subject' => 'projet:2', 'conversation' => $thread->id, 'message' => 'Salut']);
+
+        self::assertSame(404, $this->statusCode());
+    }
+
+    public function testOnlyImagesAndPdfCanBeAttached(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'synapse');
+        file_put_contents($file, 'une note');
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Voici'], ['files' => [new UploadedFile($file, 'note.txt', 'text/plain', null, true)]]);
+
+        self::assertSame(422, $this->statusCode());
+        self::assertSame(ChatController::NOT_ACCEPTED, $this->refusal());
+    }
+
+    public function testAnAttachedImageIsShownByItsName(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'synapse');
+        file_put_contents($file, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', true));
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Une photo'], ['files' => [new UploadedFile($file, 'rouge.png', 'image/png', null, true)]]);
+        self::assertSame(200, $this->statusCode());
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+
+        $this->browser->request('GET', '/assistant/fil', ['conversation' => $id]);
+        self::assertSame(['rouge.png'], $this->browser->getCrawler()->filter('[data-role="user"] .synapse-bubble-files li')->each(static fn ($item): string => $item->text()));
+    }
+
+    public function testAGestureWaitingForApprovalIsShownWithItsChoices(): void
+    {
+        $thread = $this->waiting();
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+
+        $card = $this->browser->getCrawler()->filter('.synapse-thread > .synapse-gesture');
+        self::assertCount(1, $card);
+        self::assertSame('call-1', $card->attr('data-gesture'));
+        self::assertStringContainsString('Supprimer la note 4.', $card->text());
+    }
+
+    public function testADecisionThatLeavesAGestureUndecidedIsRefusedBeforeAnythingStarts(): void
+    {
+        $thread = $this->waiting();
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/decision', ['_token' => $this->token(), 'decisions' => ['autre' => '1']]);
+
+        self::assertSame(409, $this->statusCode());
+        self::assertSame(ChatController::NOTHING_WAITING, $this->refusal());
+        self::assertNotNull($this->chat()->find($thread->id, 'anne')?->paused, 'le geste attend toujours');
+    }
+
+    public function testRenamingAndTrashingGoBackToThePageTheFormCameFrom(): void
+    {
+        $thread = $this->thread('anne', 'Ancien nom');
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/nom', ['_token' => $this->token(), 'title' => 'Nouveau nom', 'back' => '/fiche/4']);
+        self::assertTrue($this->browser->getResponse()->isRedirect('/fiche/4'));
+        self::assertSame('Nouveau nom', $this->chat()->find($thread->id, 'anne')?->title);
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/corbeille', ['_token' => $this->token(), 'back' => '//ailleurs.example']);
+        self::assertTrue($this->browser->getResponse()->isRedirect('/assistant/'), 'une adresse d\'un autre site n\'est pas suivie');
+        self::assertNotNull($this->chat()->find($thread->id, 'anne')?->trashedAt);
+    }
+
+    private function thread(string $account, string $title, ?string $subject = null): Conversation
+    {
+        return $this->chat()->rename($this->chat()->open(TestPurpose::Chat, $account, $subject), $title);
+    }
+
+    private function waiting(): Conversation
+    {
+        $thread = $this->thread('anne', 'En attente')->paused([
+            'from' => 1,
+            'pending' => [['id' => 'call-1', 'name' => 'delete_note', 'arguments' => ['id' => 4], 'signature' => null, 'description' => 'Supprimer la note 4.']],
+        ]);
+        $this->service('test.conversations', Conversations::class)->update($thread);
+
+        return $thread;
+    }
+
+    private function token(): string
+    {
+        $this->browser->request('GET', '/assistant/');
+
+        return (string) $this->browser->getCrawler()->filter('input[name="_token"]')->first()->attr('value');
+    }
+
+    private function statusCode(): int
+    {
+        return $this->browser->getInternalResponse()->getStatusCode();
+    }
+
+    private function content(): string
+    {
+        return $this->browser->getInternalResponse()->getContent();
+    }
+
+    private function refusal(): ?string
+    {
+        $body = json_decode($this->content(), true);
+
+        return \is_array($body) && \is_string($body['message'] ?? null) ? $body['message'] : null;
+    }
+
+    private function chat(): Chat
+    {
+        return $this->service('test.chat', Chat::class);
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $class
+     *
+     * @return T
+     */
+    private function service(string $id, string $class): object
+    {
+        $service = $this->kernel->getContainer()->get($id);
+        self::assertInstanceOf($class, $service);
+
+        return $service;
+    }
+}

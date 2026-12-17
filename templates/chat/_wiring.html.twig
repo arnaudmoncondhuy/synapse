@@ -1,0 +1,17 @@
+{#
+    Ce dont le comportement de la discussion a besoin, posé en attributs sur le cadre qui la porte.
+
+    Attendus :
+      chat  la discussion, telle que synapse_chat() la rend
+      form  la forme de la fenêtre : « page », « embedded » ou « panel »
+#}
+class="synapse-chat" data-form="{{ form }}"
+data-controller="synapse-chat"
+data-action="dragover->synapse-chat#hover dragleave->synapse-chat#leave drop->synapse-chat#drop"
+data-synapse-chat-subject-value="{{ chat.subject }}"
+data-synapse-chat-conversation-value="{{ chat.conversation ? chat.conversation.id : '' }}"
+data-synapse-chat-thread-url-value="{{ path('synapse_chat_thread') }}"
+data-synapse-chat-list-url-value="{{ path('synapse_chat_list') }}"
+data-synapse-chat-decide-url-value="{{ path('synapse_chat_decide', {id: '00000000-0000-0000-0000-000000000000'}) }}"
+data-synapse-chat-token-value="{{ synapse_chat_token() }}"
+data-synapse-chat-offline-value="La connexion s'est interrompue. Si la réponse n'apparaît pas, rechargez la page : elle s'y trouvera."

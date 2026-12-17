@@ -1,0 +1,12 @@
+{#
+    Le haut du panneau : son nom, la liste des conversations, et le bouton qui le ferme.
+
+    Attendus :
+      chat   la discussion, telle que synapse_chat() la rend
+      title  le nom du panneau ; « Assistant » par défaut
+#}
+<div class="synapse-panel-head">
+    <p class="synapse-panel-title">{{ title|default('Assistant') }}</p>
+    {{ include('@Synapse/chat/elements/_list_drawer.html.twig', {chat: chat}, with_context = false) }}
+    <button type="button" class="app-btn" data-variant="ghost" data-size="sm" data-action="synapse-chat#toggle">Fermer</button>
+</div>

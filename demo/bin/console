@@ -1,0 +1,11 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use ArnaudMoncondhuy\Synapse\Demo\DemoKernel;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+
+require dirname(__DIR__, 2).'/vendor/autoload.php';
+
+new Application(new DemoKernel())->run();

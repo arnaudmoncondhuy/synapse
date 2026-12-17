@@ -1,0 +1,27 @@
+{#
+    Le fil : les messages, les gestes qui attendent, l'étape en cours et l'erreur.
+
+    Les modèles qu'il porte sont ceux que la page remplit pendant que la réponse arrive : le
+    JavaScript n'écrit aucun mot ni aucune balise de son cru.
+
+    Attendus :
+      chat  la discussion, telle que synapse_chat() la rend
+#}
+<div class="synapse-thread" data-synapse-chat-target="log" aria-live="polite">
+    {% if chat.bubbles is empty %}
+        <p class="synapse-thread-empty" data-synapse-chat-target="blank">Posez votre question : l'assistant vous répond ici.</p>
+    {% endif %}
+    {% for bubble in chat.bubbles %}
+        {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files}, with_context = false) }}
+    {% endfor %}
+    {% for gesture in chat.pending %}
+        {{ include('@Synapse/chat/elements/_gesture.html.twig', {id: gesture.id, description: gesture.description}, with_context = false) }}
+    {% endfor %}
+    {{ include('@Synapse/chat/elements/_step.html.twig', {label: chat.doing}, with_context = false) }}
+    {{ include('@Synapse/chat/elements/_error.html.twig', with_context = false) }}
+
+    <template data-synapse-chat-target="mineTemplate">{{ include('@Synapse/chat/elements/_bubble.html.twig', {role: 'user'}, with_context = false) }}</template>
+    <template data-synapse-chat-target="theirsTemplate">{{ include('@Synapse/chat/elements/_bubble.html.twig', {role: 'assistant'}, with_context = false) }}</template>
+    <template data-synapse-chat-target="fileTemplate"><li class="app-badge"></li></template>
+    <template data-synapse-chat-target="gestureTemplate">{{ include('@Synapse/chat/elements/_gesture.html.twig', with_context = false) }}</template>
+</div>

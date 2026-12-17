@@ -17,7 +17,7 @@ declare(strict_types=1);
 // services du paquet. Tant qu'il est resté hors du finder, la règle d'ordre des imports
 // commentée ci-dessous n'avait jamais lu la seule chose qu'un installateur ouvre.
 $finder = (new PhpCsFixer\Finder())
-    ->in([__DIR__.'/../src', __DIR__.'/../tests', __DIR__.'/../config'])
+    ->in([__DIR__.'/../src', __DIR__.'/../tests', __DIR__.'/../config', __DIR__.'/../demo/src'])
 ;
 
 return (new PhpCsFixer\Config())

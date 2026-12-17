@@ -1,0 +1,17 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Démo Synapse{% endblock %}
+
+{% block body %}
+    <h1>La fenêtre de discussion</h1>
+    <p>Trois formes, faites des mêmes éléments :</p>
+    <ul>
+        <li><a href="{{ path('synapse_chat') }}">la page entière</a>, la liste des conversations à côté du fil ;</li>
+        <li><a href="{{ path('demo_record') }}">l'onglet d'une fiche</a>, qui prend la largeur qu'on lui donne ;</li>
+        <li>le panneau contre le bord droit, ouvert par le bouton « Assistant » de la barre du haut.</li>
+    </ul>
+    <p>Le modèle est faux : il répond mot à mot, sans rien coûter. Essayez « Où en est le dossier D-2026-014 ? », puis « Classe le dossier D-2026-014 ».</p>
+
+    {% set panel_chat = synapse_chat('espace') %}
+    {% if panel_chat %}{{ include('@Synapse/chat/_panel.html.twig', {chat: panel_chat, toggle: false, note: 'L\'assistant peut se tromper : vérifiez ce qui compte.'}, with_context = false) }}{% endif %}
+{% endblock %}

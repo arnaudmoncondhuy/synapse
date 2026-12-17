@@ -33,10 +33,12 @@
         "symfony/uid": "^8.1"
     },
     "require-dev": {
+        "arnaudmoncondhuy/design-system": "^0.15",
         "deptrac/deptrac": "^4.7",
         "doctrine/doctrine-bundle": "^3.0",
         "friendsofphp/php-cs-fixer": "^3.95",
         "google/auth": "^1.4",
+        "league/commonmark": "^2.7",
         "mcp/sdk": "^0.10",
         "phpstan/extension-installer": "^1.4",
         "phpstan/phpstan": "^2.2",
@@ -46,9 +48,21 @@
         "rector/rector": "^2.6",
         "symfony/ai-anthropic-platform": "^1.0@beta",
         "symfony/ai-vertex-ai-platform": "^1.0@beta",
+        "symfony/asset": "^8.1",
+        "symfony/asset-mapper": "^8.1",
+        "symfony/browser-kit": "^8.1",
+        "symfony/css-selector": "^8.1",
+        "symfony/dom-crawler": "^8.1",
         "symfony/framework-bundle": "^8.1",
         "symfony/http-client": "^8.1",
-        "symfony/security-core": "^8.1"
+        "symfony/mime": "^8.1",
+        "symfony/routing": "^8.1",
+        "symfony/security-core": "^8.1",
+        "symfony/security-csrf": "^8.1",
+        "symfony/stimulus-bundle": "^3.9",
+        "symfony/translation": "^8.1",
+        "symfony/twig-bundle": "^8.1",
+        "symfony/yaml": "^8.1"
     },
     "autoload": {
         "psr-4": {
@@ -57,7 +71,8 @@
     },
     "autoload-dev": {
         "psr-4": {
-            "ArnaudMoncondhuy\\Synapse\\Tests\\": "tests/"
+            "ArnaudMoncondhuy\\Synapse\\Tests\\": "tests/",
+            "ArnaudMoncondhuy\\Synapse\\Demo\\": "demo/src/"
         }
     },
     "config": {
@@ -69,6 +84,18 @@
     "suggest": {
         "google/auth": "Pour GoogleTokenHttpClient : un jeton du compte de service Google renouvelé avant son terme.",
         "symfony/security-core": "Pour PermissionToolAccess : les droits des outils accordés par la sécurité de Symfony.",
-        "symfony/mcp-bundle": "Pour ToolboxMcpLoader : les outils de l'assistant servis aussi au serveur MCP de l'application."
-    }
+        "symfony/mcp-bundle": "Pour ToolboxMcpLoader : les outils de l'assistant servis aussi au serveur MCP de l'application.",
+        "symfony/twig-bundle": "Pour la fenêtre de discussion (synapse.chat.setup), avec symfony/security-csrf, symfony/routing et league/commonmark.",
+        "symfony/security-csrf": "Pour la fenêtre de discussion : le jeton de ses formulaires.",
+        "league/commonmark": "Pour la fenêtre de discussion : la mise en forme des réponses.",
+        "symfony/stimulus-bundle": "Pour la fenêtre de discussion : son comportement s'enregistre de lui-même.",
+        "arnaudmoncondhuy/design-system": "Pour la fenêtre de discussion : sa feuille de style ne cite que les alias du design system."
+    },
+    "repositories": [
+        {
+            "name": "design-system",
+            "type": "vcs",
+            "url": "https://github.com/arnaudmoncondhuy/design-system"
+        }
+    ]
 }

@@ -1,0 +1,28 @@
+{#
+    La discussion en page entière : la liste des conversations à côté du fil, ou derrière un
+    bouton sur un écran étroit.
+
+    Attendus :
+      chat    la discussion, telle que synapse_chat() la rend
+      synapse_layout  le gabarit de l'application que la page étend
+#}
+{% extends synapse_layout %}
+
+{% block title %}{{ chat.title ?: 'Assistant' }}{% endblock %}
+
+{% block stylesheets %}
+    {{ parent() }}
+    <link rel="stylesheet" href="{{ asset('bundles/synapse/chat.css') }}">
+{% endblock %}
+
+{% block body %}
+    <div {{ include('@Synapse/chat/_wiring.html.twig', {chat: chat, form: 'page'}, with_context = false) }}>
+        <aside class="synapse-chat-side">
+            {{ include('@Synapse/chat/elements/_list.html.twig', {chat: chat}, with_context = false) }}
+        </aside>
+        {{ include('@Synapse/chat/elements/_list_drawer.html.twig', {chat: chat}, with_context = false) }}
+        <section class="synapse-chat-main" data-synapse-chat-target="body">
+            {{ include('@Synapse/chat/_conversation.html.twig', {chat: chat}, with_context = false) }}
+        </section>
+    </div>
+{% endblock %}

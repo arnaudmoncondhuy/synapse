@@ -80,6 +80,16 @@ final readonly class Chat
     }
 
     /**
+     * Les fils de ce compte hors de la corbeille, le plus récemment actif d'abord.
+     *
+     * @return list<Conversation>
+     */
+    public function latest(?string $account, ?string $subject = null, int $limit = 50): array
+    {
+        return $this->conversations->latest($account, $subject, $limit);
+    }
+
+    /**
      * @return list<ConversationMessage>
      */
     public function messages(Conversation $conversation): array
