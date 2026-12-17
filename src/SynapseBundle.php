@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
 use ArnaudMoncondhuy\Synapse\Tool\GenerateImageTool;
 use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
+use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
@@ -336,6 +337,10 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.conversations.doctrine', DoctrineConversations::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(Conversations::class, $config['conversations']);
+
+        $services->set('synapse.tool.read_attachment', ReadAttachmentTool::class)
+            ->args([service(Conversations::class), service(RunScope::class)])
+            ->tag(self::TOOL_TAG);
 
         if (null !== $config['summary_purpose']) {
             $services->set('synapse.summarizer', Summarizer::class)

@@ -47,6 +47,8 @@ final readonly class Chat
 
     public const string SUMMARY_HEADING = 'Résumé du début de la conversation, que tu ne vois plus :';
 
+    public const string UNSEEN_FILES = 'Pièces jointes du début de la conversation, que tu ne vois plus et que l\'outil read_attachment peut te remettre si la question en a besoin :';
+
     public const string FORGOTTEN = 'Le début de cette conversation, trop long, ne t\'est plus montré. Si la personne y fait allusion, dis-lui que tu ne le vois plus et demande-lui de le redire.';
 
     /**
@@ -220,11 +222,13 @@ final readonly class Chat
     {
         $history = $this->conversations->messages($conversation->id, null === $conversation->summaryThrough ? 0 : $conversation->summaryThrough + 1);
         [$history, $dropped] = HistoryBudget::within($history);
+        $unseen = $this->unseenFiles($conversation, $history);
 
         $system = trim(implode("\n\n", array_filter([
             trim($instructions),
             null === $conversation->summary ? '' : self::SUMMARY_HEADING."\n".$conversation->summary,
             $dropped ? self::FORGOTTEN : '',
+            [] === $unseen ? '' : self::UNSEEN_FILES.' '.implode(', ', array_map(static fn (string $name): string => '« '.$name.' »', $unseen)).'.',
         ])));
         $messages = array_map(static fn (ConversationMessage $message): MessageInterface => MessageCodec::decode($message->role, $message->content), $history);
         $positions = array_map(static fn (ConversationMessage $message): int => $message->position, $history);
@@ -234,7 +238,7 @@ final readonly class Chat
             array_unshift($positions, -1);
         }
 
-        $context = new CallContext($conversation->account, $conversation->subject);
+        $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id);
         $decided = null === $paused;
 
         try {
@@ -359,6 +363,31 @@ final readonly class Chat
         $this->conversations->update($refused);
 
         return $refused;
+    }
+
+    /**
+     * Le nom des pièces jointes des messages que l'historique envoyé ne contient plus.
+     *
+     * @param list<ConversationMessage> $history
+     *
+     * @return list<string>
+     */
+    private function unseenFiles(Conversation $conversation, array $history): array
+    {
+        $first = [] === $history ? \PHP_INT_MAX : $history[0]->position;
+        $names = [];
+
+        foreach ($this->conversations->messages($conversation->id, 0, false) as $message) {
+            if ($message->position >= $first) {
+                break;
+            }
+
+            foreach (MessageCodec::attachments($message->role, $message->content) as $file) {
+                $names[] = $file['name'];
+            }
+        }
+
+        return array_values(array_unique(array_filter($names, static fn (string $name): bool => '' !== $name)));
     }
 
     private function row(Conversation $conversation, int $position, MessageInterface $message, ?ConversationMessage $known = null): ?ConversationMessage

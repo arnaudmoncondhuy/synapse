@@ -202,7 +202,7 @@ final class BundleTest extends TestCase
 
         self::assertSame(Ending::Answered, $answer->ending);
         self::assertSame('Bonjour', $answer->text());
-        self::assertSame(['ask_person', 'look_up', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'look_up', 'read_attachment', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
     }
 
     public function testAThreadAndItsMessagesAreKeptInTheDatabase(): void
@@ -318,7 +318,7 @@ final class BundleTest extends TestCase
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'find_free_slots', 'generate_image', 'look_up', 'read_guide', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
     }
 
     public function testThePurposeThatDrawsMustAskForTheImageRole(): void

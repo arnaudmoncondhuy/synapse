@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
@@ -19,12 +20,15 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ShowFileTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
@@ -172,6 +176,32 @@ final class AssistantTest extends TestCase
         self::assertNull($scope->context(), 'hors d\'une réponse, la portée est vide');
     }
 
+    public function testAFileAToolHandsOverReachesTheModelWithTheToolsAnswerWithoutAWastedCall(): void
+    {
+        $assistant = $this->assistant([self::calls('show_file', []), new TextResult('Le devis dit 120 €.')], family: 'claude', extraTools: [new ShowFileTool()]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Que dit le devis ?'));
+
+        self::assertSame('Le devis dit 120 €.', $answer->text());
+        self::assertCount(2, $this->client->getCalls(), 'la boucle reprend avec le fichier, sans appel perdu');
+        $toolAnswers = array_values(array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage));
+        self::assertCount(1, $toolAnswers);
+        self::assertSame('Voici le devis.', $toolAnswers[0]->asText());
+        $file = $toolAnswers[0]->getContent()[1] ?? null;
+        self::assertInstanceOf(Document::class, $file);
+        self::assertSame('devis.pdf', $file->getFilename());
+        self::assertSame(['show_file([])'], $answer->made);
+    }
+
+    public function testAFileTheModelsFamilyCannotTakeFromAToolIsReplacedBySentenceSayingSo(): void
+    {
+        $assistant = $this->assistant([self::calls('show_file', []), new TextResult('Je ne peux pas le lire.')], extraTools: [new ShowFileTool()]);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Que dit le devis ?'));
+
+        self::assertStringContainsString(\sprintf(FamilyDialect::UNREADABLE_FILE, 'devis.pdf'), self::sent($this->client->getCalls()[1]), 'Gemini ne prend pas de PDF dans la réponse d\'un outil');
+    }
+
     public function testAModelThatConcludesWithoutAWordIsAskedOnceMore(): void
     {
         $answer = $this->assistant([self::calls('look_up', ['name' => 'Paul']), new TextResult(''), new TextResult('Voici Paul.')])
@@ -270,7 +300,7 @@ final class AssistantTest extends TestCase
      * @param list<ResultInterface>|\Closure(array<string, mixed>): ResultInterface $script
      * @param list<object>                                                          $extraTools
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = []): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini'): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -284,7 +314,7 @@ final class AssistantTest extends TestCase
         $store = new InMemorySettingsStore();
         $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
             'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
-            'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+            'models' => ['m' => ['platform' => 'mock', 'family' => $family, 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
             'rounds' => $rounds,
             'ceilings' => ['answer' => $answerCeiling],
         ])));

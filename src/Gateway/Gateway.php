@@ -25,10 +25,14 @@ use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Content\Text;
+use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
 use Symfony\AI\Platform\Message\SystemMessage;
+use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\DeferredResult;
@@ -184,7 +188,7 @@ final readonly class Gateway
             $platform = $this->platforms->get($route->platform);
             \assert($platform instanceof PlatformInterface);
 
-            return $platform->invoke($route->model, $this->prepared($input), array_replace_recursive($settings, $options));
+            return $platform->invoke($route->model, $this->prepared($input, $route->family), array_replace_recursive($settings, $options));
         } catch (\Throwable $failure) {
             $this->close($call, Outcome::Failed, null, $failure);
 
@@ -195,7 +199,8 @@ final readonly class Gateway
     /**
      * Une conversation part avec sa consigne suivie des protections : une consigne réécrite sans
      * elles, ou une conversation sans consigne, les reçoit quand même. Chaque image y part sans ses
-     * informations cachées. Une autre entrée (un texte à lire à voix haute, à transformer en
+     * informations cachées. Un fichier que la famille ne prend pas dans la réponse d'un outil y est
+     * remplacé par une phrase qui le dit. Une autre entrée (un texte à lire à voix haute, à transformer en
      * empreinte) n'a pas de consigne, et part telle quelle.
      *
      * @param array<mixed>|string|object $input
@@ -204,7 +209,7 @@ final readonly class Gateway
      *
      * @throws UncleanableImage
      */
-    private function prepared(array|string|object $input): array|string|object
+    private function prepared(array|string|object $input, Family $family): array|string|object
     {
         if (!$input instanceof MessageBag) {
             return $input;
@@ -216,11 +221,24 @@ final readonly class Gateway
             throw new \LogicException('Une consigne de l\'IA s\'écrit en texte, pour que ses protections s\'y ajoutent.');
         }
 
-        $messages = array_map(self::withCleanImages(...), $input->getMessages());
+        $messages = array_map(static fn (MessageInterface $message): MessageInterface => self::withCarriedFiles(self::withCleanImages($message), $family), $input->getMessages());
 
         return new MessageBag(...$messages)
             ->withId($input->getId())
             ->withSystemMessage(new SystemMessage(Safeguards::onto($content ?? '', $this->safeguards)));
+    }
+
+    private static function withCarriedFiles(MessageInterface $message, Family $family): MessageInterface
+    {
+        if (!$message instanceof ToolCallMessage) {
+            return $message;
+        }
+
+        $parts = array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof Text || !$part instanceof File || FamilyDialect::carriesInToolResult($family, $part)
+            ? $part
+            : new Text(\sprintf(FamilyDialect::UNREADABLE_FILE, $part->getFilename() ?? '')), $message->getContent());
+
+        return $parts === $message->getContent() ? $message : Message::ofToolCall($message->getToolCall(), ...$parts);
     }
 
     /**

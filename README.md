@@ -26,7 +26,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   de la personne.
 - **Les outils communs** : fiches de méthode (`read_guide`), question à la personne
   (`ask_person`), signalement de ce qui manque (`report_missing`), créneaux libres
-  (`find_free_slots`), création d'image (`generate_image`) ; la recherche sur internet et la
+  (`find_free_slots`), création d'image (`generate_image`), relecture d'une pièce jointe que
+  l'historique ne montre plus (`read_attachment`) ; un outil remet un fichier au modèle en
+  répondant `Agent\ToolFiles` ; la recherche sur internet et la
   lecture de page se demandent au fournisseur (`Capability`).
 - **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation`,
   `synapse_conversation_message` et `synapse_conversation_attachment`) : chaque message et chaque

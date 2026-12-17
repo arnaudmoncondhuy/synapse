@@ -22,6 +22,7 @@ use Symfony\AI\Agent\Toolbox\SequentialToolExecutor;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResultConverter;
 use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -244,6 +245,17 @@ final readonly class Assistant
 
         \assert(null !== $update);
         $made = [...$request->made, ...$toolbox->made()];
+        $files = $toolbox->takeFiles();
+
+        if ([] !== $files) {
+            $lastRound = self::withToolFiles($lastRound, $files);
+
+            if (!$toolbox->hasPending() && null === $toolbox->endedBy()) {
+                // La boucle s'est arrêtée pour que les fichiers rejoignent la réponse de leur outil :
+                // elle reprend avec eux, sans refaire ce qui est fait.
+                return yield from $this->run(new Answer(Ending::Answered, null, $lastRound, $request->asked, $request->purpose, $request->context, [], $made, null, $request->capabilities, $request->tools), $live, $silences);
+            }
+        }
 
         if ($toolbox->hasPending()) {
             // Un outil qui clôt la réponse, appelé dans le même tour qu'un geste, la clora une fois
@@ -383,6 +395,22 @@ final readonly class Assistant
         }
 
         return null;
+    }
+
+    /**
+     * La conversation où la réponse de chaque outil porte les fichiers qu'il a remis au modèle.
+     *
+     * @param array<string, list<ContentInterface>> $files par l'identifiant de l'appel
+     */
+    private static function withToolFiles(MessageBag $messages, array $files): MessageBag
+    {
+        foreach ($messages->getMessages() as $message) {
+            if ($message instanceof ToolCallMessage && isset($files[$message->getToolCall()->getId()])) {
+                $messages = $messages->replace($message->getId(), Message::ofToolCall($message->getToolCall(), ...[...$message->getContent(), ...$files[$message->getToolCall()->getId()]]));
+            }
+        }
+
+        return $messages;
     }
 
     private static function replaceToolResult(MessageBag $messages, string $callId, string $outcome): MessageBag

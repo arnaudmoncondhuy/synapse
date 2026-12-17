@@ -9,14 +9,32 @@ use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
 use ArnaudMoncondhuy\Synapse\Usage;
+use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Document;
+use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 
 /**
  * Ce que chaque famille de modèles dit autrement : le réglage de la réflexion, ce que le
- * fournisseur fait lui-même, et le relevé de ce qu'elle a consommé.
+ * fournisseur fait lui-même, ce que la réponse d'un outil peut lui porter, et le relevé de ce
+ * qu'elle a consommé.
  */
 final class FamilyDialect
 {
+    public const string UNREADABLE_FILE = 'Le fichier « %s » ne peut pas être montré à ce modèle dans la réponse d\'un outil.';
+
+    /**
+     * Si la réponse d'un outil peut porter ce fichier jusqu'au modèle : Gemini n'y prend que des
+     * images, Claude des images et des PDF.
+     */
+    public static function carriesInToolResult(Family $family, ContentInterface $file): bool
+    {
+        return match ($family) {
+            Family::Gemini => $file instanceof Image,
+            Family::Claude => $file instanceof Image || $file instanceof Document,
+        };
+    }
+
     /**
      * Les réglages à envoyer au fournisseur pour ce niveau de réflexion.
      *

@@ -9,8 +9,8 @@ use Symfony\AI\Platform\Result\TextResult;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 /**
- * Arrête la boucle d'agent après un tour d'outils qui clôt la réponse, ou qui laisse un geste en
- * attente d'accord.
+ * Arrête la boucle d'agent après un tour d'outils qui clôt la réponse, qui laisse un geste en
+ * attente d'accord, ou qui remet des fichiers au modèle.
  *
  * @internal
  */
@@ -27,7 +27,7 @@ final readonly class RunEvents implements EventDispatcherInterface
             return $event;
         }
 
-        if ($this->toolbox->hasPending()) {
+        if ($this->toolbox->hasPending() || $this->toolbox->hasFiles()) {
             $event->setResult(new TextResult(''));
 
             return $event;

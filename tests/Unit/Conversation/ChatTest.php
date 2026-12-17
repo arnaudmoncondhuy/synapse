@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\HistoryBudget;
+use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
@@ -28,8 +29,11 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
@@ -50,6 +54,9 @@ use Symfony\Component\DependencyInjection\ServiceLocator;
 
 final class ChatTest extends TestCase
 {
+    /** Une image d'un point rouge. */
+    private const string PNG = "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc\xf8\xcf\xc0\0\0\x03\x01\x01\0\xc9\xfe\x92\xef\0\0\0\0IEND\xaeB`\x82";
+
     private InMemoryConversations $conversations;
 
     private InMemoryCallLog $log;
@@ -296,6 +303,26 @@ final class ChatTest extends TestCase
         self::assertCount(122, $chat->messages($thread), 'rien ne s\'efface du fil');
     }
 
+    public function testAFileTheHistoryNoLongerShowsIsNamedToTheModelWhichCanReadItAgain(): void
+    {
+        $chat = $this->chat([self::calls('read_attachment', ['name' => 'photo.png']), new TextResult('C\'est un point rouge.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $this->fill($thread, 60);
+        $encoded = MessageCodec::encode(Message::ofUser('Regarde', new Image(self::PNG, 'image/png', 'photo.png')));
+        \assert(null !== $encoded);
+        $rows = $this->conversations->messages($thread->id);
+        $rows[0] = new ConversationMessage('u0', $thread->id, 0, $encoded[0], $encoded[1], new \DateTimeImmutable());
+        $this->conversations->replaceFrom($thread->id, 0, $rows);
+
+        $live = $chat->say($thread, 'Que montrait la photo ?');
+        self::drain($live);
+
+        $first = self::sent($this->client->getCalls()[0]);
+        self::assertStringContainsString(Chat::UNSEEN_FILES.' « photo.png »', $first, 'le modèle sait quelle pièce jointe il ne voit plus');
+        self::assertStringContainsString('Voici la pièce jointe « photo.png ».', self::sent($this->client->getCalls()[1]), 'l\'outil la retrouve dans ce fil');
+        self::assertSame('C\'est un point rouge.', $live->getReturn()->text());
+    }
+
     /**
      * @param list<ResultInterface|\Throwable> $script
      */
@@ -321,7 +348,8 @@ final class ChatTest extends TestCase
 
         $clock = new MockClock('2026-12-17 10:00:00');
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
-        $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote]), new PermissionToolAccess(), $store, $this->log, new RunScope());
+        $scope = new RunScope();
+        $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);
 
         return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null);
     }

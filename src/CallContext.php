@@ -14,18 +14,22 @@ namespace ArnaudMoncondhuy\Synapse;
 final readonly class CallContext
 {
     /**
-     * @param string|null $account l'identifiant du compte au nom duquel l'appel part
-     * @param string|null $subject ce dont il parle, sous la forme « fiche:identifiant »
-     * @param string|null $run     la réponse dont l'appel fait partie, quand une réponse en
-     *                             demande plusieurs : de quoi les relire ensemble et plafonner
-     *                             leur dépense commune
+     * @param string|null $account      l'identifiant du compte au nom duquel l'appel part
+     * @param string|null $subject      ce dont il parle, sous la forme « fiche:identifiant »
+     * @param string|null $run          la réponse dont l'appel fait partie, quand une réponse en
+     *                                  demande plusieurs : de quoi les relire ensemble et plafonner
+     *                                  leur dépense commune
+     * @param string|null $conversation le fil de discussion auquel l'appel répond : de quoi
+     *                                  permettre à un outil d'y relire une pièce jointe ; il ne
+     *                                  s'écrit pas au journal
      */
     public function __construct(
         public ?string $account = null,
         public ?string $subject = null,
         public ?string $run = null,
+        public ?string $conversation = null,
     ) {
-        foreach (['account' => $account, 'subject' => $subject, 'run' => $run] as $field => $value) {
+        foreach (['account' => $account, 'subject' => $subject, 'run' => $run, 'conversation' => $conversation] as $field => $value) {
             if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
                 throw new \InvalidArgumentException(\sprintf('Le lien « %s » doit compter de 1 à 190 octets.', $field));
             }
@@ -39,6 +43,6 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run);
+        return new self($this->account, $this->subject, $run, $this->conversation);
     }
 }
