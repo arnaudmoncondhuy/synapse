@@ -1,0 +1,70 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
+
+use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
+use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\ToolAccess;
+use Mcp\Schema\Tool as ExposedTool;
+use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Capability\Registry\Loader\ExplicitElementLoader;
+use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
+use Mcp\Server\Capability\RegistryInterface;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Platform\Tool\Tool;
+
+/**
+ * Les outils de l'assistant, servis aussi au serveur MCP de l'application : une seule définition
+ * pour les deux portes, et les mêmes droits.
+ *
+ * Seuls les outils que la personne de la requête peut utiliser sont servis, et son droit se vérifie
+ * encore à chaque appel. Un outil qui clôt une
+ * réponse n'a pas de sens hors d'une réponse, et n'est pas servi. Un geste est annoncé comme tel,
+ * pour que l'application cliente demande l'accord de la personne avant de l'appeler.
+ */
+final readonly class ToolboxMcpLoader implements LoaderInterface
+{
+    public function __construct(
+        private ToolboxInterface $tools,
+        private ToolAccess $access,
+    ) {
+    }
+
+    public function load(RegistryInterface $registry): void
+    {
+        $entries = [];
+
+        foreach ($this->tools->getTools() as $tool) {
+            $class = $tool->getReference()->getClass();
+
+            if (is_subclass_of($class, EndsAnswer::class) || !$this->access->allows($tool->getName(), $class)) {
+                continue;
+            }
+
+            $entries[] = [
+                'definition' => new ExposedTool(
+                    $tool->getName(),
+                    null,
+                    $tool->getParameters() ?? ['type' => 'object', 'properties' => []],
+                    $tool->getDescription(),
+                    self::annotations($tool, is_subclass_of($class, Gesture::class)),
+                ),
+                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class),
+            ];
+        }
+
+        new ExplicitElementLoader($entries)->load($registry);
+    }
+
+    private static function annotations(Tool $tool, bool $gesture): ToolAnnotations
+    {
+        return new ToolAnnotations(
+            readOnlyHint: !$gesture && $tool->isReadOnly(),
+            destructiveHint: $gesture || $tool->isDestructive(),
+            idempotentHint: $tool->isIdempotent(),
+            openWorldHint: $tool->isOpenWorld(),
+        );
+    }
+}

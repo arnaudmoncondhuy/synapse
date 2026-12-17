@@ -1,0 +1,322 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
+
+use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
+use PHPUnit\Framework\TestCase;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
+use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
+use Symfony\AI\Platform\Platform;
+use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
+use Symfony\AI\Platform\Test\MockModelClient;
+use Symfony\AI\Platform\Test\MockResultConverter;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\DependencyInjection\ServiceLocator;
+
+final class AssistantTest extends TestCase
+{
+    private InMemoryCallLog $log;
+
+    private MockModelClient $client;
+
+    private LookUpTool $lookUp;
+
+    private DeleteNoteTool $deleteNote;
+
+    private SecretTool $secret;
+
+    protected function setUp(): void
+    {
+        $this->log = new InMemoryCallLog();
+        $this->lookUp = new LookUpTool();
+        $this->deleteNote = new DeleteNoteTool();
+        $this->secret = new SecretTool();
+    }
+
+    public function testEveryRoundOfAnAnswerIsCountedUnderTheSameAnswer(): void
+    {
+        $assistant = $this->assistant([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici la fiche de Paul.')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Montre-moi Paul'));
+
+        self::assertSame(Ending::Answered, $answer->ending);
+        self::assertSame('Voici la fiche de Paul.', $answer->text());
+        self::assertSame(['Paul'], $this->lookUp->asked);
+        self::assertSame(['look_up({"name":"Paul"})'], $answer->made);
+        self::assertCount(2, $this->log->records());
+        self::assertSame([$answer->run(), $answer->run()], array_map(static fn (CallRecord $record): ?string => $record->run, $this->log->records()));
+    }
+
+    public function testAToolThePersonMayNotUseIsNeitherShownNorRun(): void
+    {
+        $assistant = $this->assistant([self::calls('read_salaries', []), new TextResult('Je ne peux pas.')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Les salaires ?'));
+
+        self::assertFalse($this->secret->called);
+        self::assertStringContainsString('look_up', self::sent($this->client->getCalls()[0]), 'les outils permis sont montrés');
+        self::assertStringNotContainsString('read_salaries', self::sent($this->client->getCalls()[0]));
+        self::assertStringNotContainsString('Salaires.', self::sent($this->client->getCalls()[1]));
+        self::assertSame('Je ne peux pas.', $answer->text());
+    }
+
+    public function testAGestureWaitsForThePersonsApprovalBeforeItIsMade(): void
+    {
+        $assistant = $this->assistant([self::calls('delete_note', ['id' => 42]), new TextResult('La note est supprimée.')]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Supprime la note 42'));
+
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        self::assertSame('Supprimer la note 42.', $paused->pending[0]->description);
+        self::assertSame([], $this->deleteNote->deleted);
+
+        $answer = $assistant->resume($paused, [$paused->pending[0]->id() => true]);
+
+        self::assertSame([42], $this->deleteNote->deleted);
+        self::assertSame('La note est supprimée.', $answer->text());
+        self::assertSame(['delete_note({"id":42})'], $answer->made);
+        self::assertSame($paused->run(), $answer->run());
+    }
+
+    public function testARefusedGestureIsNotMadeAndTheModelIsTold(): void
+    {
+        $assistant = $this->assistant([self::calls('delete_note', ['id' => 42]), new TextResult('Je ne la supprime pas.')]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Supprime la note 42'));
+        $answer = $assistant->resume($paused, [$paused->pending[0]->id() => false]);
+
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertStringContainsString('La personne a refusé ce geste', self::sent($this->client->getCalls()[1]));
+        self::assertSame([], $answer->made);
+    }
+
+    public function testAToolThatEndsTheAnswerClosesIt(): void
+    {
+        $assistant = $this->assistant([self::calls('take_message', ['message' => 'Rappeler Paul']), new TextResult('ne doit pas être demandé')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Dites-lui de me rappeler'));
+
+        self::assertSame(Ending::EndedByTool, $answer->ending);
+        self::assertSame('take_message', $answer->endedBy);
+        self::assertSame('Message pris : Rappeler Paul', $answer->text());
+        self::assertCount(1, $this->client->getCalls());
+    }
+
+    public function testAnAnswerThatRunsOutOfRoundsSaysHonestlyWhatWasDoneWithoutTools(): void
+    {
+        $assistant = $this->assistant(static fn (array $options): ResultInterface => isset($options['tools'])
+            ? self::calls('look_up', ['name' => 'Paul'])
+            : new TextResult('J\'ai cherché Paul, sans finir.'), rounds: 1);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Cherche sans fin'));
+
+        self::assertSame(Ending::RoundLimit, $answer->ending);
+        self::assertSame('J\'ai cherché Paul, sans finir.', $answer->text());
+        $last = $this->client->getCalls()[2];
+        self::assertArrayHasKey('tools', $this->client->getCalls()[0]['options']);
+        self::assertArrayNotHasKey('tools', $last['options']);
+        self::assertStringContainsString('look_up({\"name\":\"Paul\"})', self::sent($last));
+        self::assertStringContainsString('ce qui n\'y figure pas n\'a PAS été fait', self::sent($last));
+        self::assertCount(3, $this->log->records());
+    }
+
+    public function testAnAnswerThatSpendsItsCeilingStopsBeforeTheNextRound(): void
+    {
+        $assistant = $this->assistant(static fn (array $options): ResultInterface => isset($options['tools'])
+            ? self::calls('look_up', ['name' => 'Paul'], new TokenUsage(promptTokens: 1_000_000, completionTokens: 0))
+            : new TextResult('Je m\'arrête là.'), answerCeiling: 0.5);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Cherche'));
+
+        self::assertSame(Ending::CostLimit, $answer->ending);
+        self::assertCount(2, $this->client->getCalls(), 'un aller-retour, puis le dernier tour');
+        self::assertSame(['Paul'], $this->lookUp->asked);
+    }
+
+    public function testToolsKnowTheAnswerTheyWorkFor(): void
+    {
+        $scope = new RunScope();
+        $spy = new SpyTool($scope);
+
+        $answer = $this->assistant([self::calls('spy', []), new TextResult('ok')], scope: $scope, extraTools: [$spy])
+            ->answer(TestPurpose::Chat, self::question('?'));
+
+        self::assertSame($answer->run(), $spy->seenRun);
+        self::assertNull($scope->context(), 'hors d\'une réponse, la portée est vide');
+    }
+
+    public function testAModelThatConcludesWithoutAWordIsAskedOnceMore(): void
+    {
+        $answer = $this->assistant([self::calls('look_up', ['name' => 'Paul']), new TextResult(''), new TextResult('Voici Paul.')])
+            ->answer(TestPurpose::Chat, self::question('Montre-moi Paul'));
+
+        self::assertSame('Voici Paul.', $answer->text());
+        self::assertSame(['Paul'], $this->lookUp->asked, 'l\'outil déjà appelé ne se rappelle pas');
+        self::assertCount(3, $this->client->getCalls());
+    }
+
+    public function testAModelThatStaysSilentTwiceIsNotAskedAThirdTime(): void
+    {
+        $answer = $this->assistant([new TextResult(''), new TextResult(''), new TextResult('jamais demandé')])
+            ->answer(TestPurpose::Chat, self::question('?'));
+
+        self::assertSame('', $answer->text());
+        self::assertCount(2, $this->client->getCalls());
+    }
+
+    public function testAResumedAnswerCountsTheRoundsItAlreadyMade(): void
+    {
+        $gesture = $this->assistant([self::calls('delete_note', ['id' => 42]), self::calls('look_up', ['name' => 'Paul']), new TextResult('Fini.')], rounds: 1);
+        $waiting = $gesture->answer(TestPurpose::Chat, self::question('Supprime la note 42'));
+        $answer = $gesture->resume($waiting, [$waiting->pending[0]->id() => true]);
+
+        self::assertSame(Ending::RoundLimit, $answer->ending, 'le tour du geste compte : il n\'en reste plus');
+        self::assertSame([], $this->lookUp->asked);
+    }
+
+    public function testAnAnswerWithoutAnyToolSendsNoToolList(): void
+    {
+        $answer = $this->assistant([new TextResult('Bonjour.')])
+            ->answer(TestPurpose::Chat, self::question('Bonjour'), tools: []);
+
+        self::assertSame('Bonjour.', $answer->text());
+        self::assertArrayNotHasKey('tools', $this->client->getCalls()[0]['options']);
+    }
+
+    public function testAToolLeftOutOfTheAnswersListIsNeitherShownNorRun(): void
+    {
+        $answer = $this->assistant([self::calls('delete_note', ['id' => 42]), new TextResult('Je ne peux pas.')])
+            ->answer(TestPurpose::Chat, self::question('Supprime la note 42'), tools: ['look_up']);
+
+        self::assertSame(Ending::Answered, $answer->ending);
+        self::assertSame('Je ne peux pas.', $answer->text());
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertStringNotContainsString('delete_note', self::sent($this->client->getCalls()[0]));
+    }
+
+    public function testAToolThatEndsTheAnswerBesideAGestureClosesItOnceTheGestureIsDecided(): void
+    {
+        $round = new ToolCallResult([
+            new ToolCall('call-delete', 'delete_note', ['id' => 42]),
+            new ToolCall('call-take', 'take_message', ['message' => 'Rappeler Paul']),
+        ]);
+        $round->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 100, completionTokens: 10));
+        $assistant = $this->assistant([$round, new TextResult('ne doit pas être demandé')]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Supprime la note 42 et dites-lui de me rappeler'));
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+
+        $answer = $assistant->resume($paused, [$paused->pending[0]->id() => true]);
+
+        self::assertSame(Ending::EndedByTool, $answer->ending);
+        self::assertSame('Message pris : Rappeler Paul', $answer->text());
+        self::assertSame([42], $this->deleteNote->deleted);
+        self::assertCount(1, $this->client->getCalls());
+    }
+
+    public function testTheLastRoundWithoutToolsCarriesNoPastToolExchange(): void
+    {
+        $assistant = $this->assistant(static fn (array $options): ResultInterface => isset($options['tools'])
+            ? self::calls('look_up', ['name' => 'Paul'])
+            : new TextResult('Voilà où j\'en suis.'), rounds: 1);
+        $past = new ToolCall('call-old', 'look_up', ['name' => 'Anne']);
+        $history = new MessageBag(
+            Message::forSystem('Tu aides la personne.'),
+            Message::ofUser('Montre-moi Anne'),
+            Message::ofAssistant(new ToolCallResult([$past])),
+            Message::ofToolCall($past, 'Fiche de Anne.'),
+            Message::ofAssistant('Voici Anne.'),
+            Message::ofUser('Et Paul ?'),
+        );
+
+        $answer = $assistant->answer(TestPurpose::Chat, $history);
+
+        self::assertSame(Ending::RoundLimit, $answer->ending);
+        self::assertStringContainsString('call-old', self::sent($this->client->getCalls()[0]), 'les tours avec outils gardent l\'historique');
+        $last = self::sent($this->client->getCalls()[2]);
+        self::assertStringNotContainsString('call-old', $last);
+        self::assertStringContainsString('Voici Anne.', $last);
+        self::assertStringContainsString('Et Paul ?', $last);
+    }
+
+    /**
+     * @param list<ResultInterface>|\Closure(array<string, mixed>): ResultInterface $script
+     * @param list<object>                                                          $extraTools
+     */
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = []): Assistant
+    {
+        $queue = $script;
+        $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
+            $result = $queue instanceof \Closure ? $queue($options) : array_shift($queue);
+            \assert($result instanceof ResultInterface);
+
+            return $result;
+        });
+        $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+            'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
+            'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+            'rounds' => $rounds,
+            'ceilings' => ['answer' => $answerCeiling],
+        ])));
+
+        $clock = new MockClock('2026-12-17 10:00:00');
+        $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
+        $tools = new Toolbox([$this->lookUp, $this->deleteNote, new TakeMessageTool(), $this->secret, ...$extraTools]);
+
+        return new Assistant($gateway, $tools, new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope());
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private static function calls(string $tool, array $arguments, ?TokenUsage $usage = null): ToolCallResult
+    {
+        $result = new ToolCallResult([new ToolCall('call-'.$tool, $tool, $arguments)]);
+        $result->getMetadata()->add('token_usage', $usage ?? new TokenUsage(promptTokens: 100, completionTokens: 10));
+
+        return $result;
+    }
+
+    private static function question(string $text): MessageBag
+    {
+        return new MessageBag(Message::forSystem('Tu aides la personne.'), Message::ofUser($text));
+    }
+
+    /**
+     * @param array{payload: mixed, options: array<string, mixed>} $call
+     */
+    private static function sent(array $call): string
+    {
+        return (string) json_encode([$call['payload'], $call['options']], \JSON_UNESCAPED_UNICODE);
+    }
+}

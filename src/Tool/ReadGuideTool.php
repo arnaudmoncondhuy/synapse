@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tool;
+
+use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
+
+/**
+ * Ouvre une fiche de méthode : comment mener une demande courante, quels outils prendre et dans
+ * quel ordre.
+ */
+#[AsTool('read_guide', 'Ouvre une fiche de méthode, qui dit comment mener une demande courante : quels outils prendre, dans quel ordre, et ce qu\'il ne faut pas faire. Avec un nom vide, rend la liste des fiches et quand ouvrir chacune. À ouvrir au début d\'une demande qui correspond à une fiche, avant d\'agir.')]
+final readonly class ReadGuideTool
+{
+    public function __construct(
+        private GuideBook $guides,
+    ) {
+    }
+
+    /**
+     * @param string $name le nom de la fiche ; vide, la liste des fiches
+     */
+    public function __invoke(string $name = ''): string
+    {
+        $index = $this->guides->index();
+
+        if ('' === $name) {
+            if ([] === $index) {
+                return 'Aucune fiche de méthode n\'est écrite pour cette application.';
+            }
+
+            return "Les fiches de méthode :\n".implode("\n", array_map(static fn (string $guide, string $when): string => '- '.$guide.' : '.$when, array_keys($index), $index));
+        }
+
+        return $this->guides->read($name)
+            ?? \sprintf('Aucune fiche ne s\'appelle « %s ». Les fiches : %s.', $name, [] === $index ? 'aucune' : implode(', ', array_keys($index)));
+    }
+}

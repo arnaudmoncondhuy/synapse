@@ -1,0 +1,398 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Agent;
+
+use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\Capability;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\NoSettings;
+use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\ToolAccess;
+use ArnaudMoncondhuy\Synapse\ToolStep;
+use Symfony\AI\Agent\Exception\MaxIterationsExceededException;
+use Symfony\AI\Agent\Execution\Runner;
+use Symfony\AI\Agent\Execution\Update\Progress;
+use Symfony\AI\Agent\Execution\Update\Result as ResultUpdate;
+use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
+use Symfony\AI\Agent\Toolbox\SequentialToolExecutor;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Agent\Toolbox\ToolResultConverter;
+use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\Message\MessageInterface;
+use Symfony\AI\Platform\Message\ToolCallMessage;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\Component\Uid\Uuid;
+
+/**
+ * Une réponse qui peut se servir d'outils : le modèle demande, l'outil répond, et ainsi de suite
+ * jusqu'à ce que le modèle conclue.
+ *
+ * La boucle est celle de Symfony AI ; ses bornes sont tenues ici. Chaque aller-retour passe par la
+ * porte unique et se compte. Une réponse s'arrête quand elle a fait les allers-retours que les
+ * réglages lui permettent, ou dépensé ce qu'ils lui accordent : un dernier tour, sans outil, dit
+ * alors à la personne ce qui a réellement été fait, d'après le relevé des appels.
+ */
+final readonly class Assistant
+{
+    private const string WRAP_UP_RECORD = <<<'TXT'
+        Tu ne peux plus appeler d'outil. La liste ci-dessous est le relevé exact des appels faits pendant cette réponse, avec leurs paramètres : ce qui n'y figure pas n'a PAS été fait. En quelques phrases, dis à la personne ce qui a réellement été fait, ce qui reste à faire, et propose-lui de te demander de continuer.
+        TXT;
+
+    public const string REFUSED = 'La personne a refusé ce geste : il n\'a pas été fait.';
+
+    /**
+     * Combien de fois on redemande au modèle quand il conclut sans rien dire.
+     */
+    private const int SILENCES = 1;
+
+    public function __construct(
+        private Gateway $gateway,
+        private ToolboxInterface $tools,
+        private ToolAccess $access,
+        private SettingsStore $settings,
+        private CallLog $log,
+        private RunScope $scope,
+    ) {
+    }
+
+    /**
+     * @param list<Capability>  $capabilities ce que le fournisseur peut faire lui-même pendant la réponse
+     * @param list<string>|null $tools        les outils permis à cette réponse ; nul, tous ceux que la personne a le droit d'utiliser
+     *
+     * @throws NoSettings
+     */
+    public function answer(Purpose $purpose, MessageBag $messages, CallContext $context = new CallContext(), array $capabilities = [], ?array $tools = null): Answer
+    {
+        return self::drain($this->start($purpose, $messages, $context, $capabilities, $tools, false));
+    }
+
+    /**
+     * La même réponse, donnée en direct : chaque étape et chaque morceau de texte sortent dès qu'ils
+     * arrivent, ainsi que la conversation après chaque tour d'outils ; la réponse entière est le
+     * retour du générateur.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
+     *
+     * @throws NoSettings
+     */
+    public function answerLive(Purpose $purpose, MessageBag $messages, CallContext $context = new CallContext(), array $capabilities = [], ?array $tools = null): \Generator
+    {
+        return $this->start($purpose, $messages, $context, $capabilities, $tools, true);
+    }
+
+    /**
+     * Reprend une réponse arrêtée sur des gestes, avec ce que la personne en a décidé.
+     *
+     * @param array<string, bool> $decisions pour chaque geste en attente, par son identifiant : accepté ou non
+     *
+     * @throws \LogicException quand la réponse n'attend pas d'accord, ou qu'un geste reste sans décision
+     */
+    public function resume(Answer $paused, array $decisions): Answer
+    {
+        return self::drain($this->resuming($paused, $decisions, false));
+    }
+
+    /**
+     * @param array<string, bool> $decisions
+     *
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
+     *
+     * @throws \LogicException
+     */
+    public function resumeLive(Answer $paused, array $decisions): \Generator
+    {
+        return $this->resuming($paused, $decisions, true);
+    }
+
+    /**
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
+     */
+    private function start(Purpose $purpose, MessageBag $messages, CallContext $context, array $capabilities, ?array $tools, bool $live): \Generator
+    {
+        $context = null === $context->run ? $context->withRun(Uuid::v7()->toRfc4122()) : $context;
+
+        return $this->run(new Answer(Ending::Answered, null, $messages, $messages, $purpose, $context, [], [], null, $capabilities, $tools), $live);
+    }
+
+    /**
+     * @param array<string, bool> $decisions
+     *
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
+     */
+    private function resuming(Answer $paused, array $decisions, bool $live): \Generator
+    {
+        if (Ending::AwaitingApproval !== $paused->ending) {
+            throw new \LogicException('Cette réponse n\'attend l\'accord de personne.');
+        }
+
+        foreach ($paused->pending as $gesture) {
+            if (!\array_key_exists($gesture->id(), $decisions)) {
+                throw new \LogicException(\sprintf('Le geste « %s » attend encore une décision.', $gesture->description));
+            }
+        }
+
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools);
+        $executor = new FaultTolerantToolbox($toolbox);
+        $converter = new ToolResultConverter();
+        $messages = $paused->messages;
+
+        foreach ($paused->pending as $gesture) {
+            if ($decisions[$gesture->id()]) {
+                yield new Step(Step::GESTURE, $gesture->call->getName());
+                $toolbox->approve($gesture->id());
+                $outcome = $this->scope->during($paused->purpose, $paused->context, static fn (): ?string => $converter->convert($executor->execute($gesture->call)));
+            } else {
+                $outcome = self::REFUSED;
+            }
+
+            $messages = self::replaceToolResult($messages, $gesture->id(), $outcome ?? '');
+        }
+
+        $made = [...$paused->made, ...$toolbox->made()];
+
+        yield new Checkpoint($messages);
+
+        if (null !== $paused->endedBy) {
+            return new Answer(Ending::EndedByTool, $paused->result, $messages, $paused->asked, $paused->purpose, $paused->context, [], $made, $paused->endedBy, $paused->capabilities, $paused->tools);
+        }
+
+        return yield from $this->run(new Answer(Ending::Answered, null, $messages, $paused->asked, $paused->purpose, $paused->context, [], $made, null, $paused->capabilities, $paused->tools), $live);
+    }
+
+    /**
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
+     *
+     * @throws NoSettings
+     */
+    private function run(Answer $request, bool $live, int $silences = 0): \Generator
+    {
+        $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools);
+        $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $request->capabilities, $settings->answer, $live);
+        // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
+        // décomptent de ceux qui lui sont permis.
+        $rounds = max(0, $settings->rounds - self::roundsMade($request));
+        $runner = new Runner($platform, new FaultTolerantToolbox($toolbox), new SequentialToolExecutor(new FaultTolerantToolbox($toolbox)), $rounds, false, new RunEvents($toolbox));
+
+        $lastRound = $request->messages;
+        $update = null;
+        $rounds = new \ArrayObject();
+        $onRound = static function (MessageBag $round) use (&$lastRound, $rounds): void {
+            $lastRound = $round;
+            $rounds->append($round);
+        };
+        $updates = $runner->run('synapse', $request->messages, [], null, $onRound);
+        $kept = 0;
+
+        try {
+            // La boucle exécute les outils pendant qu'on la fait avancer : chaque pas se fait dans la
+            // portée de la réponse, et ce que fait l'appelant entre deux pas n'y est pas.
+            $this->scope->during($request->purpose, $request->context, static fn (): mixed => $updates->current());
+
+            while ($updates->valid()) {
+                $current = $updates->current();
+
+                if ($current instanceof ResultUpdate) {
+                    $update = $current;
+
+                    break;
+                }
+
+                if ($current instanceof Progress && null !== $shown = $this->shown($current)) {
+                    yield $shown;
+                }
+
+                try {
+                    $this->scope->during($request->purpose, $request->context, static function () use ($updates): void {
+                        $updates->next();
+                    });
+                } catch (\Throwable $failure) {
+                    // Le tour d'outils qui précède la panne est fait : il se garde avant qu'elle ne
+                    // remonte.
+                    if (\count($rounds) > $kept) {
+                        yield new Checkpoint($lastRound);
+                    }
+
+                    throw $failure;
+                }
+
+                if (\count($rounds) > $kept) {
+                    $kept = \count($rounds);
+
+                    yield new Checkpoint($lastRound);
+                }
+            }
+        } catch (MaxIterationsExceededException) {
+            return yield from $this->wrapUp($request, [...$request->made, ...$toolbox->made()], Ending::RoundLimit, 'Tu as atteint le nombre d\'allers-retours d\'outils permis pour cette réponse, avant d\'avoir fini ce qu\'elle demandait.', $lastRound, $live);
+        } catch (AnswerCeilingReached) {
+            return yield from $this->wrapUp($request, [...$request->made, ...$toolbox->made()], Ending::CostLimit, 'Tu as atteint la dépense permise pour cette réponse, avant d\'avoir fini ce qu\'elle demandait.', $lastRound, $live);
+        }
+
+        \assert(null !== $update);
+        $made = [...$request->made, ...$toolbox->made()];
+
+        if ($toolbox->hasPending()) {
+            // Un outil qui clôt la réponse, appelé dans le même tour qu'un geste, la clora une fois
+            // le geste décidé.
+            $ended = self::toolResult($lastRound, $toolbox->endedBy());
+
+            return new Answer(Ending::AwaitingApproval, null === $ended ? null : new TextResult($ended), $lastRound, $request->asked, $request->purpose, $request->context, $toolbox->takePending(), $made, null === $ended ? null : $toolbox->endedBy(), $request->capabilities, $request->tools);
+        }
+
+        $endedBy = $toolbox->endedBy();
+        $result = $update->getResult();
+
+        if (null === $endedBy && '' === trim(Answer::textOf($result)) && $silences < self::SILENCES) {
+            // Le modèle n'a rien dit : on lui redemande, depuis le dernier tour d'outils, sans refaire
+            // ce qui est fait.
+            return yield from $this->run(new Answer(Ending::Answered, null, $lastRound, $request->asked, $request->purpose, $request->context, [], $made, null, $request->capabilities, $request->tools), $live, $silences + 1);
+        }
+
+        return new Answer(
+            null === $endedBy ? Ending::Answered : Ending::EndedByTool,
+            $result,
+            $update->getMessages() ?? $lastRound,
+            $request->asked,
+            $request->purpose,
+            $request->context,
+            [],
+            $made,
+            $endedBy,
+            $request->capabilities,
+            $request->tools,
+        );
+    }
+
+    private function shown(Progress $progress): Step|Text|null
+    {
+        $payload = $progress->getPayload();
+
+        return match ($progress->getStage()) {
+            Progress::STAGE_MODEL_REQUEST => new Step(Step::THINKING),
+            Progress::STAGE_TOOL_CALL => $payload instanceof ToolCall ? new Step($this->stepOf($payload->getName()), $payload->getName()) : null,
+            Progress::STAGE_DELTA => $payload instanceof TextDelta ? new Text($payload->getText()) : null,
+            default => null,
+        };
+    }
+
+    private function stepOf(string $tool): string
+    {
+        foreach ($this->tools->getTools() as $known) {
+            if ($known->getName() !== $tool) {
+                continue;
+            }
+
+            $class = $known->getReference()->getClass();
+
+            if (class_exists($class)) {
+                foreach (new \ReflectionClass($class)->getAttributes(ToolStep::class) as $attribute) {
+                    return $attribute->newInstance()->label;
+                }
+            }
+        }
+
+        return Step::TOOL;
+    }
+
+    /**
+     * Le dernier tour : la conversation d'origine, sans outil, et la consigne de conclure avec le
+     * relevé des appels faits. Il se compte dans la réponse, mais n'est pas arrêté par son plafond.
+     * La conversation rendue garde les échanges d'outils de la réponse, suivis de sa conclusion.
+     *
+     * @param list<string> $made
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     */
+    private function wrapUp(Answer $request, array $made, Ending $ending, string $reason, MessageBag $lastRound, bool $live): \Generator
+    {
+        $original = self::withoutToolExchanges($request->asked);
+        $record = [] === $made ? 'Aucun appel d\'outil n\'a été fait.' : "Les appels faits, dans l'ordre :\n- ".implode("\n- ", $made);
+        $system = $original->getSystemMessage()?->getContent();
+        $instruction = $reason.' '.self::WRAP_UP_RECORD."\n\n".$record;
+        $messages = $original->withSystemMessage(Message::forSystem((\is_string($system) && '' !== $system ? $system."\n\n" : '').$instruction));
+
+        if ($live) {
+            $text = '';
+
+            foreach ($this->gateway->stream($request->purpose, $messages, [], $request->context)->getContent() as $delta) {
+                if ($delta instanceof TextDelta) {
+                    $text .= $delta->getText();
+
+                    yield new Text($delta->getText());
+                }
+            }
+
+            $result = new TextResult($text);
+        } else {
+            $result = $this->gateway->ask($request->purpose, $messages, [], $request->context);
+        }
+
+        return new Answer($ending, $result, $lastRound->with(Message::ofAssistant($result)), $request->asked, $request->purpose, $request->context, [], $made, null, $request->capabilities, $request->tools);
+    }
+
+    private static function roundsMade(Answer $request): int
+    {
+        $count = static fn (MessageBag $messages): int => \count(array_filter($messages->getMessages(), static fn (MessageInterface $message): bool => $message instanceof AssistantMessage && $message->hasToolCalls()));
+
+        return max(0, $count($request->messages) - $count($request->asked));
+    }
+
+    /**
+     * @param \Generator<int, Step|Text|Checkpoint, mixed, Answer> $live
+     */
+    private static function drain(\Generator $live): Answer
+    {
+        foreach ($live as $ignored) {
+            // La réponse entière est le retour du générateur.
+        }
+
+        return $live->getReturn();
+    }
+
+    /**
+     * La conversation sans les échanges d'outils des tours passés : un tour sans outil ne peut pas
+     * les porter.
+     */
+    private static function withoutToolExchanges(MessageBag $messages): MessageBag
+    {
+        $kept = array_filter($messages->getMessages(), static fn (MessageInterface $message): bool => !$message instanceof ToolCallMessage && !($message instanceof AssistantMessage && $message->hasToolCalls()));
+
+        return new MessageBag(...array_values($kept))->withId($messages->getId());
+    }
+
+    private static function toolResult(MessageBag $messages, ?string $tool): ?string
+    {
+        foreach ($messages->getMessages() as $message) {
+            if (null !== $tool && $message instanceof ToolCallMessage && $message->getToolCall()->getName() === $tool) {
+                return $message->asText();
+            }
+        }
+
+        return null;
+    }
+
+    private static function replaceToolResult(MessageBag $messages, string $callId, string $outcome): MessageBag
+    {
+        foreach ($messages->getMessages() as $message) {
+            if ($message instanceof ToolCallMessage && $message->getToolCall()->getId() === $callId) {
+                return $messages->replace($message->getId(), Message::ofToolCall($message->getToolCall(), $outcome));
+            }
+        }
+
+        throw new \LogicException(\sprintf('L\'appel « %s » ne figure pas dans la conversation.', $callId));
+    }
+}
