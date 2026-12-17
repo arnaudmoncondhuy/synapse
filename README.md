@@ -28,9 +28,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (`ask_person`), signalement de ce qui manque (`report_missing`), créneaux libres
   (`find_free_slots`), création d'image (`generate_image`) ; la recherche sur internet et la
   lecture de page se demandent au fournisseur (`Capability`).
-- **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation` et
-  `synapse_conversation_message`) : chaque message et chaque réponse se gardent, appels d'outils
-  compris ; la réponse se donne en direct, avec l'étape en cours ; une réponse qui attend un accord
+- **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation`,
+  `synapse_conversation_message` et `synapse_conversation_attachment`) : chaque message et chaque
+  réponse se gardent, appels d'outils compris ; les pièces jointes se rangent à part, se relisent
+  entières pour chaque réponse et ne se lisent pas pour dessiner le fil ; la réponse se donne en direct, avec l'étape en cours ; une réponse qui attend un accord
   survit au rechargement de la page ; les fils longs se résument ; le titre vient du premier
   message.
 - **La réponse en direct au navigateur** (`Bridge\Http\LiveAnswer`), en événements envoyés par le
@@ -215,7 +216,9 @@ Les trois prennent `note`, une ligne discrète sous la saisie (« L'assistant pe
 La saisie prend les images et les PDF par le trombone, par un collage dans le champ (une capture
 d'écran) ou par un dépôt sur la fenêtre ; chaque fichier se retire par sa croix. Ce qui est écrit et
 pas encore envoyé se garde dans le navigateur, par conversation, et un message refusé revient dans
-la saisie avec ses fichiers.
+la saisie avec ses fichiers. Une image se montre en miniature, dans la saisie comme dans le fil ; le
+nom d'un fichier envoyé l'ouvre dans un nouvel onglet, à une adresse que seule la personne à qui est
+le fil peut lire.
 
 ```twig
 {% block stylesheets %}{{ parent() }}<link rel="stylesheet" href="{{ asset('bundles/synapse/chat.css') }}">{% endblock %}
@@ -226,8 +229,8 @@ la saisie avec ses fichiers.
 
 **Les éléments**, dans `@Synapse/chat/elements/`, pour composer une autre forme : `_bubble`
 (un message), `_step` (ce que fait l'assistant), `_gesture` (un geste qui attend l'accord),
-`_error`, `_thread` (le fil, qui place les quatre précédents), `_composer` (la saisie et les
-pièces jointes), `_list` et `_list_drawer` (les fils), `_head` (le nom du fil, le renommer, le
+`_error`, `_thread` (le fil, qui place les quatre précédents), `_file` (une pièce jointe d'un
+message), `_composer` (la saisie et les pièces jointes), `_list` et `_list_drawer` (les fils), `_head` (le nom du fil, le renommer, le
 jeter), `_panel_toggle` et `_panel_head`, `_note`, `_icon` (les icônes de Lucide employées). Un cadre qui les porte reçoit ses attributs de
 `@Synapse/chat/_wiring.html.twig`.
 

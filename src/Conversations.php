@@ -31,19 +31,28 @@ interface Conversations
     /**
      * Les messages du fil, dans l'ordre, à partir d'une place.
      *
+     * @param bool $files avec le contenu des pièces jointes ; sans lui, une pièce jointe ne garde
+     *                    que son nom et son type, ce qui suffit pour la montrer
+     *
      * @return list<ConversationMessage>
      */
-    public function messages(string $conversation, int $from = 0): array;
+    public function messages(string $conversation, int $from = 0, bool $files = true): array;
 
     /**
-     * Remplace les messages du fil à partir d'une place par ceux-ci : ce qui suivait disparaît.
+     * Une pièce jointe du fil, désignée par son message et sa place dans ce message.
+     */
+    public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment;
+
+    /**
+     * Remplace les messages du fil à partir d'une place par ceux-ci : ce qui suivait disparaît, et
+     * les pièces jointes avec.
      *
      * @param list<ConversationMessage> $messages
      */
     public function replaceFrom(string $conversation, int $position, array $messages): void;
 
     /**
-     * Efface le fil et ses messages.
+     * Efface le fil, ses messages et leurs pièces jointes.
      */
     public function remove(string $conversation): void;
 }

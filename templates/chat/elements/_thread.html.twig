@@ -22,6 +22,7 @@
 
     <template data-synapse-chat-target="mineTemplate">{{ include('@Synapse/chat/elements/_bubble.html.twig', {role: 'user'}, with_context = false) }}</template>
     <template data-synapse-chat-target="theirsTemplate">{{ include('@Synapse/chat/elements/_bubble.html.twig', {role: 'assistant'}, with_context = false) }}</template>
-    <template data-synapse-chat-target="fileTemplate"><li class="app-badge"></li></template>
+    <template data-synapse-chat-target="fileTemplate">{{ include('@Synapse/chat/elements/_file.html.twig', with_context = false) }}</template>
+    <template data-synapse-chat-target="imageTemplate">{{ include('@Synapse/chat/elements/_file.html.twig', {image: true}, with_context = false) }}</template>
     <template data-synapse-chat-target="gestureTemplate">{{ include('@Synapse/chat/elements/_gesture.html.twig', with_context = false) }}</template>
 </div>

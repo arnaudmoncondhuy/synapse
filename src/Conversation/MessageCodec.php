@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Conversation;
 
+use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
@@ -109,11 +110,24 @@ final class MessageCodec
     }
 
     /**
-     * Le nom des fichiers que la personne a joints à un message, dans l'ordre où elle les a mis.
+     * Les parties d'un message de la personne, à leur place : celle qui désigne ses pièces jointes.
      *
      * @param array<string, mixed> $content
      *
-     * @return list<string>
+     * @return list<array<mixed>>
+     */
+    public static function parts(array $content): array
+    {
+        return self::listOf($content['parts'] ?? []);
+    }
+
+    /**
+     * Les fichiers que la personne a joints à un message, dans l'ordre où elle les a mis, avec leur
+     * place parmi les parties du message.
+     *
+     * @param array<string, mixed> $content
+     *
+     * @return list<array{place: int, name: string, format: string}>
      */
     public static function attachments(MessageRole $role, array $content): array
     {
@@ -121,15 +135,15 @@ final class MessageCodec
             return [];
         }
 
-        $names = [];
+        $files = [];
 
-        foreach (self::listOf($content['parts'] ?? []) as $part) {
-            if (\in_array($part['type'] ?? null, ['image', 'document', 'audio', 'file'], true)) {
-                $names[] = self::text($part['name'] ?? '');
+        foreach (self::parts($content) as $place => $part) {
+            if (\in_array($part['type'] ?? null, ConversationMessage::FILES, true)) {
+                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? '')];
             }
         }
 
-        return $names;
+        return $files;
     }
 
     /**
@@ -166,12 +180,13 @@ final class MessageCodec
     {
         $data = static fn (): string => (string) base64_decode(self::text($part['data'] ?? ''), true);
         $format = self::text($part['format'] ?? 'application/octet-stream');
+        $name = '' === self::text($part['name'] ?? '') ? null : self::text($part['name']);
 
         return match ($part['type'] ?? null) {
-            'image' => new Image($data(), $format),
-            'document' => new Document($data(), $format),
-            'audio' => new Audio($data(), $format),
-            'file' => new File($data(), $format),
+            'image' => new Image($data(), $format, $name),
+            'document' => new Document($data(), $format, $name),
+            'audio' => new Audio($data(), $format, $name),
+            'file' => new File($data(), $format, $name),
             'image_url' => new ImageUrl(self::text($part['url'] ?? '')),
             'document_url' => new DocumentUrl(self::text($part['url'] ?? '')),
             default => new Text(self::text($part['text'] ?? '')),

@@ -40,6 +40,11 @@ return static function (RoutingConfigurator $routes): void {
         ->methods(['POST'])
         ->requirements(['id' => '[0-9a-f-]{36}']);
 
+    $routes->add('synapse_chat_file', '/{id}/pieces/{message}/{place}')
+        ->controller([ChatController::class, 'file'])
+        ->methods(['GET'])
+        ->requirements(['id' => '[0-9a-f-]{36}', 'message' => '[0-9a-f-]{36}', 'place' => '\d{1,3}']);
+
     $routes->add('synapse_chat_trash', '/{id}/corbeille')
         ->controller([ChatController::class, 'trash'])
         ->methods(['POST'])

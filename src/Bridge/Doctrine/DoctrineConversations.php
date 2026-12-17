@@ -5,20 +5,27 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 
 /**
  * Les conversations dans la base de l'application.
+ *
+ * Le contenu des pièces jointes se range dans sa propre table : le message n'en garde que le nom
+ * et le type, et le fil se dessine sans lire un seul fichier.
  */
 final readonly class DoctrineConversations implements Conversations
 {
     public const string TABLE = 'synapse_conversation';
 
     public const string MESSAGES = 'synapse_conversation_message';
+
+    public const string ATTACHMENTS = 'synapse_conversation_attachment';
 
     private const array TYPES = [
         'created_at' => Types::DATETIME_IMMUTABLE,
@@ -68,7 +75,7 @@ final readonly class DoctrineConversations implements Conversations
         return array_values(array_map($this->conversation(...), $query->fetchAllAssociative()));
     }
 
-    public function messages(string $conversation, int $from = 0): array
+    public function messages(string $conversation, int $from = 0, bool $files = true): array
     {
         $rows = $this->connection->createQueryBuilder()
             ->select('id', 'conversation', 'position', 'role', 'content', 'created_at')
@@ -80,27 +87,74 @@ final readonly class DoctrineConversations implements Conversations
             ->orderBy('position', 'ASC')
             ->fetchAllAssociative();
 
-        return array_values(array_map(function (array $row): ConversationMessage {
+        $messages = array_values(array_map(function (array $row): ConversationMessage {
             $content = $this->connection->convertToPHPValue($row['content'], Types::JSON);
             $createdAt = $this->connection->convertToPHPValue($row['created_at'], Types::DATETIME_IMMUTABLE);
             \assert($createdAt instanceof \DateTimeImmutable);
 
             return new ConversationMessage((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), self::map($content), $createdAt);
         }, $rows));
+
+        return $files ? $this->withFiles($conversation, $messages) : $messages;
+    }
+
+    public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment
+    {
+        $row = $this->connection->createQueryBuilder()
+            ->select('conversation', 'message', 'place', 'name', 'format', 'data')
+            ->from(self::ATTACHMENTS)
+            ->where('conversation = :conversation')
+            ->andWhere('message = :message')
+            ->andWhere('place = :place')
+            ->setParameter('conversation', $conversation)
+            ->setParameter('message', $message)
+            ->setParameter('place', $place, Types::INTEGER)
+            ->fetchAssociative();
+
+        return false === $row ? null : new ConversationAttachment((string) $row['conversation'], (string) $row['message'], (int) $row['place'], (string) $row['name'], (string) $row['format'], $this->bytes($row['data']));
     }
 
     public function replaceFrom(string $conversation, int $position, array $messages): void
     {
         $this->connection->transactional(function () use ($conversation, $position, $messages): void {
+            $replaced = array_map(strval(...), $this->connection->fetchFirstColumn('SELECT id FROM '.self::MESSAGES.' WHERE conversation = ? AND position >= ?', [$conversation, $position]));
+            $messages = $this->withFiles($conversation, $messages);
+            $gone = array_values(array_unique([...$replaced, ...array_map(static fn (ConversationMessage $message): string => $message->id, $messages)]));
+
+            $this->connection->executeStatement('DELETE FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND message IN (?)', [$conversation, $gone], [1 => ArrayParameterType::STRING]);
             $this->connection->executeStatement('DELETE FROM '.self::MESSAGES.' WHERE conversation = ? AND position >= ?', [$conversation, $position]);
 
             foreach ($messages as $message) {
+                $content = $message->content;
+
+                if ([] !== $message->files()) {
+                    $parts = $message->parts();
+
+                    foreach ($message->files() as $place => $part) {
+                        if (!\is_string($part['data'] ?? null)) {
+                            continue;
+                        }
+
+                        $this->connection->insert(self::ATTACHMENTS, [
+                            'conversation' => $conversation,
+                            'message' => $message->id,
+                            'place' => $place,
+                            'name' => mb_substr(\is_string($part['name'] ?? null) ? $part['name'] : '', 0, 255),
+                            'format' => mb_substr(\is_string($part['format'] ?? null) ? $part['format'] : '', 0, 100),
+                            'data' => (string) base64_decode($part['data'], true),
+                        ], ['place' => Types::INTEGER, 'data' => Types::BLOB]);
+                        unset($parts[$place]['data']);
+                    }
+
+                    $content['parts'] = $parts;
+                }
+
                 $this->connection->insert(self::MESSAGES, [
                     'id' => $message->id,
                     'conversation' => $conversation,
                     'position' => $message->position,
                     'role' => $message->role->value,
-                    'content' => $message->content,
+                    'content' => $content,
                     'created_at' => $message->createdAt,
                 ], ['position' => Types::INTEGER, 'content' => Types::JSON, 'created_at' => Types::DATETIME_IMMUTABLE]);
             }
@@ -110,9 +164,55 @@ final readonly class DoctrineConversations implements Conversations
     public function remove(string $conversation): void
     {
         $this->connection->transactional(function () use ($conversation): void {
+            $this->connection->delete(self::ATTACHMENTS, ['conversation' => $conversation]);
             $this->connection->delete(self::MESSAGES, ['conversation' => $conversation]);
             $this->connection->delete(self::TABLE, ['id' => $conversation]);
         });
+    }
+
+    /**
+     * Redonne aux pièces jointes qui ne le portent pas le contenu rangé dans leur table.
+     *
+     * @param list<ConversationMessage> $messages
+     *
+     * @return list<ConversationMessage>
+     */
+    private function withFiles(string $conversation, array $messages): array
+    {
+        $ids = array_map(static fn (ConversationMessage $message): string => $message->id, array_filter($messages, static fn (ConversationMessage $message): bool => [] !== $message->files()));
+
+        if ([] === $ids) {
+            return $messages;
+        }
+
+        $stored = [];
+
+        foreach ($this->connection->fetchAllAssociative('SELECT message, place, data FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND message IN (?)', [$conversation, array_values($ids)], [1 => ArrayParameterType::STRING]) as $row) {
+            $stored[(string) $row['message']][(int) $row['place']] = $this->bytes($row['data']);
+        }
+
+        return array_map(static function (ConversationMessage $message) use ($stored): ConversationMessage {
+            if (!isset($stored[$message->id])) {
+                return $message;
+            }
+
+            $parts = $message->parts();
+
+            foreach ($message->files() as $place => $part) {
+                if (isset($stored[$message->id][$place]) && !isset($part['data'])) {
+                    $parts[$place]['data'] = base64_encode($stored[$message->id][$place]);
+                }
+            }
+
+            return $message->withParts($parts);
+        }, $messages);
+    }
+
+    private function bytes(mixed $value): string
+    {
+        $value = $this->connection->convertToPHPValue($value, Types::BLOB);
+
+        return \is_resource($value) ? (string) stream_get_contents($value) : (string) $value;
     }
 
     /**

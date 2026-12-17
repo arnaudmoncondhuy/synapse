@@ -1,0 +1,22 @@
+{#
+    Une pièce jointe d'un message : une image en vignette, un autre fichier par son nom. L'un et
+    l'autre ouvrent le fichier dans un nouvel onglet.
+
+    Attendus :
+      name   le nom du fichier ; vide dans le modèle que la page remplit
+      url    l'adresse du fichier ; facultative, vide dans le modèle que la page remplit
+      image  vrai pour une image ; facultatif
+#}
+{% if image|default(false) %}
+<li class="synapse-tile">
+    <a class="synapse-tile-link" data-slot="link"{% if url|default %} href="{{ url }}" target="_blank" rel="noopener"{% endif %}>
+        <img class="synapse-tile-image" data-slot="thumb" alt="{{ name|default('') }}"{% if url|default %} src="{{ url }}" loading="lazy"{% endif %}>
+    </a>
+</li>
+{% else %}
+<li class="synapse-file">
+    <a class="app-badge synapse-file-link" data-slot="link"{% if url|default %} href="{{ url }}" target="_blank" rel="noopener"{% endif %}>
+        <span data-slot="name">{{ name|default('') }}</span>
+    </a>
+</li>
+{% endif %}

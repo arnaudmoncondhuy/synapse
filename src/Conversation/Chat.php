@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageRole;
@@ -90,11 +91,18 @@ final readonly class Chat
     }
 
     /**
+     * @param bool $files avec le contenu des pièces jointes ; sans lui, elles ne gardent que leur nom et leur type
+     *
      * @return list<ConversationMessage>
      */
-    public function messages(Conversation $conversation): array
+    public function messages(Conversation $conversation, bool $files = true): array
     {
-        return $this->conversations->messages($conversation->id);
+        return $this->conversations->messages($conversation->id, 0, $files);
+    }
+
+    public function attachment(Conversation $conversation, string $message, int $place): ?ConversationAttachment
+    {
+        return $this->conversations->attachment($conversation->id, $message, $place);
     }
 
     public function rename(Conversation $conversation, string $title): Conversation

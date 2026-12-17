@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des pièces jointes des messages, chacune désignée par son message et sa place dans ce
+    message. Le contenu ne se lit que pour répondre ou pour montrer le fichier, jamais pour dessiner
+    le fil. Le paquet y écrit par la connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="https://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="https://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\ConversationAttachment" table="synapse_conversation_attachment" read-only="true">
+        <indexes>
+            <index name="synapse_conversation_attachment_conversation" columns="conversation"/>
+        </indexes>
+        <id name="message" type="guid" column="message"/>
+        <id name="place" type="integer" column="place"/>
+        <field name="conversation" type="guid" column="conversation"/>
+        <field name="name" type="string" column="name" length="255"/>
+        <field name="format" type="string" column="format" length="100"/>
+        <field name="bytes" type="blob" column="data"/>
+    </entity>
+</doctrine-mapping>

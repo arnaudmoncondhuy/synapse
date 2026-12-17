@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Testing;
 
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 
@@ -45,23 +46,77 @@ final class InMemoryConversations implements Conversations
         return \array_slice($found, 0, $limit);
     }
 
-    public function messages(string $conversation, int $from = 0): array
+    public function messages(string $conversation, int $from = 0, bool $files = true): array
     {
         $messages = array_filter($this->messages[$conversation] ?? [], static fn (ConversationMessage $message): bool => $message->position >= $from);
         ksort($messages);
 
-        return array_values($messages);
+        return array_values($files ? $messages : array_map(self::withoutFiles(...), $messages));
+    }
+
+    public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment
+    {
+        foreach ($this->messages[$conversation] ?? [] as $kept) {
+            $part = $kept->id === $message ? ($kept->files()[$place] ?? null) : null;
+
+            if (null !== $part && \is_string($part['data'] ?? null)) {
+                return new ConversationAttachment($conversation, $message, $place, \is_string($part['name'] ?? null) ? $part['name'] : '', \is_string($part['format'] ?? null) ? $part['format'] : '', (string) base64_decode($part['data'], true));
+            }
+        }
+
+        return null;
     }
 
     public function replaceFrom(string $conversation, int $position, array $messages): void
     {
-        $kept = array_filter($this->messages[$conversation] ?? [], static fn (ConversationMessage $message): bool => $message->position < $position);
+        $before = $this->messages[$conversation] ?? [];
+        $kept = array_filter($before, static fn (ConversationMessage $message): bool => $message->position < $position);
 
         foreach ($messages as $message) {
-            $kept[$message->position] = $message;
+            $kept[$message->position] = self::refilled($message, $before);
         }
 
         $this->messages[$conversation] = $kept;
+    }
+
+    /**
+     * Le message, avec le contenu des pièces jointes qu'il ne porte plus repris de sa version gardée.
+     *
+     * @param array<int, ConversationMessage> $before
+     */
+    private static function refilled(ConversationMessage $message, array $before): ConversationMessage
+    {
+        $known = array_values(array_filter($before, static fn (ConversationMessage $old): bool => $old->id === $message->id))[0] ?? null;
+
+        if (null === $known || [] === $message->files()) {
+            return $message;
+        }
+
+        $old = $known->files();
+        $parts = $message->parts();
+
+        foreach ($message->files() as $place => $part) {
+            if (!isset($part['data']) && isset($old[$place]['data'])) {
+                $parts[$place]['data'] = $old[$place]['data'];
+            }
+        }
+
+        return $message->withParts($parts);
+    }
+
+    private static function withoutFiles(ConversationMessage $message): ConversationMessage
+    {
+        if ([] === $message->files()) {
+            return $message;
+        }
+
+        $parts = $message->parts();
+
+        foreach (array_keys($message->files()) as $place) {
+            unset($parts[$place]['data']);
+        }
+
+        return $message->withParts($parts);
     }
 
     public function remove(string $conversation): void

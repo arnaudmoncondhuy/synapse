@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
+use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 
 /**
@@ -77,6 +78,16 @@ final readonly class ChatScreen
     }
 
     /**
+     * Une pièce jointe d'un fil de la personne, hors de la corbeille.
+     */
+    public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment
+    {
+        $owned = $this->owned($conversation);
+
+        return null === $owned || null !== $owned->trashedAt ? null : $this->chat->attachment($owned, $message, $place);
+    }
+
+    /**
      * La réponse mise en forme, telle que la page la montre une fois arrivée.
      */
     public function answerHtml(string $text): string
@@ -91,13 +102,13 @@ final readonly class ChatScreen
     {
         $bubbles = [];
 
-        foreach ($this->chat->messages($conversation) as $message) {
+        foreach ($this->chat->messages($conversation, false) as $message) {
             if (MessageRole::Tool === $message->role) {
                 continue;
             }
 
             $text = MessageCodec::readable($message->role, $message->content);
-            $files = MessageCodec::attachments($message->role, $message->content);
+            $files = array_map(static fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/')), MessageCodec::attachments($message->role, $message->content));
 
             if ('' === trim($text) && [] === $files) {
                 continue;

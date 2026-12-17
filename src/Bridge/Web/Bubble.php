@@ -14,8 +14,8 @@ final readonly class Bubble
     public const string THEIRS = 'assistant';
 
     /**
-     * @param string       $html  le texte prêt pour la page, déjà échappé
-     * @param list<string> $files le nom des fichiers joints
+     * @param string           $html  le texte prêt pour la page, déjà échappé
+     * @param list<BubbleFile> $files les fichiers joints
      */
     public function __construct(
         public string $role,

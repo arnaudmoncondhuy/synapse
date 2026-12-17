@@ -116,7 +116,7 @@ final class ChatPagesTest extends TestCase
         self::assertSame(ChatController::NOT_ACCEPTED, $this->refusal());
     }
 
-    public function testAnAttachedImageIsShownByItsName(): void
+    public function testAnAttachedImageIsShownAsAThumbnailServedOnlyToTheOwnerOfItsThread(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'synapse');
         file_put_contents($file, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', true));
@@ -126,7 +126,25 @@ final class ChatPagesTest extends TestCase
         $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
 
         $this->browser->request('GET', '/assistant/fil', ['conversation' => $id]);
-        self::assertSame(['rouge.png'], $this->browser->getCrawler()->filter('[data-role="user"] .synapse-bubble-files li')->each(static fn ($item): string => $item->text()));
+        $item = $this->browser->getCrawler()->filter('[data-role="user"] .synapse-bubble-files li');
+        self::assertCount(1, $item);
+        self::assertSame('rouge.png', $item->filter('img')->attr('alt'), 'la vignette se nomme par le nom du fichier');
+        $url = (string) $item->filter('img')->attr('src');
+        self::assertSame($url, $item->filter('a')->attr('href'), 'la miniature ouvre l\'image');
+
+        $this->browser->request('GET', $url);
+        self::assertSame(200, $this->statusCode());
+        self::assertSame('image/png', $this->browser->getResponse()->headers->get('Content-Type'));
+        self::assertStringStartsWith('sandbox', (string) $this->browser->getResponse()->headers->get('Content-Security-Policy'));
+        self::assertStringStartsWith("\x89PNG", $this->content());
+
+        $this->chat()->trash($this->chat()->find($id, 'anne') ?? self::fail('le fil existe'));
+        $this->browser->request('GET', $url);
+        self::assertSame(404, $this->statusCode(), 'un fil à la corbeille ne montre plus ses fichiers');
+
+        $paul = $this->thread('paul', 'Fil de Paul');
+        $this->browser->request('GET', str_replace($id, $paul->id, $url));
+        self::assertSame(404, $this->statusCode(), 'ni un fil qui n\'est pas le sien');
     }
 
     public function testAGestureWaitingForApprovalIsShownWithItsChoices(): void

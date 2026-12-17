@@ -6,11 +6,13 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
@@ -32,8 +34,13 @@ use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\ORM\Tools\SchemaValidator;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Document;
+use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -42,10 +49,14 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\Service\ResetInterface;
 
 final class BundleTest extends TestCase
 {
+    /** Une image d'un point rouge. */
+    private const string PNG = "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc\xf8\xcf\xc0\0\0\x03\x01\x01\0\xc9\xfe\x92\xef\0\0\0\0IEND\xaeB`\x82";
+
     private ?SynapseTestKernel $kernel = null;
 
     protected function tearDown(): void
@@ -211,6 +222,55 @@ final class BundleTest extends TestCase
         self::assertSame([MessageRole::User, MessageRole::Assistant], array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $chat->messages($thread)));
     }
 
+    public function testAnAttachmentIsKeptApartFromItsMessageAndComesBackWholeForTheModel(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        $thread = $this->storedThread($kept, [new Text('Voici'), new Image(self::PNG, 'image/png', 'rouge.png'), new Document('%PDF-1.4 devis', 'application/pdf', 'devis.pdf')]);
+
+        $written = (string) $connection->fetchOne('SELECT content FROM '.DoctrineConversations::MESSAGES.' WHERE conversation = ?', [$thread]);
+        self::assertStringNotContainsString(base64_encode('%PDF-1.4 devis'), $written, 'le message ne porte pas le fichier');
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM '.DoctrineConversations::ATTACHMENTS.' WHERE conversation = ?', [$thread]));
+
+        $shown = $kept->messages($thread, 0, false)[0];
+        self::assertSame([['place' => 1, 'name' => 'rouge.png', 'format' => 'image/png'], ['place' => 2, 'name' => 'devis.pdf', 'format' => 'application/pdf']], MessageCodec::attachments($shown->role, $shown->content));
+        self::assertArrayNotHasKey('data', MessageCodec::parts($shown->content)[2], 'le fil se dessine sans lire les fichiers');
+
+        $read = $kept->messages($thread)[0];
+        $parts = MessageCodec::decode($read->role, $read->content);
+        self::assertInstanceOf(UserMessage::class, $parts);
+        [, $image, $document] = $parts->getContent();
+        self::assertInstanceOf(Image::class, $image);
+        self::assertInstanceOf(Document::class, $document);
+        self::assertSame('%PDF-1.4 devis', $document->asBinary(), 'le modèle reçoit le fichier entier');
+        self::assertSame('devis.pdf', $document->getFilename(), 'et son nom');
+        self::assertSame('rouge.png', $image->getFilename());
+
+        $file = $kept->attachment($thread, $read->id, 2);
+        self::assertSame(['devis.pdf', 'application/pdf', '%PDF-1.4 devis'], [$file?->name, $file?->format, $file?->bytes]);
+        self::assertNull($kept->attachment('0193a1e0-0000-7000-8000-00000000ffff', $read->id, 2), 'une pièce jointe ne se trouve que dans son fil');
+    }
+
+    public function testReplacingOrRemovingMessagesTakesTheirAttachmentsAway(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        $thread = $this->storedThread($kept, [new Text('Voici'), new Document('%PDF-1.4 devis', 'application/pdf', 'devis.pdf')]);
+        $count = static fn (): int => (int) $connection->fetchOne('SELECT COUNT(*) FROM '.DoctrineConversations::ATTACHMENTS);
+
+        $shown = $kept->messages($thread, 0, false);
+        $kept->replaceFrom($thread, 0, $shown);
+        self::assertSame(1, $count(), 'un message relu sans ses fichiers les garde quand il se réécrit');
+        self::assertSame('%PDF-1.4 devis', $kept->attachment($thread, $shown[0]->id, 1)?->bytes);
+
+        $kept->replaceFrom($thread, 0, []);
+        self::assertSame(0, $count(), 'un message remplacé emporte ses fichiers');
+
+        $thread = $this->storedThread($kept, [new Text('Encore'), new Document('%PDF-1.4 bis', 'application/pdf', 'bis.pdf')]);
+        $kept->remove($thread);
+        self::assertSame(0, $count(), 'un fil effacé emporte les siens');
+    }
+
     public function testAWaitingAnswerIsKeptInTheDatabaseAsItWasWritten(): void
     {
         $this->boot();
@@ -295,6 +355,21 @@ final class BundleTest extends TestCase
         } catch (LogicException $refusal) {
             self::assertStringContainsString('test.platform', $refusal->getMessage());
         }
+    }
+
+    /**
+     * @param list<ContentInterface> $parts
+     */
+    private function storedThread(Conversations $kept, array $parts): string
+    {
+        $now = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $id = Uuid::v7()->toRfc4122();
+        $kept->add(new Conversation($id, 'compte-1', null, 'chat', 'Pièces', $now, $now));
+        $encoded = MessageCodec::encode(Message::ofUser(...$parts));
+        \assert(null !== $encoded);
+        $kept->replaceFrom($id, 0, [new ConversationMessage(Uuid::v7()->toRfc4122(), $id, 0, $encoded[0], $encoded[1], $now)]);
+
+        return $id;
     }
 
     private function boot(?SynapseTestKernel $kernel = null): EntityManagerInterface

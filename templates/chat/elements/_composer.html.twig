@@ -27,6 +27,14 @@
         </li>
     </template>
 
+    <template data-synapse-chat-target="chosenImageTemplate">
+        <li class="synapse-tile synapse-composer-tile">
+            <img class="synapse-tile-image" data-slot="thumb" alt="">
+            <button type="button" class="synapse-tile-remove" aria-label="Retirer cette image" data-tooltip="Retirer cette image"
+                    data-action="synapse-chat#unchoose">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'x'}, with_context = false) }}</button>
+        </li>
+    </template>
+
     <textarea class="synapse-composer-input" name="message" rows="1" aria-label="Votre message"
               placeholder="Écrivez votre message…" data-synapse-chat-target="input"
               data-action="keydown->synapse-chat#keydown input->synapse-chat#typed paste->synapse-chat#paste"></textarea>

@@ -101,6 +101,26 @@ final readonly class ChatController
         return new Response($this->twig->render('@Synapse/chat/elements/_list.html.twig', ['chat' => $this->view($request)]));
     }
 
+    /**
+     * Le fichier joint à un message, pour le montrer ou l'ouvrir. Un format que la fenêtre
+     * n'accepte pas ne s'ouvre pas dans la page : il se télécharge.
+     */
+    public function file(string $id, string $message, int $place): Response
+    {
+        $attachment = $this->screen->attachment($id, $message, $place) ?? throw new NotFoundHttpException();
+        $shown = \array_key_exists($attachment->format, self::ACCEPTED);
+        $response = new Response($attachment->bytes, Response::HTTP_OK, [
+            'Content-Type' => $shown ? $attachment->format : 'application/octet-stream',
+            'Content-Security-Policy' => 'sandbox; default-src \'none\'; img-src \'self\'; style-src \'unsafe-inline\'',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+        $response->headers->set('Content-Disposition', $response->headers->makeDisposition($shown ? 'inline' : 'attachment', '' === $attachment->name ? 'fichier' : str_replace(['/', '\\'], '_', $attachment->name), self::ascii($attachment->name)));
+        $response->setPrivate();
+        $response->setMaxAge(3600);
+
+        return $response;
+    }
+
     public function send(Request $request): Response
     {
         if (!$this->tokenValid($request)) {
@@ -270,5 +290,15 @@ final readonly class ChatController
     private static function refused(string $message, int $status = Response::HTTP_UNPROCESSABLE_ENTITY): Response
     {
         return new JsonResponse(['message' => $message], $status);
+    }
+
+    /**
+     * Le nom réduit aux caractères qu'un vieil en-tête comprend, pour qui ne lit pas l'autre.
+     */
+    private static function ascii(string $name): string
+    {
+        $plain = preg_replace('/[^\x20-\x7e]|[\/\\\\%"]/', '_', $name) ?? '';
+
+        return '' === $plain ? 'fichier' : $plain;
     }
 }

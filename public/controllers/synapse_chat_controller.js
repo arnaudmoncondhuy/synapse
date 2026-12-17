@@ -51,7 +51,7 @@ export default class extends Controller {
     static targets = [
         'body', 'log', 'blank', 'step', 'stepLabel', 'error', 'errorText',
         'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
-        'form', 'input', 'files', 'chosen', 'chosenTemplate', 'fileTemplate', 'sendButton', 'conversationField',
+        'form', 'input', 'files', 'chosen', 'chosenTemplate', 'chosenImageTemplate', 'fileTemplate', 'imageTemplate', 'sendButton', 'conversationField',
         'title', 'list', 'drawer', 'panel',
     ];
 
@@ -182,7 +182,17 @@ export default class extends Controller {
     }
 
     drawPending() {
+        this.chosenTarget.querySelectorAll('img[src^="blob:"]').forEach((thumb) => URL.revokeObjectURL(thumb.src));
         this.chosenTarget.replaceChildren(...this.pending.map((file) => {
+            if (file.type.startsWith('image/')) {
+                const item = this.chosenImageTemplateTarget.content.firstElementChild.cloneNode(true);
+                const thumb = item.querySelector('[data-slot="thumb"]');
+                thumb.src = URL.createObjectURL(file);
+                thumb.alt = file.name;
+
+                return item;
+            }
+
             const item = this.chosenTemplateTarget.content.firstElementChild.cloneNode(true);
             item.querySelector('[data-slot="name"]').textContent = file.name;
 
@@ -227,7 +237,7 @@ export default class extends Controller {
 
         const bubble = this.bubble(this.mineTemplateTarget);
         bubble.querySelector('[data-slot="text"]').textContent = text;
-        this.fillFiles(bubble, files.map((file) => file.name));
+        this.fillFiles(bubble, files);
 
         this.inputTarget.value = '';
         this.pending = [];
@@ -583,15 +593,30 @@ export default class extends Controller {
         return bubble;
     }
 
-    fillFiles(bubble, names) {
+    /*
+     * Le message vient de partir : ses fichiers n'ont pas encore d'adresse, ils se montrent
+     * depuis l'ordinateur de la personne jusqu'au prochain affichage du fil.
+     */
+    fillFiles(bubble, files) {
         const list = bubble.querySelector('[data-slot="files"]');
-        list.replaceChildren(...names.map((name) => {
-            const item = this.fileTemplateTarget.content.firstElementChild.cloneNode(true);
-            item.textContent = name;
+        list.replaceChildren(...files.map((file) => {
+            const image = file.type.startsWith('image/');
+            const item = (image ? this.imageTemplateTarget : this.fileTemplateTarget).content.firstElementChild.cloneNode(true);
+            const url = URL.createObjectURL(file);
+            const link = item.querySelector('[data-slot="link"]');
+            link.href = url;
+            link.target = '_blank';
+
+            if (image) {
+                item.querySelector('[data-slot="thumb"]').src = url;
+                item.querySelector('[data-slot="thumb"]').alt = file.name;
+            } else {
+                item.querySelector('[data-slot="name"]').textContent = file.name;
+            }
 
             return item;
         }));
-        list.hidden = names.length === 0;
+        list.hidden = files.length === 0;
     }
 
     async refusal(response) {
