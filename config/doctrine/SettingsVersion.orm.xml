@@ -4,9 +4,9 @@
     l'application la créent et que la validation du schéma la contrôle ; le paquet y écrit par
     la connexion, sans gestionnaire d'entités.
 -->
-<doctrine-mapping xmlns="https://doctrine-project.org/schemas/orm/doctrine-mapping"
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xsi:schemaLocation="https://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
 
     <entity name="ArnaudMoncondhuy\Synapse\SettingsVersion" table="synapse_settings_version" read-only="true">
         <indexes>
