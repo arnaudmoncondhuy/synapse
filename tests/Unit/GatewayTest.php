@@ -403,6 +403,7 @@ final class GatewayTest extends TestCase
         $store->add(new SettingsVersion('v1', $this->clock->now(), 'test', null, SettingsSchema::normalize([
             'currency' => 'USD',
             'exchange_rates' => ['EUR' => 1.1],
+            'zones' => ['default' => 'any'],
             'roles' => [
                 'light' => ['model' => 'gemini-test', 'thinking' => 'low'],
                 'standard' => ['model' => 'gemini-eu-test'],

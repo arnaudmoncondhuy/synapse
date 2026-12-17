@@ -88,6 +88,8 @@ final class PricingTest extends TestCase
     {
         self::assertSame(['generationConfig' => ['thinkingConfig' => ['thinkingLevel' => 'medium']]], FamilyDialect::thinkingOptions(Family::Gemini, Thinking::Medium));
         self::assertSame(['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => 'low']], FamilyDialect::thinkingOptions(Family::Claude, Thinking::Low));
+        self::assertSame(['generationConfig' => ['thinkingConfig' => ['thinkingLevel' => 'minimal']]], FamilyDialect::thinkingOptions(Family::Gemini, Thinking::Minimal));
+        self::assertSame(['thinking' => ['type' => 'disabled']], FamilyDialect::thinkingOptions(Family::Claude, Thinking::Minimal));
     }
 
     public function testEachWebSearchIsPaidAtItsOwnPrice(): void

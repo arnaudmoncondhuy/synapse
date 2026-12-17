@@ -20,7 +20,13 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Les protections** : un texte ajouté d'office à la fin de chaque consigne (`Safeguards`), le
   repérage des secrets (`SecretMask`), le retrait des informations cachées des photos
   (`ImageMetadata`).
-- **Le client Google** dont le jeton se renouvelle avant son terme (`Bridge\Google\GoogleTokenHttpClient`).
+- **Vertex AI servi par région** (`synapse.vertex`) : chaque modèle est appelé depuis la région
+  que ses réglages disent, avec un jeton du compte de service renouvelé avant son terme
+  (`Bridge\Google\VertexPlatforms`, `Bridge\Google\GoogleTokenHttpClient`) ; un modèle Gemini
+  que Symfony AI ne connaît pas encore se sert quand même.
+- **Les replis, la zone des données et les retraits** : un rôle essaie ses modèles dans l'ordre
+  quand le fournisseur ne peut pas servir ; les données restent en Europe sauf autorisation ; un
+  modèle retiré n'est plus essayé.
 - **L'assistant** (`Agent\Assistant`) : une réponse qui se sert d'outils, bornée en allers-retours
   et en dépense, avec un dernier tour honnête quand elle est arrêtée ; les gestes attendent l'accord
   de la personne.
@@ -41,7 +47,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   client HTTP d'une plateforme.
 - **Le serveur MCP** : les mêmes outils, avec les mêmes droits (`Bridge\Mcp\ToolboxMcpLoader`).
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
-  `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`).
+  `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`),
+  et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
 ## Brancher le paquet
 
@@ -63,22 +70,33 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    }
    ```
 
-2. Dire, dans `config/packages/synapse.yaml`, ce qui tient au code. Les plateformes sont les
-   services de Symfony AI ; leurs clés restent dans le `.env`.
+2. Dire, dans `config/packages/synapse.yaml`, ce qui tient au code. Vertex AI est servi par le
+   paquet, depuis la région que les réglages de chaque modèle disent, avec le compte de service de
+   l'application (`GOOGLE_APPLICATION_CREDENTIALS`) ; il demande `symfony/ai-vertex-ai-platform` et
+   `google/auth`. Les autres plateformes sont des services de Symfony AI, dont les clés restent dans
+   le `.env`.
 
    ```yaml
    synapse:
        purposes: App\Ai\AiPurpose
-       platforms: ['ai.platform.vertexai', 'ai.platform.anthropic']
+       vertex:
+           project_id: '%env(VERTEX_AI_PROJECT_ID)%'
+       platforms: ['ai.platform.anthropic']
    ```
 
-3. Créer les tables par une migration de l'application (`doctrine:migrations:diff`).
+   Une application qui appelait déjà Vertex par Symfony AI n'a plus à déclarer ses modèles sous
+   `ai.platform.vertexai.model_catalog`, ni sa région dans `ai.platform.vertexai.location` : un
+   modèle Gemini se nomme dans les réglages, et sa région aussi. Son bloc `ai.agent` disparaît :
+   une réponse qui se sert d'outils passe par `Agent\Assistant`.
+
+3. Créer les tables par une migration de l'application (`doctrine:migrations:diff`), et vérifier
+   qu'elle ne crée que les tables `synapse_*`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
    bin/console synapse:settings:import reglages.json --author="console:arnaud" --note="Premiers réglages"
-   bin/console synapse:doctor
+   bin/console synapse:doctor --live
    ```
 
    Un fichier de réglages ressemble à ceci (les prix sont par million de tokens, au plein tarif,
@@ -89,20 +107,40 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    {
        "currency": "EUR",
        "exchange_rates": {"USD": 0.92},
+       "zones": {"default": "eu", "purposes": {"research": "any"}},
        "roles": {
-           "light": {"model": "gemini-flash"},
-           "standard": {"model": "gemini-flash", "thinking": "low"},
+           "light": {"model": "flash-eu", "fallbacks": ["flash-eu-ancien"]},
+           "standard": {"model": "flash-eu", "thinking": "low"},
            "strong": {"model": "claude", "thinking": "high"}
        },
        "models": {
-           "gemini-flash": {"platform": "ai.platform.vertexai", "family": "gemini", "region": "eu",
-               "prices": [{"since": "2026-12-01", "currency": "USD", "input": 0.33, "cache_read": 0.033, "output": 2.75}]},
-           "claude": {"platform": "ai.platform.anthropic", "family": "claude",
+           "flash-eu": {"model": "gemini-4-hydrogen", "platform": "synapse.platform.vertexai", "family": "gemini", "region": "eu",
+               "prices": [{"since": "2026-12-01", "currency": "USD", "input": 1.65, "cache_read": 0.0825, "output": 8.25}]},
+           "flash-eu-ancien": {"model": "gemini-3.5-flash", "platform": "synapse.platform.vertexai", "family": "gemini", "region": "eu",
+               "retires": "2027-05-19",
+               "prices": [{"since": "2026-12-01", "currency": "USD", "input": 1.65, "cache_read": 0.165, "output": 9.90}]},
+           "claude": {"platform": "ai.platform.anthropic", "family": "claude", "region": "global",
                "prices": [{"since": "2026-12-01", "currency": "USD", "input": 3, "cache_read": 0.3, "cache_write": 3.75, "output": 15}]}
        },
        "ceilings": {"daily": 5, "purposes": {"chat": 2}}
    }
    ```
+
+   Ce qu'il faut savoir en l'écrivant :
+
+   - **La région.** Une région isolée (`europe-west4`) ne sert pas tous les modèles ; `eu` et
+     `global` en regroupent plusieurs, et servent les plus récents. `synapse:doctor --live` le
+     vérifie, par une question d'un mot à chaque modèle. Google facture `global` et les autres
+     régions à deux prix : prendre la ligne qui correspond.
+   - **La zone des données.** Par défaut, les données de chaque usage restent en Europe (`eu`,
+     `europe-…`) : un modèle servi depuis `global`, `us` ou une région non dite est refusé pour cet
+     usage, même en repli. Un usage qui peut sortir d'Europe se nomme sous `zones.purposes` avec
+     `any`.
+   - **Les replis.** `fallbacks` nomme les modèles essayés ensuite, dans l'ordre, quand le
+     fournisseur ne peut pas servir le précédent (modèle introuvable, quota, panne).
+   - **Le retrait.** `retires` porte la date que le fournisseur annonce ; dès ce jour le modèle
+     n'est plus essayé, et `synapse:doctor` prévient un mois avant.
+   - **Le nom.** `model` est le nom chez le fournisseur, quand il n'est pas celui des réglages.
 
 5. Appeler la porte :
 
@@ -111,7 +149,32 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    ```
 
    Tant qu'aucun réglage n'est enregistré, l'appel lève `NoSettings` ; un plafond atteint lève
-   `CeilingReached`. Dans les deux cas, l'appel n'est pas parti.
+   `CeilingReached` ; dans les deux cas, l'appel n'est pas parti. Quand aucun modèle du rôle n'a pu
+   répondre, l'appel lève `ModelUnavailable`, qui dit pour chacun pourquoi.
+
+   Un assistant ouvert à des visiteurs anonymes nomme ses outils : sans liste, il reçoit aussi les
+   outils communs du paquet.
+
+   ```php
+   $assistant->answer(AiPurpose::Contact, $messages, tools: ['enregistrer_affaire']);
+   ```
+
+6. Dans les tests de l'application, remplacer la plateforme par `Bridge\Testing\ScriptedPlatform`,
+   qui répond sans appeler personne et retient chaque appel, avec les outils proposés :
+
+   ```yaml
+   when@test:
+       services:
+           ArnaudMoncondhuy\Synapse\Bridge\Testing\ScriptedPlatform:
+               arguments: ['Bonjour']
+               public: true
+           synapse.platform.vertexai: '@ArnaudMoncondhuy\Synapse\Bridge\Testing\ScriptedPlatform'
+   ```
+
+   Le test lit ensuite les appels reçus par `ScriptedPlatform::calls()`.
+
+7. Composer lit le paquet sur GitHub par son API, limitée à 60 requêtes par heure sans jeton : en
+   cas de refus, lui donner un jeton le temps d'une commande (`COMPOSER_AUTH`).
 
 ## Les outils
 
@@ -243,9 +306,10 @@ Seules les images et les PDF se joignent. La démonstration, sur un faux modèle
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`). |
+| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
-| `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui. |
+| `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
+| `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau : l'historique garde
 les deux.

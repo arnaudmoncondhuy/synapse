@@ -29,4 +29,9 @@ final class FailingCallLog implements CallLog
     {
         return Money::zero($reference);
     }
+
+    public function tally(\DateTimeImmutable $since): array
+    {
+        return [];
+    }
 }

@@ -112,6 +112,7 @@ final class SettingsEditorTest extends TestCase
         $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0];
 
         return [
+            'zones' => ['default' => 'any'],
             'roles' => [
                 'light' => ['model' => 'gemini'],
                 'standard' => ['model' => 'gemini'],

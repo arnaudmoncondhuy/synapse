@@ -21,12 +21,14 @@ final readonly class SettingsEditor
     /**
      * @param class-string<Purpose> $purposes
      * @param list<string>          $platforms les plateformes que l'application a branchées
+     * @param list<string>          $regional  celles d'entre elles qui appellent chaque modèle dans sa région
      */
     public function __construct(
         private SettingsStore $store,
         private string $purposes,
         private array $platforms,
         private ClockInterface $clock,
+        private array $regional = [],
     ) {
     }
 
@@ -63,7 +65,20 @@ final readonly class SettingsEditor
             return ['Aucun réglage n\'est encore enregistré.'];
         }
 
-        return SettingsFaults::of($current->document, $this->purposes, $this->platforms);
+        return SettingsFaults::of(SettingsSchema::normalize($current->document), $this->purposes, $this->platforms, $this->regional, $this->clock->now());
+    }
+
+    /**
+     * Ce qu'il faut savoir des réglages en vigueur sans qu'ils cessent de servir : un modèle
+     * bientôt retiré, par exemple.
+     *
+     * @return list<string>
+     */
+    public function warningsOfCurrent(): array
+    {
+        $current = $this->store->current();
+
+        return null === $current ? [] : SettingsFaults::warnings(SettingsSchema::normalize($current->document), $this->clock->now());
     }
 
     /**
@@ -81,7 +96,7 @@ final readonly class SettingsEditor
             throw SettingsRejected::of([$malformed->getMessage()]);
         }
 
-        $faults = SettingsFaults::of($normalized, $this->purposes, $this->platforms);
+        $faults = SettingsFaults::of($normalized, $this->purposes, $this->platforms, $this->regional, $this->clock->now());
 
         if ([] !== $faults) {
             throw SettingsRejected::of($faults);

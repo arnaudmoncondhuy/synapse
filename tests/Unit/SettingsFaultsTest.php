@@ -89,6 +89,86 @@ final class SettingsFaultsTest extends TestCase
     }
 
     /**
+     * Les données d'un usage restent en Europe tant que les réglages n'autorisent pas mieux : un
+     * modèle servi ailleurs est refusé, même en repli, et le refus dit comment en sortir.
+     */
+    public function testAPurposeKeptInEuropeRefusesAModelServedElsewhereEvenAsAFallback(): void
+    {
+        $config = self::config();
+        $config['zones'] = ['default' => 'eu', 'purposes' => ['sorting' => 'any', 'research' => 'any']];
+        $config['roles']['standard']['fallbacks'] = ['gemini'];
+
+        $faults = implode("\n", self::faultsOf($config));
+
+        self::assertStringContainsString('L\'usage « chat » garde ses données en Europe, et le modèle « gemini » de son rôle « standard » est servi depuis « global »', $faults);
+        self::assertStringNotContainsString('« gemini-eu »', $faults);
+        self::assertStringNotContainsString('« sorting »', $faults);
+    }
+
+    public function testARegionNobodySaidIsNotEurope(): void
+    {
+        $config = self::config();
+        $config['zones'] = ['default' => 'eu', 'purposes' => []];
+
+        self::assertStringContainsString('le modèle « claude » de son rôle « strong » est servi depuis une région non dite', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testAZoneMustAimAtADeclaredPurpose(): void
+    {
+        $config = self::config();
+        $config['zones']['purposes'] = ['inconnu' => 'any'];
+
+        self::assertStringContainsString('Une zone vise l\'usage « inconnu »', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testAFallbackMustNameADeclaredModelOnlyOnce(): void
+    {
+        $config = self::config();
+        $config['roles']['light']['fallbacks'] = ['absent', 'gemini'];
+
+        $faults = implode("\n", self::faultsOf($config));
+
+        self::assertStringContainsString('Le rôle « light » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
+        self::assertStringContainsString('Le rôle « light » nomme deux fois le même modèle', $faults);
+    }
+
+    public function testAModelOfARegionalPlatformMustSayItsRegion(): void
+    {
+        $config = self::config();
+        $config['models']['claude']['platform'] = 'ai.platform.vertexai';
+
+        self::assertStringContainsString('Le modèle « claude » passe par la plateforme régionale « ai.platform.vertexai » sans dire sa région', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu'], ['ai.platform.vertexai'])));
+    }
+
+    public function testARoleWhoseModelsAreAllRetiredIsRefused(): void
+    {
+        $config = self::config();
+        $config['models']['claude']['retires'] = '2026-12-01';
+        $config['models']['gemini']['retires'] = '2027-06-01';
+        $config['roles']['strong']['fallbacks'] = ['gemini'];
+
+        self::assertSame([], SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], [], new \DateTimeImmutable('2026-12-17')));
+
+        $config['roles']['strong']['fallbacks'] = [];
+
+        self::assertStringContainsString('Tous les modèles du rôle « strong » sont retirés', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], [], new \DateTimeImmutable('2026-12-17'))));
+    }
+
+    public function testAModelRetiringWithinAMonthIsAnnouncedAndARetiredOneIsToldToLeave(): void
+    {
+        $config = self::config();
+        $config['models']['gemini']['retires'] = '2027-01-10';
+        $config['models']['claude']['retires'] = '2026-12-01';
+        $config['models']['gemini-eu']['retires'] = '2027-05-01';
+
+        $warnings = implode("\n", SettingsFaults::warnings($config, new \DateTimeImmutable('2026-12-17')));
+
+        self::assertStringContainsString('Le modèle « gemini » sera retiré le 2027-01-10', $warnings);
+        self::assertStringContainsString('Le modèle « claude » est retiré depuis le 2026-12-01', $warnings);
+        self::assertStringNotContainsString('gemini-eu', $warnings);
+    }
+
+    /**
      * @param array<string, mixed> $config
      *
      * @return list<string>
@@ -108,6 +188,7 @@ final class SettingsFaultsTest extends TestCase
         return [
             'currency' => 'USD',
             'exchange_rates' => ['EUR' => 1.1],
+            'zones' => ['default' => 'any', 'purposes' => []],
             'roles' => [
                 'light' => ['model' => 'gemini', 'thinking' => 'low'],
                 'standard' => ['model' => 'gemini-eu', 'thinking' => null],

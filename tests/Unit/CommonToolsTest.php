@@ -159,6 +159,7 @@ final class CommonToolsTest extends TestCase
         $platform = new Platform([new Provider('mock', [$client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
         $settings = new InMemorySettingsStore();
         $settings->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+            'zones' => ['default' => 'any'],
             'roles' => ['standard' => ['model' => 'm'], 'image' => ['model' => 'm']],
             'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 30.0]]]],
         ])));

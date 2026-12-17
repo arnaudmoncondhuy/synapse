@@ -24,4 +24,11 @@ interface CallLog
      * Ce qu'a déjà coûté une réponse, tous ses appels ensemble, dans la monnaie de référence.
      */
     public function spentInRun(string $run, Currency $reference): Money;
+
+    /**
+     * Les appels depuis ce moment, regroupés jour par jour.
+     *
+     * @return list<CallTally>
+     */
+    public function tally(\DateTimeImmutable $since): array;
 }

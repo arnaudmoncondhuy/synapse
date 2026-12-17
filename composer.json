@@ -83,6 +83,7 @@
     },
     "suggest": {
         "google/auth": "Pour GoogleTokenHttpClient : un jeton du compte de service Google renouvelé avant son terme.",
+        "symfony/ai-vertex-ai-platform": "Pour synapse.vertex : Vertex AI servi depuis la région de chaque modèle, avec google/auth.",
         "symfony/security-core": "Pour PermissionToolAccess : les droits des outils accordés par la sécurité de Symfony.",
         "symfony/mcp-bundle": "Pour ToolboxMcpLoader : les outils de l'assistant servis aussi au serveur MCP de l'application.",
         "symfony/twig-bundle": "Pour la fenêtre de discussion (synapse.chat.setup), avec symfony/security-csrf, symfony/routing et league/commonmark.",

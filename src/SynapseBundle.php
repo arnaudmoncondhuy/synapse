@@ -9,10 +9,13 @@ use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
+use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
+use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
@@ -72,6 +75,9 @@ final class SynapseBundle extends AbstractBundle
 {
     public const string TOOL_TAG = 'synapse.tool';
 
+    /** Le service de Vertex AI servi depuis la région de chaque modèle. */
+    public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
+
     protected string $extensionAlias = 'synapse';
 
     public function configure(DefinitionConfigurator $definition): void
@@ -84,8 +90,14 @@ final class SynapseBundle extends AbstractBundle
                     ->cannotBeEmpty()
                 ->end()
                 ->arrayNode('platforms')
-                    ->info('Les identifiants des services de plateforme Symfony AI que les réglages peuvent nommer, par exemple « ai.platform.vertexai ».')
+                    ->info('Les identifiants des services de plateforme Symfony AI que les réglages peuvent nommer, par exemple « ai.platform.anthropic ».')
                     ->scalarPrototype()->cannotBeEmpty()->end()
+                ->end()
+                ->arrayNode('vertex')
+                    ->info('Vertex AI servi par le paquet, depuis la région que les réglages de chaque modèle disent, par le compte de service de l\'application (GOOGLE_APPLICATION_CREDENTIALS). Les réglages le nomment « synapse.platform.vertexai ». Demande symfony/ai-vertex-ai-platform et google/auth.')
+                    ->children()
+                        ->scalarNode('project_id')->info('Le projet Google Cloud qui paie les appels.')->isRequired()->cannotBeEmpty()->end()
+                    ->end()
                 ->end()
                 ->scalarNode('safeguards')
                     ->info('Les protections ajoutées à la fin de chaque consigne qui part. Un autre texte les remplace ; rien ne les retire.')
@@ -199,7 +211,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -209,13 +221,21 @@ final class SynapseBundle extends AbstractBundle
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
         }
 
-        $platforms = array_values(array_unique($config['platforms']));
-        $builder->setParameter('synapse.platforms', $platforms);
-
         $services = $container->services();
 
         $services->set(UseApplicationClockPass::CLOCK, NativeClock::class);
         $clock = service(UseApplicationClockPass::CLOCK);
+
+        $regional = [];
+
+        if (isset($config['vertex'])) {
+            $this->loadVertex($config['vertex']['project_id'], $services, $clock);
+            $config['platforms'][] = self::VERTEX_PLATFORM;
+            $regional[] = self::VERTEX_PLATFORM;
+        }
+
+        $platforms = array_values(array_unique($config['platforms']));
+        $builder->setParameter('synapse.platforms', $platforms);
 
         $services->set('synapse.call_log.doctrine', DoctrineCallLog::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -228,7 +248,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(SettingsStore::class, $config['settings_store']);
 
         $services->set(SettingsEditor::class)
-            ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock]);
+            ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional]);
 
         $services->set('synapse.ceilings', Ceilings::class)
             ->args([service(CallLog::class), $clock]);
@@ -249,15 +269,19 @@ final class SynapseBundle extends AbstractBundle
         $this->loadChat($config['chat'], $services);
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
-            ->args([service(SettingsEditor::class)])
+            ->args([service(SettingsEditor::class), service(SettingsStore::class)])
             ->tag('console.command');
 
         $services->set('synapse.command.export', ExportSettingsCommand::class)
             ->args([service(SettingsStore::class)])
             ->tag('console.command');
 
+        $services->set('synapse.command.report', ReportCommand::class)
+            ->args([service(CallLog::class), service(SettingsStore::class), $clock])
+            ->tag('console.command');
+
         $services->set('synapse.command.doctor', DoctorCommand::class)
-            ->args([service(SettingsEditor::class)])
+            ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class)])
             ->tag('console.command');
     }
 
@@ -272,6 +296,23 @@ final class SynapseBundle extends AbstractBundle
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
             $definition->addTag(self::TOOL_TAG);
         });
+    }
+
+    private function loadVertex(string $projectId, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    {
+        if (!class_exists(\Symfony\AI\Platform\Bridge\VertexAi\Factory::class) || !class_exists(\Google\Auth\ApplicationDefaultCredentials::class)) {
+            throw new InvalidConfigurationException('synapse.vertex demande les paquets symfony/ai-vertex-ai-platform et google/auth.');
+        }
+
+        $services->set('synapse.vertex.credentials', \Google\Auth\FetchAuthTokenInterface::class)
+            ->factory([\Google\Auth\ApplicationDefaultCredentials::class, 'getCredentials'])
+            ->args(['https://www.googleapis.com/auth/cloud-platform']);
+
+        $services->set('synapse.vertex.http_client', GoogleTokenHttpClient::class)
+            ->args([service('http_client'), service('synapse.vertex.credentials'), $clock]);
+
+        $services->set(self::VERTEX_PLATFORM, VertexPlatforms::class)
+            ->args([$projectId, service('synapse.vertex.http_client'), service('event_dispatcher')->nullOnInvalid()]);
     }
 
     /**

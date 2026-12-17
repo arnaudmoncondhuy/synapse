@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Editing;
 
 use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
@@ -39,6 +40,7 @@ final class SettingsSchema
         $currencies = array_map(static fn (Currency $currency): string => $currency->value, Currency::cases());
         $levels = array_map(static fn (Thinking $level): string => $level->value, Thinking::cases());
         $families = array_map(static fn (Family $family): string => $family->value, Family::cases());
+        $zones = array_map(static fn (DataZone $zone): string => $zone->value, DataZone::cases());
 
         $builder = new TreeBuilder('settings');
         $root = $builder->getRootNode()->children();
@@ -65,6 +67,10 @@ final class SettingsSchema
                 ->arrayNode($role->value)
                     ->children()
                         ->scalarNode('model')->info('Le nom du modèle, déclaré sous models.')->isRequired()->cannotBeEmpty()->end()
+                        ->arrayNode('fallbacks')
+                            ->info('Les modèles essayés ensuite, dans l\'ordre, quand le fournisseur ne peut pas servir le précédent : modèle introuvable ou retiré, quota atteint, panne. Une réponse refusée ou une demande mal formée n\'en essaie aucun.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
                         ->enumNode('thinking')->info('Combien le modèle réfléchit avant de répondre. Nul : le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
                     ->end()
                 ->end();
@@ -79,9 +85,11 @@ final class SettingsSchema
                 ->normalizeKeys(false)
                 ->arrayPrototype()
                     ->children()
+                        ->scalarNode('model')->info('Le nom du modèle chez le fournisseur, quand il n\'est pas celui des réglages : un même modèle servi depuis deux régions y a deux noms.')->defaultNull()->end()
                         ->scalarNode('platform')->info('L\'identifiant du service de la plateforme Symfony AI qui sert ce modèle.')->isRequired()->cannotBeEmpty()->end()
                         ->enumNode('family')->info('La famille du modèle, qui dit comment il compte et comment il entend la réflexion.')->values($families)->isRequired()->end()
-                        ->scalarNode('region')->info('La zone qui le sert, telle qu\'elle figure sur la facture : « global », « eu »…')->defaultNull()->end()
+                        ->scalarNode('region')->info('La région qui le sert : « eu », « europe-west4 », « global »… Une plateforme régionale l\'appelle là ; pour une autre, elle doit dire celle que sa plateforme sert. Elle décide de la zone des données, et du tarif : Google facture « global » et les autres régions à deux prix.')->defaultNull()->end()
+                        ->scalarNode('retires')->info('Le jour où le fournisseur retire ce modèle, en AAAA-MM-JJ, s\'il est annoncé. Dès ce jour, ses replis le remplacent.')->defaultNull()->end()
                         ->arrayNode('prices')
                             ->info('Ses prix successifs, au plein tarif, par million de tokens.')
                             ->arrayPrototype()
@@ -97,6 +105,19 @@ final class SettingsSchema
                                 ->end()
                             ->end()
                         ->end()
+                    ->end()
+                ->end()
+            ->end()
+            ->arrayNode('zones')
+                ->info('Où les données de chaque usage ont le droit d\'être traitées.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->enumNode('default')->info('Pour tout usage qui n\'est pas nommé dessous. « eu » : en Europe seulement ; « any » : partout.')->values($zones)->defaultValue(DataZone::Europe->value)->end()
+                    ->arrayNode('purposes')
+                        ->info('Pour un usage, par sa valeur.')
+                        ->useAttributeAsKey('purpose')
+                        ->normalizeKeys(false)
+                        ->enumPrototype()->values($zones)->end()
                     ->end()
                 ->end()
             ->end()

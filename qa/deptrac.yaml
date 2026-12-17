@@ -104,9 +104,11 @@ deptrac:
       - Contract
 
     # Un adaptateur branche le contrat sur une technique : il le connaît, l'inverse n'est pas vrai.
-    # Une commande de console passe par l'éditeur, qui seul enregistre des réglages.
+    # Une commande de console passe par l'éditeur, qui seul enregistre des réglages ; une
+    # plateforme régionale se donne à la porte sous la forme qu'elle attend.
     Bridge:
       - Contract
+      - Gateway
       - Editing
       - Agent
       - Conversation

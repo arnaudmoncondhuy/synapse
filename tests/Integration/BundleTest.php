@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -33,6 +34,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\ORM\Tools\SchemaValidator;
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
@@ -191,6 +193,78 @@ final class BundleTest extends TestCase
         file_put_contents($file, '{"roles": {}}');
         self::assertSame(Command::FAILURE, $import->execute(['file' => $file]));
         self::assertStringContainsString('demande le rôle', $import->getDisplay());
+    }
+
+    public function testAnImportIfEmptyGivesTheFirstSettingsAndNeverOverwritesLaterOnes(): void
+    {
+        $this->boot();
+        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        file_put_contents($file, json_encode(SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
+        $import = $this->command('synapse:settings:import');
+        $store = $this->service('test.settings_store', SettingsStore::class);
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--author' => 'deploy', '--if-empty' => true]));
+        $first = $store->current();
+        self::assertSame('deploy', $first?->author);
+
+        $edited = SynapseTestKernel::settings();
+        $edited['ceilings']['daily'] = 9.0;
+        $this->editor()->save($edited, 'compte-7');
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--author' => 'deploy', '--if-empty' => true]));
+        self::assertStringContainsString('rien n\'est importé', $import->getDisplay());
+        self::assertSame('compte-7', $store->current()?->author);
+    }
+
+    public function testTheDoctorTriesEveryModelForRealOnlyWhenAskedLive(): void
+    {
+        $this->boot();
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        $doctor = $this->command('synapse:doctor');
+
+        self::assertSame(Command::SUCCESS, $doctor->execute([]));
+        self::assertSame([], $this->service('test.call_log', CallLog::class)->tally(new \DateTimeImmutable('-1 day')));
+
+        self::assertSame(Command::SUCCESS, $doctor->execute(['--live' => true]));
+        self::assertMatchesRegularExpression('/✓ « scripted-light » .* répond, en [0-9,]+ s\./u', $doctor->getDisplay());
+        $tallies = $this->service('test.call_log', CallLog::class)->tally(new \DateTimeImmutable('-1 day'));
+        self::assertSame(['synapse:doctor'], array_values(array_unique(array_map(static fn (CallTally $tally): string => $tally->purpose, $tallies))));
+    }
+
+    public function testTheReportShowsEachDayItsCallsFailuresDurationsAndSpendingAgainstTheCeiling(): void
+    {
+        $this->boot();
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        $this->gateway()->ask(TestPurpose::Chat, 'Bonjour');
+        $this->gateway()->ask(TestPurpose::Chat, 'Encore');
+
+        $report = $this->command('synapse:report');
+        $report->execute([]);
+        $report->assertCommandIsSuccessful();
+        $display = $report->getDisplay();
+
+        self::assertMatchesRegularExpression('/chat\s+\|\s+scripted-light \(global\)\s+\|\s+2\s+\|\s+0\s+\|\s+[0-9,]+ s \/ [0-9,]+ s\s+\|/u', $display);
+        self::assertStringContainsString('total du jour', $display);
+        self::assertStringContainsString('plafond 1,5000 USD', $display);
+    }
+
+    public function testVertexServedByThePackageIsARegionalPlatformTheSettingsMayName(): void
+    {
+        $this->boot(new SynapseTestKernel(['vertex' => ['project_id' => 'projet-test']]));
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['scripted-light']['platform'] = 'synapse.platform.vertexai';
+        $settings['models']['scripted-light']['region'] = null;
+
+        try {
+            $this->editor()->save($settings, 'compte-7');
+            self::fail('Un modèle d\'une plateforme régionale doit dire sa région.');
+        } catch (SettingsRejected $refusal) {
+            self::assertStringContainsString('plateforme régionale « synapse.platform.vertexai » sans dire sa région', $refusal->getMessage());
+        }
+
+        $settings['models']['scripted-light']['region'] = 'eu';
+        $this->editor()->save($settings, 'compte-7');
+        self::assertTrue($this->service('test.service_container', ContainerInterface::class)->has('synapse.platform.vertexai'));
     }
 
     public function testTheAssistantAnswersWithTheApplicationsToolsAndThePackagesOnes(): void

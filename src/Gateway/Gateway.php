@@ -11,11 +11,14 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
+use ArnaudMoncondhuy\Synapse\ModelRoute;
+use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Safeguards;
+use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
@@ -50,6 +53,11 @@ use Symfony\Component\Uid\Uuid;
  *
  * Un appel se compte dès que la réponse est arrivée, même si elle ne se lit pas ensuite ; un
  * appel que le fournisseur rejette par une erreur ne se paie pas.
+ *
+ * Quand le fournisseur ne peut pas servir le modèle du rôle (modèle introuvable, quota, panne,
+ * fournisseur injoignable), l'appel passe au repli suivant, et chaque essai s'écrit au journal.
+ * Une réponse arrivée, refusée ou une demande mal formée n'en essaie aucun. Un modèle retiré, ou
+ * servi hors de la zone de l'usage, n'est jamais essayé.
  */
 final readonly class Gateway
 {
@@ -87,87 +95,186 @@ final readonly class Gateway
      * @param array<string, mixed>       $options      les réglages propres à cet appel, qui l'emportent sur ceux du rôle
      * @param list<Capability>           $capabilities ce que le fournisseur doit pouvoir faire lui-même
      *
-     * @throws CeilingReached        quand un plafond est atteint ; l'appel n'est pas parti
-     * @throws NoSettings            quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
-     * @throws UnsupportedCapability quand le modèle du rôle ne sait pas faire ce qui est demandé ; l'appel n'est pas parti
+     * @throws CeilingReached   quand un plafond est atteint ; l'appel n'est pas parti
+     * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
+     * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
+     *
+     * Un modèle qui ne sait pas faire ce qui est demandé lève {@see UnsupportedCapability}, avant
+     * que l'appel parte
      */
     public function ask(Purpose $purpose, array|string|object $input, array $options = [], CallContext $context = new CallContext(), array $capabilities = []): ResultInterface
     {
-        $call = $this->open($purpose, $context);
-        $deferred = $this->send($call, $input, ['stream' => false] + $options, $capabilities);
+        $options = ['stream' => false] + $options;
 
-        try {
-            $result = $deferred->getResult();
-        } catch (\Throwable $failure) {
-            $usage = $this->usageOfUnreadable($deferred, ['stream' => false] + $options);
-            $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
+        return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities): ResultInterface {
+            $deferred = $this->send($call, $input, $options, $capabilities);
 
-            throw $failure;
-        }
+            try {
+                $result = $deferred->getResult();
+            } catch (\Throwable $failure) {
+                $usage = $this->usageOfUnreadable($deferred, $options);
+                $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
 
-        $usage = $result->getMetadata()->get('token_usage');
-        $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, self::rawData($deferred));
+                throw null === $usage ? $failure : new ArrivedAnswer($failure);
+            }
 
-        return $result;
+            $usage = $result->getMetadata()->get('token_usage');
+            $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, self::rawData($deferred));
+
+            return $result;
+        });
     }
 
     /**
      * Envoie et rend la réponse en flux. L'appel s'écrit au journal quand le flux se termine,
-     * casse, ou cesse d'être lu.
+     * casse, ou cesse d'être lu. Un repli n'est essayé qu'avant le premier morceau.
      *
      * @param array<mixed>|string|object $input
      * @param array<string, mixed>       $options
      * @param list<Capability>           $capabilities
      *
-     * @throws CeilingReached        quand un plafond est atteint ; l'appel n'est pas parti
-     * @throws NoSettings            quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
-     * @throws UnsupportedCapability quand le modèle du rôle ne sait pas faire ce qui est demandé ; l'appel n'est pas parti
+     * @throws CeilingReached   quand un plafond est atteint ; l'appel n'est pas parti
+     * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
+     * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
+     *
+     * Un modèle qui ne sait pas faire ce qui est demandé lève {@see UnsupportedCapability}, avant
+     * que l'appel parte
      */
     public function stream(Purpose $purpose, array|string|object $input, array $options = [], CallContext $context = new CallContext(), array $capabilities = []): StreamResult
     {
-        $call = $this->open($purpose, $context);
-        $deferred = $this->send($call, $input, ['stream' => true] + $options, $capabilities);
+        $options = ['stream' => true] + $options;
 
-        try {
-            $result = $deferred->getResult();
-        } catch (\Throwable $failure) {
-            $this->close($call, Outcome::Failed, null, $failure);
+        return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities): StreamResult {
+            $deferred = $this->send($call, $input, $options, $capabilities);
 
-            throw $failure;
-        }
+            try {
+                $result = $deferred->getResult();
+            } catch (\Throwable $failure) {
+                $this->close($call, Outcome::Failed, null, $failure);
 
-        if (!$result instanceof StreamResult) {
-            $this->close($call, Outcome::Unreadable, null, null);
+                throw $failure;
+            }
 
-            throw new \LogicException(\sprintf('Le modèle « %s » n\'a pas répondu en flux.', $call->route->model));
-        }
+            if (!$result instanceof StreamResult) {
+                $this->close($call, Outcome::Unreadable, null, null);
 
-        $result->addListener(new StreamRecorder(
-            fn (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) => $this->close($call, $outcome, $usage, $error),
-        ));
+                throw new ArrivedAnswer(new \LogicException(\sprintf('Le modèle « %s » n\'a pas répondu en flux.', $call->route->model)));
+            }
 
-        return $result;
+            $result->addListener(new StreamRecorder(
+                fn (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) => $this->close($call, $outcome, $usage, $error),
+            ));
+
+            return $result;
+        });
     }
 
     /**
+     * Essaie un modèle, sans plafond ni repli, par une question d'un mot. L'essai se paie, et
+     * s'écrit au journal sous l'usage « synapse:doctor ».
+     *
+     * @return ?string nul quand le modèle a répondu ; sinon, ce qui l'en a empêché
+     *
      * @throws NoSettings
-     * @throws CeilingReached
      */
-    private function open(Purpose $purpose, CallContext $context): OpenCall
+    public function probe(string $model): ?string
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $route = $settings->route($purpose->role()) ?? throw NoSettings::forRole($purpose->role(), $purpose);
-        $call = new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true));
+        $route = $settings->model($model) ?? throw new \InvalidArgumentException(\sprintf('Aucun modèle « %s » n\'est déclaré dans les réglages.', $model));
+        $call = $this->callOn(Probing::Doctor, $route, $settings, new CallContext());
+
+        try {
+            $deferred = $this->send($call, new MessageBag(Message::ofUser('Réponds seulement : ok')), ['stream' => false], []);
+            $result = $deferred->getResult();
+        } catch (\Throwable $failure) {
+            if (!isset($deferred)) {
+                return self::reasonOf($failure);
+            }
+
+            $this->close($call, Outcome::Failed, null, $failure);
+
+            return self::reasonOf($failure);
+        }
+
+        $usage = $result->getMetadata()->get('token_usage');
+        $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, self::rawData($deferred));
+
+        return null;
+    }
+
+    /**
+     * Fait l'appel sur chaque modèle que l'usage peut essayer, jusqu'au premier qui le sert.
+     *
+     * @template T
+     *
+     * @param \Closure(OpenCall): T $call
+     *
+     * @return T
+     *
+     * @throws NoSettings
+     * @throws CeilingReached
+     * @throws ModelUnavailable
+     */
+    private function attempt(Purpose $purpose, CallContext $context, \Closure $call): mixed
+    {
+        $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
+        $first = $settings->route($purpose->role()) ?? throw NoSettings::forRole($purpose->role(), $purpose);
+        $routes = $settings->routesFor($purpose, $this->clock->now());
 
         try {
             $this->ceilings->check($settings, $purpose);
         } catch (CeilingReached $refusal) {
-            $this->close($call, Outcome::Refused, null, $refusal);
+            $this->close($this->callOn($purpose, $routes[0] ?? $first, $settings, $context), Outcome::Refused, null, $refusal);
 
             throw $refusal;
         }
 
-        return $call;
+        if ([] === $routes) {
+            throw NoSettings::noRouteLeft($purpose->role(), $purpose, $settings->zoneFor($purpose));
+        }
+
+        $attempts = [];
+
+        foreach ($routes as $index => $route) {
+            try {
+                return $call($this->callOn($purpose, $route, $settings, $context));
+            } catch (ArrivedAnswer $arrived) {
+                throw $arrived->getPrevious() ?? $arrived;
+            } catch (\Throwable $failure) {
+                $reason = FailureReading::of($failure);
+
+                if (null === $reason) {
+                    throw $failure;
+                }
+
+                $attempts[] = ['model' => $route->model, 'region' => $route->region, 'failure' => $reason];
+
+                if (!$reason->triesNext() || $index === array_key_last($routes)) {
+                    throw ModelUnavailable::after($attempts, $failure);
+                }
+
+                $this->logger->warning('Le modèle {model} n\'a pas pu servir l\'usage {purpose} ({reason}) : le repli suivant est essayé.', [
+                    'model' => $route->model,
+                    'purpose' => $purpose->value,
+                    'reason' => $reason->value,
+                ]);
+            }
+        }
+
+        throw new \LogicException('Aucun modèle n\'a été essayé.');
+    }
+
+    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): OpenCall
+    {
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true));
+    }
+
+    private static function reasonOf(\Throwable $failure): string
+    {
+        $reason = FailureReading::of($failure);
+        $detail = mb_substr(trim(preg_replace('/\s+/', ' ', $failure->getMessage()) ?? ''), 0, 240);
+
+        return (null === $reason ? new \ReflectionClass($failure)->getShortName() : $reason->describe()).('' === $detail ? '' : ' — '.$detail);
     }
 
     /**
@@ -186,6 +293,17 @@ final readonly class Gateway
             );
 
             $platform = $this->platforms->get($route->platform);
+
+            if ($platform instanceof RegionalPlatform) {
+                $region = $route->region;
+
+                if (null === $region || '' === $region) {
+                    throw new \LogicException(\sprintf('Le modèle « %s » passe par une plateforme régionale sans dire sa région.', $route->name));
+                }
+
+                $platform = $platform->in($region);
+            }
+
             \assert($platform instanceof PlatformInterface);
 
             return $platform->invoke($route->model, $this->prepared($input, $route->family), array_replace_recursive($settings, $options));
@@ -343,7 +461,7 @@ final readonly class Gateway
             currency: $cost->currency,
             referenceCostMicros: $reference->micros,
             referenceCurrency: $reference->currency,
-            error: null === $error ? null : new \ReflectionClass($error)->getShortName(),
+            error: null === $error ? null : FailureReading::of($error)->value ?? new \ReflectionClass($error)->getShortName(),
             account: $call->context->account,
             subject: $call->context->subject,
             run: $call->context->run,

@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
+
+use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\RegionalPlatform;
+use ArnaudMoncondhuy\Synapse\ModelUnavailable;
+use ArnaudMoncondhuy\Synapse\NoSettings;
+use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\ProviderFailure;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use PHPUnit\Framework\TestCase;
+use Symfony\AI\Platform\Exception\BadRequestException;
+use Symfony\AI\Platform\Exception\RateLimitExceededException;
+use Symfony\AI\Platform\Exception\RuntimeException;
+use Symfony\AI\Platform\Model;
+use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
+use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
+use Symfony\AI\Platform\Platform;
+use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\StreamResult;
+use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Test\MockModelClient;
+use Symfony\AI\Platform\Test\MockResultConverter;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\DependencyInjection\ServiceLocator;
+
+/**
+ * Les replis d'un rôle, les modèles retirés, la zone des données et la région de chaque modèle.
+ */
+final class FallbackTest extends TestCase
+{
+    private MockClock $clock;
+
+    private InMemoryCallLog $log;
+
+    /** @var list<string> les modèles appelés, « nom@région », dans l'ordre */
+    private array $asked = [];
+
+    protected function setUp(): void
+    {
+        $this->clock = new MockClock('2026-12-17 10:00:00');
+        $this->log = new InMemoryCallLog();
+    }
+
+    public function testAModelTheProviderCannotServeHandsTheCallToTheNextModelOfItsRole(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new RuntimeException('Error from Gemini API: "Publisher model not found"', 404)]);
+
+        $result = $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame('réponse de second', $result->getContent());
+        self::assertSame(['first@eu', 'second@eu'], $this->asked);
+        $records = $this->log->records();
+        self::assertCount(2, $records);
+        self::assertSame([Outcome::Failed, Outcome::Answered], array_map(static fn (CallRecord $record): Outcome => $record->outcome, $records));
+        self::assertSame('not_found', $records[0]->error);
+        self::assertSame(0, $records[0]->costMicros);
+    }
+
+    public function testAQuotaReachedBeforeTheFirstWordOfAStreamAlsoHandsItToTheNextModel(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new RateLimitExceededException()]);
+
+        $stream = $gateway->stream(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame('réponse de second', implode('', array_map(static fn (TextDelta $delta): string => $delta->getText(), array_filter(iterator_to_array($stream->getContent(), false), static fn (mixed $part): bool => $part instanceof TextDelta))));
+        self::assertSame(['first@eu', 'second@eu'], $this->asked);
+        self::assertSame('rate_limited', $this->log->records()[0]->error);
+    }
+
+    public function testAMalformedOrRefusedCallTriesNoFallback(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('Mauvaise demande')]);
+
+        self::assertInstanceOf(BadRequestException::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour')), 'L\'erreur de la demande remonte telle quelle.');
+
+        self::assertSame(['first@eu'], $this->asked);
+        self::assertCount(1, $this->log->records());
+    }
+
+    public function testAnAccessRefusedIsSaidClearlyAndTriesNoFallback(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new RuntimeException('Permission denied', 403)]);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour'));
+
+        self::assertInstanceOf(ModelUnavailable::class, $failure);
+        self::assertStringContainsString('le fournisseur refuse l\'accès', $failure->getMessage());
+        self::assertSame(['first@eu'], $this->asked);
+        self::assertSame('denied', $this->log->records()[0]->error);
+    }
+
+    public function testWhenNoModelOfTheRoleCanServeTheErrorSaysWhyForEachOfThem(): void
+    {
+        $gateway = $this->gateway([
+            'first' => static fn () => throw new RuntimeException('Unexpected response code 404: "…"'),
+            'second' => static fn () => throw new RuntimeException('Unexpected response code 503: "…"'),
+        ]);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour'));
+
+        self::assertInstanceOf(ModelUnavailable::class, $failure);
+        self::assertSame(
+            'Aucun modèle n\'a pu répondre. « first » (région eu) : le fournisseur ne connaît pas ce modèle dans cette région ; « second » (région eu) : le fournisseur est en panne ou saturé.',
+            $failure->getMessage(),
+        );
+        self::assertSame([ProviderFailure::NotFound, ProviderFailure::Unavailable], array_map(static fn (array $attempt): ProviderFailure => $attempt['failure'], $failure->attempts));
+    }
+
+    public function testARetiredModelIsNeverTriedAndItsFallbackServesInstead(): void
+    {
+        $gateway = $this->gateway([], models: ['first' => ['retires' => '2026-12-17']]);
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['second@eu'], $this->asked);
+        self::assertCount(1, $this->log->records());
+    }
+
+    public function testAPurposeThatKeepsItsDataInEuropeNeverReachesAModelServedElsewhere(): void
+    {
+        $gateway = $this->gateway([], models: ['first' => ['region' => 'global']]);
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['second@eu'], $this->asked);
+    }
+
+    public function testAPurposeLeftWithoutAnyModelItMayReachDoesNotLeave(): void
+    {
+        $gateway = $this->gateway([], models: ['first' => ['region' => 'global'], 'second' => ['region' => 'us']]);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour'));
+
+        self::assertInstanceOf(NoSettings::class, $failure);
+        self::assertStringContainsString('servis hors d\'Europe', $failure->getMessage());
+        self::assertSame([], $this->asked);
+    }
+
+    public function testAPurposeAllowedEverywhereMayReachAModelServedElsewhere(): void
+    {
+        $gateway = $this->gateway([], models: ['first' => ['region' => 'global']], zones: ['default' => 'eu', 'purposes' => ['chat' => 'any']]);
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['first@global'], $this->asked);
+    }
+
+    public function testEachModelIsServedFromTheRegionItsSettingsNameUnderItsProviderName(): void
+    {
+        $gateway = $this->gateway([], models: ['first' => ['region' => 'europe-west4', 'model' => 'gemini-4-hydrogen']]);
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['gemini-4-hydrogen@europe-west4'], $this->asked);
+        self::assertSame('gemini-4-hydrogen', $this->log->records()[0]->model);
+        self::assertSame('europe-west4', $this->log->records()[0]->region);
+    }
+
+    public function testAProbeAsksTheModelOnceWithoutFallbackAndIsWrittenUnderTheDoctorPurpose(): void
+    {
+        $gateway = $this->gateway(['second' => static fn () => throw new RuntimeException('Unexpected response code 404: "absent"')]);
+
+        self::assertNull($gateway->probe('first'));
+        self::assertStringStartsWith('le fournisseur ne connaît pas ce modèle dans cette région', (string) $gateway->probe('second'));
+        self::assertSame(['first@eu', 'second@eu'], $this->asked);
+        self::assertSame(['synapse:doctor', 'synapse:doctor'], array_map(static fn (CallRecord $record): string => $record->purpose, $this->log->records()));
+    }
+
+    /**
+     * @param array<string, \Closure(): never>                        $failures par modèle chez le fournisseur
+     * @param array<string, array<string, mixed>>                     $models   ce qui change dans la déclaration de chaque modèle
+     * @param array{default: string, purposes: array<string, string>} $zones
+     */
+    private function gateway(array $failures, array $models = [], array $zones = ['default' => 'eu', 'purposes' => []]): Gateway
+    {
+        $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', $this->clock->now(), 'test', null, SettingsSchema::normalize([
+            'zones' => $zones,
+            'roles' => [
+                'light' => ['model' => 'first'],
+                'standard' => ['model' => 'first', 'fallbacks' => ['second']],
+                'strong' => ['model' => 'first'],
+            ],
+            'models' => [
+                'first' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['first'] ?? []),
+                'second' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['second'] ?? []),
+            ],
+        ])));
+
+        $regional = new class($this->platformFor(...)) implements RegionalPlatform {
+            /** @param \Closure(string): PlatformInterface $platformFor */
+            public function __construct(private readonly \Closure $platformFor)
+            {
+            }
+
+            public function in(string $region): PlatformInterface
+            {
+                return ($this->platformFor)($region);
+            }
+        };
+
+        $this->failures = $failures;
+
+        return new Gateway(
+            $store,
+            new ServiceLocator(['regional' => static fn (): RegionalPlatform => $regional]),
+            new Ceilings($this->log, $this->clock),
+            $this->log,
+            $this->clock,
+        );
+    }
+
+    /** @var array<string, \Closure(): never> */
+    private array $failures = [];
+
+    private function platformFor(string $region): PlatformInterface
+    {
+        $client = new MockModelClient(function (Model $model, mixed $payload, array $options) use ($region): ResultInterface {
+            $name = $model->getName();
+            $this->asked[] = $name.'@'.$region;
+
+            if (isset($this->failures[$name])) {
+                ($this->failures[$name])();
+            }
+
+            $usage = new TokenUsage(promptTokens: 1000, completionTokens: 0);
+
+            if (true === ($options['stream'] ?? false)) {
+                return new StreamResult((static function () use ($name, $usage): \Generator {
+                    yield new TextDelta('réponse de '.$name);
+                    yield $usage;
+                })());
+            }
+
+            $result = new TextResult('réponse de '.$name);
+            $result->getMetadata()->add('token_usage', $usage);
+
+            return $result;
+        });
+
+        return new Platform([new Provider('mock', [$client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+    }
+
+    private static function failureOf(\Closure $call): ?\Throwable
+    {
+        try {
+            $call();
+        } catch (\Throwable $failure) {
+            return $failure;
+        }
+
+        return null;
+    }
+}

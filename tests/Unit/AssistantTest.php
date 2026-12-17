@@ -313,6 +313,7 @@ final class AssistantTest extends TestCase
 
         $store = new InMemorySettingsStore();
         $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+            'zones' => ['default' => 'any'],
             'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
             'models' => ['m' => ['platform' => 'mock', 'family' => $family, 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
             'rounds' => $rounds,

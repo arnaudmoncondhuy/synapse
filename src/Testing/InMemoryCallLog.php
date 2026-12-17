@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Testing;
 
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -64,5 +65,20 @@ final class InMemoryCallLog implements CallLog
         $last = array_key_last($this->records);
 
         return null === $last ? null : $this->records[$last];
+    }
+
+    public function tally(\DateTimeImmutable $since): array
+    {
+        return CallTally::fold(array_map(static fn (CallRecord $record): array => [
+            'started_at' => $record->startedAt,
+            'purpose' => $record->purpose,
+            'model' => $record->model,
+            'region' => $record->region,
+            'outcome' => $record->outcome,
+            'error' => $record->error,
+            'reference_cost_micros' => $record->referenceCostMicros,
+            'reference_currency' => $record->referenceCurrency,
+            'duration_ms' => $record->durationMs,
+        ], array_values(array_filter($this->records, static fn (CallRecord $record): bool => $record->startedAt >= $since))));
     }
 }

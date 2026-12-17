@@ -6,8 +6,10 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
@@ -87,5 +89,32 @@ final readonly class DoctrineCallLog implements CallLog
             ->fetchOne();
 
         return new Money((int) $spent, $reference);
+    }
+
+    public function tally(\DateTimeImmutable $since): array
+    {
+        $rows = $this->connection->createQueryBuilder()
+            ->select('started_at', 'purpose', 'model', 'region', 'outcome', 'error', 'reference_cost_micros', 'reference_currency', 'duration_ms')
+            ->from(self::TABLE)
+            ->where('started_at >= :since')
+            ->setParameter('since', $since, Types::DATETIME_IMMUTABLE)
+            ->executeQuery()
+            ->iterateAssociative();
+
+        return CallTally::fold((static function (iterable $rows): \Generator {
+            foreach ($rows as $row) {
+                yield [
+                    'started_at' => new \DateTimeImmutable((string) $row['started_at']),
+                    'purpose' => (string) $row['purpose'],
+                    'model' => (string) $row['model'],
+                    'region' => null === $row['region'] ? null : (string) $row['region'],
+                    'outcome' => Outcome::from((string) $row['outcome']),
+                    'error' => null === $row['error'] ? null : (string) $row['error'],
+                    'reference_cost_micros' => (int) $row['reference_cost_micros'],
+                    'reference_currency' => Currency::from((string) $row['reference_currency']),
+                    'duration_ms' => (int) $row['duration_ms'],
+                ];
+            }
+        })($rows));
     }
 }

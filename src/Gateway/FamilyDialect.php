@@ -44,7 +44,9 @@ final class FamilyDialect
     {
         return match ($family) {
             Family::Gemini => ['generationConfig' => ['thinkingConfig' => ['thinkingLevel' => $level->value]]],
-            Family::Claude => ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => $level->value]],
+            Family::Claude => Thinking::Minimal === $level
+                ? ['thinking' => ['type' => 'disabled']]
+                : ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => $level->value]],
         };
     }
 

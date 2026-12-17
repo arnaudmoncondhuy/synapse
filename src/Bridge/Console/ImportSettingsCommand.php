@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -20,8 +21,10 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[AsCommand(name: 'synapse:settings:import', description: 'Enregistre une nouvelle version des réglages de l\'IA depuis un fichier JSON.')]
 final class ImportSettingsCommand extends Command
 {
-    public function __construct(private readonly SettingsEditor $editor)
-    {
+    public function __construct(
+        private readonly SettingsEditor $editor,
+        private readonly ?SettingsStore $store = null,
+    ) {
         parent::__construct();
     }
 
@@ -30,11 +33,18 @@ final class ImportSettingsCommand extends Command
         $this
             ->addArgument('file', InputArgument::REQUIRED, 'Le fichier JSON des réglages.')
             ->addOption('author', null, InputOption::VALUE_REQUIRED, 'Qui enregistre. Par défaut, « console: » suivi de l\'utilisateur du système.')
-            ->addOption('note', null, InputOption::VALUE_REQUIRED, 'Pourquoi cette version.');
+            ->addOption('note', null, InputOption::VALUE_REQUIRED, 'Pourquoi cette version.')
+            ->addOption('if-empty', null, InputOption::VALUE_NONE, 'N\'enregistre que si aucun réglage n\'existe encore : un déploiement peut l\'appeler à chaque fois sans écraser ce qui a été réglé depuis.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        if ($input->getOption('if-empty') && null !== ($current = $this->store?->current())) {
+            $output->writeln(\sprintf('Des réglages existent déjà (version %s, par %s) : rien n\'est importé.', $current->id, $current->author));
+
+            return Command::SUCCESS;
+        }
+
         /** @var string $file */
         $file = $input->getArgument('file');
         $content = is_file($file) ? file_get_contents($file) : false;

@@ -105,6 +105,7 @@ final class SynapseTestKernel extends Kernel
         $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0];
 
         return [
+            'zones' => ['default' => 'any'],
             'roles' => [
                 'light' => ['model' => 'scripted-light', 'thinking' => 'low'],
                 'standard' => ['model' => 'scripted-light'],
