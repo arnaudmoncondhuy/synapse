@@ -152,8 +152,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    `CeilingReached` ; dans les deux cas, l'appel n'est pas parti. Quand aucun modèle du rôle n'a pu
    répondre, l'appel lève `ModelUnavailable`, qui dit pour chacun pourquoi.
 
-   Un assistant ouvert à des visiteurs anonymes nomme ses outils : sans liste, il reçoit aussi les
-   outils communs du paquet.
+   Une réponse peut ne permettre qu'une partie des outils de l'application, en les nommant :
 
    ```php
    $assistant->answer(AiPurpose::Contact, $messages, tools: ['enregistrer_affaire']);
@@ -206,9 +205,18 @@ if (Ending::AwaitingApproval === $answer->ending) {
 }
 ```
 
-Les outils communs se règlent dans `config/packages/synapse.yaml` : `guides` (le dossier des
-fiches), `image_purpose` (l'usage qui dessine, de rôle `image`, avec un service `ImageStore`),
-`working_hours` (avec un service `BusyTimes`), `tool_permissions` (le droit d'un outil du paquet).
+Aucun outil du paquet n'est proposé au modèle sans être demandé : l'application nomme ceux
+qu'elle veut sous `common_tools`, dans `config/packages/synapse.yaml`.
+
+```yaml
+synapse:
+    common_tools: [ask_person, read_attachment, report_missing]
+```
+
+Certains demandent en plus leur appui, sans quoi l'application ne démarre pas : `read_guide` le
+dossier des fiches (`guides`), `generate_image` l'usage qui dessine (`image_purpose`, de rôle
+`image`) et un service `ImageStore`, `find_free_slots` un service `BusyTimes` (heures ouvrées sous
+`working_hours`). `tool_permissions` donne le droit qu'un outil du paquet demande.
 Le nombre d'allers-retours (`rounds`) et le plafond par réponse (`ceilings.answer`) sont des
 réglages en base.
 

@@ -74,6 +74,7 @@ final class DemoKernel extends Kernel
             'purposes' => DemoPurpose::class,
             'platforms' => ['demo.platform'],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
+            'common_tools' => ['ask_person', 'read_attachment', 'report_missing'],
         ]);
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();

@@ -25,8 +25,8 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RemoveToolsWithoutBackendPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
@@ -77,6 +77,9 @@ final class SynapseBundle extends AbstractBundle
 
     /** Le service de Vertex AI servi depuis la région de chaque modèle. */
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
+
+    /** Les outils du paquet qu'une application peut proposer au modèle. */
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment'];
 
     protected string $extensionAlias = 'synapse';
 
@@ -134,12 +137,16 @@ final class SynapseBundle extends AbstractBundle
                     ->normalizeKeys(false)
                     ->scalarPrototype()->cannotBeEmpty()->end()
                 ->end()
+                ->arrayNode('common_tools')
+                    ->info('Les outils du paquet que l\'application propose au modèle, par leur nom. Aucun par défaut : un outil commun ne se montre que demandé ici.')
+                    ->enumPrototype()->values(self::COMMON_TOOLS)->end()
+                ->end()
                 ->scalarNode('guides')
-                    ->info('Le dossier des fiches de méthode, un fichier Markdown par fiche. Nul : pas d\'outil read_guide.')
+                    ->info('Le dossier des fiches de méthode, un fichier Markdown par fiche, que lit l\'outil read_guide.')
                     ->defaultNull()
                 ->end()
                 ->scalarNode('image_purpose')
-                    ->info('La valeur de l\'usage qui dessine les images, dont le rôle est « image ». Nul : pas d\'outil generate_image.')
+                    ->info('La valeur de l\'usage qui dessine les images, dont le rôle est « image », pour l\'outil generate_image.')
                     ->defaultNull()
                 ->end()
                 ->arrayNode('chat')
@@ -211,7 +218,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -219,6 +226,12 @@ final class SynapseBundle extends AbstractBundle
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
+        }
+
+        $missing = self::commonToolFaults($config['common_tools'], $config['guides'], $config['image_purpose']);
+
+        if ([] !== $missing) {
+            throw new InvalidConfigurationException("Un outil commun demandé sous synapse.common_tools n'a pas ce qu'il lui faut :\n  - ".implode("\n  - ", $missing));
         }
 
         $services = $container->services();
@@ -289,7 +302,7 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
-        $container->addCompilerPass(new RemoveToolsWithoutBackendPass([
+        $container->addCompilerPass(new RefuseToolsWithoutBackendPass([
             'synapse.tool.find_free_slots' => [BusyTimes::class],
             'synapse.tool.generate_image' => [ImageStore::class],
         ]), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
@@ -316,7 +329,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, missing_reports: string, conversations: string, summary_purpose: ?string, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, missing_reports: string, conversations: string, summary_purpose: ?string, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -343,27 +356,35 @@ final class SynapseBundle extends AbstractBundle
                 service(RunScope::class),
             ]);
 
-        $services->set('synapse.tool.ask_person', AskPersonTool::class)->tag(self::TOOL_TAG);
+        $offered = array_flip($config['common_tools']);
 
-        $services->set('synapse.tool.report_missing', ReportMissingTool::class)
-            ->args([service(MissingReports::class), service(RunScope::class), $clock])
-            ->tag(self::TOOL_TAG);
+        if (isset($offered['ask_person'])) {
+            $services->set('synapse.tool.ask_person', AskPersonTool::class)->tag(self::TOOL_TAG);
+        }
 
-        if (null !== $config['guides']) {
+        if (isset($offered['report_missing'])) {
+            $services->set('synapse.tool.report_missing', ReportMissingTool::class)
+                ->args([service(MissingReports::class), service(RunScope::class), $clock])
+                ->tag(self::TOOL_TAG);
+        }
+
+        if (isset($offered['read_guide']) && null !== $config['guides']) {
             $services->set('synapse.guides', GuideBook::class)->args([$config['guides']]);
             $services->set('synapse.tool.read_guide', ReadGuideTool::class)
                 ->args([service('synapse.guides')])
                 ->tag(self::TOOL_TAG);
         }
 
-        $hours = $config['working_hours'];
-        $services->set('synapse.working_hours', WorkingHours::class)
-            ->args([inline_service(\DateTimeZone::class)->args([$hours['timezone']]), $hours['days'], $hours['from'], $hours['to']]);
-        $services->set('synapse.tool.find_free_slots', FindFreeSlotsTool::class)
-            ->args([service(BusyTimes::class), service('synapse.working_hours'), $clock])
-            ->tag(self::TOOL_TAG);
+        if (isset($offered['find_free_slots'])) {
+            $hours = $config['working_hours'];
+            $services->set('synapse.working_hours', WorkingHours::class)
+                ->args([inline_service(\DateTimeZone::class)->args([$hours['timezone']]), $hours['days'], $hours['from'], $hours['to']]);
+            $services->set('synapse.tool.find_free_slots', FindFreeSlotsTool::class)
+                ->args([service(BusyTimes::class), service('synapse.working_hours'), $clock])
+                ->tag(self::TOOL_TAG);
+        }
 
-        if (null !== $config['image_purpose']) {
+        if (isset($offered['generate_image']) && null !== $config['image_purpose']) {
             $services->set('synapse.tool.generate_image', GenerateImageTool::class)
                 ->args([
                     service(Gateway::class),
@@ -380,9 +401,11 @@ final class SynapseBundle extends AbstractBundle
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(Conversations::class, $config['conversations']);
 
-        $services->set('synapse.tool.read_attachment', ReadAttachmentTool::class)
-            ->args([service(Conversations::class), service(RunScope::class)])
-            ->tag(self::TOOL_TAG);
+        if (isset($offered['read_attachment'])) {
+            $services->set('synapse.tool.read_attachment', ReadAttachmentTool::class)
+                ->args([service(Conversations::class), service(RunScope::class)])
+                ->tag(self::TOOL_TAG);
+        }
 
         if (null !== $config['summary_purpose']) {
             $services->set('synapse.summarizer', Summarizer::class)
@@ -492,5 +515,25 @@ final class SynapseBundle extends AbstractBundle
         }
 
         return Role::Image === $purpose->role() ? [] : [\sprintf('L\'usage « %s », qui dessine les images, doit demander le rôle « image ».', $value)];
+    }
+
+    /**
+     * @param list<string> $offered
+     *
+     * @return list<string>
+     */
+    private static function commonToolFaults(array $offered, ?string $guides, ?string $imagePurpose): array
+    {
+        $faults = [];
+
+        if (\in_array('read_guide', $offered, true) && null === $guides) {
+            $faults[] = 'read_guide lit les fiches de méthode : synapse.guides doit nommer leur dossier.';
+        }
+
+        if (\in_array('generate_image', $offered, true) && null === $imagePurpose) {
+            $faults[] = 'generate_image dessine sous un usage : synapse.image_purpose doit le nommer.';
+        }
+
+        return $faults;
     }
 }

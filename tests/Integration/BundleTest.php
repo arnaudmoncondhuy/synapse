@@ -26,6 +26,7 @@ use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -267,9 +268,9 @@ final class BundleTest extends TestCase
         self::assertTrue($this->service('test.service_container', ContainerInterface::class)->has('synapse.platform.vertexai'));
     }
 
-    public function testTheAssistantAnswersWithTheApplicationsToolsAndThePackagesOnes(): void
+    public function testTheAssistantAnswersWithTheApplicationsToolsAndThePackagesOnesItAsksFor(): void
     {
-        $this->boot();
+        $this->boot(new SynapseTestKernel(['common_tools' => ['ask_person', 'read_attachment', 'report_missing']]));
         $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
 
         $answer = $this->service('test.assistant', Assistant::class)->answer(TestPurpose::Chat, new MessageBag(Message::ofUser('Bonjour')));
@@ -368,7 +369,7 @@ final class BundleTest extends TestCase
 
     public function testWhatTheModelMissedIsKeptInTheDatabase(): void
     {
-        $this->boot();
+        $this->boot(new SynapseTestKernel(['common_tools' => ['report_missing']]));
 
         $this->service('test.toolbox', ToolboxInterface::class)->execute(new ToolCall('c1', 'report_missing', ['missing' => 'Un outil pour lire les factures.']));
 
@@ -379,7 +380,7 @@ final class BundleTest extends TestCase
 
     public function testThePackageReadsTheTimeOnTheApplicationsClock(): void
     {
-        $this->boot(new SynapseTestKernel(withClock: true));
+        $this->boot(new SynapseTestKernel(['common_tools' => ['report_missing']], withClock: true));
 
         $this->service('test.toolbox', ToolboxInterface::class)->execute(new ToolCall('c1', 'report_missing', ['missing' => 'Un outil pour lire les factures.']));
 
@@ -387,12 +388,36 @@ final class BundleTest extends TestCase
         self::assertSame('2026-03-04 10:00:00', $reports[0]->reportedAt->format('Y-m-d H:i:s'));
     }
 
-    public function testACommonToolAppearsOnlyWhenTheApplicationGivesItWhatItNeeds(): void
+    public function testACommonToolIsOfferedOnlyWhenTheApplicationAsksForIt(): void
     {
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__], withBackends: true);
         $this->kernel->boot();
 
+        self::assertSame(['look_up'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+
+        $this->kernel->shutdown();
+        $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
+        $this->kernel->boot();
+
         self::assertSame(['ask_person', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+    }
+
+    public function testACommonToolAskedForWithoutWhatItNeedsStopsTheApplication(): void
+    {
+        foreach ([
+            [['common_tools' => ['read_guide']], 'synapse.guides doit nommer leur dossier'],
+            [['common_tools' => ['generate_image']], 'synapse.image_purpose doit le nommer'],
+            [['common_tools' => ['find_free_slots']], 'find_free_slots demande un service'],
+        ] as [$synapse, $expected]) {
+            $this->kernel = new SynapseTestKernel($synapse);
+
+            try {
+                $this->kernel->boot();
+                self::fail('L\'application ne doit pas démarrer.');
+            } catch (InvalidConfigurationException $refusal) {
+                self::assertStringContainsString($expected, $refusal->getMessage());
+            }
+        }
     }
 
     public function testThePurposeThatDrawsMustAskForTheImageRole(): void
