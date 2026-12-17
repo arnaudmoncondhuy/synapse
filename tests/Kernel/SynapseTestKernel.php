@@ -4,119 +4,153 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
-use ArnaudMoncondhuy\Synapse\Engine\Agents;
-use ArnaudMoncondhuy\Synapse\Engine\Synapse;
-use ArnaudMoncondhuy\Synapse\Gate;
+use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\BusyTimes;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\ImageStore;
+use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
-use ArnaudMoncondhuy\Synapse\Testing\FixedGate;
-use ArnaudMoncondhuy\Synapse\Testing\InMemoryThreadStore;
-use ArnaudMoncondhuy\Synapse\ThreadStore;
-use Symfony\AI\Platform\PlatformInterface;
-use Symfony\AI\Platform\Test\MockPlatformFactory;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
+use Psr\Clock\ClockInterface;
+use Psr\Log\NullLogger;
+use Symfony\AI\Platform\Platform;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
-use Symfony\Component\Config\Loader\LoaderInterface;
-use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Symfony\Component\DependencyInjection\Kernel\BundleInterface;
+use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Kernel;
 
 /**
- * Une application minuscule mais réelle, qui enregistre le bundle comme le ferait un projet.
- *
- * C'est le seul endroit où le moteur est éprouvé branché dans un conteneur compilé. Chaque
- * jeu de réglages a son dossier de cache : deux noyaux qui le partageraient reliraient un
- * conteneur compilé pour l'autre, et les refus ne se joueraient pas.
+ * Un noyau minimal : le cadre, Doctrine sur une base en mémoire, et le paquet.
  */
-final class SynapseTestKernel extends Kernel implements CompilerPassInterface
+final class SynapseTestKernel extends Kernel
 {
+    use MicroKernelTrait;
+
     /**
-     * @param array<string, mixed> $synapse   la configuration du moteur
-     * @param list<class-string>   $tools     les classes d'outils que l'application déclare
-     * @param bool                 $store     faux pour une application qui n'a nulle part où écrire
-     * @param bool                 $gate      faux pour une application sans juge des droits
-     * @param bool                 $messenger vrai pour une application qui a une file de messages
+     * @param array<string, mixed> $synapse ce qui remplace ou complète la configuration de base
      */
     public function __construct(
         private readonly array $synapse = [],
-        private readonly array $tools = [],
-        private readonly bool $store = true,
-        private readonly bool $gate = true,
-        private readonly bool $messenger = false,
+        private readonly bool $withPlatform = true,
+        private readonly bool $withBackends = false,
+        private readonly bool $withClock = false,
     ) {
         parent::__construct('test', true);
     }
 
     /**
-     * @return iterable<BundleInterface>
+     * @return iterable<\Symfony\Component\DependencyInjection\Kernel\BundleInterface>
      */
     public function registerBundles(): iterable
     {
         yield new FrameworkBundle();
+        yield new DoctrineBundle();
         yield new SynapseBundle();
-    }
-
-    public function registerContainerConfiguration(LoaderInterface $loader): void
-    {
-        $loader->load(function (ContainerBuilder $container): void {
-            $container->loadFromExtension('framework', [
-                'secret' => 'test',
-                'test' => true,
-                'http_method_override' => false,
-                'handle_all_throwables' => true,
-                'php_errors' => ['log' => true],
-                'messenger' => ['enabled' => $this->messenger],
-            ]);
-            $container->loadFromExtension('synapse', $this->synapse);
-
-            $container->register(PlatformInterface::class)
-                ->setFactory([MockPlatformFactory::class, 'createPlatform'])
-                ->setArguments(['Bonjour.']);
-
-            foreach ($this->tools as $tool) {
-                $container->register($tool)->setAutoconfigured(true);
-            }
-
-            if ($this->store) {
-                $container->register(InMemoryThreadStore::class);
-                $container->setAlias(ThreadStore::class, InMemoryThreadStore::class);
-            }
-
-            if ($this->gate) {
-                $container->register(FixedGate::class);
-                $container->setAlias(Gate::class, FixedGate::class);
-            }
-        });
-    }
-
-    /**
-     * Rend le moteur lisible depuis un test : une application le reçoit par injection.
-     */
-    public function process(ContainerBuilder $container): void
-    {
-        if ($container->hasDefinition(Synapse::class)) {
-            $container->getDefinition(Synapse::class)->setPublic(true);
-        }
-
-        if ($container->hasDefinition(Agents::class)) {
-            $container->getDefinition(Agents::class)->setPublic(true);
-        }
-
-        if ($container->hasAlias(ThreadStore::class)) {
-            $container->getAlias(ThreadStore::class)->setPublic(true);
-        }
-    }
-
-    /**
-     * Le dossier du projet est pris dans `var/` : le framework y écrit ce qu'il génère pour une
-     * application, et rien de cela n'appartient au paquet.
-     */
-    public function getProjectDir(): string
-    {
-        return \dirname(__DIR__, 2).'/var/test-kernel';
     }
 
     public function getCacheDir(): string
     {
-        return $this->getProjectDir().'/var/cache/'.hash('xxh128', serialize([$this->synapse, $this->tools, $this->store, $this->gate, $this->messenger]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock]));
+    }
+
+    public function getProjectDir(): string
+    {
+        return sys_get_temp_dir().'/synapse-test/project';
+    }
+
+    public function getLogDir(): string
+    {
+        return sys_get_temp_dir().'/synapse-test/log';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function baseConfig(): array
+    {
+        return [
+            'purposes' => TestPurpose::class,
+            'platforms' => ['test.platform'],
+        ];
+    }
+
+    /**
+     * Des réglages complets, tels qu'un fichier d'import les donne.
+     *
+     * @return array<string, mixed>
+     */
+    public static function settings(): array
+    {
+        $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0];
+
+        return [
+            'roles' => [
+                'light' => ['model' => 'scripted-light', 'thinking' => 'low'],
+                'standard' => ['model' => 'scripted-light'],
+                'strong' => ['model' => 'scripted-strong', 'thinking' => 'high'],
+            ],
+            'models' => [
+                'scripted-light' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
+                'scripted-strong' => ['platform' => 'test.platform', 'family' => 'claude', 'prices' => [$price]],
+            ],
+            'ceilings' => ['daily' => 1.5],
+        ];
+    }
+
+    private function configureContainer(ContainerConfigurator $container): void
+    {
+        $container->extension('framework', [
+            'test' => true,
+            'secret' => 'test',
+            'http_method_override' => false,
+            'handle_all_throwables' => true,
+            'php_errors' => ['log' => true],
+        ]);
+
+        $container->extension('doctrine', [
+            'dbal' => ['url' => 'sqlite:///:memory:'],
+            'orm' => ['use_schema_editor_api' => true],
+        ]);
+
+        $container->extension('synapse', array_replace(self::baseConfig(), $this->synapse));
+
+        $services = $container->services();
+        $services->set('logger', NullLogger::class);
+        $services->alias('test.gateway', Gateway::class)->public();
+        $services->alias('test.call_log', CallLog::class)->public();
+        $services->alias('test.settings_store', SettingsStore::class)->public();
+        $services->alias('test.editor', SettingsEditor::class)->public();
+        $services->alias('test.assistant', Assistant::class)->public();
+        $services->alias('test.toolbox', 'synapse.toolbox')->public();
+        $services->alias('test.missing_reports', MissingReports::class)->public();
+        $services->alias('test.chat', Chat::class)->public();
+        $services->alias('test.conversations', Conversations::class)->public();
+        $services->set(LookUpTool::class)->autoconfigure();
+
+        if ($this->withBackends) {
+            $services->set(BusyTimes::class, FixedBusyTimes::class);
+            $services->set(ImageStore::class, KeptImages::class);
+        }
+
+        if ($this->withClock) {
+            $services->set(ClockInterface::class, MockClock::class)->args(['2026-03-04 10:00:00']);
+        }
+
+        if ($this->withPlatform) {
+            $container->services()
+                ->set('test.platform', Platform::class)
+                ->factory([ScriptedPlatform::class, 'create']);
+        }
     }
 }

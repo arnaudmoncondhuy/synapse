@@ -1,6 +1,11 @@
 # Règles pour les agents IA
 
-Le travail en cours est décrit dans `MISSION.md` : le lire avant toute chose.
+Le paquet est décrit dans `README.md`, et ses règles de comportement, chacune avec le test qui la
+tient, dans `docs/decisions.md` : les lire avant toute chose. Une règle de ce fichier ne change pas
+sans que son test change avec elle.
+
+`notes/archive-ancien-moteur/` garde les notes d'une version abandonnée : elles ne décrivent pas
+le paquet d'aujourd'hui.
 
 ## Attribution
 

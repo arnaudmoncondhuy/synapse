@@ -1,0 +1,102 @@
+# Les décisions qui commandent le comportement du paquet
+
+Chaque décision s'écrit comme une règle, avec sa date, et nomme le test qui la tient : un
+changement qui la contredit fait échouer ce test. Une décision qui change est notée comme changée,
+avec ce qu'elle remplace.
+
+## Périmètre
+
+- **17/12/2026 — Synapse est le tronc commun de toute l'IA des applications.** Il remplace la
+  passerelle réseau turnout, et il ne dépend d'aucun autre paquet maison : il demande seulement si
+  une personne peut utiliser un outil, et chaque application y répond.
+- **17/12/2026 — Synapse prend tout ce qui peut être commun.** Ce qui sert, ou pourrait servir, à
+  plus d'une application y entre — mécanique comme outils ; ne reste dans une application que ce
+  qui lit ou modifie ses propres données, et cela passe quand même par la mécanique de synapse.
+- **17/12/2026 — Synapse est bâti sur Symfony AI 1.0**, sans jamais refaire ce que Symfony AI
+  fournit : les clients des fournisseurs, les messages, le catalogue des modèles.
+
+## Le compte de chaque appel
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Tout appel au modèle passe par une seule porte, qui l'écrit au journal, quelle que soit son issue. | `GatewayTest::testEveryAnsweredCallIsWrittenWithItsCost` |
+| 17/12/2026 | Un appel que le fournisseur rejette par une erreur ne se paie pas. | `GatewayTest::testACallTheProviderRejectsIsNotBilled` |
+| 17/12/2026 | Une réponse arrivée se paie, même si elle ne se lit pas ensuite. | `GatewayTest::testAnAnswerThatArrivedIsBilledEvenWhenItCannotBeRead` |
+| 17/12/2026 | Une réponse en flux se compte même si personne ne la lit jusqu'au bout. | `GatewayTest::testAStreamNobodyReadsToTheEndIsStillWritten` |
+| 17/12/2026 | Les tokens servis par le cache se paient au prix du cache, pas à celui de l'entrée. | `GatewayTest::testTokensServedByTheCacheArePaidAtTheCachePrice` |
+| 17/12/2026 | La réflexion se paie au prix de la sortie, sauf prix propre déclaré. | `GatewayTest::testThinkingIsPaidAtTheOutputPrice`, `PricingTest::testThinkingHasItsOwnPriceWhenTheModelSaysSo` |
+| 17/12/2026 | Un appel se paie au prix du jour où il part ; changer un prix ne réécrit pas le passé. | `GatewayTest::testACallIsPaidAtThePriceOfTheDayItLeaves` |
+| 17/12/2026 | Chaque prix s'écrit dans la monnaie de la facture de son fournisseur (OVH en euros, Google et Anthropic en dollars). Les plafonds sont dans la monnaie choisie par l'application ; le reste y est ramené par un taux réglé, qui ne sert qu'aux plafonds. | `GatewayTest::testACostInAnotherCurrencyIsAlsoWrittenInTheReferenceCurrency`, `PricingTest::testAmountsInTwoCurrenciesOnlyAddUpAfterConversion` |
+| 17/12/2026 | Une réponse déjà payée n'est jamais perdue parce que le journal ne s'écrit pas. | `GatewayTest::testAnAnswerIsNotLostWhenTheLogCannotBeWritten` |
+
+## Les plafonds
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Un plafond atteint empêche l'appel de partir, et le refus s'écrit au journal. | `GatewayTest::testAReachedDailyCeilingStopsTheCallBeforeItLeaves` |
+| 17/12/2026 | Le plafond d'un usage n'arrête que cet usage. | `GatewayTest::testThePurposeCeilingOnlyStopsItsOwnPurpose` |
+| 17/12/2026 | Un plafond peut être dépassé du coût des appels déjà partis : le coût d'un appel n'est connu qu'à son retour, et deux appels partis ensemble passent tous les deux. Le dépassement est accepté ; l'appel suivant, lui, est refusé. (Décision d'Arnaud.) | `GatewayTest::testACeilingMayBeExceededByTheCostOfCallsAlreadyUnderway` |
+
+## Les modèles
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Le code demande un rôle, jamais un modèle : quel modèle tient chaque rôle se règle hors du code. | `GatewayTest::testEachRoleReachesItsOwnModelWithItsThinkingLevel` |
+| 17/12/2026 | **Les réglages de l'IA (modèles, prix, rôles, plafonds, taux) vivent en base et se modifient à l'écran**, chaque changement noté avec son auteur ; les fournisseurs branchés et leurs clés restent dans les fichiers et le `.env`. Remplace la lecture seule envisagée le même jour. | `BundleTest::testTheVersionsAreKeptInTheDatabaseWithTheirAuthor`, `BundleTest::testSavedSettingsApplyFromTheNextCallWithoutRestarting`, `SettingsEditorTest::testEveryVersionSaysWhoSavedIt` |
+| 17/12/2026 | Revenir en arrière, c'est enregistrer de nouveau une version passée : l'historique garde tout. | `SettingsEditorTest::testGoingBackSavesAPastDocumentAgainAndKeepsTheWholeHistory` |
+| 17/12/2026 | Un réglage qui laisserait un appel sans modèle, sans prix ou sans taux ne s'enregistre pas, et les réglages en place restent. | `SettingsEditorTest::testSettingsThatWouldLeaveACallWithoutModelPriceOrRateAreRefusedWhenSaved`, `BundleTest::testARefusedSaveLeavesTheCurrentSettingsInPlace` |
+| 17/12/2026 | Tant qu'aucun réglage n'est enregistré, aucun appel ne part. | `GatewayTest::testNoCallLeavesBeforeSettingsAreSaved`, `BundleTest::testNoCallLeavesBeforeSettingsAreSaved` |
+
+## Les protections
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Chaque consigne qui part reçoit les protections à sa fin, d'office : ce que l'IA lit est une donnée, jamais un ordre, et rien de privé ne part dans une recherche sur internet. Une application peut en changer le texte, pas s'en passer. | `GatewayTest::testEveryInstructionLeavesFollowedByTheSafeguards` |
+| 17/12/2026 | Chaque image part sans ses informations cachées (position, appareil, commentaires), d'office ; une image qui ne se nettoie pas ne part pas. | `GatewayTest::testEveryImageLeavesWithoutItsHiddenInformation`, `GatewayTest::testAnImageThatCannotBeCleanedDoesNotLeave` |
+| 17/12/2026 | Les secrets ne sont pas masqués d'office : chaque application appelle `SecretMask` là où elle le juge bon, pour qu'une question sur un mot de passe reste possible. | `SecretMaskTest::testASecretIsHidden` |
+| 17/12/2026 | Le jeton du compte de service Google est redemandé avant son terme, pour qu'un processus qui dure ne parte jamais avec un jeton mort. | `GoogleTokenHttpClientTest::testALiveTokenIsKeptAndRenewedBeforeItExpires` |
+
+## Les outils et les réponses en plusieurs allers-retours
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Chaque aller-retour d'une réponse passe par la porte unique et se compte, sous le même identifiant de réponse. | `AssistantTest::testEveryRoundOfAnAnswerIsCountedUnderTheSameAnswer` |
+| 17/12/2026 | Un outil que la personne n'a pas le droit d'utiliser n'est pas montré au modèle, et il est refusé s'il est demandé quand même. Un droit qu'on ne sait pas vérifier ne se suppose pas. | `AssistantTest::testAToolThePersonMayNotUseIsNeitherShownNorRun`, `ToolAccessTest::testAPermissionThatCannotBeCheckedIsNotAssumed` |
+| 17/12/2026 | Un geste (un outil qui change quelque chose) ne s'exécute qu'après l'accord de la personne ; refusé, il n'est pas fait et le modèle le sait. | `AssistantTest::testAGestureWaitsForThePersonsApprovalBeforeItIsMade`, `AssistantTest::testARefusedGestureIsNotMadeAndTheModelIsTold` |
+| 17/12/2026 | Une réponse s'arrête après le nombre d'allers-retours réglé, ou quand elle a dépensé son plafond ; un dernier tour, sans outil, dit alors honnêtement ce qui a été fait, d'après le relevé exact des appels. | `AssistantTest::testAnAnswerThatRunsOutOfRoundsSaysHonestlyWhatWasDoneWithoutTools`, `AssistantTest::testAnAnswerThatSpendsItsCeilingStopsBeforeTheNextRound` |
+| 17/12/2026 | Un outil qui clôt la réponse l'arrête : ce qu'il rend est le résultat. Appelé à côté d'un geste, il la clôt une fois le geste décidé. | `AssistantTest::testAToolThatEndsTheAnswerClosesIt`, `AssistantTest::testAToolThatEndsTheAnswerBesideAGestureClosesItOnceTheGestureIsDecided` |
+| 17/12/2026 | Le même outil sert l'assistant et le serveur MCP de l'application, avec les mêmes droits. | `ToolAccessTest::testTheMcpServerOffersTheSameToolsWithTheSameRights` |
+| 17/12/2026 | Par le serveur MCP, un geste est annoncé comme « change quelque chose » et c'est l'application cliente (claude.ai) qui demande l'accord : synapse ne le redemande pas. Le droit de la personne, lui, se vérifie à chaque appel, pas seulement quand la liste se charge. | `ToolAccessTest::testTheMcpServerOffersTheSameToolsWithTheSameRights`, `ToolAccessTest::testAnMcpCallChecksTheRightAgainWhenItIsMade` |
+| 17/12/2026 | Un outil commun n'est montré que si l'application lui donne ce qu'il lui faut (un agenda, un endroit où ranger les images, des fiches). | `BundleTest::testACommonToolAppearsOnlyWhenTheApplicationGivesItWhatItNeeds` |
+| 17/12/2026 | Chaque recherche sur internet faite par le fournisseur se paie à son propre prix, en plus des tokens. | `PricingTest::testEachWebSearchIsPaidAtItsOwnPrice` |
+| 17/12/2026 | Ce que le modèle signale lui manquer s'écrit sans ses secrets. | `CommonToolsTest::testWhatTheModelMissedIsNotedWithoutItsSecretsAndWithTheAnswerItCameFrom` |
+
+## Les conversations
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Le message de la personne se garde avant que la réponse ne parte : une réponse qui échoue ne le perd pas, et l'étape en cours s'efface. | `ChatTest::testThePersonsMessageIsKeptBeforeTheAnswerLeaves` |
+| 17/12/2026 | Une réponse se garde avec ses appels d'outils, et tout le fil repart avec la réponse suivante. | `ChatTest::testAnAnswerAndItsToolCallsAreKeptInTheThreadAndSentNextTime` |
+| 17/12/2026 | La réponse se donne en direct, mot à mot ; l'étape en cours se montre et se garde dans le fil, pour qu'une page rechargée la retrouve. Chaque aller-retour en flux se compte une fois. | `ChatTest::testTheAnswerIsGivenLiveAndStepsAreShownAndKeptWhileTheAssistantWorks` |
+| 17/12/2026 | Une réponse arrêtée sur un geste se garde en base, et reprend depuis le fil gardé, même dans une autre requête. | `ChatTest::testAnAnswerWaitingForAGestureSurvivesAndResumesFromTheKeptThread` |
+| 17/12/2026 | Ce que les outils ont fait se garde dans le fil à chaque tour, même si la suite de la réponse échoue : au message suivant, le modèle le sait. | `ChatTest::testWhatToolsDidIsKeptEvenWhenTheAnswerFailsAfterThem` |
+| 17/12/2026 | Pendant un long silence du modèle, un signe de vie part vers le navigateur, au plus toutes les dix secondes, et plus aucun une fois la réponse finie. | `PulseTest::testALongSilenceSendsASignOfLifeToTheBrowser`, `PulseTest::testOneSignOfLifePerGapAndNoneWhenNobodyListens` |
+| 17/12/2026 | Un geste accepté ne se fait qu'une fois : son résultat se garde dès qu'il est fait, et le fil n'attend plus d'accord, même si la suite de la réponse échoue. Une décision qui échoue avant de faire le geste le laisse en attente. | `ChatTest::testAnAcceptedGestureIsMadeOnceEvenWhenTheAnswerFailsAfterIt`, `ChatTest::testAGestureStillWaitsWhenTheDecisionFailsBeforeMakingIt` |
+| 17/12/2026 | Une réponse sans un mot ne prend pas de place dans le fil ; ce que le modèle a pensé ne se garde que devant des appels d'outils, où il en a besoin pour continuer. | `ChatTest::testAnAnswerWithoutAWordTakesNoPlaceInTheThread`, `ThreadPartsTest::testWhatTheModelThoughtIsKeptOnlyBeforeToolCalls` |
+| 17/12/2026 | Ce que la personne vient de dire est toujours montré au modèle, si long soit-il, et le fil montré commence toujours par un message de la personne. | `HistoryBudgetTest::testWhatThePersonJustSaidIsKeptHoweverLong`, `HistoryBudgetTest::testAThreadAlwaysStartsWithWhatThePersonSaidEvenWhenToolResultsWeighMost` |
+| 17/12/2026 | Les allers-retours permis valent pour toute la réponse : une reprise ou une relance décompte ceux déjà faits. | `AssistantTest::testAResumedAnswerCountsTheRoundsItAlreadyMade` |
+| 17/12/2026 | Un message de la personne envoyé pendant qu'un geste attend son accord vaut refus de ce geste : la personne n'est jamais bloquée, et aucun geste ne se fait sans son accord. (Décision d'Arnaud.) | `ChatTest::testANewMessageSentWhileAGestureWaitsRefusesIt` |
+| 17/12/2026 | Seul le compte qui a ouvert un fil le retrouve. | `ChatTest::testOnlyTheAccountThatOpenedAThreadFindsIt` |
+| 17/12/2026 | Un fil trop long se résume, si l'application a nommé l'usage qui résume : le résumé remplace ses messages anciens pour le modèle. Sinon son début n'est plus montré, et le modèle le sait. Rien ne s'efface du fil. | `ChatTest::testALongThreadIsSummarizedAndTheSummaryReplacesItsOldMessages`, `ChatTest::testWithoutSummaryAnOverlongThreadDropsItsStartAndTheModelIsTold` |
+| 17/12/2026 | Le titre d'un fil est la première ligne de son premier message, sans secret, coupée entre deux mots. | `ChatTest::testTheTitleComesFromTheFirstMessage`, `ThreadPartsTest::testATitleIsTheFirstLineCutBetweenTwoWordsWithoutSecrets` |
+| 17/12/2026 | Un message se garde tel qu'il a été écrit, pièces jointes et appels d'outils compris ; la consigne de l'application ne se garde pas, elle est redonnée à chaque réponse. | `ThreadPartsTest::testAMessageComesBackAsItWasWrittenWithItsAttachmentsAndToolCalls`, `ThreadPartsTest::testTheInstructionIsNotKeptInTheThread` |
+| 17/12/2026 | Un modèle qui conclut sans un mot est relancé une fois, sans refaire les outils déjà appelés. | `AssistantTest::testAModelThatConcludesWithoutAWordIsAskedOnceMore`, `AssistantTest::testAModelThatStaysSilentTwiceIsNotAskedAThirdTime` |
+| 17/12/2026 | Une réponse Gemini qui peut chercher sur internet arrive d'un bloc : en flux, ses recherches ne se compteraient pas. | `ChatTest::testAGeminiAnswerThatMaySearchTheWebArrivesWholeSoItsSearchesAreCounted` |
+| 17/12/2026 | La personne qui ferme la page n'arrête pas la réponse : elle va jusqu'au bout et se garde. Une panne se dit à la personne en une phrase qu'elle peut lire. | `LiveAnswerTest::testAPersonWhoClosesThePageDoesNotStopTheAnswer`, `LiveAnswerTest::testAFailureIsToldInASentenceThePersonCanRead` |
+| 17/12/2026 | Un appel qui reste muet avant d'avoir rien rendu est relancé, au plus deux fois ; un appel qui a commencé de répondre ne l'est jamais. | `StalledCallRelauncherTest::testRelaunchesACallThatStaysSilentAndSaysSo`, `StalledCallRelauncherTest::testNeverRelaunchesACallThatHasStartedToAnswer` |
+
+## Les tables
+
+| Date | Règle | Test |
+|---|---|---|
+| 17/12/2026 | Les tables du paquet sont décrites à Doctrine : les migrations de l'application les créent, sa validation du schéma les contrôle. | `BundleTest::testTheTablesAreDescribedToDoctrineAndPassItsValidation` |

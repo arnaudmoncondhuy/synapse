@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse;
+
+/**
+ * Un plafond de dépense est atteint : l'appel n'est pas parti, et ne s'est donc pas payé.
+ */
+final class CeilingReached extends \RuntimeException
+{
+    public static function daily(Money $spent, Money $ceiling): self
+    {
+        return new self(\sprintf(
+            'Le plafond du jour est atteint : %.2f %s dépensés pour %.2f %s permis.',
+            $spent->amount(),
+            $spent->currency->value,
+            $ceiling->amount(),
+            $ceiling->currency->value,
+        ));
+    }
+
+    public static function dailyFor(Purpose $purpose, Money $spent, Money $ceiling): self
+    {
+        return new self(\sprintf(
+            'Le plafond du jour de l\'usage « %s » est atteint : %.2f %s dépensés pour %.2f %s permis.',
+            $purpose->value,
+            $spent->amount(),
+            $spent->currency->value,
+            $ceiling->amount(),
+            $ceiling->currency->value,
+        ));
+    }
+}

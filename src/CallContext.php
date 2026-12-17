@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse;
+
+/**
+ * Pour qui et à propos de quoi un appel part : de quoi retrouver une dépense dans le journal.
+ *
+ * Les deux liens sont libres : le paquet ne connaît ni les comptes ni les fiches de
+ * l'application. Ils ne s'écrivent qu'avec des identifiants, jamais avec un nom, une adresse ou
+ * un contenu.
+ */
+final readonly class CallContext
+{
+    /**
+     * @param string|null $account l'identifiant du compte au nom duquel l'appel part
+     * @param string|null $subject ce dont il parle, sous la forme « fiche:identifiant »
+     * @param string|null $run     la réponse dont l'appel fait partie, quand une réponse en
+     *                             demande plusieurs : de quoi les relire ensemble et plafonner
+     *                             leur dépense commune
+     */
+    public function __construct(
+        public ?string $account = null,
+        public ?string $subject = null,
+        public ?string $run = null,
+    ) {
+        foreach (['account' => $account, 'subject' => $subject, 'run' => $run] as $field => $value) {
+            if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
+                throw new \InvalidArgumentException(\sprintf('Le lien « %s » doit compter de 1 à 190 octets.', $field));
+            }
+        }
+    }
+
+    public static function none(): self
+    {
+        return new self();
+    }
+
+    public function withRun(string $run): self
+    {
+        return new self($this->account, $this->subject, $run);
+    }
+}

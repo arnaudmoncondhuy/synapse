@@ -4,77 +4,357 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse;
 
-use ArnaudMoncondhuy\Synapse\DependencyInjection\AgentServices;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseMissingGatePass;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseMissingNoteStorePass;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseMissingThreadStorePass;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RegisterAgentToolsPass;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RegisterRunQueuePass;
-use ArnaudMoncondhuy\Synapse\DependencyInjection\RegisterToolPermissionsPass;
+use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
+use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RemoveToolsWithoutBackendPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
+use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
+use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
+use ArnaudMoncondhuy\Synapse\Tool\GenerateImageTool;
+use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
+use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
+use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
+use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
+use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
-use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
 use Symfony\Component\DependencyInjection\ChildDefinition;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ReferenceConfigurator;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurator;
+use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
-use Symfony\Component\Messenger\MessageBusInterface;
+
+use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
 
 /**
- * Le point de montage du moteur dans une application.
+ * Le point de montage du paquet.
  *
- * La classe reste à la racine de `src/` : c'est de là qu'`AbstractBundle::getPath()` calcule
- * le chemin de `config/`.
+ * Les fichiers ne disent que ce qui tient au code : les usages, les plateformes branchées, où
+ * ranger le journal et les réglages. Les modèles, leurs prix, les rôles et les plafonds sont des
+ * réglages, rangés en base et modifiés par {@see SettingsEditor}.
  */
 final class SynapseBundle extends AbstractBundle
 {
+    public const string TOOL_TAG = 'synapse.tool';
+
+    protected string $extensionAlias = 'synapse';
+
     public function configure(DefinitionConfigurator $definition): void
     {
-        $definition->import('../config/definition.php');
+        $definition->rootNode()
+            ->children()
+                ->scalarNode('purposes')
+                    ->info('L\'énumération des usages de l\'application, qui implémente ArnaudMoncondhuy\Synapse\Purpose.')
+                    ->isRequired()
+                    ->cannotBeEmpty()
+                ->end()
+                ->arrayNode('platforms')
+                    ->info('Les identifiants des services de plateforme Symfony AI que les réglages peuvent nommer, par exemple « ai.platform.vertexai ».')
+                    ->scalarPrototype()->cannotBeEmpty()->end()
+                ->end()
+                ->scalarNode('safeguards')
+                    ->info('Les protections ajoutées à la fin de chaque consigne qui part. Un autre texte les remplace ; rien ne les retire.')
+                    ->defaultValue(Safeguards::BLOCK)
+                    ->cannotBeEmpty()
+                ->end()
+                ->scalarNode('call_log')
+                    ->info('Le service du journal. Par défaut, la table du paquet, par la connexion Doctrine par défaut.')
+                    ->defaultValue('synapse.call_log.doctrine')
+                ->end()
+                ->scalarNode('settings_store')
+                    ->info('Le service où se rangent les versions des réglages. Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.settings_store.doctrine')
+                ->end()
+                ->scalarNode('missing_reports')
+                    ->info('Le service où se rangent les signalements de ce qui a manqué au modèle. Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.missing_reports.doctrine')
+                ->end()
+                ->scalarNode('conversations')
+                    ->info('Le service où se rangent les fils de discussion et leurs messages. Par défaut, les tables du paquet.')
+                    ->defaultValue('synapse.conversations.doctrine')
+                ->end()
+                ->scalarNode('summary_purpose')
+                    ->info('La valeur de l\'usage qui résume le début des fils trop longs. Nul : ce début n\'est plus montré au modèle, qui le sait.')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('tool_access')
+                    ->info('Le service qui dit si la personne peut utiliser un outil. Par défaut, l\'attribut ToolPermission des outils, accordé par la sécurité de Symfony.')
+                    ->defaultValue('synapse.tool_access.permission')
+                ->end()
+                ->arrayNode('tool_permissions')
+                    ->info('Le droit demandé par un outil, par son nom, quand sa classe ne le déclare pas : un outil du paquet, par exemple.')
+                    ->useAttributeAsKey('tool')
+                    ->normalizeKeys(false)
+                    ->scalarPrototype()->cannotBeEmpty()->end()
+                ->end()
+                ->scalarNode('guides')
+                    ->info('Le dossier des fiches de méthode, un fichier Markdown par fiche. Nul : pas d\'outil read_guide.')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('image_purpose')
+                    ->info('La valeur de l\'usage qui dessine les images, dont le rôle est « image ». Nul : pas d\'outil generate_image.')
+                    ->defaultNull()
+                ->end()
+                ->arrayNode('working_hours')
+                    ->info('Les heures où un rendez-vous peut se prendre, pour l\'outil find_free_slots.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('timezone')->defaultValue('Europe/Paris')->end()
+                        ->arrayNode('days')->info('Du lundi (1) au dimanche (7).')->integerPrototype()->min(1)->max(7)->end()->defaultValue([1, 2, 3, 4, 5])->end()
+                        ->scalarNode('from')->defaultValue('09:00')->end()
+                        ->scalarNode('to')->defaultValue('18:00')->end()
+                    ->end()
+                ->end()
+            ->end();
+    }
+
+    public function prependExtension(ContainerConfigurator $container, ContainerBuilder $builder): void
+    {
+        if (!$builder->hasExtension('doctrine')) {
+            return;
+        }
+
+        $builder->prependExtensionConfig('doctrine', [
+            'orm' => [
+                'mappings' => [
+                    'Synapse' => [
+                        'type' => 'xml',
+                        'dir' => $this->getPath().'/config/doctrine',
+                        'prefix' => __NAMESPACE__,
+                        'is_bundle' => false,
+                    ],
+                ],
+            ],
+        ]);
     }
 
     /**
-     * @param array{tool_result_limit: int, lease_seconds: int, skills: array<string, array{file: string, summary: string}>, thinking_dialects: list<string>, tiers: array<string, array{platform: string, model: string, options: array<string, mixed>, thinking: ?string, summarize_above: int, price: array{input: float, cached: ?float, output: float}}>, agents: array<string, array{instructions: string, tier: string, tools: list<string>, skills: list<string>, memory?: array{per: string, notebook: ?string}, briefing: ?string, thinking: ?string, purpose: ?string, delegates_to: list<string>, acts_as: ?string, daily_ceiling?: array{runs: int, cost: float}, approval?: array{for: string, hours: ?int}, ceiling: array{cost: float, steps: int, minutes: int}}>} $config
+     * @param array{purposes: string, platforms: list<string>, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $container->import('../config/services.php');
+        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose'])];
 
-        // Le magasin en base se monte seul quand l'application a Doctrine.
-        $bundles = $builder->getParameter('kernel.bundles');
-        if (\is_array($bundles) && isset($bundles['DoctrineBundle'])) {
-            $container->import('../config/doctrine.php');
+        if ([] !== $faults) {
+            throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
         }
 
-        // Le juge des droits se monte seul quand l'application a le bundle d'autorisation.
-        if (\is_array($bundles) && isset($bundles['AuthorizationBundle'])) {
-            $container->import('../config/authorization.php');
-        }
+        $platforms = array_values(array_unique($config['platforms']));
+        $builder->setParameter('synapse.platforms', $platforms);
 
-        // La file et la commande de reprise se montent quand leurs composants sont installés.
-        if (interface_exists(MessageBusInterface::class)) {
-            $container->import('../config/messenger.php');
-        }
+        $services = $container->services();
 
-        if (class_exists(Command::class)) {
-            $container->import('../config/console.php');
-        }
+        $services->set(UseApplicationClockPass::CLOCK, NativeClock::class);
+        $clock = service(UseApplicationClockPass::CLOCK);
 
-        AgentServices::register($builder, $config['tiers'], $config['agents'], $config['tool_result_limit'], $config['lease_seconds'], $config['skills'], $config['thinking_dialects']);
+        $services->set('synapse.call_log.doctrine', DoctrineCallLog::class)
+            ->args([service('doctrine.dbal.default_connection')]);
 
-        $builder->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition, AsTool $tool): void {
-            $definition->addTag(RegisterAgentToolsPass::TOOL_TAG, ['name' => $tool->name]);
-        });
+        $services->set('synapse.settings_store.doctrine', DoctrineSettingsStore::class)
+            ->args([service('doctrine.dbal.default_connection')])
+            ->tag('kernel.reset', ['method' => 'reset']);
+
+        $services->alias(CallLog::class, $config['call_log']);
+        $services->alias(SettingsStore::class, $config['settings_store']);
+
+        $services->set(SettingsEditor::class)
+            ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock]);
+
+        $services->set('synapse.ceilings', Ceilings::class)
+            ->args([service(CallLog::class), $clock]);
+
+        $services->set(Gateway::class)
+            ->args([
+                service(SettingsStore::class),
+                new ServiceLocatorArgument(array_combine($platforms, array_map(static fn (string $id): Reference => new Reference($id), $platforms))),
+                service('synapse.ceilings'),
+                service(CallLog::class),
+                $clock,
+                service('logger')->nullOnInvalid(),
+                $config['safeguards'],
+            ])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $this->loadAgent($config, $services, $clock);
+
+        $services->set('synapse.command.import', ImportSettingsCommand::class)
+            ->args([service(SettingsEditor::class)])
+            ->tag('console.command');
+
+        $services->set('synapse.command.export', ExportSettingsCommand::class)
+            ->args([service(SettingsStore::class)])
+            ->tag('console.command');
+
+        $services->set('synapse.command.doctor', DoctorCommand::class)
+            ->args([service(SettingsEditor::class)])
+            ->tag('console.command');
     }
 
     public function build(ContainerBuilder $container): void
     {
-        // Avant les passes du bundle d'autorisation, qui examinent les outils comme des portes d'entrée.
-        $container->addCompilerPass(new RegisterToolPermissionsPass(), priority: 10);
-        $container->addCompilerPass(new RegisterAgentToolsPass());
-        $container->addCompilerPass(new RefuseMissingThreadStorePass());
-        $container->addCompilerPass(new RefuseMissingNoteStorePass());
-        $container->addCompilerPass(new RefuseMissingGatePass());
-        $container->addCompilerPass(new RegisterRunQueuePass());
+        $container->addCompilerPass(new RefuseUnknownPlatformPass());
+        $container->addCompilerPass(new UseApplicationClockPass());
+        $container->addCompilerPass(new RemoveToolsWithoutBackendPass([
+            'synapse.tool.find_free_slots' => [BusyTimes::class],
+            'synapse.tool.generate_image' => [ImageStore::class],
+        ]), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
+        $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
+            $definition->addTag(self::TOOL_TAG);
+        });
+    }
+
+    /**
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, missing_reports: string, conversations: string, summary_purpose: ?string, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     */
+    private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    {
+        $services->set('synapse.tool_access.permission', PermissionToolAccess::class)
+            ->args([service('security.authorization_checker')->nullOnInvalid(), $config['tool_permissions']]);
+        $services->alias(ToolAccess::class, $config['tool_access']);
+
+        $services->set('synapse.missing_reports.doctrine', DoctrineMissingReports::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(MissingReports::class, $config['missing_reports']);
+
+        $services->set(RunScope::class);
+
+        $services->set('synapse.toolbox', Toolbox::class)
+            ->args([tagged_iterator(self::TOOL_TAG)]);
+
+        $services->set(Assistant::class)
+            ->args([
+                service(Gateway::class),
+                service('synapse.toolbox'),
+                service(ToolAccess::class),
+                service(SettingsStore::class),
+                service(CallLog::class),
+                service(RunScope::class),
+            ]);
+
+        $services->set('synapse.tool.ask_person', AskPersonTool::class)->tag(self::TOOL_TAG);
+
+        $services->set('synapse.tool.report_missing', ReportMissingTool::class)
+            ->args([service(MissingReports::class), service(RunScope::class), $clock])
+            ->tag(self::TOOL_TAG);
+
+        if (null !== $config['guides']) {
+            $services->set('synapse.guides', GuideBook::class)->args([$config['guides']]);
+            $services->set('synapse.tool.read_guide', ReadGuideTool::class)
+                ->args([service('synapse.guides')])
+                ->tag(self::TOOL_TAG);
+        }
+
+        $hours = $config['working_hours'];
+        $services->set('synapse.working_hours', WorkingHours::class)
+            ->args([inline_service(\DateTimeZone::class)->args([$hours['timezone']]), $hours['days'], $hours['from'], $hours['to']]);
+        $services->set('synapse.tool.find_free_slots', FindFreeSlotsTool::class)
+            ->args([service(BusyTimes::class), service('synapse.working_hours'), $clock])
+            ->tag(self::TOOL_TAG);
+
+        if (null !== $config['image_purpose']) {
+            $services->set('synapse.tool.generate_image', GenerateImageTool::class)
+                ->args([
+                    service(Gateway::class),
+                    inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['image_purpose']]),
+                    service(ImageStore::class),
+                    service(RunScope::class),
+                    service('logger')->nullOnInvalid(),
+                ])
+                ->tag(self::TOOL_TAG)
+                ->tag('monolog.logger', ['channel' => 'synapse']);
+        }
+
+        $services->set('synapse.conversations.doctrine', DoctrineConversations::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(Conversations::class, $config['conversations']);
+
+        if (null !== $config['summary_purpose']) {
+            $services->set('synapse.summarizer', Summarizer::class)
+                ->args([
+                    service(Gateway::class),
+                    inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['summary_purpose']]),
+                    service('logger')->nullOnInvalid(),
+                ])
+                ->tag('monolog.logger', ['channel' => 'synapse']);
+        }
+
+        $services->set(Pulse::class)->tag('kernel.reset', ['method' => 'reset']);
+
+        $services->set(Chat::class)
+            ->args([
+                service(Assistant::class),
+                service(Conversations::class),
+                $clock,
+                $config['purposes'],
+                null === $config['summary_purpose'] ? null : service('synapse.summarizer'),
+            ]);
+
+        if (interface_exists(LoaderInterface::class)) {
+            $services->set('synapse.mcp.loader', ToolboxMcpLoader::class)
+                ->args([service('synapse.toolbox'), service(ToolAccess::class)])
+                ->tag('mcp.loader');
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function summaryPurposeFaults(mixed $purposes, ?string $value): array
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return [];
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return [\sprintf('synapse.summary_purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes)];
+        }
+
+        return Role::Image === $purpose->role() ? [\sprintf('L\'usage « %s », qui résume les fils, doit demander un rôle qui écrit du texte.', $value)] : [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function imagePurposeFaults(mixed $purposes, ?string $value): array
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return [];
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return [\sprintf('synapse.image_purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes)];
+        }
+
+        return Role::Image === $purpose->role() ? [] : [\sprintf('L\'usage « %s », qui dessine les images, doit demander le rôle « image ».', $value)];
     }
 }

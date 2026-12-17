@@ -1,0 +1,18 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse;
+
+/**
+ * Une famille de modèles : elle dit comment le modèle compte ce qu'il consomme, et comment il
+ * entend un niveau de réflexion.
+ *
+ * La famille tient au modèle, pas au fournisseur qui le sert : Claude compte comme Claude, qu'il
+ * passe par Anthropic ou par Vertex.
+ */
+enum Family: string
+{
+    case Gemini = 'gemini';
+    case Claude = 'claude';
+}

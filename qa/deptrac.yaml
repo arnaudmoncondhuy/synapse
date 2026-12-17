@@ -18,19 +18,43 @@ deptrac:
             - type: classLike
               value: '^ArnaudMoncondhuy\\Synapse\\SynapseBundle$'
 
-    # ── Engine : la boucle, et ce qu'elle sait de Symfony AI ────────────────────────────
-    - name: Engine
+    # ── Gateway : la porte vers les modèles, et ce qu'elle sait de Symfony AI ────────────
+    - name: Gateway
       collectors:
         - type: classLike
-          value: '^ArnaudMoncondhuy\\Synapse\\Engine\\.+$'
+          value: '^ArnaudMoncondhuy\\Synapse\\Gateway\\.+$'
 
-    # ── Testing : les aides livrées aux applications pour éprouver leurs agents ──────────
+    # ── Testing : les aides livrées aux applications pour leurs propres tests ────────────
     - name: Testing
       collectors:
         - type: classLike
           value: '^ArnaudMoncondhuy\\Synapse\\Testing\\.+$'
 
-    # ── DependencyInjection : les refus de compilation ───────────────────────────────────
+    # ── Agent : la boucle d'une réponse qui se sert d'outils, et ses bornes ──────────────
+    - name: Agent
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Agent\\.+$'
+
+    # ── Tool : les outils communs à toutes les applications ──────────────────────────────
+    - name: Tool
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Tool\\.+$'
+
+    # ── Conversation : les fils de discussion, leurs messages et leur résumé ─────────────
+    - name: Conversation
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Conversation\\.+$'
+
+    # ── Editing : le jugement et l'enregistrement des réglages ───────────────────────────
+    - name: Editing
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Editing\\.+$'
+
+    # ── DependencyInjection : les refus au montage ───────────────────────────────────────
     - name: DependencyInjection
       collectors:
         - type: classLike
@@ -54,20 +78,47 @@ deptrac:
     Testing:
       - Contract
 
-    Engine:
+    Gateway:
+      - Contract
+
+    Agent:
+      - Contract
+      - Gateway
+
+    # Un outil commun se sert de la porte et sait dans quelle réponse il travaille.
+    Tool:
+      - Contract
+      - Gateway
+      - Agent
+
+    # Un fil fait répondre l'assistant, et résume par la porte.
+    Conversation:
+      - Contract
+      - Gateway
+      - Agent
+
+    Editing:
       - Contract
 
     DependencyInjection:
       - Contract
-      - Engine
 
-    # Un adaptateur branche le moteur sur ce qui l'entoure : il le connaît, l'inverse n'est pas vrai.
+    # Un adaptateur branche le contrat sur une technique : il le connaît, l'inverse n'est pas vrai.
+    # Une commande de console passe par l'éditeur, qui seul enregistre des réglages.
     Bridge:
       - Contract
-      - Engine
+      - Editing
+      - Agent
+      - Conversation
 
     Bundle:
       - Contract
+      - Gateway
+      - Bridge
+      - Editing
+      - Agent
+      - Tool
+      - Conversation
       - DependencyInjection
 
   # Aucune violation tolérée. Une dette figée ici cesse d'être visible.

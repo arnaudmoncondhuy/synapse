@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
+
+use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use PHPUnit\Framework\TestCase;
+
+final class SettingsFaultsTest extends TestCase
+{
+    public function testACompleteConfigurationHasNoFault(): void
+    {
+        self::assertSame([], self::faultsOf(self::config()));
+    }
+
+    public function testEveryRoleAPurposeAsksForMustBeHeldByAModel(): void
+    {
+        $config = self::config();
+        unset($config['roles']['strong']);
+
+        self::assertStringContainsString('« research » demande le rôle « strong »', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testARoleMustNameADeclaredModel(): void
+    {
+        $config = self::config();
+        $config['roles']['light']['model'] = 'inconnu';
+
+        self::assertStringContainsString('le modèle « inconnu », qui n\'est pas déclaré', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testAModelWithoutPriceIsRefused(): void
+    {
+        $config = self::config();
+        $config['models']['gemini']['prices'] = [];
+
+        self::assertStringContainsString('n\'a aucun prix', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testAPriceInACurrencyWithoutRateIsRefused(): void
+    {
+        $config = self::config();
+        $config['exchange_rates'] = [];
+
+        self::assertStringContainsString('payé en EUR, et aucun taux', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testACeilingMustAimAtADeclaredPurpose(): void
+    {
+        $config = self::config();
+        $config['ceilings']['purposes'] = ['inconnu' => 1.0];
+
+        self::assertStringContainsString('vise l\'usage « inconnu »', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testPurposesMustBeAnEnumWithTextValues(): void
+    {
+        self::assertStringContainsString('n\'en est pas une', implode("\n", SettingsFaults::ofPurposes(\stdClass::class)));
+        self::assertStringContainsString('doit avoir une valeur en texte', implode("\n", SettingsFaults::ofPurposes(IntPurpose::class)));
+        self::assertSame([], SettingsFaults::ofPurposes(TestPurpose::class));
+    }
+
+    public function testAModelMustGoThroughAPlatformTheApplicationPluggedIn(): void
+    {
+        $config = self::config();
+        $config['models']['claude']['platform'] = 'ai.platform.inconnue';
+
+        self::assertStringContainsString('« ai.platform.inconnue », que l\'application n\'a pas branchée', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testTwoPricesOfAModelCannotStartTheSameDay(): void
+    {
+        $config = self::config();
+        $config['models']['gemini']['prices'][] = $config['models']['gemini']['prices'][0];
+
+        self::assertStringContainsString('Deux prix du modèle « gemini » commencent le 2026-01-01', implode("\n", self::faultsOf($config)));
+    }
+
+    public function testEveryFaultIsReportedAtOnce(): void
+    {
+        $config = self::config();
+        unset($config['roles']['strong']);
+        $config['exchange_rates'] = [];
+
+        self::assertCount(2, self::faultsOf($config));
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     *
+     * @return list<string>
+     */
+    private static function faultsOf(array $config): array
+    {
+        return SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic']);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function config(): array
+    {
+        $price = static fn (string $currency): array => ['since' => '2026-01-01', 'currency' => $currency, 'input' => 1.0, 'cache_read' => 0.1, 'cache_write' => 0.0, 'output' => 10.0, 'thinking' => null];
+
+        return [
+            'currency' => 'USD',
+            'exchange_rates' => ['EUR' => 1.1],
+            'roles' => [
+                'light' => ['model' => 'gemini', 'thinking' => 'low'],
+                'standard' => ['model' => 'gemini-eu', 'thinking' => null],
+                'strong' => ['model' => 'claude', 'thinking' => 'high'],
+            ],
+            'models' => [
+                'gemini' => ['platform' => 'ai.platform.vertexai', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price('USD')]],
+                'gemini-eu' => ['platform' => 'ai.platform.vertexai_eu', 'family' => 'gemini', 'region' => 'eu', 'prices' => [$price('EUR')]],
+                'claude' => ['platform' => 'ai.platform.anthropic', 'family' => 'claude', 'region' => null, 'prices' => [$price('USD')]],
+            ],
+            'ceilings' => ['daily' => 3.0, 'purposes' => ['sorting' => 1.0]],
+        ];
+    }
+}

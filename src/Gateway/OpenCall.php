@@ -1,0 +1,28 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Gateway;
+
+use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\Exchange;
+use ArnaudMoncondhuy\Synapse\ModelRoute;
+use ArnaudMoncondhuy\Synapse\Purpose;
+
+/**
+ * Un appel parti et pas encore écrit au journal.
+ *
+ * @internal
+ */
+final readonly class OpenCall
+{
+    public function __construct(
+        public Purpose $purpose,
+        public ModelRoute $route,
+        public Exchange $exchange,
+        public CallContext $context,
+        public \DateTimeImmutable $startedAt,
+        public int $startedNs,
+    ) {
+    }
+}

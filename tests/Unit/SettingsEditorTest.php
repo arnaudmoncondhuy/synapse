@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
+
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\SettingsRejected;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\MockClock;
+
+final class SettingsEditorTest extends TestCase
+{
+    private InMemorySettingsStore $store;
+
+    private SettingsEditor $editor;
+
+    protected function setUp(): void
+    {
+        $this->store = new InMemorySettingsStore();
+        $this->editor = new SettingsEditor($this->store, TestPurpose::class, ['ai.platform.vertexai'], new MockClock('2026-12-17 10:00:00'));
+    }
+
+    public function testEachSavedVersionKeepsItsAuthorItsNoteAndTheWholeDocument(): void
+    {
+        $version = $this->editor->save(self::document(), 'compte-7', 'Premiers réglages');
+
+        self::assertSame($version, $this->store->current());
+        self::assertSame('compte-7', $version->author);
+        self::assertSame('Premiers réglages', $version->note);
+        self::assertSame('2026-12-17 10:00:00', $version->savedAt->format('Y-m-d H:i:s'));
+        // Les valeurs par défaut sont écrites dans la version : elle se relit seule, sans le schéma.
+        self::assertSame(0.0, $version->document['models']['gemini']['prices'][0]['cache_read']);
+        self::assertSame('gemini', $version->settings()->route(Role::Light)?->model);
+    }
+
+    public function testSettingsThatWouldLeaveACallWithoutModelPriceOrRateAreRefusedWhenSaved(): void
+    {
+        $document = self::document();
+        unset($document['roles']['strong']);
+        $document['models']['gemini']['prices'][0]['currency'] = 'EUR';
+
+        $refusal = self::refusalOf(fn () => $this->editor->save($document, 'compte-7'));
+
+        self::assertCount(2, $refusal->faults);
+        self::assertNull($this->store->current());
+    }
+
+    public function testMalformedSettingsAreRefusedWithoutBeingWritten(): void
+    {
+        $document = self::document();
+        $document['models']['gemini']['family'] = 'inconnue';
+
+        $refusal = self::refusalOf(fn () => $this->editor->save($document, 'compte-7'));
+
+        self::assertStringContainsString('inconnue', $refusal->faults[0]);
+        self::assertNull($this->store->current());
+    }
+
+    public function testEveryVersionSaysWhoSavedIt(): void
+    {
+        self::refusalOf(fn () => $this->editor->save(self::document(), '  '));
+
+        self::assertNull($this->store->current());
+    }
+
+    public function testGoingBackSavesAPastDocumentAgainAndKeepsTheWholeHistory(): void
+    {
+        $first = $this->editor->save(self::document(), 'compte-7');
+        $raised = self::document();
+        $raised['models']['gemini']['prices'][0]['input'] = 5.0;
+        $this->editor->save($raised, 'compte-8');
+
+        $back = $this->editor->save($first->document, 'compte-7', 'Retour à la première version');
+
+        self::assertSame($first->document, $back->document);
+        self::assertNotSame($first->id, $back->id);
+        self::assertSame(['compte-7', 'compte-8', 'compte-7'], array_map(static fn (SettingsVersion $version): string => $version->author, array_reverse($this->store->history())));
+    }
+
+    public function testTheDoctorJudgesTheCurrentSettingsAgainstTodaysCode(): void
+    {
+        self::assertSame(['Aucun réglage n\'est encore enregistré.'], $this->editor->faultsOfCurrent());
+
+        $this->editor->save(self::document(), 'compte-7');
+        self::assertSame([], $this->editor->faultsOfCurrent());
+
+        $narrower = new SettingsEditor($this->store, TestPurpose::class, [], new MockClock());
+        self::assertStringContainsString('que l\'application n\'a pas branchée', implode("\n", $narrower->faultsOfCurrent()));
+    }
+
+    private static function refusalOf(\Closure $save): SettingsRejected
+    {
+        try {
+            $save();
+        } catch (SettingsRejected $refusal) {
+            return $refusal;
+        }
+
+        self::fail('L\'enregistrement doit être refusé.');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function document(): array
+    {
+        $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0];
+
+        return [
+            'roles' => [
+                'light' => ['model' => 'gemini'],
+                'standard' => ['model' => 'gemini'],
+                'strong' => ['model' => 'gemini', 'thinking' => 'high'],
+            ],
+            'models' => [
+                'gemini' => ['platform' => 'ai.platform.vertexai', 'family' => 'gemini', 'prices' => [$price]],
+            ],
+        ];
+    }
+}

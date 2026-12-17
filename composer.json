@@ -1,13 +1,12 @@
 {
     "name": "arnaudmoncondhuy/synapse",
-    "description": "Un moteur d'agent pour les applications Symfony : des assistants et des travaux de fond, bâtis sur Symfony AI.",
+    "description": "Le tronc commun de l'IA pour les applications Symfony : une seule porte vers les modèles, le journal et le coût de chaque appel, des plafonds de dépense, bâti sur Symfony AI.",
     "type": "symfony-bundle",
     "license": "MIT",
     "keywords": [
         "symfony",
         "bundle",
         "ai",
-        "agent",
         "llm"
     ],
     "authors": [
@@ -16,48 +15,40 @@
             "email": "arnaudmoncondhuy@gmail.com"
         }
     ],
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/arnaudmoncondhuy/authorization"
-        }
-    ],
     "minimum-stability": "beta",
     "prefer-stable": true,
     "require": {
         "php": ">=8.4",
+        "doctrine/orm": "^3.6",
+        "psr/clock": "^1.0",
         "psr/container": "^2.0",
+        "psr/log": "^3.0",
         "symfony/ai-agent": "^1.0@beta",
         "symfony/ai-platform": "^1.0@beta",
         "symfony/clock": "^8.1",
         "symfony/config": "^8.1",
+        "symfony/console": "^8.1",
         "symfony/dependency-injection": "^8.1",
-        "symfony/http-client-contracts": "^3.6",
         "symfony/http-kernel": "^8.1",
-        "symfony/serializer": "^8.1",
         "symfony/uid": "^8.1"
     },
     "require-dev": {
-        "arnaudmoncondhuy/authorization": "^0.15",
         "deptrac/deptrac": "^4.7",
-        "doctrine/dbal": "^4.5",
-        "doctrine/orm": "^3.6",
+        "doctrine/doctrine-bundle": "^3.0",
         "friendsofphp/php-cs-fixer": "^3.95",
+        "google/auth": "^1.4",
+        "mcp/sdk": "^0.10",
         "phpstan/extension-installer": "^1.4",
         "phpstan/phpstan": "^2.2",
         "phpstan/phpstan-deprecation-rules": "^2.0",
         "phpstan/phpstan-phpunit": "^2.0",
         "phpunit/phpunit": "^13.3",
         "rector/rector": "^2.6",
-        "symfony/console": "^8.1",
+        "symfony/ai-anthropic-platform": "^1.0@beta",
+        "symfony/ai-vertex-ai-platform": "^1.0@beta",
         "symfony/framework-bundle": "^8.1",
         "symfony/http-client": "^8.1",
-        "symfony/messenger": "^8.1",
         "symfony/security-core": "^8.1"
-    },
-    "suggest": {
-        "arnaudmoncondhuy/authorization": "Pour le juge des droits livré : il se monte seul quand ce bundle est installé.",
-        "doctrine/doctrine-bundle": "Pour le magasin en base livré : il se monte seul quand Doctrine est installé."
     },
     "autoload": {
         "psr-4": {
@@ -74,5 +65,10 @@
             "phpstan/extension-installer": true
         },
         "sort-packages": true
+    },
+    "suggest": {
+        "google/auth": "Pour GoogleTokenHttpClient : un jeton du compte de service Google renouvelé avant son terme.",
+        "symfony/security-core": "Pour PermissionToolAccess : les droits des outils accordés par la sécurité de Symfony.",
+        "symfony/mcp-bundle": "Pour ToolboxMcpLoader : les outils de l'assistant servis aussi au serveur MCP de l'application."
     }
 }

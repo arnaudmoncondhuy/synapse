@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table du journal des appels. Elle est décrite ici pour que les migrations de
+    l'application la créent et que la validation du schéma la contrôle ; le paquet y écrit par
+    la connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="https://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="https://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <entity name="ArnaudMoncondhuy\Synapse\CallRecord" table="synapse_model_call" read-only="true">
+        <indexes>
+            <index name="synapse_model_call_started_at" columns="started_at"/>
+            <index name="synapse_model_call_purpose_started_at" columns="purpose,started_at"/>
+            <index name="synapse_model_call_account_started_at" columns="account,started_at"/>
+            <index name="synapse_model_call_run" columns="run"/>
+        </indexes>
+
+        <id name="id" type="guid" column="id"/>
+
+        <field name="purpose" type="string" column="purpose" length="64"/>
+        <field name="role" type="string" column="role" length="16" enum-type="ArnaudMoncondhuy\Synapse\Role"/>
+        <field name="model" type="string" column="model" length="128"/>
+        <field name="region" type="string" column="region" length="64" nullable="true"/>
+        <field name="startedAt" type="datetime_immutable" column="started_at"/>
+        <field name="durationMs" type="integer" column="duration_ms"/>
+        <field name="outcome" type="string" column="outcome" length="16" enum-type="ArnaudMoncondhuy\Synapse\Outcome"/>
+        <field name="inputTokens" type="integer" column="input_tokens"/>
+        <field name="cacheReadTokens" type="integer" column="cache_read_tokens"/>
+        <field name="cacheWriteTokens" type="integer" column="cache_write_tokens"/>
+        <field name="outputTokens" type="integer" column="output_tokens"/>
+        <field name="thinkingTokens" type="integer" column="thinking_tokens"/>
+        <field name="searches" type="integer" column="searches"/>
+        <field name="costMicros" type="bigint" column="cost_micros"/>
+        <field name="currency" type="string" column="currency" length="3" enum-type="ArnaudMoncondhuy\Synapse\Currency"/>
+        <field name="referenceCostMicros" type="bigint" column="reference_cost_micros"/>
+        <field name="referenceCurrency" type="string" column="reference_currency" length="3" enum-type="ArnaudMoncondhuy\Synapse\Currency"/>
+        <field name="error" type="string" column="error" length="128" nullable="true"/>
+        <field name="account" type="string" column="account" length="190" nullable="true"/>
+        <field name="subject" type="string" column="subject" length="190" nullable="true"/>
+        <field name="run" type="string" column="run" length="190" nullable="true"/>
+    </entity>
+</doctrine-mapping>

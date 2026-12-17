@@ -4,7 +4,7 @@
 
 id: synapse
 name: Synapse
-summary: Un moteur d'agent pour les applications Symfony — des assistants et des travaux de fond, bâtis sur Symfony AI.
+summary: Le tronc commun de l'IA des applications Symfony — une porte unique vers les modèles, qui compte chaque appel, tient les plafonds et protège ce qui part, bâtie sur Symfony AI.
 type: package
 
 package: arnaudmoncondhuy/synapse

@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Editing;
+
+use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Family;
+use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\Settings;
+use ArnaudMoncondhuy\Synapse\Thinking;
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\NodeInterface;
+use Symfony\Component\Config\Definition\Processor;
+
+/**
+ * La forme d'un document de réglages : ce qu'il peut dire, et ce qu'il doit dire.
+ */
+final class SettingsSchema
+{
+    /**
+     * Le document, complété de ses valeurs par défaut.
+     *
+     * @param array<string, mixed> $raw
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidConfigurationException quand il ne respecte pas sa forme
+     */
+    public static function normalize(array $raw): array
+    {
+        /* @var array<string, mixed> */
+        return new Processor()->process(self::tree(), [$raw]);
+    }
+
+    private static function tree(): NodeInterface
+    {
+        $currencies = array_map(static fn (Currency $currency): string => $currency->value, Currency::cases());
+        $levels = array_map(static fn (Thinking $level): string => $level->value, Thinking::cases());
+        $families = array_map(static fn (Family $family): string => $family->value, Family::cases());
+
+        $builder = new TreeBuilder('settings');
+        $root = $builder->getRootNode()->children();
+
+        $root
+            ->enumNode('currency')
+                ->info('La monnaie des plafonds et de l\'affichage. Les coûts restent écrits dans la monnaie de leur facture.')
+                ->values($currencies)
+                ->defaultValue(Currency::Usd->value)
+            ->end()
+            ->arrayNode('exchange_rates')
+                ->info('Pour chaque autre monnaie de facture, ce que vaut une unité dans la monnaie des plafonds.')
+                ->useAttributeAsKey('currency')
+                ->normalizeKeys(false)
+                ->floatPrototype()->min(0.000001)->end()
+            ->end();
+
+        $roles = $root->arrayNode('roles')
+            ->info('Quel modèle tient chaque rôle, et combien il réfléchit.')
+            ->children();
+
+        foreach (Role::cases() as $role) {
+            $roles
+                ->arrayNode($role->value)
+                    ->children()
+                        ->scalarNode('model')->info('Le nom du modèle, déclaré sous models.')->isRequired()->cannotBeEmpty()->end()
+                        ->enumNode('thinking')->info('Combien le modèle réfléchit avant de répondre. Nul : le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
+                    ->end()
+                ->end();
+        }
+
+        $roles->end()->end();
+
+        $root
+            ->arrayNode('models')
+                ->info('Les modèles que les rôles peuvent nommer.')
+                ->useAttributeAsKey('name')
+                ->normalizeKeys(false)
+                ->arrayPrototype()
+                    ->children()
+                        ->scalarNode('platform')->info('L\'identifiant du service de la plateforme Symfony AI qui sert ce modèle.')->isRequired()->cannotBeEmpty()->end()
+                        ->enumNode('family')->info('La famille du modèle, qui dit comment il compte et comment il entend la réflexion.')->values($families)->isRequired()->end()
+                        ->scalarNode('region')->info('La zone qui le sert, telle qu\'elle figure sur la facture : « global », « eu »…')->defaultNull()->end()
+                        ->arrayNode('prices')
+                            ->info('Ses prix successifs, au plein tarif, par million de tokens.')
+                            ->arrayPrototype()
+                                ->children()
+                                    ->scalarNode('since')->info('Le premier jour de ce prix, en AAAA-MM-JJ.')->isRequired()->end()
+                                    ->enumNode('currency')->values($currencies)->isRequired()->end()
+                                    ->floatNode('input')->min(0)->isRequired()->end()
+                                    ->floatNode('cache_read')->min(0)->defaultValue(0.0)->end()
+                                    ->floatNode('cache_write')->min(0)->defaultValue(0.0)->end()
+                                    ->floatNode('output')->min(0)->isRequired()->end()
+                                    ->floatNode('thinking')->info('Nul : la réflexion se paie au prix de la sortie.')->min(0)->defaultNull()->end()
+                                    ->floatNode('search')->info('Pour mille recherches sur internet faites par le fournisseur.')->min(0)->defaultValue(0.0)->end()
+                                ->end()
+                            ->end()
+                        ->end()
+                    ->end()
+                ->end()
+            ->end()
+            ->integerNode('rounds')
+                ->info('Combien d\'allers-retours d\'outils une réponse peut faire avant de devoir conclure.')
+                ->min(1)
+                ->defaultValue(Settings::DEFAULT_ROUNDS)
+            ->end()
+            ->arrayNode('ceilings')
+                ->info('Les plafonds de dépense, dans la monnaie des plafonds.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->floatNode('daily')->info('Pour tous les usages ensemble. Nul : pas de plafond.')->min(0)->defaultNull()->end()
+                    ->floatNode('answer')->info('Pour une réponse qui enchaîne plusieurs appels, tous ensemble ; revu entre deux allers-retours. Nul : pas de plafond.')->min(0)->defaultNull()->end()
+                    ->arrayNode('purposes')
+                        ->info('Pour un usage, par sa valeur.')
+                        ->useAttributeAsKey('purpose')
+                        ->normalizeKeys(false)
+                        ->floatPrototype()->min(0)->end()
+                    ->end()
+                ->end()
+            ->end();
+
+        return $builder->buildTree();
+    }
+}
