@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
 
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\DataZone;
+use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Purpose;
 
 /**
@@ -39,10 +40,13 @@ final class SettingsFaults
         /** @var array<string, array{platform: string, family: string, region: ?string, retires?: ?string, prices: list<array{since: string, currency: string}>}> $models */
         $models = $document['models'];
 
+        /** @var array<string, array{model: ?string, fallbacks: list<string>, thinking: ?string}> $own */
+        $own = $document['purposes'] ?? [];
+
         foreach ($purposes::cases() as $case) {
             $role = $case->role()->value;
 
-            if (!isset($roles[$role])) {
+            if (!isset($roles[$role]) && null === self::ownModel($own, $case)) {
                 $faults[] = \sprintf('L\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $case->value, $role);
             }
         }
@@ -61,10 +65,11 @@ final class SettingsFaults
             }
         }
 
+        $faults = [...$faults, ...self::purposeFaults($purposes, $own, $models), ...self::thinkingFaults($roles, $own, $models)];
         $faults = [...$faults, ...self::zoneFaults($document, $purposes, $roles, $models)];
 
         if (null !== $today) {
-            $faults = [...$faults, ...self::retiredRoleFaults($purposes, $roles, $models, $today)];
+            $faults = [...$faults, ...self::retiredRoleFaults($purposes, $roles, $models, $today, $own)];
         }
 
         $reference = Currency::from((string) $document['currency']);
@@ -137,7 +142,10 @@ final class SettingsFaults
         $roles = $document['roles'];
         /** @var array<string, array{retires?: ?string}> $models */
         $models = $document['models'];
-        $used = array_unique(array_merge(...array_values(array_map(self::chain(...), $roles))));
+        /** @var array<string, array{model: ?string, fallbacks: list<string>}> $own */
+        $own = $document['purposes'] ?? [];
+        $chains = [...array_values(array_map(self::chain(...), $roles)), ...array_values(array_map(self::chain(...), array_filter($own, static fn (array $purpose): bool => null !== $purpose['model'])))];
+        $used = array_unique(array_merge(...$chains));
         $notice = $today->modify(\sprintf('+%d days', self::RETIREMENT_NOTICE_DAYS));
         $warnings = [];
 
@@ -187,13 +195,128 @@ final class SettingsFaults
     }
 
     /**
-     * @param array{model: string, fallbacks?: list<string>} $role
+     * @param array{model: ?string, fallbacks?: list<string>} $role
      *
      * @return list<string>
      */
     private static function chain(array $role): array
     {
-        return [$role['model'], ...$role['fallbacks'] ?? []];
+        return [(string) $role['model'], ...$role['fallbacks'] ?? []];
+    }
+
+    /**
+     * Le modèle propre à cet usage, s'il en a un.
+     *
+     * @param array<string, array{model: ?string}> $own
+     */
+    private static function ownModel(array $own, Purpose $case): ?string
+    {
+        $model = $own[(string) $case->value]['model'] ?? null;
+
+        return null === $model || '' === $model ? null : $model;
+    }
+
+    /**
+     * Les modèles qu'un appel de cet usage peut essayer, dans l'ordre : les siens, ou ceux de son
+     * rôle.
+     *
+     * @param array<string, array{model: string, fallbacks?: list<string>}> $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>}> $own
+     *
+     * @return list<string>
+     */
+    private static function chainOf(Purpose $case, array $roles, array $own): array
+    {
+        if (null !== self::ownModel($own, $case)) {
+            return self::chain($own[(string) $case->value]);
+        }
+
+        $role = $case->role()->value;
+
+        return isset($roles[$role]) ? self::chain($roles[$role]) : [];
+    }
+
+    /**
+     * Ce qu'un usage règle pour lui-même doit viser un usage déclaré et des modèles déclarés.
+     *
+     * @param class-string<Purpose>                                         $purposes
+     * @param array<string, array{model: ?string, fallbacks: list<string>}> $own
+     * @param array<string, mixed>                                          $models
+     *
+     * @return list<string>
+     */
+    private static function purposeFaults(string $purposes, array $own, array $models): array
+    {
+        $values = array_map(static fn (Purpose $case): string => (string) $case->value, $purposes::cases());
+        $faults = [];
+
+        foreach ($own as $value => $settings) {
+            if (!\in_array((string) $value, $values, true)) {
+                $faults[] = \sprintf('Des réglages visent l\'usage « %s », que l\'application ne déclare pas.', $value);
+            }
+
+            if (null === $settings['model'] || '' === $settings['model']) {
+                if ([] !== $settings['fallbacks']) {
+                    $faults[] = \sprintf('L\'usage « %s » nomme des replis sans nommer son modèle.', $value);
+                }
+
+                continue;
+            }
+
+            $chain = self::chain($settings);
+
+            foreach (array_unique($chain) as $name) {
+                if (!isset($models[$name])) {
+                    $faults[] = \sprintf('L\'usage « %s » nomme le modèle « %s », qui n\'est pas déclaré.', $value, $name);
+                }
+            }
+
+            if (\count(array_unique($chain)) !== \count($chain)) {
+                $faults[] = \sprintf('L\'usage « %s » nomme deux fois le même modèle parmi ses replis.', $value);
+            }
+        }
+
+        return $faults;
+    }
+
+    /**
+     * Un niveau de réflexion ne se demande pas à un modèle de la famille compatible OpenAI, qui ne
+     * sait pas le régler.
+     *
+     * @param array<string, array{model: string, fallbacks?: list<string>, thinking: ?string}> $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>, thinking: ?string}> $own
+     * @param array<string, array{family: string}>                                             $models
+     *
+     * @return list<string>
+     */
+    private static function thinkingFaults(array $roles, array $own, array $models): array
+    {
+        $faults = [];
+        $settings = [];
+
+        foreach ($roles as $role => $chain) {
+            $settings['le rôle « '.$role.' »'] = $chain;
+        }
+
+        foreach ($own as $value => $purpose) {
+            if (null !== $purpose['model'] && '' !== $purpose['model']) {
+                $settings['l\'usage « '.$value.' »'] = $purpose;
+            }
+        }
+
+        foreach ($settings as $who => $chain) {
+            if (null === $chain['thinking']) {
+                continue;
+            }
+
+            foreach (self::chain($chain) as $name) {
+                if (Family::OpenAi->value === ($models[$name]['family'] ?? null)) {
+                    $faults[] = \sprintf('%s demande une réflexion « %s », et son modèle « %s » est de la famille openai, qui ne la règle pas : la laisser nulle.', ucfirst($who), $chain['thinking'], $name);
+                }
+            }
+        }
+
+        return $faults;
     }
 
     /**
@@ -229,17 +352,21 @@ final class SettingsFaults
             }
         }
 
+        /** @var array<string, array{model: ?string, fallbacks: list<string>}> $own */
+        $own = $document['purposes'] ?? [];
+
         foreach ($purposes::cases() as $case) {
             $zone = DataZone::from($zones['purposes'][(string) $case->value] ?? $zones['default']);
             $role = $case->role()->value;
+            $owner = null === self::ownModel($own, $case) ? \sprintf('de son rôle « %s »', $role) : 'qu\'il nomme';
 
-            foreach (isset($roles[$role]) ? self::chain($roles[$role]) : [] as $name) {
+            foreach (self::chainOf($case, $roles, $own) as $name) {
                 if (isset($models[$name]) && !$zone->allows($models[$name]['region'])) {
                     $faults[] = \sprintf(
-                        'L\'usage « %s » garde ses données en Europe, et le modèle « %s » de son rôle « %s » est servi depuis %s. Choisir une région européenne (« eu », « europe-… »), ou autoriser cet usage sous zones.purposes.',
+                        'L\'usage « %s » garde ses données en Europe, et le modèle « %s » %s est servi depuis %s. Choisir une région européenne (« eu », « europe-… »), ou autoriser cet usage sous zones.purposes.',
                         $case->value,
                         $name,
-                        $role,
+                        $owner,
                         null === $models[$name]['region'] ? 'une région non dite' : '« '.$models[$name]['region'].' »',
                     );
                 }
@@ -255,26 +382,33 @@ final class SettingsFaults
      * @param class-string<Purpose>                                         $purposes
      * @param array<string, array{model: string, fallbacks?: list<string>}> $roles
      * @param array<string, array{retires?: ?string}>                       $models
+     * @param array<string, array{model: ?string, fallbacks: list<string>}> $own
      *
      * @return list<string>
      */
-    private static function retiredRoleFaults(string $purposes, array $roles, array $models, \DateTimeImmutable $today): array
+    private static function retiredRoleFaults(string $purposes, array $roles, array $models, \DateTimeImmutable $today, array $own = []): array
     {
         $faults = [];
+        $chains = [];
 
-        foreach (array_unique(array_map(static fn (Purpose $case): string => $case->role()->value, $purposes::cases())) as $role) {
-            if (!isset($roles[$role])) {
+        foreach ($purposes::cases() as $case) {
+            $key = null === self::ownModel($own, $case) ? 'du rôle « '.$case->role()->value.' »' : 'de l\'usage « '.$case->value.' »';
+            $chains[$key] = self::chainOf($case, $roles, $own);
+        }
+
+        foreach ($chains as $who => $chain) {
+            if ([] === $chain) {
                 continue;
             }
 
-            $live = array_filter(self::chain($roles[$role]), static function (string $name) use ($models, $today): bool {
+            $live = array_filter($chain, static function (string $name) use ($models, $today): bool {
                 $retires = self::retirement($models[$name] ?? []);
 
                 return null === $retires || $today < $retires;
             });
 
             if ([] === $live) {
-                $faults[] = \sprintf('Tous les modèles du rôle « %s » sont retirés par leur fournisseur : en nommer un qui sert encore.', $role);
+                $faults[] = \sprintf('Tous les modèles %s sont retirés par leur fournisseur : en nommer un qui sert encore.', $who);
             }
         }
 

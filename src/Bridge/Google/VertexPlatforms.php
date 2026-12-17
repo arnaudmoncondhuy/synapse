@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Google;
 
 use ArnaudMoncondhuy\Synapse\Gateway\RegionalPlatform;
+use Symfony\AI\Platform\Bridge\Generic\Factory as OpenFactory;
 use Symfony\AI\Platform\Bridge\VertexAi\Factory;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -15,7 +16,8 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * « global » regroupent plusieurs régions, « europe-west4 » n'en est qu'une.
  *
  * Une plateforme se prépare par région, à la première demande, avec le client qui porte le jeton
- * du compte de service.
+ * du compte de service. Les modèles ouverts de la région (un nom « éditeur/modèle ») passent par
+ * sa porte compatible OpenAI, quand le paquet symfony/ai-generic-platform est installé.
  */
 final class VertexPlatforms implements RegionalPlatform
 {
@@ -36,12 +38,42 @@ final class VertexPlatforms implements RegionalPlatform
     {
         $region = strtolower($region);
 
-        return $this->platforms[$region] ??= Factory::createPlatform(
-            location: $region,
-            projectId: $this->projectId,
+        return $this->platforms[$region] ??= new VertexRegion(
+            Factory::createPlatform(
+                location: $region,
+                projectId: $this->projectId,
+                httpClient: $this->httpClient,
+                modelCatalog: new GeminiCatalog(),
+                eventDispatcher: $this->events,
+            ),
+            new LazyPlatform(fn (): PlatformInterface => $this->openIn($region)),
+        );
+    }
+
+    /**
+     * L'adresse de la porte compatible OpenAI d'une région : « global » est servie par l'adresse
+     * sans région, les autres par la leur.
+     */
+    public function openAddressIn(string $region): string
+    {
+        $host = 'global' === $region ? 'aiplatform.googleapis.com' : $region.'-aiplatform.googleapis.com';
+
+        return \sprintf('https://%s/v1/projects/%s/locations/%s/endpoints/openapi', $host, $this->projectId, $region);
+    }
+
+    private function openIn(string $region): PlatformInterface
+    {
+        if (!class_exists(OpenFactory::class)) {
+            throw new \LogicException('Un modèle ouvert de Vertex AI demande le paquet symfony/ai-generic-platform.');
+        }
+
+        return OpenFactory::createPlatform(
+            baseUrl: $this->openAddressIn($region),
             httpClient: $this->httpClient,
-            modelCatalog: new GeminiCatalog(),
             eventDispatcher: $this->events,
+            supportsEmbeddings: false,
+            completionsPath: '/chat/completions',
+            name: 'vertexai-open',
         );
     }
 }

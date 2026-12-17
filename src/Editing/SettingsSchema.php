@@ -139,6 +139,23 @@ final class SettingsSchema
                         ->floatPrototype()->min(0)->end()
                     ->end()
                 ->end()
+            ->end()
+            ->arrayNode('purposes')
+                ->info('Ce qu\'un usage règle autrement que son rôle, par sa valeur : un autre modèle, d\'autres allers-retours, un autre plafond par réponse. Ce qu\'il ne dit pas lui vient de son rôle et des réglages communs.')
+                ->useAttributeAsKey('purpose')
+                ->normalizeKeys(false)
+                ->arrayPrototype()
+                    ->children()
+                        ->scalarNode('model')->info('Le modèle de cet usage, déclaré sous models, à la place de celui de son rôle. Nul : celui du rôle.')->defaultNull()->end()
+                        ->arrayNode('fallbacks')
+                            ->info('Les replis de ce modèle, dans l\'ordre. Seulement avec model.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
+                        ->enumNode('thinking')->info('Combien le modèle réfléchit pour cet usage. Nul : comme son rôle, ou, avec model, le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
+                        ->integerNode('rounds')->info('Les allers-retours d\'outils d\'une réponse de cet usage. Nul : le réglage commun.')->min(1)->defaultNull()->end()
+                        ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->defaultNull()->end()
+                    ->end()
+                ->end()
             ->end();
 
         return $builder->buildTree();

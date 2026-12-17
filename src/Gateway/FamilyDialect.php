@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Usage;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 
 /**
@@ -32,6 +33,24 @@ final class FamilyDialect
         return match ($family) {
             Family::Gemini => $file instanceof Image,
             Family::Claude => $file instanceof Image || $file instanceof Document,
+            Family::OpenAi => false,
+        };
+    }
+
+    /** Ce qu'une réponse de Claude peut écrire au plus, quand l'appel ne le dit pas. */
+    public const int CLAUDE_LONGEST_ANSWER = 16000;
+
+    /**
+     * Les réglages que la famille reçoit quand l'appel ne dit rien d'autre : Claude exige un plafond
+     * d'écriture, que Symfony AI fixerait sinon à mille tokens, de quoi couper une réponse au milieu.
+     *
+     * @return array<string, mixed>
+     */
+    public static function defaultOptions(Family $family): array
+    {
+        return match ($family) {
+            Family::Claude => [PlatformOptions::MAX_OUTPUT_TOKENS => self::CLAUDE_LONGEST_ANSWER],
+            Family::Gemini, Family::OpenAi => [],
         };
     }
 
@@ -47,6 +66,7 @@ final class FamilyDialect
             Family::Claude => Thinking::Minimal === $level
                 ? ['thinking' => ['type' => 'disabled']]
                 : ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => $level->value]],
+            Family::OpenAi => [],
         };
     }
 
@@ -54,7 +74,8 @@ final class FamilyDialect
      * Le relevé du fournisseur, rangé en comptes disjoints.
      *
      * Gemini compte les tokens servis par le cache dans l'entrée ; Claude les compte à côté, en
-     * séparant ce qui est lu du cache de ce qui y est écrit.
+     * séparant ce qui est lu du cache de ce qui y est écrit. Une porte compatible OpenAI compte le
+     * cache dans l'entrée, comme Gemini, et la réflexion dans la sortie.
      */
     public static function usage(Family $family, TokenUsageInterface $reported, int $searches = 0): Usage
     {
@@ -77,6 +98,12 @@ final class FamilyDialect
                 output: $output,
                 thinking: $thinking,
                 searches: $searches,
+            ),
+            Family::OpenAi => new Usage(
+                input: max(0, $prompt - ($reported->getCachedTokens() ?? 0)),
+                cacheRead: $reported->getCachedTokens() ?? 0,
+                output: max(0, $output - $thinking),
+                thinking: $thinking,
             ),
         };
     }

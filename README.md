@@ -23,7 +23,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Vertex AI servi par région** (`synapse.vertex`) : chaque modèle est appelé depuis la région
   que ses réglages disent, avec un jeton du compte de service renouvelé avant son terme
   (`Bridge\Google\VertexPlatforms`, `Bridge\Google\GoogleTokenHttpClient`) ; un modèle Gemini
-  que Symfony AI ne connaît pas encore se sert quand même.
+  que Symfony AI ne connaît pas encore se sert quand même, et les modèles ouverts passent par sa
+  porte compatible OpenAI.
+- **La porte sous une boucle d'agent de l'application** (`Agent\GatewayPlatform`) : chaque appel
+  nomme son usage et se compte.
 - **Les replis, la zone des données et les retraits** : un rôle essaie ses modèles dans l'ordre
   quand le fournisseur ne peut pas servir ; les données restent en Europe sauf autorisation ; un
   modèle retiré n'est plus essayé.
@@ -141,6 +144,13 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    - **Le retrait.** `retires` porte la date que le fournisseur annonce ; dès ce jour le modèle
      n'est plus essayé, et `synapse:doctor` prévient un mois avant.
    - **Le nom.** `model` est le nom chez le fournisseur, quand il n'est pas celui des réglages.
+   - **Un usage à part.** Sous `purposes`, un usage peut prendre un autre modèle que son rôle
+     (`model`, `fallbacks`), une autre réflexion (`thinking`), d'autres allers-retours (`rounds`)
+     ou un autre plafond par réponse (`answer`) :
+     `"purposes": {"chat_fast": {"model": "flash-lite"}, "deep": {"rounds": 20, "answer": 0.2}}`.
+   - **Les modèles ouverts.** Sur `synapse.platform.vertexai`, un nom « éditeur/modèle »
+     (`openai/gpt-oss-120b-maas`) passe par la porte compatible OpenAI de la région, avec la
+     famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
 
 5. Appeler la porte :
 
@@ -157,6 +167,18 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    ```php
    $assistant->answer(AiPurpose::Contact, $messages, tools: ['enregistrer_affaire']);
    ```
+
+   Une application qui tient elle-même sa boucle d'agent (un agent de Symfony AI, un
+   orchestrateur) la pose sur `Agent\GatewayPlatform`, et nomme l'usage de chaque appel dans ses
+   options :
+
+   ```php
+   $agent->call($messages, [GatewayPlatform::PURPOSE => AiPurpose::Chat, GatewayPlatform::CONTEXT => $context, 'stream' => true]);
+   ```
+
+   Le client HTTP de Vertex se choisit sous `synapse.vertex.http_client`, pour régler ses délais
+   ou garder copie des échanges. La limite d'écriture d'une réponse se donne, pour toutes les
+   familles, par `PlatformOptions::MAX_OUTPUT_TOKENS`.
 
 6. Dans les tests de l'application, remplacer la plateforme par `Bridge\Testing\ScriptedPlatform`,
    qui répond sans appeler personne et retient chaque appel, avec les outils proposés :

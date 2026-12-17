@@ -34,6 +34,24 @@ final class VertexPlatformsTest extends TestCase
         self::assertSame($platforms->in('EU'), $platforms->in('eu'), 'Une région se prépare une fois.');
     }
 
+    public function testAnOpenModelIsCalledThroughTheOpenAiCompatibleDoorOfItsRegion(): void
+    {
+        $calls = [];
+        $client = new MockHttpClient(static function (string $method, string $url, array $options) use (&$calls): JsonMockResponse {
+            $calls[] = ['url' => $url, 'body' => json_decode((string) ($options['body'] ?? '{}'), true)];
+
+            return new JsonMockResponse(['choices' => [['message' => ['role' => 'assistant', 'content' => 'ok'], 'finish_reason' => 'stop']], 'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 2]]);
+        });
+        $platforms = new VertexPlatforms('projet-test', $client);
+
+        $result = $platforms->in('global')->invoke('openai/gpt-oss-120b-maas', new MessageBag(Message::ofUser('Bonjour')))->getResult();
+
+        self::assertSame('ok', $result->getContent());
+        self::assertSame('https://aiplatform.googleapis.com/v1/projects/projet-test/locations/global/endpoints/openapi/chat/completions', $calls[0]['url']);
+        self::assertSame('openai/gpt-oss-120b-maas', $calls[0]['body']['model'] ?? null);
+        self::assertSame('https://europe-west4-aiplatform.googleapis.com/v1/projects/projet-test/locations/europe-west4/endpoints/openapi', $platforms->openAddressIn('europe-west4'));
+    }
+
     public function testAGeminiModelTheLibraryDoesNotKnowYetIsServedAnyway(): void
     {
         $model = new GeminiCatalog()->getModel('gemini-9-inconnu');

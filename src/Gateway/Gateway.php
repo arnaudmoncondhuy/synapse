@@ -85,7 +85,7 @@ final readonly class Gateway
             return true;
         }
 
-        return Family::Gemini !== $this->settings->current()?->settings()->route($purpose->role())?->family;
+        return Family::Gemini !== $this->settings->current()?->settings()->routeFor($purpose)?->family;
     }
 
     /**
@@ -218,7 +218,7 @@ final readonly class Gateway
     private function attempt(Purpose $purpose, CallContext $context, \Closure $call): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $first = $settings->route($purpose->role()) ?? throw NoSettings::forRole($purpose->role(), $purpose);
+        $first = $settings->routeFor($purpose) ?? throw NoSettings::forRole($purpose->role(), $purpose);
         $routes = $settings->routesFor($purpose, $this->clock->now());
 
         try {
@@ -288,6 +288,7 @@ final readonly class Gateway
 
         try {
             $settings = array_replace_recursive(
+                isset($options['max_tokens']) ? [] : FamilyDialect::defaultOptions($route->family),
                 null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, $route->thinking),
                 FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities),
             );

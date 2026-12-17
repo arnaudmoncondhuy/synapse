@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
@@ -100,6 +101,7 @@ final class SynapseBundle extends AbstractBundle
                     ->info('Vertex AI servi par le paquet, depuis la région que les réglages de chaque modèle disent, par le compte de service de l\'application (GOOGLE_APPLICATION_CREDENTIALS). Les réglages le nomment « synapse.platform.vertexai ». Demande symfony/ai-vertex-ai-platform et google/auth.')
                     ->children()
                         ->scalarNode('project_id')->info('Le projet Google Cloud qui paie les appels.')->isRequired()->cannotBeEmpty()->end()
+                        ->scalarNode('http_client')->info('Le client HTTP sous le jeton du compte de service : un client de l\'application qui règle ses délais ou garde copie des échanges, par exemple.')->defaultValue('http_client')->cannotBeEmpty()->end()
                     ->end()
                 ->end()
                 ->scalarNode('safeguards')
@@ -218,7 +220,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -242,7 +244,7 @@ final class SynapseBundle extends AbstractBundle
         $regional = [];
 
         if (isset($config['vertex'])) {
-            $this->loadVertex($config['vertex']['project_id'], $services, $clock);
+            $this->loadVertex($config['vertex']['project_id'], $config['vertex']['http_client'], $services, $clock);
             $config['platforms'][] = self::VERTEX_PLATFORM;
             $regional[] = self::VERTEX_PLATFORM;
         }
@@ -311,7 +313,7 @@ final class SynapseBundle extends AbstractBundle
         });
     }
 
-    private function loadVertex(string $projectId, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    private function loadVertex(string $projectId, string $httpClient, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
         if (!class_exists(\Symfony\AI\Platform\Bridge\VertexAi\Factory::class) || !class_exists(\Google\Auth\ApplicationDefaultCredentials::class)) {
             throw new InvalidConfigurationException('synapse.vertex demande les paquets symfony/ai-vertex-ai-platform et google/auth.');
@@ -322,7 +324,7 @@ final class SynapseBundle extends AbstractBundle
             ->args(['https://www.googleapis.com/auth/cloud-platform']);
 
         $services->set('synapse.vertex.http_client', GoogleTokenHttpClient::class)
-            ->args([service('http_client'), service('synapse.vertex.credentials'), $clock]);
+            ->args([service($httpClient), service('synapse.vertex.credentials'), $clock]);
 
         $services->set(self::VERTEX_PLATFORM, VertexPlatforms::class)
             ->args([$projectId, service('synapse.vertex.http_client'), service('event_dispatcher')->nullOnInvalid()]);
@@ -345,6 +347,8 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set('synapse.toolbox', Toolbox::class)
             ->args([tagged_iterator(self::TOOL_TAG)]);
+
+        $services->set(GatewayPlatform::class)->args([service(Gateway::class)]);
 
         $services->set(Assistant::class)
             ->args([

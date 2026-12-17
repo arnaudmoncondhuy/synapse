@@ -183,10 +183,10 @@ final readonly class Assistant
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools);
-        $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $request->capabilities, $settings->answer, $live);
+        $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $request->capabilities, $settings->answerCeilingFor($request->purpose), $live);
         // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
         // décomptent de ceux qui lui sont permis.
-        $rounds = max(0, $settings->rounds - self::roundsMade($request));
+        $rounds = max(0, $settings->roundsFor($request->purpose) - self::roundsMade($request));
         $runner = new Runner($platform, new FaultTolerantToolbox($toolbox), new SequentialToolExecutor(new FaultTolerantToolbox($toolbox)), $rounds, false, new RunEvents($toolbox));
 
         $lastRound = $request->messages;

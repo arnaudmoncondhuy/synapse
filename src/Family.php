@@ -15,4 +15,10 @@ enum Family: string
 {
     case Gemini = 'gemini';
     case Claude = 'claude';
+
+    /**
+     * Les modèles servis par une porte compatible OpenAI : les modèles ouverts de Vertex AI, ceux
+     * d'OVH. Ils ne règlent pas leur réflexion et ne cherchent pas sur internet.
+     */
+    case OpenAi = 'openai';
 }

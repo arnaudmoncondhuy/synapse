@@ -28,6 +28,14 @@ final readonly class ModelRoute
     ) {
     }
 
+    /**
+     * Le même chemin, avec un autre niveau de réflexion.
+     */
+    public function thinking(Thinking $level): self
+    {
+        return new self($this->model, $this->platform, $this->family, $this->region, $this->tariff, $level, $this->name, $this->retires);
+    }
+
     public function isRetiredAt(\DateTimeImmutable $day): bool
     {
         return null !== $this->retires && $day >= $this->retires;

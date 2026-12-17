@@ -19,10 +19,14 @@ final readonly class Settings
     public const int DEFAULT_ROUNDS = 10;
 
     /**
-     * @param array<string, mixed>                      $document   le document d'où ils sont tirés, normalisé
-     * @param array<string, non-empty-list<ModelRoute>> $routes     par valeur de rôle : le modèle du rôle, puis ses replis dans l'ordre
-     * @param array<string, Money>                      $perPurpose par valeur d'usage
-     * @param array<string, DataZone>                   $zones      par valeur d'usage, quand elle n'est pas celle par défaut
+     * @param array<string, mixed>                      $document    le document d'où ils sont tirés, normalisé
+     * @param array<string, non-empty-list<ModelRoute>> $routes      par valeur de rôle : le modèle du rôle, puis ses replis dans l'ordre
+     * @param array<string, Money>                      $perPurpose  par valeur d'usage
+     * @param array<string, DataZone>                   $zones       par valeur d'usage, quand elle n'est pas celle par défaut
+     * @param array<string, non-empty-list<ModelRoute>> $ownRoutes   par valeur d'usage, quand il a son propre modèle
+     * @param array<string, Thinking>                   $ownThinking par valeur d'usage, quand il garde les modèles de son rôle avec sa propre réflexion
+     * @param array<string, int>                        $ownRounds   par valeur d'usage, quand il a ses propres allers-retours
+     * @param array<string, Money>                      $ownAnswers  par valeur d'usage, quand il a son propre plafond par réponse
      */
     private function __construct(
         public array $document,
@@ -34,6 +38,10 @@ final readonly class Settings
         public int $rounds,
         public DataZone $zone,
         private array $zones,
+        private array $ownRoutes = [],
+        private array $ownThinking = [],
+        private array $ownRounds = [],
+        private array $ownAnswers = [],
     ) {
     }
 
@@ -50,6 +58,7 @@ final readonly class Settings
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>},
+         *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float}>,
          * } $document
          */
         $reference = Currency::from($document['currency']);
@@ -63,6 +72,32 @@ final readonly class Settings
             );
         }
 
+        $ownRoutes = [];
+        $ownThinking = [];
+        $ownRounds = [];
+        $ownAnswers = [];
+
+        foreach ($document['purposes'] ?? [] as $purpose => $own) {
+            $thinking = null === $own['thinking'] ? null : Thinking::from($own['thinking']);
+
+            if (null !== $own['model'] && '' !== $own['model']) {
+                $ownRoutes[$purpose] = array_map(
+                    static fn (string $name): ModelRoute => self::routeOf($name, $document['models'][$name], $thinking),
+                    [$own['model'], ...$own['fallbacks']],
+                );
+            } elseif (null !== $thinking) {
+                $ownThinking[$purpose] = $thinking;
+            }
+
+            if (null !== $own['rounds']) {
+                $ownRounds[$purpose] = $own['rounds'];
+            }
+
+            if (null !== $own['answer']) {
+                $ownAnswers[$purpose] = Money::of($own['answer'], $reference);
+            }
+        }
+
         return new self(
             $document,
             new Exchange($reference, $document['exchange_rates']),
@@ -73,6 +108,10 @@ final readonly class Settings
             $document['rounds'] ?? self::DEFAULT_ROUNDS,
             DataZone::from($document['zones']['default'] ?? DataZone::Europe->value),
             array_map(static fn (string $zone): DataZone => DataZone::from($zone), $document['zones']['purposes'] ?? []),
+            $ownRoutes,
+            $ownThinking,
+            $ownRounds,
+            $ownAnswers,
         );
     }
 
@@ -114,9 +153,17 @@ final readonly class Settings
     }
 
     /**
-     * Les modèles qu'un appel de cet usage peut essayer ce jour-là, dans l'ordre : celui du rôle
-     * puis ses replis, sans ceux que le fournisseur a retirés ni ceux qui sortent de la zone de
-     * l'usage.
+     * Le modèle qui sert cet usage, avant tout repli : le sien, ou celui de son rôle.
+     */
+    public function routeFor(Purpose $purpose): ?ModelRoute
+    {
+        return $this->chainOf($purpose)[0] ?? null;
+    }
+
+    /**
+     * Les modèles qu'un appel de cet usage peut essayer ce jour-là, dans l'ordre : le sien ou celui
+     * de son rôle, puis ses replis, sans ceux que le fournisseur a retirés ni ceux qui sortent de
+     * la zone de l'usage.
      *
      * @return list<ModelRoute>
      */
@@ -125,9 +172,42 @@ final readonly class Settings
         $zone = $this->zoneFor($purpose);
 
         return array_values(array_filter(
-            $this->routes[$purpose->role()->value] ?? [],
+            $this->chainOf($purpose),
             static fn (ModelRoute $route): bool => !$route->isRetiredAt($day) && $zone->allows($route->region),
         ));
+    }
+
+    /**
+     * Combien d'allers-retours d'outils une réponse de cet usage peut faire.
+     */
+    public function roundsFor(Purpose $purpose): int
+    {
+        return $this->ownRounds[(string) $purpose->value] ?? $this->rounds;
+    }
+
+    /**
+     * Ce qu'une réponse de cet usage peut dépenser, tous ses appels ensemble.
+     */
+    public function answerCeilingFor(Purpose $purpose): ?Money
+    {
+        return $this->ownAnswers[(string) $purpose->value] ?? $this->answer;
+    }
+
+    /**
+     * @return list<ModelRoute>
+     */
+    private function chainOf(Purpose $purpose): array
+    {
+        $value = (string) $purpose->value;
+
+        if (isset($this->ownRoutes[$value])) {
+            return $this->ownRoutes[$value];
+        }
+
+        $chain = $this->routes[$purpose->role()->value] ?? [];
+        $thinking = $this->ownThinking[$value] ?? null;
+
+        return null === $thinking ? $chain : array_map(static fn (ModelRoute $route): ModelRoute => $route->thinking($thinking), $chain);
     }
 
     /**
@@ -142,7 +222,7 @@ final readonly class Settings
     }
 
     /**
-     * Les noms des modèles que les rôles nomment, replis compris, chacun une fois.
+     * Les noms des modèles que les rôles et les usages nomment, replis compris, chacun une fois.
      *
      * @return list<string>
      */
@@ -150,7 +230,7 @@ final readonly class Settings
     {
         $names = [];
 
-        foreach ($this->routes as $chain) {
+        foreach ([...array_values($this->routes), ...array_values($this->ownRoutes)] as $chain) {
             foreach ($chain as $route) {
                 $names[$route->name] = true;
             }
