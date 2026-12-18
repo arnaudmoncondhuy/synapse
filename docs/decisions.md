@@ -230,6 +230,14 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Une trace qui ne peut pas s'écrire n'arrête jamais l'appel. | `TraceTest::testATraceThatCannotBeWrittenNeverStopsTheCall` |
 | 18/12/2026 | La page de trace d'un appel suit le droit des pages de suivi (`ROLE_ADMIN` par défaut). | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
 
+## Le banc d'essai
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Un cas du banc d'essai n'exécute jamais un outil qui n'est pas en lecture seule, même un outil sans trace dans l'application : il reste en attente et se compte comme appelé. | `AssistantTest::testInARehearsalNoToolThatLeavesATraceRunsEvenOneThatLeavesNoneInTheApplication` |
+| 18/12/2026 | Un modèle comparé au banc est seul essayé, sans repli, et jamais hors de la zone de l'usage. | `PaceSettingsTest::testAModelNamedByTheBenchIsTriedAloneAndOnlyInsideTheZoneOfThePurpose` |
+| 18/12/2026 | Un cas mal écrit arrête le banc avant tout appel, plutôt que de passer pour réussi. | `BundleTest::testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall` |
+
 ## Les tables
 
 | Date | Règle | Test |

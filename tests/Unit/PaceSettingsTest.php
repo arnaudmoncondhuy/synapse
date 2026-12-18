@@ -43,6 +43,16 @@ final class PaceSettingsTest extends TestCase
         self::assertSame([], self::names($settings->routesFor(TestPurpose::Chat, $day, 'rapide')), 'le modèle rapide est servi hors d\'Europe : l\'usage gardé en Europe ne l\'essaie pas');
     }
 
+    public function testAModelNamedByTheBenchIsTriedAloneAndOnlyInsideTheZoneOfThePurpose(): void
+    {
+        $settings = self::settings();
+        $day = new \DateTimeImmutable('2026-12-18');
+
+        self::assertSame(['eu-strong'], self::names($settings->routesFor(TestPurpose::Research, $day, 'rapide', false, 'eu-strong')), 'le modèle nommé l\'emporte sur l\'allure, sans repli');
+        self::assertSame([], self::names($settings->routesFor(TestPurpose::Chat, $day, null, false, 'global-light')), 'l\'usage gardé en Europe n\'essaie pas un modèle servi ailleurs');
+        self::assertSame([], self::names($settings->routesFor(TestPurpose::Research, $day, null, false, 'inconnu')));
+    }
+
     public function testTheQuickPassOfAThreadIsTheOneOfItsPaceOrElseTheOneOfItsPurpose(): void
     {
         $settings = self::settings(['research' => ['quick' => 'light']], ['auto' => ['label' => 'Équilibrée', 'role' => 'strong', 'quick' => 'light']]);

@@ -205,13 +205,21 @@ final readonly class Settings
      * Les modèles qu'un appel de cet usage peut essayer ce jour-là, dans l'ordre : le sien ou celui
      * de son rôle, puis ses replis, sans ceux que le fournisseur a retirés ni ceux qui sortent de
      * la zone de l'usage. Une allure déclarée prend le modèle de son rôle à la place ; une allure
-     * inconnue est sans effet. Pour le passage rapide, ce sont les modèles de son rôle.
+     * inconnue est sans effet. Pour le passage rapide, ce sont les modèles de son rôle. Un modèle
+     * nommé, pour le banc d'essai, est seul essayé, sans repli, et dans la zone de l'usage.
      *
      * @return list<ModelRoute>
      */
-    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null, bool $quick = false): array
+    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null, bool $quick = false, ?string $model = null): array
     {
         $zone = $this->zoneFor($purpose);
+
+        if (null !== $model) {
+            $route = $this->model($model);
+
+            return null === $route || $route->isRetiredAt($day) || !$zone->allows($route->region) ? [] : [$route];
+        }
+
         $chosen = null === $pace ? null : $this->pace($pace);
         $role = $quick ? $this->quickFor($purpose, $pace) : $chosen?->role;
 

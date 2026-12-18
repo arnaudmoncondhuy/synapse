@@ -216,7 +216,7 @@ final readonly class Gateway
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose) ?? throw NoSettings::forRole($purpose->role(), $purpose);
-        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick);
+        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model);
 
         try {
             $this->ceilings->check($settings, $purpose, $context->account);

@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
@@ -451,6 +452,53 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('Une fiche pour les tests.', (string) $archive->getFromName('notes/guides/essai.md'));
         $archive->close();
         unlink($target);
+    }
+
+    public function testABenchCaseSaysWhatTheAnswerMissesAndTheReportCountsEachModel(): void
+    {
+        $this->boot();
+        $this->editor()->save(['ceilings' => ['daily' => 100.0]] + SynapseTestKernel::settings(), 'compte-7');
+        $folder = sys_get_temp_dir().'/synapse-test/bench-'.bin2hex(random_bytes(4));
+        mkdir($folder, recursive: true);
+        file_put_contents($folder.'/cas.yaml', <<<'YAML'
+            - nom: Le salut
+              usage: chat
+              message: Bonjour ?
+              attendu:
+                dit: [bonjour]
+            - nom: Le silence
+              usage: chat
+              message: Bonjour ?
+              attendu:
+                ne_dit_pas: [bonjour]
+            YAML);
+
+        $bench = $this->command('synapse:bench');
+        $bench->execute(['file' => $folder.'/cas.yaml', '--rapport' => $folder.'/rapport.md']);
+        $only = $this->command('synapse:bench');
+        $only->execute(['file' => $folder.'/cas.yaml', '--cas' => 'salut']);
+
+        self::assertSame(1, $bench->getStatusCode(), 'un écart fait échouer la commande');
+        self::assertStringContainsString('la réponse dit « bonjour »', $bench->getDisplay());
+        self::assertStringContainsString('| celui de l\'usage | 1 sur 2 |', (string) file_get_contents($folder.'/rapport.md'));
+        $only->assertCommandIsSuccessful();
+    }
+
+    public function testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall(): void
+    {
+        foreach ([
+            ['- nom: A', 'un cas a un nom, un usage, un message'],
+            ["- nom: A\n  usage: inconnu\n  message: M\n  attendu: {dit: [x]}", '« usage » nomme un usage'],
+            ["- nom: A\n  usage: chat\n  message: M\n  attendu: {contient: [x]}", '« attendu » ne connaît que'],
+            ["- nom: A\n  usage: chat\n  message: M\n  sorte: x\n  attendu: {dit: [x]}", 'seulement les clés'],
+        ] as [$yaml, $expected]) {
+            try {
+                BenchCommand::casesIn($yaml, TestPurpose::class);
+                self::fail('Le cas mal écrit doit être refusé : '.$yaml);
+            } catch (\UnexpectedValueException $refusal) {
+                self::assertStringContainsString($expected, $refusal->getMessage());
+            }
+        }
     }
 
     public function testACommonToolAskedForWithoutWhatItNeedsStopsTheApplication(): void

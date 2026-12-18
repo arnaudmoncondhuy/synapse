@@ -99,7 +99,7 @@ final class GuardedToolbox implements ToolboxInterface
 
         $gesture = is_subclass_of($class, Gesture::class);
 
-        if (($gesture || ($this->outside && !$this->readOnly($toolCall) && !is_subclass_of($class, LeavesNoTrace::class))) && !isset($this->approved[$toolCall->getId()])) {
+        if (($gesture || ($this->outside && !$this->readOnly($toolCall) && !is_subclass_of($class, LeavesNoTrace::class)) || (true === $this->context?->rehearsal && !$this->readOnly($toolCall))) && !isset($this->approved[$toolCall->getId()])) {
             if (++$this->gestures > self::GESTURES_PER_ANSWER) {
                 return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
             }

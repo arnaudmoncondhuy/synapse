@@ -26,6 +26,10 @@ final readonly class CallContext
      *                                  la place de celui de l'usage
      * @param bool        $quick        l'appel est le passage rapide de la réponse : le modèle de son
      *                                  rôle répond
+     * @param string|null $model        un modèle des réglages qui répond à la place de tout autre,
+     *                                  pour le comparer au banc d'essai
+     * @param bool        $rehearsal    la réponse se répète : aucun outil qui laisse une trace ne
+     *                                  s'exécute, il reste en attente d'accord
      */
     public function __construct(
         public ?string $account = null,
@@ -34,6 +38,8 @@ final readonly class CallContext
         public ?string $conversation = null,
         public ?string $pace = null,
         public bool $quick = false,
+        public ?string $model = null,
+        public bool $rehearsal = false,
     ) {
         foreach (['account' => $account, 'subject' => $subject, 'run' => $run, 'conversation' => $conversation] as $field => $value) {
             if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
@@ -49,7 +55,7 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick);
+        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal);
     }
 
     /**
@@ -57,6 +63,6 @@ final readonly class CallContext
      */
     public function quickly(): self
     {
-        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true);
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal);
     }
 }

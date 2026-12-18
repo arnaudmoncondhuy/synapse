@@ -732,9 +732,36 @@ posent leur titre, leur petite feuille de style et leur contenu.
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
+| `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Présente quand `symfony/yaml` est installé. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre
 depuis la page des versions : l'historique garde les deux.
+
+### Le banc d'essai
+
+Un banc d'essai est un fichier YAML : une liste de cas, chacun avec ce que la réponse doit dire,
+ne pas dire, et les outils qu'elle doit appeler ou laisser.
+
+```yaml
+- nom: Le dossier en cours
+  usage: chat
+  consigne: Tu aides une personne à suivre ses dossiers.
+  sujet: dossier:14
+  message: Où en est le dossier 14 ?
+  attendu:
+    dit: [relance]
+    ne_dit_pas: [je ne sais pas]
+    outils: [look_up_record]
+    outils_sans: [close_record]
+    reponse: Il attend la relance du client.
+```
+
+Chaque cas est joué en répétition : un outil qui ne se déclare pas en lecture seule n'est pas
+exécuté, il reste en attente et se compte comme appelé. Rien de ce que le banc joue ne touche
+donc aux données. Un modèle nommé par `--modele` est le seul essayé, sans repli, et seulement
+s'il est servi dans la zone de l'usage. `reponse` demande un juge : l'usage que nomme
+`bench.judge_purpose` lit la réponse contre l'attendu. Chaque passage s'écrit au journal des
+appels ; le coût total s'affiche à la fin.
 
 ## Les règles
 

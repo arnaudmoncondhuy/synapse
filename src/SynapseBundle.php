@@ -8,6 +8,9 @@ use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
+use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
+use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
@@ -91,6 +94,7 @@ use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\RateLimiter\Storage\CacheStorage;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Symfony\Component\Yaml\Yaml;
 use Twig\Environment;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
@@ -176,6 +180,16 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('summary_purpose')
                     ->info('La valeur de l\'usage qui résume le début des fils trop longs. Nul : ce début n\'est plus montré au modèle, qui le sait.')
                     ->defaultNull()
+                ->end()
+                ->arrayNode('bench')
+                    ->info('Le banc d\'essai, joué par la commande synapse:bench.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('judge_purpose')
+                            ->info('La valeur de l\'usage qui juge une réponse contre la réponse attendue. Nul : un cas qui en attend une ne peut pas réussir.')
+                            ->defaultNull()
+                        ->end()
+                    ->end()
                 ->end()
                 ->scalarNode('tool_access')
                     ->info('Le service qui dit si la personne peut utiliser un outil. Par défaut, l\'attribut ToolPermission des outils, accordé par la sécurité de Symfony.')
@@ -350,11 +364,11 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose'])];
+        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose'])];
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
@@ -477,6 +491,23 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.command.report', ReportCommand::class)
             ->args([service(CallLog::class), service(SettingsStore::class), $clock])
             ->tag('console.command');
+
+        $services->set(Bench::class)
+            ->args([
+                service(Assistant::class),
+                service(CallLog::class),
+                service(SettingsStore::class),
+                null === $config['bench']['judge_purpose'] ? null : inline_service(Judge::class)->args([
+                    service(Gateway::class),
+                    inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['bench']['judge_purpose']]),
+                ]),
+            ]);
+
+        if (class_exists(Yaml::class)) {
+            $services->set('synapse.command.bench', BenchCommand::class)
+                ->args([service(Bench::class), service(SettingsStore::class), $config['purposes']])
+                ->tag('console.command');
+        }
 
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class)])
@@ -893,6 +924,24 @@ final class SynapseBundle extends AbstractBundle
                 $clock,
             ])
             ->tag('controller.service_arguments');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function judgePurposeFaults(mixed $purposes, ?string $value): array
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return [];
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return [\sprintf('synapse.bench.judge_purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes)];
+        }
+
+        return Role::Image === $purpose->role() ? [\sprintf('L\'usage « %s », qui juge les réponses, doit demander un rôle qui écrit du texte.', $value)] : [];
     }
 
     /**

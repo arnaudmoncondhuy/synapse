@@ -303,6 +303,25 @@ final class AssistantTest extends TestCase
         self::assertCount(1, $reports->latest());
     }
 
+    public function testInARehearsalNoToolThatLeavesATraceRunsEvenOneThatLeavesNoneInTheApplication(): void
+    {
+        $reports = new InMemoryMissingReports();
+        $assistant = $this->assistant([self::calls('report_missing', ['missing' => 'Un outil de factures.']), new TextResult('Noté.')], extraTools: [new ReportMissingTool($reports, new RunScope(), new MockClock())]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Il manque un outil'), new CallContext(rehearsal: true));
+
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        self::assertSame('report_missing', $paused->pending[0]->call->getName());
+        self::assertSame([], $reports->latest());
+    }
+
+    public function testInARehearsalAToolDeclaredReadOnlyStillRuns(): void
+    {
+        $assistant = $this->assistant([self::calls('ask_person', ['question' => 'Je réponds ?']), new TextResult('…')], extraTools: [new AskPersonTool()]);
+
+        self::assertSame(Ending::EndedByTool, $assistant->answer(TestPurpose::Chat, self::question('Une question'), new CallContext(rehearsal: true))->ending);
+    }
+
     public function testAnAnswerThatMaySearchTheWebAsksBeforeChangingAnything(): void
     {
         $assistant = $this->assistant([self::calls('take_message', ['message' => 'Rappeler Anne']), new TextResult('Fait.')]);
