@@ -1,2 +1,3 @@
 var/
 assets/vendor/
+.env.local

@@ -1,0 +1,325 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
+
+use ArnaudMoncondhuy\Synapse\CallQuery;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\SettingsRejected;
+use Psr\Clock\ClockInterface;
+use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
+use Symfony\Component\Security\Csrf\CsrfToken;
+use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Twig\Environment;
+
+/**
+ * Les pages de suivi de l'IA : la vue d'ensemble, le journal des appels, les dépenses, et les
+ * réglages qui se modifient à l'écran.
+ *
+ * Chaque page demande le droit que l'application a nommé ; sans droit nommé, elle laisse à
+ * l'application le soin de garder l'adresse. Tout ce qui écrit demande en plus le jeton que les
+ * formulaires portent.
+ */
+final readonly class AdminController
+{
+    public const string TOKEN = 'synapse_admin';
+
+    public const string EXPIRED = 'La page a expiré. Rechargez-la, puis recommencez.';
+
+    public const string NOT_JSON = 'Le document n\'est pas un JSON lisible : il y manque sans doute une virgule, un guillemet ou une accolade.';
+
+    public const string NOT_OBJECT = 'Le document doit être un objet JSON, entre accolades.';
+
+    public const string UNWIRED = 'Les pages de suivi de l\'IA demandent symfony/twig-bundle et la protection des formulaires (framework.csrf_protection).';
+
+    public const string SAVED = 'Les réglages sont enregistrés : ils servent dès le prochain appel.';
+
+    /** Ce que la trace d'un appel donne à lire, une rubrique à la fois. */
+    public const array TRACE_VIEWS = ['consigne' => 'Consigne', 'messages' => 'Messages', 'outils' => 'Outils', 'reponse' => 'Réponse', 'brut' => 'Échange brut'];
+
+    /** L'auteur d'une version enregistrée sans compte connecté. */
+    public const string ANONYMOUS = 'écran';
+
+    /**
+     * @param string  $layout le gabarit de l'application que les pages étendent
+     * @param ?string $role   le droit qu'il faut pour les ouvrir, ou nul quand l'application garde l'adresse
+     */
+    public function __construct(
+        private AdminScreen $screen,
+        private SettingsEditor $editor,
+        private ?Environment $twig,
+        private ?CsrfTokenManagerInterface $tokens,
+        private UrlGeneratorInterface $urls,
+        private string $layout,
+        private ?string $role = null,
+        private ?AuthorizationCheckerInterface $authorization = null,
+        private ?TokenStorageInterface $tokenStorage = null,
+        private ?Gateway $gateway = null,
+        private ClockInterface $clock = new NativeClock(),
+    ) {
+    }
+
+    public function overview(): Response
+    {
+        $this->guard();
+
+        return $this->render('overview', 'overview', $this->screen->overview());
+    }
+
+    public function calls(Request $request): Response
+    {
+        $this->guard();
+        $text = static fn (string $value): ?string => '' === trim($value) ? null : trim($value);
+        $purpose = $text($request->query->getString('usage'));
+        $model = $text($request->query->getString('modele'));
+        $account = $text($request->query->getString('compte'));
+        $outcome = Outcome::tryFrom($request->query->getString('issue'));
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $request->query->getString('jour')) ?: null;
+        $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), model: $model, account: $account);
+
+        return $this->render('calls', 'calls', $this->screen->calls($query, $request->query->getInt('page', 1)) + [
+            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? ''],
+        ]);
+    }
+
+    public function call(Request $request, string $id): Response
+    {
+        $this->guard();
+        $view = $request->query->getString('vue');
+
+        return $this->render('call', 'calls', ($this->screen->call($id) ?? throw new NotFoundHttpException()) + [
+            'view' => \array_key_exists($view, self::TRACE_VIEWS) ? $view : array_key_first(self::TRACE_VIEWS),
+            'views' => self::TRACE_VIEWS,
+        ]);
+    }
+
+    public function spending(Request $request): Response
+    {
+        $this->guard();
+        $query = $request->query;
+        $now = $this->clock->now();
+        $today = $now->setTime(0, 0);
+        $period = $query->getString('periode', '30');
+        $month = \DateTimeImmutable::createFromFormat('!Y-m', $query->getString('mois')) ?: null;
+        $from = \DateTimeImmutable::createFromFormat('!Y-m-d', $query->getString('du')) ?: null;
+        $to = \DateTimeImmutable::createFromFormat('!Y-m-d', $query->getString('au')) ?: null;
+
+        $hour = $now->setTime((int) $now->format('H'), 0);
+        $asked = $period;
+
+        [$since, $until, $period] = match (true) {
+            'mois' === $period && null !== $month => [$month, $month->modify('first day of next month'), 'mois'],
+            'dates' === $period && null !== $from && null !== $to && $from <= $to => [$from, min($to->modify('+1 day'), $from->modify(\sprintf('+%d days', AdminScreen::LONGEST))), 'dates'],
+            '24h' === $period => [$hour->modify('-23 hours'), $hour->modify('+1 hour'), '24h'],
+            \in_array($period, ['7', '90'], true) => [$today->modify(\sprintf('-%d days', (int) $period - 1)), $today->modify('+1 day'), $period],
+            default => [$today->modify('-29 days'), $today->modify('+1 day'), '30'],
+        };
+
+        $text = static fn (string $value): ?string => '' === trim($value) ? null : trim($value);
+        $filter = new CallQuery(purpose: $text($query->getString('usage')), model: $text($query->getString('modele')), account: $text($query->getString('compte')));
+        $measure = \array_key_exists($query->getString('mesure'), AdminScreen::MEASURES) ? $query->getString('mesure') : 'cout';
+        $misread = match ($asked) {
+            'dates' => null === $from || null === $to ? 'Il faut les deux dates pour lire une période : la page montre les 30 derniers jours.' : ($from > $to ? 'La première date vient après la seconde : la page montre les 30 derniers jours.' : null),
+            'mois' => null === $month ? 'Ce mois ne se lit pas : la page montre les 30 derniers jours.' : null,
+            default => null,
+        };
+
+        return $this->render('spending', 'spending', $this->screen->spending($since, $until, $filter, $measure) + [
+            'misread' => $misread,
+            'filter' => [
+                'periode' => $period,
+                'mois' => $month?->format('Y-m') ?? '',
+                'du' => $from?->format('Y-m-d') ?? '',
+                'au' => $to?->format('Y-m-d') ?? '',
+                'usage' => $filter->purpose ?? '',
+                'modele' => $filter->model ?? '',
+                'compte' => $filter->account ?? '',
+                'mesure' => $measure,
+            ],
+        ]);
+    }
+
+    public function tools(): Response
+    {
+        $this->guard();
+
+        return $this->render('tools', 'tools', ['tools' => $this->screen->tools()]);
+    }
+
+    public function settings(Request $request): Response
+    {
+        $this->guard();
+
+        if (!$request->isMethod('POST')) {
+            return $this->render('settings', 'settings', $this->screen->settingsView());
+        }
+
+        $this->checkToken($request);
+        $form = $request->request->all();
+
+        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView() + ['form' => $form, 'rejected' => $faults]);
+    }
+
+    public function document(Request $request): Response
+    {
+        $this->guard();
+        if (!$request->isMethod('POST')) {
+            $current = $this->screen->currentDocument();
+
+            return $this->render('document', 'settings', ['json' => null === $current ? "{\n}" : AdminScreen::json($current), 'note' => '']);
+        }
+
+        $this->checkToken($request);
+        $json = $request->request->getString('document');
+        $note = self::note($request->request->all());
+        $again = static fn (array $faults): array => ['json' => $json, 'note' => $note ?? '', 'rejected' => $faults];
+
+        try {
+            $document = json_decode($json, true, 64, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return $this->render('document', 'settings', $again([self::NOT_JSON]), Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if (!\is_array($document) || array_is_list($document) && [] !== $document) {
+            return $this->render('document', 'settings', $again([self::NOT_OBJECT]), Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        /* @var array<string, mixed> $document */
+        return $this->save($document, $note, 'document', $again);
+    }
+
+    public function versions(): Response
+    {
+        $this->guard();
+
+        return $this->render('versions', 'settings', ['versions' => $this->screen->versions()]);
+    }
+
+    public function version(Request $request, string $id): Response
+    {
+        $this->guard();
+        $version = $this->screen->version($id) ?? throw new NotFoundHttpException();
+
+        if (!$request->isMethod('POST')) {
+            return $this->render('version', 'settings', [
+                'version' => AdminScreen::versionRow($version, $this->screen->isCurrent($version) ? $version : null),
+                'json' => AdminScreen::json($version->document),
+            ]);
+        }
+
+        $this->checkToken($request);
+        $note = \sprintf('Retour aux réglages du %s.', $version->savedAt->format('d/m/Y à H:i'));
+
+        return $this->save($version->document, $note, 'version', static fn (array $faults): array => [
+            'version' => AdminScreen::versionRow($version, null),
+            'json' => AdminScreen::json($version->document),
+            'rejected' => $faults,
+        ]);
+    }
+
+    /**
+     * Pose à chaque modèle que les réglages nomment une question d'un mot. Chaque essai se paie,
+     * et s'écrit au journal comme un appel.
+     */
+    public function probe(Request $request): Response
+    {
+        $this->guard();
+        $this->checkToken($request);
+        $results = [];
+
+        foreach ($this->screen->usedModels() as $model) {
+            $started = hrtime(true);
+
+            try {
+                $reason = null === $this->gateway ? 'la porte n\'est pas branchée' : $this->gateway->probe($model);
+            } catch (\Throwable $failure) {
+                $reason = $failure->getMessage();
+            }
+
+            $results[] = ['model' => $model, 'reason' => $reason, 'duration' => number_format((hrtime(true) - $started) / 1e9, 1, ',', ' ').' s'];
+        }
+
+        return $this->render('settings', 'settings', $this->screen->settingsView() + ['probes' => $results]);
+    }
+
+    private function guard(): void
+    {
+        if (null === $this->twig || null === $this->tokens) {
+            throw new \LogicException(self::UNWIRED);
+        }
+
+        if (null === $this->role) {
+            return;
+        }
+
+        if (null === $this->authorization || !$this->authorization->isGranted($this->role)) {
+            throw new AccessDeniedHttpException();
+        }
+    }
+
+    private function checkToken(Request $request): void
+    {
+        if (null === $this->tokens || !$this->tokens->isTokenValid(new CsrfToken(self::TOKEN, $request->request->getString('_token')))) {
+            throw new AccessDeniedHttpException(self::EXPIRED);
+        }
+    }
+
+    /**
+     * @param array<string, mixed>                         $document
+     * @param \Closure(list<string>): array<string, mixed> $again    ce que la page remontre quand les réglages sont refusés
+     */
+    private function save(array $document, ?string $note, string $page, \Closure $again): Response
+    {
+        try {
+            $this->editor->save($document, $this->author(), $note);
+        } catch (SettingsRejected $rejected) {
+            return $this->render($page, 'settings', $again($rejected->faults), Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return new RedirectResponse($this->urls->generate('synapse_admin_settings', ['enregistre' => 1]));
+    }
+
+    private function author(): string
+    {
+        $user = $this->tokenStorage?->getToken()?->getUser();
+
+        return null === $user ? self::ANONYMOUS : $user->getUserIdentifier();
+    }
+
+    /**
+     * @param array<string, mixed> $form
+     */
+    private static function note(array $form): ?string
+    {
+        $note = \is_string($form['note'] ?? null) ? trim($form['note']) : '';
+
+        return '' === $note ? null : mb_substr($note, 0, 500);
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    private function render(string $template, string $tab, array $context, int $status = Response::HTTP_OK): Response
+    {
+        if (null === $this->twig || null === $this->tokens) {
+            throw new \LogicException(self::UNWIRED);
+        }
+
+        return new Response($this->twig->render('@Synapse/admin/'.$template.'.html.twig', $context + [
+            'synapse_layout' => $this->layout,
+            'synapse_tab' => $tab,
+            'synapse_token' => $this->tokens->getToken(self::TOKEN)->getValue(),
+        ]), $status);
+    }
+}

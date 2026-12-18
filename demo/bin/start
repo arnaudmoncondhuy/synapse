@@ -7,6 +7,9 @@ if [ ! -f var/demo.sqlite ]; then
     mkdir -p var
     php bin/console doctrine:schema:create --quiet
     php bin/console synapse:settings:import settings.json
+    if [ -n "${ANTHROPIC_API_KEY:-}" ] || grep -qs '^ANTHROPIC_API_KEY=.' .env.local; then
+        php bin/console synapse:settings:import settings.claude.json
+    fi
 fi
 
 [ -d assets/vendor ] || php bin/console importmap:install

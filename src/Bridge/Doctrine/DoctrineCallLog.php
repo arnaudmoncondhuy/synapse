@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 
+use ArnaudMoncondhuy\Synapse\CallGroup;
+use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Role;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\DBAL\Types\Types;
 
 /**
@@ -116,5 +121,118 @@ final readonly class DoctrineCallLog implements CallLog
                 ];
             }
         })($rows));
+    }
+
+    public function search(CallQuery $query, int $limit = 50, int $offset = 0): array
+    {
+        $rows = $this->where($this->connection->createQueryBuilder()->select('*')->from(self::TABLE), $query)
+            ->orderBy('started_at', 'DESC')
+            ->addOrderBy('id', 'DESC')
+            ->setMaxResults(max(1, $limit))
+            ->setFirstResult(max(0, $offset))
+            ->executeQuery()
+            ->fetchAllAssociative();
+
+        return array_map(self::recordOf(...), $rows);
+    }
+
+    public function count(CallQuery $query): int
+    {
+        return (int) $this->where($this->connection->createQueryBuilder()->select('COUNT(*)')->from(self::TABLE), $query)->fetchOne();
+    }
+
+    /**
+     * Les appels se relisent un à un, sans ce qu'ils ne disent pas d'eux-mêmes : grouper par jour
+     * ou par heure ne s'écrit pas de la même façon d'une base à l'autre.
+     */
+    public function breakdown(CallQuery $query, CallGrouping $by): array
+    {
+        $rows = $this->where($this->connection->createQueryBuilder()->select('*')->from(self::TABLE), $query)
+            ->executeQuery()
+            ->iterateAssociative();
+
+        return CallGroup::fold((static function (iterable $rows): \Generator {
+            foreach ($rows as $row) {
+                yield self::recordOf($row);
+            }
+        })($rows), $by);
+    }
+
+    public function get(string $id): ?CallRecord
+    {
+        $row = $this->connection->createQueryBuilder()
+            ->select('*')
+            ->from(self::TABLE)
+            ->where('id = :id')
+            ->setParameter('id', $id)
+            ->fetchAssociative();
+
+        return false === $row ? null : self::recordOf($row);
+    }
+
+    private function where(QueryBuilder $builder, CallQuery $query): QueryBuilder
+    {
+        if (null !== $query->purpose) {
+            $builder->andWhere('purpose = :purpose')->setParameter('purpose', $query->purpose);
+        }
+
+        if (null !== $query->outcome) {
+            $builder->andWhere('outcome = :outcome')->setParameter('outcome', $query->outcome->value);
+        }
+
+        if (null !== $query->since) {
+            $builder->andWhere('started_at >= :since')->setParameter('since', $query->since, Types::DATETIME_IMMUTABLE);
+        }
+
+        if (null !== $query->until) {
+            $builder->andWhere('started_at < :until')->setParameter('until', $query->until, Types::DATETIME_IMMUTABLE);
+        }
+
+        if (null !== $query->run) {
+            $builder->andWhere('run = :run')->setParameter('run', $query->run);
+        }
+
+        if (null !== $query->model) {
+            $builder->andWhere('model = :model')->setParameter('model', $query->model);
+        }
+
+        if (null !== $query->account) {
+            $builder->andWhere('account = :account')->setParameter('account', $query->account);
+        }
+
+        return $builder;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private static function recordOf(array $row): CallRecord
+    {
+        $text = static fn (string $column): ?string => null === $row[$column] ? null : (string) $row[$column];
+
+        return new CallRecord(
+            (string) $row['id'],
+            (string) $row['purpose'],
+            Role::from((string) $row['role']),
+            (string) $row['model'],
+            $text('region'),
+            new \DateTimeImmutable((string) $row['started_at']),
+            (int) $row['duration_ms'],
+            Outcome::from((string) $row['outcome']),
+            (int) $row['input_tokens'],
+            (int) $row['cache_read_tokens'],
+            (int) $row['cache_write_tokens'],
+            (int) $row['output_tokens'],
+            (int) $row['thinking_tokens'],
+            (int) $row['searches'],
+            (int) $row['cost_micros'],
+            Currency::from((string) $row['currency']),
+            (int) $row['reference_cost_micros'],
+            Currency::from((string) $row['reference_currency']),
+            $text('error'),
+            $text('account'),
+            $text('subject'),
+            $text('run'),
+        );
     }
 }

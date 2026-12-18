@@ -126,6 +126,30 @@ avec ce qu'elle remplace.
 | 17/12/2026 | Une décision qui laisse un geste sans réponse est refusée avant que rien ne commence : le geste attend toujours. | `ChatPagesTest::testADecisionThatLeavesAGestureUndecidedIsRefusedBeforeAnythingStarts` |
 | 17/12/2026 | Après avoir renommé ou jeté un fil, on revient à la page d'où vient le formulaire, jamais à une adresse d'un autre site. | `ChatPagesTest::testRenamingAndTrashingGoBackToThePageTheFormCameFrom` |
 
+## Les pages de suivi
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Les pages de suivi restent fermées tant que la sécurité de l'application n'accorde pas le droit qu'elle a nommé (`ROLE_ADMIN` par défaut) ; seule une application qui écrit `role: null` les garde elle-même. | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
+| 18/12/2026 | Un réglage changé à l'écran crée une version nouvelle qui dit qui l'a faite, et sert dès l'appel suivant. | `AdminPagesTest::testSettingsChangedOnScreenServeFromTheNextCallAsANewVersionThatSaysWhoSavedIt` |
+| 18/12/2026 | Un réglage qui laisserait un appel sans modèle, ou un document illisible, est refusé à l'écran en nommant la faute, et rien n'est enregistré. | `AdminPagesTest::testSettingsThatWouldLeaveACallWithoutAModelAreRefusedOnScreenAndNothingIsSaved` |
+| 18/12/2026 | Revenir à une version passée l'enregistre à nouveau : rien ne s'efface. | `AdminPagesTest::testGoingBackToAPastVersionSavesItAgainWithoutErasingAnything` |
+| 18/12/2026 | Tout ce qui écrit dans les pages de suivi demande le jeton du formulaire. | `AdminPagesTest::testEverythingThatWritesOnTheseScreensAsksForTheFormToken` |
+| 18/12/2026 | Un usage écrit `partie.type` se compte aussi sous sa partie : les dépenses se lisent par partie de l'application dès qu'un appel de la période en porte une. | `CallGroupTest::testAPurposeWrittenWithADotIsCountedUnderItsPartOfTheApplication`, `AdminPagesTest::testSpendingIsBrokenDownByModelPartOfTheApplicationPurposeAccountAndReason` |
+| 18/12/2026 | La page des outils ne montre que l'effet qu'un outil déclare : un outil qui ne dit rien n'est présenté ni comme destructeur ni comme inoffensif. | `AdminPagesTest::testTheToolsPageShowsWhatTheModelReadsAndOnlyTheEffectEachToolDeclares` |
+
+## Les traces
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Le contenu d'un appel (consigne, messages, outils, réponse, échange brut) ne va jamais dans le journal, mais dans une table de traces à part, reliée à sa ligne. | `TraceTest::testEveryCallLeavesATraceOfWhatLeftAndWhatCameBackUnderItsLineInTheLog` |
+| 18/12/2026 | Les traces s'écrivent en développement, et restent coupées en production tant que l'application ne les allume pas. | `AdminPagesTest::testTracesAreWrittenInDevelopmentAndStayOffInProductionUnlessTheApplicationSwitchesThemOn` |
+| 18/12/2026 | Une trace masque les secrets et ne garde d'un fichier que sa taille. | `TraceTest::testATraceMasksSecretsAndKeepsOnlyTheSizeOfAFile` |
+| 18/12/2026 | L'échange brut ne relève jamais les en-têtes HTTP, où sont les clés. | `TraceTest::testTheRawExchangeComesFromATracedHttpClientWithoutItsHeadersNorTheBytesOfItsFiles` |
+| 18/12/2026 | Une trace s'efface d'elle-même après le nombre de jours que l'application garde (7 par défaut). | `TraceTest::testATraceIsErasedOnceItIsOlderThanTheDaysItIsKept` |
+| 18/12/2026 | Une trace qui ne peut pas s'écrire n'arrête jamais l'appel. | `TraceTest::testATraceThatCannotBeWrittenNeverStopsTheCall` |
+| 18/12/2026 | La page de trace d'un appel suit le droit des pages de suivi (`ROLE_ADMIN` par défaut). | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
+
 ## Les tables
 
 | Date | Règle | Test |

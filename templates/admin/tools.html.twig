@@ -1,0 +1,71 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_intro %}<p class="app-muted">Les outils que l'application peut proposer au modèle, tels qu'il les lit : leur description, leurs paramètres et le droit qu'ils demandent. Ceux qui risquent de l'égarer passent en tête.</p>{% endblock %}
+
+{% block synapse_admin %}
+    {% set alerted = tools|filter(tool => tool.alerts is not empty)|length %}
+
+    {% if tools is empty %}
+        <div class="app-empty">
+            <p class="app-empty-title">Aucun outil</p>
+            <p class="app-muted">L'application ne propose aucun outil au modèle.</p>
+        </div>
+    {% else %}
+        {% if alerted %}
+            <div class="app-alert" data-tone="warning">
+                <p>{{ alerted > 1 ? alerted ~ ' outils sur ' ~ tools|length ~ ' sont à revoir' : 'Un outil sur ' ~ tools|length ~ ' est à revoir' }} : une description trop maigre, un paramètre sans explication ou un geste sans garde risquent d'égarer le modèle.</p>
+            </div>
+        {% else %}
+            <p class="app-muted">{{ tools|length }} outil{{ tools|length > 1 ? 's' : '' }}, tous décrits assez pour que le modèle sache s'en servir.</p>
+        {% endif %}
+
+        <div>
+        {% for tool in tools %}
+            <details class="app-accordion">
+                <summary><span class="app-row">
+                    <code>{{ tool.name }}</code>
+                    {% if tool.tone %}<span class="app-badge" data-tone="{{ tool.tone }}">{{ tool.effect }}</span>{% else %}<span class="app-badge">{{ tool.effect }}</span>{% endif %}
+                    {% if tool.confirmed %}<span class="app-badge">demande confirmation</span>{% endif %}
+                    {% if tool.alerts is not empty %}<span class="app-badge" data-tone="warning">à revoir</span>{% endif %}
+                </span></summary>
+                <div class="app-accordion-body app-stack">
+                    {% if tool.alerts is not empty %}
+                        <div class="app-alert" data-tone="warning">
+                            <ul>{% for alert in tool.alerts %}<li>{{ alert }}</li>{% endfor %}</ul>
+                        </div>
+                    {% endif %}
+                    <div>
+                        <p class="app-field-label">Ce que le modèle lit</p>
+                        <pre class="synapse-code">{{ tool.description }}</pre>
+                    </div>
+                    <dl class="app-dl">
+                        <dt>Son effet</dt><dd>{{ tool.tone ? tool.effect : 'l\'outil ne dit pas s\'il lit, écrit ou détruit' }}{% if tool.confirmed %}, et la personne confirme chaque geste avant qu'il parte{% endif %}</dd>
+                        <dt>Droit demandé</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% else %}aucun : tout compte qui parle au modèle peut s'en servir{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
+                        <dt>Code</dt><dd><code>{{ tool.class }}</code></dd>
+                    </dl>
+                    {% if tool.parameters is not empty %}
+                        <div class="app-table-wrap">
+                            <table class="app-table" data-stack="labels">
+                                <thead><tr><th scope="col">Paramètre</th><th scope="col">Type</th><th scope="col">Requis</th><th scope="col">Par défaut</th><th scope="col">Description</th></tr></thead>
+                                <tbody>
+                                    {% for parameter in tool.parameters %}
+                                        <tr>
+                                            <td data-label="Paramètre" class="synapse-nowrap"><code>{{ parameter.name }}</code></td>
+                                            <td data-label="Type">{{ parameter.type }}{% if parameter.values %} <span class="app-muted">: {{ parameter.values }}</span>{% endif %}</td>
+                                            <td data-label="Requis">{{ parameter.required ? 'oui' : 'non' }}</td>
+                                            <td data-label="Par défaut">{{ parameter.default ?? '—' }}</td>
+                                            <td data-label="Description">{{ parameter.description ?: '—' }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <p class="app-muted">Il ne prend aucun paramètre.</p>
+                    {% endif %}
+                </div>
+            </details>
+        {% endfor %}
+        </div>
+    {% endif %}
+{% endblock %}

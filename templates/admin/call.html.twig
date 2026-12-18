@@ -1,0 +1,140 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_heading %}Appel du {{ call.at }}{% endblock %}
+
+{% block synapse_admin %}
+    <div class="synapse-toolbar">
+        <a href="{{ path('synapse_admin_calls') }}">← Tous les appels</a>
+        <span class="app-muted">·</span>
+        <code class="app-muted">{{ call.id }}</code>
+        <button type="button" class="app-btn" data-variant="ghost" data-size="sm" hidden
+                data-controller="copy" data-action="copy#copy" data-copy-text-value="{{ call.id }}" data-copy-done-value="Copié">
+            <span data-copy-target="label" aria-live="polite">Copier l'identifiant</span>
+        </button>
+    </div>
+
+    <div class="app-grid" data-cols="2">
+        <section class="app-card">
+            <h2 class="app-card-title">L'appel</h2>
+            <dl class="app-dl">
+                <dt>Issue</dt><dd>{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}</dd>
+                <dt>Usage</dt><dd>{{ call.purpose|replace({'.': ' · '}) }} <span class="app-muted">· rôle {{ call.role }}</span></dd>
+                <dt>Modèle</dt><dd>{{ call.model }}{% if call.region %} <span class="app-muted">· {{ call.region }}</span>{% endif %}</dd>
+                <dt>Durée</dt><dd class="app-tabular-nums">{{ call.duration }}</dd>
+                {% if call.account %}<dt>Compte</dt><dd>{{ call.account }}</dd>{% endif %}
+                {% if call.subject %}<dt>Sujet</dt><dd>{{ call.subject }}</dd>{% endif %}
+            </dl>
+        </section>
+        <section class="app-card">
+            <h2 class="app-card-title">Ce qu'il a consommé</h2>
+            <dl class="app-dl">
+                <dt>Coût</dt><dd class="app-tabular-nums">{{ call.invoice }}{% if call.converted %} <span class="app-muted">· {{ call.reference }} dans la monnaie des plafonds</span>{% endif %}</dd>
+                <dt>Tokens lus</dt><dd class="app-tabular-nums">{{ call.input|number_format(0, ',', ' ') }}{% if call.cache_read or call.cache_write %}<br><span class="app-muted">dont {{ call.cache_read|number_format(0, ',', ' ') }} relus dans le cache, à prix réduit, et {{ call.cache_write|number_format(0, ',', ' ') }} mis en cache</span>{% endif %}</dd>
+                <dt>Tokens écrits</dt><dd class="app-tabular-nums">{{ call.output|number_format(0, ',', ' ') }}{% if call.thinking_tokens %}<br><span class="app-muted">dont {{ call.thinking_tokens|number_format(0, ',', ' ') }} de réflexion</span>{% endif %}</dd>
+                {% if call.searches %}<dt>Recherches</dt><dd class="app-tabular-nums">{{ call.searches }}</dd>{% endif %}
+            </dl>
+        </section>
+    </div>
+
+    <section class="app-card app-stack" id="trace">
+        <div>
+            <h2 class="app-card-title">Ce qui est parti, et ce qui est revenu</h2>
+            <p class="app-card-meta">Les secrets y sont masqués, et les fichiers joints réduits à leur taille.</p>
+        </div>
+        {% if trace is null %}
+            <p class="app-muted">{{ tracing ? 'Cet appel n\'a pas de trace : elle a été effacée, ou il est parti avant que les traces s\'écrivent.' : 'Les traces ne s\'écrivent pas ici : l\'application ne les a pas allumées (synapse.traces.enabled).' }}</p>
+        {% else %}
+            <nav class="synapse-toolbar" aria-label="Rubriques de la trace">
+                {% for key, label in views %}
+                    <a class="app-btn" data-variant="{{ key == view ? 'subtle' : 'ghost' }}" data-size="sm" href="{{ path('synapse_admin_call', {id: call.id, vue: key}) }}#trace"{% if key == view %} aria-current="page"{% endif %}>{{ label }}</a>
+                {% endfor %}
+            </nav>
+
+            {% if view == 'consigne' %}
+                {% if trace.system %}<pre class="synapse-code">{{ trace.system }}</pre>{% else %}<p class="app-muted">Cet appel n'avait pas de consigne.</p>{% endif %}
+            {% elseif view == 'messages' %}
+                {% for message in trace.messages %}
+                    <div class="app-stack synapse-tight">
+                        <p class="app-row">
+                            <span class="app-badge"{% if message.role == 'assistant' %} data-tone="accent"{% elseif message.role == 'tool' %} data-tone="info"{% endif %}>{{ {user: 'personne', assistant: 'modèle', tool: 'résultat d\'outil'}[message.role] ?? message.role }}</span>
+                            {% if message.tool %}<code>{{ message.tool }}</code>{% endif %}
+                            {% if message.files %}<span class="app-muted">{{ message.files }} fichier{{ message.files > 1 ? 's' : '' }} joint{{ message.files > 1 ? 's' : '' }}</span>{% endif %}
+                        </p>
+                        <pre class="synapse-code">{{ message.text ?: '—' }}</pre>
+                    </div>
+                {% else %}
+                    <p class="app-muted">Aucun message.</p>
+                {% endfor %}
+            {% elseif view == 'outils' %}
+                <h3>Ce que la réponse demande</h3>
+                {% for asked in trace.toolCalls %}
+                    <div class="app-stack synapse-tight">
+                        <p><span class="app-badge" data-tone="info">{{ asked.name }}</span> <span class="app-muted">ce qu'il reçoit</span></p>
+                        <pre class="synapse-code">{{ asked.arguments }}</pre>
+                        <p class="app-muted">ce qu'il a rendu</p>
+                        <pre class="synapse-code">{{ tool_results[loop.index0] ?? 'Rien de relevé : l\'appel suivant de la réponse n\'a pas de trace.' }}</pre>
+                    </div>
+                {% else %}
+                    <p class="app-muted">La réponse ne demande aucun outil.</p>
+                {% endfor %}
+
+                <h3>Les outils proposés au modèle ({{ trace.tools|length }})</h3>
+                {% for tool in trace.tools %}
+                    <details class="app-accordion">
+                        <summary><code>{{ tool.name }}</code></summary>
+                        <div class="app-accordion-body app-stack synapse-tight">
+                            <pre class="synapse-code">{{ tool.description }}</pre>
+                            {% if tool.parameters %}<pre class="synapse-code">{{ tool.parameters }}</pre>{% endif %}
+                        </div>
+                    </details>
+                {% else %}
+                    <p class="app-muted">Aucun outil n'était proposé.</p>
+                {% endfor %}
+            {% elseif view == 'reponse' %}
+                {% if trace.finish %}
+                    {% set finish = {end_turn: 'le modèle a fini sa réponse', stop: 'le modèle a fini sa réponse', tool_use: 'le modèle attend le résultat des outils qu\'il demande', tool_calls: 'le modèle attend le résultat des outils qu\'il demande', max_tokens: 'la réponse a atteint la longueur permise, et s\'est coupée', length: 'la réponse a atteint la longueur permise, et s\'est coupée', refusal: 'le modèle a refusé de répondre', safety: 'le fournisseur a bloqué la réponse'}[trace.finish|lower] ?? null %}
+                    <p class="app-muted">{{ finish ? finish|capitalize ~ '.' : 'Arrêt du modèle :' }} <code>{{ trace.finish }}</code></p>
+                {% endif %}
+                {% if trace.answer %}<pre class="synapse-code">{{ trace.answer }}</pre>{% else %}<p class="app-muted">Pas de texte dans la réponse{{ trace.toolCalls is not empty ? ' : elle demande des outils' : '' }}.</p>{% endif %}
+            {% else %}
+                <h3>La demande</h3>
+                {% if trace.request %}<pre class="synapse-code">{{ trace.request }}</pre>{% else %}<p class="app-muted">Le client HTTP de cette plateforme n'est pas tracé (synapse.traces.http_clients).</p>{% endif %}
+                <h3>La réponse</h3>
+                {% if trace.response %}<pre class="synapse-code">{{ trace.response }}</pre>{% else %}<p class="app-muted">Aucune réponse relevée.</p>{% endif %}
+            {% endif %}
+        {% endif %}
+    </section>
+
+    {% if run|length > 1 %}
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">La réponse entière</h2>
+                <p class="app-card-meta">Les {{ run|length }} appels de la même réponse, dans l'ordre : {{ run_spent }} en tout.</p>
+            </div>
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack>
+                    <thead>
+                        <tr>
+                            <th scope="col">Quand</th>
+                            <th scope="col">Modèle</th>
+                            <th scope="col" data-numeric>Durée</th>
+                            <th scope="col" data-numeric>Coût</th>
+                            <th scope="col"><span class="app-sr-only">Issue</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for step in run %}
+                            <tr{% if step.id == call.id %} aria-selected="true"{% endif %}>
+                                <td data-slot="title" class="synapse-nowrap">{% if step.id == call.id %}<span class="app-tabular-nums">{{ step.time }}</span> <span class="app-muted">· cet appel</span>{% else %}<a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: step.id}) }}">{{ step.time }}</a>{% endif %}</td>
+                                <td data-slot="detail" class="synapse-nowrap">{{ step.model }}</td>
+                                <td class="app-tabular-nums" data-numeric>{{ step.duration }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ step.spent }}</td>
+                                <td>{% if not step.answered %}{{ include('@Synapse/admin/_outcome.html.twig', {call: step}, with_context = false) }}{% endif %}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}

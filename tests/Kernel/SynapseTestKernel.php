@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
@@ -50,8 +51,9 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withBackends = false,
         private readonly bool $withClock = false,
         private readonly bool $withChat = false,
+        bool $debug = true,
     ) {
-        parent::__construct('test', true);
+        parent::__construct('test', $debug);
     }
 
     /**
@@ -71,7 +73,7 @@ final class SynapseTestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug]));
     }
 
     public function getProjectDir(): string
@@ -123,6 +125,7 @@ final class SynapseTestKernel extends Kernel
     {
         if ($this->withChat) {
             $routes->import(\dirname(__DIR__, 2).'/config/routes/chat.php')->prefix('/assistant');
+            $routes->import(\dirname(__DIR__, 2).'/config/routes/admin.php')->prefix('/ia');
         }
     }
 
@@ -161,6 +164,7 @@ final class SynapseTestKernel extends Kernel
         $services->set('logger', NullLogger::class);
         $services->alias('test.gateway', Gateway::class)->public();
         $services->alias('test.call_log', CallLog::class)->public();
+        $services->alias('test.call_traces', CallTraces::class)->public();
         $services->alias('test.settings_store', SettingsStore::class)->public();
         $services->alias('test.editor', SettingsEditor::class)->public();
         $services->alias('test.assistant', Assistant::class)->public();

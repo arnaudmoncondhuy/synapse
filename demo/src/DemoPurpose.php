@@ -9,7 +9,7 @@ use ArnaudMoncondhuy\Synapse\Role;
 
 enum DemoPurpose: string implements Purpose
 {
-    case Chat = 'chat';
+    case Chat = 'assistant.chat';
 
     public function role(): Role
     {

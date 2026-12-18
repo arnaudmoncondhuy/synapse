@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+
+/*
+ * Les adresses des pages de suivi de l'IA. Une application les branche d'une ligne, sous le
+ * préfixe qu'elle choisit :
+ *
+ *     synapse_admin:
+ *         resource: '@SynapseBundle/config/routes/admin.php'
+ *         prefix: /ia
+ */
+return static function (RoutingConfigurator $routes): void {
+    $routes->add('synapse_admin', '/')
+        ->controller([AdminController::class, 'overview'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_calls', '/appels')
+        ->controller([AdminController::class, 'calls'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_call', '/appels/{id}')
+        ->controller([AdminController::class, 'call'])
+        ->methods(['GET'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
+    $routes->add('synapse_admin_spending', '/depenses')
+        ->controller([AdminController::class, 'spending'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_tools', '/outils')
+        ->controller([AdminController::class, 'tools'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_settings', '/reglages')
+        ->controller([AdminController::class, 'settings'])
+        ->methods(['GET', 'POST']);
+
+    $routes->add('synapse_admin_document', '/reglages/document')
+        ->controller([AdminController::class, 'document'])
+        ->methods(['GET', 'POST']);
+
+    $routes->add('synapse_admin_probe', '/reglages/essai')
+        ->controller([AdminController::class, 'probe'])
+        ->methods(['POST']);
+
+    $routes->add('synapse_admin_versions', '/reglages/versions')
+        ->controller([AdminController::class, 'versions'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_version', '/reglages/versions/{id}')
+        ->controller([AdminController::class, 'version'])
+        ->methods(['GET', 'POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+};

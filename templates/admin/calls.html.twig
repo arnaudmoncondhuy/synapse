@@ -1,0 +1,102 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_intro %}<p class="app-muted">Chaque appel au modèle, le plus récent d'abord. Le journal ne garde ni la consigne ni les messages : seulement qui, quoi, combien.</p>{% endblock %}
+
+{% block synapse_admin %}
+    {% set kept = filter|filter(value => value != '') %}
+    {% set narrowing = {usage: 'Usage', modele: 'Modèle', compte: 'Compte', issue: 'Issue', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
+
+    <div class="synapse-toolbar">
+        <details class="app-menu" data-controller="menu" data-align="start">
+            <summary class="app-btn" data-variant="subtle" data-size="sm">Filtrer{% if narrowing is not empty %} <span class="app-badge" data-tone="accent">{{ narrowing|length }}</span>{% endif %}</summary>
+            <div class="app-menu-panel">
+                <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_calls') }}">
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-calls-purpose">Usage</label>
+                        <select id="synapse-calls-purpose" name="usage">
+                            <option value="">Tous</option>
+                            {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|replace({'.': ' · '}) }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-calls-model">Modèle</label>
+                        <select id="synapse-calls-model" name="modele">
+                            <option value="">Tous</option>
+                            {% for name in models %}<option value="{{ name }}"{% if name == filter.modele %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-calls-outcome">Issue</label>
+                        <select id="synapse-calls-outcome" name="issue">
+                            <option value="">Toutes</option>
+                            {% for value, label in outcomes %}<option value="{{ value }}"{% if value == filter.issue %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-calls-account">Compte</label>
+                        <input id="synapse-calls-account" name="compte" value="{{ filter.compte }}" placeholder="Tous">
+                    </div>
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-calls-day">Jour</label>
+                        <input id="synapse-calls-day" type="date" name="jour" value="{{ filter.jour }}">
+                    </div>
+                    <button class="app-btn" type="submit">Filtrer</button>
+                </form>
+            </div>
+        </details>
+        {% for key, label in narrowing %}
+            {% set shown = key == 'usage' ? filter[key]|replace({'.': ' · '}) : (key == 'issue' ? outcomes[filter[key]] : (key == 'jour' ? filter[key]|date('d/m/Y') : filter[key])) %}
+            <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_calls', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ shown }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
+        {% endfor %}
+        {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls') }}">Tout ôter</a>{% endif %}
+        <span class="app-muted">{{ total }} appel{{ total > 1 ? 's' : '' }}{% if pages > 1 %} · page {{ page }} sur {{ pages }}{% endif %}</span>
+    </div>
+
+    {% if calls is empty %}
+        <div class="app-empty">
+            <p class="app-empty-title">Aucun appel</p>
+            <p class="app-muted">{{ narrowing is empty ? 'L\'application n\'a encore appelé aucun modèle.' : 'Aucun appel ne répond à ces filtres.' }}</p>
+        </div>
+    {% else %}
+        {% set today = 'now'|date('d/m') %}
+        <div class="app-table-wrap">
+            <table class="app-table" data-stack>
+                <thead>
+                    <tr>
+                        <th scope="col">Quand</th>
+                        <th scope="col">Usage et modèle</th>
+                        <th scope="col" data-numeric>Durée</th>
+                        <th scope="col" class="synapse-nowrap" data-numeric>Tokens <abbr title="lus, puis écrits">lus → écrits</abbr></th>
+                        <th scope="col" data-numeric>Coût</th>
+                        <th scope="col"><span class="app-sr-only">Issue</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for call in calls %}
+                        <tr>
+                            <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: call.id}) }}" title="{{ call.at }}">{% if call.day != today %}<span class="app-muted">{{ call.day }}</span> {% endif %}{{ call.time }}</a></td>
+                            <td data-slot="detail">{{ call.purpose|replace({'.': ' · '}) }} <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
+                            <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.duration }}</td>
+                            <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
+                            <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ call.spent }}</td>
+                            <td>{% if not call.answered %}{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+
+    {% if pages > 1 %}
+        {% set query = filter|filter((value) => value != '') %}
+        <nav aria-label="Pages du journal">
+            <ol class="app-pagination">
+                <li>{% if page > 1 %}<a class="app-pagination-item" href="{{ path('synapse_admin_calls', query|merge({page: page - 1})) }}">Précédente</a>{% else %}<a class="app-pagination-item" aria-disabled="true">Précédente</a>{% endif %}</li>
+                {% for number in max(1, page - 2)..min(pages, page + 2) %}
+                    <li><a class="app-pagination-item" href="{{ path('synapse_admin_calls', query|merge({page: number})) }}"{% if number == page %} aria-current="page"{% endif %}>{{ number }}</a></li>
+                {% endfor %}
+                <li>{% if page < pages %}<a class="app-pagination-item" href="{{ path('synapse_admin_calls', query|merge({page: page + 1})) }}">Suivante</a>{% else %}<a class="app-pagination-item" aria-disabled="true">Suivante</a>{% endif %}</li>
+            </ol>
+        </nav>
+    {% endif %}
+{% endblock %}

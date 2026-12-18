@@ -247,7 +247,7 @@ final class BundleTest extends TestCase
 
         self::assertMatchesRegularExpression('/chat\s+\|\s+scripted-light \(global\)\s+\|\s+2\s+\|\s+0\s+\|\s+[0-9,]+ s \/ [0-9,]+ s\s+\|/u', $display);
         self::assertStringContainsString('total du jour', $display);
-        self::assertStringContainsString('plafond 1,5000 USD', $display);
+        self::assertStringContainsString('plafond 1,50 USD', $display);
     }
 
     public function testVertexServedByThePackageIsARegionalPlatformTheSettingsMayName(): void

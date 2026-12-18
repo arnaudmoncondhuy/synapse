@@ -1,0 +1,23 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_heading %}La version du {{ version.saved_at }}{% endblock %}
+
+{% block synapse_intro %}<p class="app-muted">Par {{ version.author }}{% if version.note %} — « {{ version.note }} »{% endif %}.</p>{% endblock %}
+
+{% block synapse_admin %}
+    <p><a href="{{ path('synapse_admin_versions') }}">← Les versions</a></p>
+
+    {{ include('@Synapse/admin/_faults.html.twig', {rejected: rejected ?? []}, with_context = false) }}
+
+    {% if version.current %}
+        <p class="app-alert" data-tone="success">C'est la version en vigueur.</p>
+    {% else %}
+        <form class="app-row" method="post" action="{{ path('synapse_admin_version', {id: version.id}) }}">
+            <input type="hidden" name="_token" value="{{ synapse_token }}">
+            <button class="app-btn" type="submit">Revenir à cette version</button>
+            <span class="app-muted">Elle sera enregistrée à nouveau, comme une version nouvelle.</span>
+        </form>
+    {% endif %}
+
+    <pre class="synapse-code">{{ json }}</pre>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_heading %}Le document des réglages{% endblock %}
+
+{% block synapse_intro %}<p class="app-muted">Tout ce que les réglages disent, en JSON : les modèles, leurs prix datés, les rôles, les usages, les zones et les plafonds. Rien ne s'enregistre tant qu'un usage resterait sans modèle, un modèle sans prix ou une monnaie sans taux.</p>{% endblock %}
+
+{% block synapse_admin %}
+    <p><a href="{{ path('synapse_admin_settings') }}">← Les réglages</a></p>
+
+    {{ include('@Synapse/admin/_faults.html.twig', {rejected: rejected ?? []}, with_context = false) }}
+
+    <form class="app-stack" method="post" action="{{ path('synapse_admin_document') }}">
+        <input type="hidden" name="_token" value="{{ synapse_token }}">
+        <div class="app-field">
+            <label class="app-field-label" for="synapse-document">Le document</label>
+            <textarea id="synapse-document" class="synapse-code" name="document" rows="30" spellcheck="false">{{ json }}</textarea>
+        </div>
+        <div class="app-field">
+            <label class="app-field-label" for="synapse-document-note">Pourquoi ce changement</label>
+            <input id="synapse-document-note" name="note" maxlength="500" value="{{ note }}">
+        </div>
+        <div class="app-row">
+            <button class="app-btn" type="submit">Enregistrer</button>
+            <a class="app-btn" data-variant="subtle" href="{{ path('synapse_admin_settings') }}">Annuler</a>
+        </div>
+    </form>
+{% endblock %}

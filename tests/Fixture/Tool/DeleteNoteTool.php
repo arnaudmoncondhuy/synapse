@@ -6,8 +6,9 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
+use Symfony\AI\Platform\Tool\ToolEffectHints;
 
-#[AsTool('delete_note', 'Supprime une note.')]
+#[AsTool('delete_note', 'Supprime une note.', effectHints: new ToolEffectHints(destructiveHint: true))]
 final class DeleteNoteTool implements Gesture
 {
     /** @var list<int> */

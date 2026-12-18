@@ -1,0 +1,230 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{# Les champs qu'un formulaire ne montre pas, pour qu'il ne perde pas le reste du choix. #}
+{% macro keep(filter, keys) %}
+    {% for key in keys %}{% if filter[key] != '' %}<input type="hidden" name="{{ key }}" value="{{ filter[key] }}">{% endif %}{% endfor %}
+{% endmacro %}
+
+{% block synapse_intro %}<p class="app-muted">Ce que l'IA a coûté sur la période choisie, son cours dans le temps, et où la dépense est partie.</p>{% endblock %}
+
+{% block synapse_admin %}
+    {% set kept = filter|filter(value => value != '') %}
+    {% set narrowing = {modele: 'Modèle', usage: 'Usage', compte: 'Compte'}|filter((label, key) => filter[key] != '') %}
+    {% set quick = periods|filter(period => period.value not in ['mois', 'dates']) %}
+    {% set other = filter.periode in ['mois', 'dates'] %}
+
+    <div class="synapse-toolbar">
+        <form method="get" action="{{ path('synapse_admin_spending') }}" data-controller="autosubmit">
+            {{ _self.keep(filter, ['modele', 'usage', 'compte', 'mesure']) }}
+            <div class="app-segmented" role="radiogroup" aria-label="Période">
+                    {% for period in quick %}
+                        <label>
+                            <input type="radio" name="periode" value="{{ period.value }}"{% if period.value == filter.periode %} checked{% endif %} data-action="change->autosubmit#submit">
+                            <span>{{ period.label }}</span>
+                        </label>
+                    {% endfor %}
+            </div>
+            <noscript><button class="app-btn" data-variant="subtle" type="submit">Voir</button></noscript>
+        </form>
+
+        <details class="app-menu" data-controller="menu" data-align="start">
+            <summary class="app-btn" data-variant="subtle" data-size="sm">{{ other ? (filter.periode == 'mois' ? (months|filter(month => month.value == filter.mois)|first).label|default('Un mois')|capitalize : 'Du ' ~ since ~ ' au ' ~ until) : 'Autre période' }}</summary>
+            <div class="app-menu-panel">
+                <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_spending') }}">
+                    {{ _self.keep(filter, ['modele', 'usage', 'compte', 'mesure']) }}
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-month">Un mois</label>
+                        <select id="synapse-month" name="mois">
+                            {% for month in months %}<option value="{{ month.value }}"{% if month.value == filter.mois %} selected{% endif %}>{{ month.label }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <button class="app-btn" data-variant="subtle" type="submit" name="periode" value="mois">Voir ce mois</button>
+                </form>
+                <hr class="app-menu-separator">
+                <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_spending') }}">
+                    {{ _self.keep(filter, ['modele', 'usage', 'compte', 'mesure']) }}
+                    <div class="app-row">
+                        <div class="app-field">
+                            <label class="app-field-label" for="synapse-from">Du</label>
+                            <input id="synapse-from" type="date" name="du" value="{{ filter.du }}" required>
+                        </div>
+                        <div class="app-field">
+                            <label class="app-field-label" for="synapse-to">Au</label>
+                            <input id="synapse-to" type="date" name="au" value="{{ filter.au }}" required>
+                        </div>
+                    </div>
+                    <button class="app-btn" data-variant="subtle" type="submit" name="periode" value="dates">Voir ces dates</button>
+                </form>
+            </div>
+        </details>
+
+        <details class="app-menu" data-controller="menu" data-align="start">
+            <summary class="app-btn" data-variant="subtle" data-size="sm">Filtrer{% if narrowing is not empty %} <span class="app-badge" data-tone="accent">{{ narrowing|length }}</span>{% endif %}</summary>
+            <div class="app-menu-panel">
+                <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_spending') }}">
+                    {{ _self.keep(filter, ['periode', 'mois', 'du', 'au', 'mesure']) }}
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-spending-model">Modèle</label>
+                        <select id="synapse-spending-model" name="modele">
+                            <option value="">Tous</option>
+                            {% for name in models %}<option value="{{ name }}"{% if name == filter.modele %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-spending-purpose">Usage</label>
+                        <select id="synapse-spending-purpose" name="usage">
+                            <option value="">Tous</option>
+                            {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|replace({'.': ' · '}) }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-spending-account">Compte</label>
+                        <input id="synapse-spending-account" name="compte" value="{{ filter.compte }}" placeholder="Tous">
+                    </div>
+                    <button class="app-btn" type="submit">Filtrer</button>
+                </form>
+            </div>
+        </details>
+    </div>
+
+    {% if narrowing is not empty %}
+        <div class="app-row">
+            <span class="app-muted">Seulement :</span>
+            {% for key, label in narrowing %}
+                <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_spending', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ key == 'usage' ? filter[key]|replace({'.': ' · '}) : filter[key] }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
+            {% endfor %}
+            <a href="{{ path('synapse_admin_spending', kept|filter((value, name) => name not in ['modele', 'usage', 'compte'])) }}">Tout ôter</a>
+        </div>
+    {% endif %}
+
+    {% if misread %}<div class="app-alert" data-tone="warning"><p>{{ misread }}</p></div>{% endif %}
+
+    <div class="app-grid" data-cols="4">
+        <div class="app-stat">
+            <p class="app-stat-label">Dépense</p>
+            <p class="app-stat-value app-tabular-nums">{{ total }}</p>
+            <p class="app-stat-hint">du {{ since }} au {{ until }}</p>
+        </div>
+        <div class="app-stat">
+            <p class="app-stat-label">Appels</p>
+            <p class="app-stat-value app-tabular-nums">{{ calls }}</p>
+            <p class="app-stat-hint">{% if failed %}<a href="{{ path('synapse_admin_calls', {issue: 'failed', usage: filter.usage}|filter(value => value != '')) }}">dont {{ failed }} sans réponse</a>{% else %}tous ont eu leur réponse{% endif %}</p>
+        </div>
+        <div class="app-stat">
+            <p class="app-stat-label">Un appel coûte</p>
+            <p class="app-stat-value app-tabular-nums">{{ per_call ?? '—' }}</p>
+            <p class="app-stat-hint">en moyenne</p>
+        </div>
+        {% if monthly %}
+            <div class="app-stat">
+                <p class="app-stat-label">Sur un mois</p>
+                <p class="app-stat-value app-tabular-nums">{{ monthly }}</p>
+                <p class="app-stat-hint">à ce rythme, sur 30 jours</p>
+            </div>
+        {% else %}
+            <div class="app-stat">
+                <p class="app-stat-label">Le jour le plus cher</p>
+                <p class="app-stat-value app-tabular-nums">{{ priciest.shown ?? '—' }}</p>
+                <p class="app-stat-hint">{{ priciest ? 'le ' ~ priciest.label : 'aucune dépense' }}</p>
+            </div>
+        {% endif %}
+    </div>
+
+    <section class="app-card">
+        <div class="synapse-toolbar" data-spread>
+            <div>
+                <h2 class="app-card-title">Dans le temps</h2>
+                <p class="app-card-meta">{{ hourly ? 'Heure par heure' : 'Jour par jour' }}.{% if line %} La ligne marque le plafond du jour, {{ ceiling }} ; un jour qui l'atteint passe en rouge.{% endif %}</p>
+            </div>
+            <form method="get" action="{{ path('synapse_admin_spending') }}" data-controller="autosubmit">
+                {{ _self.keep(filter, ['periode', 'mois', 'du', 'au', 'modele', 'usage', 'compte']) }}
+                <div class="app-segmented" role="radiogroup" aria-label="Ce que le graphique compte">
+                        {% for value, label in measures %}
+                            <label>
+                                <input type="radio" name="mesure" value="{{ value }}"{% if value == filter.mesure %} checked{% endif %} data-action="change->autosubmit#submit">
+                                <span>{{ label|capitalize }}</span>
+                            </label>
+                        {% endfor %}
+                </div>
+                <noscript><button class="app-btn" data-variant="subtle" data-size="sm" type="submit">Voir</button></noscript>
+            </form>
+        </div>
+
+        {% if quiet %}
+            <div class="app-empty">
+                <p class="app-empty-title">Aucun appel sur cette période</p>
+                <p class="app-muted">Le graphique se remplira dès que l'application appellera un modèle.</p>
+            </div>
+        {% else %}
+            <figure class="app-chart">
+                <div class="app-chart-plot">
+                    <ol class="app-chart-bars">
+                        {% for step in steps %}
+                            <li class="app-chart-bar" style="--app-chart-value: {{ step.percent }}%"{% if step.over %} data-tone="danger"{% endif %}>
+                                <span class="app-chart-label{{ step.tick ? '' : ' app-sr-only' }}">{{ step.label }}</span>
+                                <span class="app-chart-value">{{ step.shown }}{{ filter.mesure == 'appels' ? (step.value > 1 ? ' appels' : ' appel') : (filter.mesure == 'tokens' ? ' tokens' : '') }}</span>
+                            </li>
+                        {% endfor %}
+                    </ol>
+                    {% if line %}<div class="app-chart-line" data-tone="danger" style="--app-chart-value: {{ line }}%"><span>plafond</span></div>{% endif %}
+                </div>
+                <figcaption class="app-sr-only">{{ measures[filter.mesure]|capitalize }}, {{ hourly ? 'heure par heure' : 'jour par jour' }}, du {{ since }} au {{ until }}.</figcaption>
+            </figure>
+        {% endif %}
+    </section>
+
+    {% if not quiet %}
+        <div class="app-grid" data-cols="2">
+            {% for breakdown in breakdowns|filter(breakdown => breakdown.rows|length > 1) %}
+                <section class="app-card">
+                    <h2 class="app-card-title">{{ breakdown.title }}</h2>
+                    <div class="app-table-wrap">
+                        <table class="app-table" data-stack>
+                            <thead><tr><th scope="col">Nom</th><th scope="col"><span class="app-sr-only">Part de la dépense</span></th><th scope="col" data-numeric>Appels</th><th scope="col" data-numeric>Dépense</th></tr></thead>
+                            <tbody>
+                                {% for row in breakdown.rows %}
+                                    {% set narrowed = breakdown.narrows and row.filter != '' ? {(breakdown.narrows): row.filter} : {} %}
+                                    {% set name = breakdown.narrows == 'usage' or breakdown.narrows is null ? row.key|replace({'.': ' · '}) : row.key %}
+                                    <tr>
+                                        <td data-slot="title">{% if narrowed is not empty %}<a href="{{ path('synapse_admin_spending', kept|merge(narrowed)) }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td>
+                                        <td class="synapse-share" data-slot="detail"><div class="app-progress" style="--app-progress: {{ row.percent }}%" role="presentation"></div></td>
+                                        <td class="synapse-nowrap" data-numeric>{{ row.calls }} {{ row.calls > 1 ? 'appels' : 'appel' }}{% if row.failed %}, {{ row.failed }} sans réponse{% endif %}</td>
+                                        <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ row.spent }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            {% endfor %}
+        </div>
+
+        {% set alone = breakdowns|filter(breakdown => breakdown.rows|length == 1) %}
+        {% if alone is not empty %}
+            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à un compte.' : breakdown.alone ~ ' sur la période : ' ~ breakdown.rows[0].key|replace({'.': ' · '}) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
+        {% endif %}
+
+        {% if failures is not empty %}
+            <section class="app-card">
+                <div>
+                    <h2 class="app-card-title">Pourquoi des appels n'ont pas eu de réponse</h2>
+                    <p class="app-card-meta">Un appel sans réponse ne se paie pas. <a href="{{ path('synapse_admin_calls', {issue: 'failed'}) }}">Voir les appels échoués</a></p>
+                </div>
+                <div class="app-table-wrap">
+                    <table class="app-table" data-stack>
+                        <thead><tr><th scope="col">Raison</th><th scope="col">Code</th><th scope="col" data-numeric>Appels</th></tr></thead>
+                        <tbody>
+                            {% for row in failures %}
+                                <tr>
+                                    <td data-slot="title">{{ row.reason }}</td>
+                                    <td><code>{{ row.code }}</code></td>
+                                    <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ row.calls }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        {% endif %}
+    {% endif %}
+{% endblock %}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des traces des appels. Elle est décrite ici pour que les migrations de
+    l'application la créent et que la validation du schéma la contrôle ; le paquet y écrit par
+    la connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <entity name="ArnaudMoncondhuy\Synapse\CallTrace" table="synapse_call_trace" read-only="true">
+        <indexes>
+            <index name="synapse_call_trace_recorded_at" columns="recorded_at"/>
+        </indexes>
+
+        <id name="callId" type="guid" column="call_id"/>
+
+        <field name="recordedAt" type="datetime_immutable" column="recorded_at"/>
+        <field name="system" type="text" column="system_prompt" nullable="true"/>
+        <field name="messages" type="json" column="messages"/>
+        <field name="tools" type="json" column="tools"/>
+        <field name="answer" type="text" column="answer" nullable="true"/>
+        <field name="toolCalls" type="json" column="tool_calls"/>
+        <field name="finish" type="string" column="finish" length="64" nullable="true"/>
+        <field name="request" type="text" column="request" nullable="true"/>
+        <field name="response" type="text" column="response" nullable="true"/>
+    </entity>
+</doctrine-mapping>

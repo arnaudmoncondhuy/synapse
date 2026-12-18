@@ -1,0 +1,32 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_heading %}Les versions des réglages{% endblock %}
+
+{% block synapse_intro %}<p class="app-muted">Chaque enregistrement, le plus récent d'abord. Revenir à une version en crée une nouvelle : rien ne s'efface.</p>{% endblock %}
+
+{% block synapse_admin %}
+    <p><a href="{{ path('synapse_admin_settings') }}">← Les réglages</a></p>
+
+    {% if versions is empty %}
+        <div class="app-empty">
+            <p class="app-empty-title">Aucune version</p>
+            <p>Aucun réglage n'est encore enregistré.</p>
+        </div>
+    {% else %}
+        <div class="app-table-wrap">
+            <table class="app-table" data-stack="labels">
+                <thead><tr><th scope="col">Enregistrée le</th><th scope="col">Par</th><th scope="col">Pourquoi</th><th scope="col"></th></tr></thead>
+                <tbody>
+                    {% for version in versions %}
+                        <tr>
+                            <td data-label="Enregistrée le"><a href="{{ path('synapse_admin_version', {id: version.id}) }}">{{ version.saved_at }}</a></td>
+                            <td data-label="Par">{{ version.author }}</td>
+                            <td data-label="Pourquoi">{{ version.note ?? '—' }}</td>
+                            <td>{% if version.current %}<span class="app-badge" data-tone="success">en vigueur</span>{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+{% endblock %}

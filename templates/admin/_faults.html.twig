@@ -1,0 +1,26 @@
+{#
+    Ce que les réglages ont de faux, et ce qu'il faut en savoir.
+
+    Attendus :
+      faults    les fautes qui empêchent un usage de partir
+      warnings  ce qui sert encore, mais demande d'agir bientôt
+      rejected  (facultatif) les fautes qui ont empêché d'enregistrer
+#}
+{% if rejected is defined and rejected is not empty %}
+    <div class="app-alert" data-tone="danger" role="alert">
+        <p><strong>Ces réglages ne sont pas enregistrés :</strong></p>
+        <ul>{% for fault in rejected %}<li>{{ fault }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if faults is defined and faults is not empty %}
+    <div class="app-alert" data-tone="danger">
+        <p><strong>Les réglages en vigueur ne suffisent pas :</strong></p>
+        <ul>{% for fault in faults %}<li>{{ fault }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if warnings is defined and warnings is not empty %}
+    <div class="app-alert" data-tone="warning">
+        <p><strong>À savoir :</strong></p>
+        <ul>{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}

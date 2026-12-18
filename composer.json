@@ -19,6 +19,7 @@
     "prefer-stable": true,
     "require": {
         "php": ">=8.4",
+        "arnaudmoncondhuy/design-system": "^0.17",
         "doctrine/orm": "^3.6",
         "psr/clock": "^1.0",
         "psr/container": "^2.0",
@@ -33,7 +34,6 @@
         "symfony/uid": "^8.1"
     },
     "require-dev": {
-        "arnaudmoncondhuy/design-system": "^0.16",
         "deptrac/deptrac": "^4.7",
         "doctrine/doctrine-bundle": "^3.0",
         "friendsofphp/php-cs-fixer": "^3.95",

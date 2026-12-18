@@ -48,6 +48,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **La réponse en direct au navigateur** (`Bridge\Http\LiveAnswer`), en événements envoyés par le
   serveur, et **la relance d'un appel muet** (`Bridge\Http\StalledCallRelauncher`), à poser sur le
   client HTTP d'une plateforme.
+- **Les pages de suivi** (`Bridge\Web\AdminController`) : la vue d'ensemble, le journal des
+  appels avec la trace de chacun, les dépenses dans le temps et par partie, le catalogue des outils,
+  et les réglages qui se changent à l'écran, avec leurs versions.
+- **Les traces** (`CallTraces`, `Gateway\Tracer`) : ce qui est parti vers le modèle et ce qui en
+  est revenu, appel par appel, dans une table à part du journal.
 - **Le serveur MCP** : les mêmes outils, avec les mêmes droits (`Bridge\Mcp\ToolboxMcpLoader`), quand l'application le demande (`mcp_server: true`).
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`),
@@ -330,7 +335,86 @@ jeter), `_panel_toggle` et `_panel_head`, `_note`, `_avatar` (la pastille de l'a
 `@Synapse/chat/_wiring.html.twig`.
 
 Seules les images et les PDF se joignent. La démonstration, sur un faux modèle, se lance par
-`demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090>.
+`demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090>. Une ligne `ANTHROPIC_API_KEY=…` dans
+`demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
+ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
+et l'échange brut des appels se lit dans leur trace.
+
+## Les pages de suivi
+
+Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en cinq onglets :
+
+- **l'aperçu** : la dépense du jour face à son plafond, les appels du jour et ceux restés
+  sans réponse, puis, pour chaque usage, le modèle qui le sert, sa réflexion, la zone de ses
+  données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce qui a
+  manqué au modèle ;
+- **les appels** : le journal, filtré par usage, par modèle, par issue, par compte ou par jour ; un
+  appel sans réponse dit pourquoi en clair, avec le code que le journal garde ; chaque appel montre
+  ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
+- **les dépenses** : sur 24 heures, 7, 30 ou 90 jours, un mois ou deux dates (366 jours au plus),
+  filtrées par modèle, par usage ou par compte ; la dépense, le coût moyen d'un appel, son rythme
+  sur un mois (ou, sur une longue période, le jour le plus cher), un graphique heure par heure ou
+  jour par jour avec la ligne du plafond, puis la part de chaque modèle, de chaque partie de
+  l'application, de chaque usage et des comptes qui dépensent le plus — une répartition d'une seule
+  ligne se dit en une phrase — et les raisons des appels sans réponse. Deux dates illisibles ou à
+  l'envers ne passent pas en silence : la page dit quelle période elle montre à la place ;
+- **les outils** : chaque outil tel que le modèle le lit — sa description, ses paramètres, le droit
+  qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
+  (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
+- **les réglages** : le modèle et la réflexion de chaque rôle et de chaque usage, et les plafonds,
+  qui se changent par un formulaire ; le document entier, en JSON, pour ajouter un modèle ou un
+  prix ; les versions, où l'on revient à une version passée ; et l'essai des modèles employés, qui
+  se paie et demande donc confirmation.
+
+Les montants se lisent partout de la même façon : deux décimales à partir d'une unité, et sous
+l'unité assez de décimales pour garder deux chiffres parlants — « 0,25 USD », « 0,0021 USD ».
+
+Rien ne s'enregistre qui laisserait un appel sans modèle, sans prix ou sans taux : les fautes sont
+nommées et rien ne change. Chaque enregistrement crée une version qui dit qui l'a faite — le compte
+connecté, ou « écran » sans compte — et sert dès l'appel suivant.
+
+**Les parties de l'application.** Un usage écrit `partie.type` — `learning.atelier`,
+`assistant.chat` — se lit « learning · atelier » à l'écran, et les dépenses se comptent alors aussi
+par partie (`learning`). Rien d'autre à déclarer : la rubrique paraît dès qu'un appel de la période
+porte un point.
+
+**Les traces.** Le journal ne garde que des identifiants. La consigne, les messages, les outils
+proposés, la réponse et l'échange brut avec la plateforme vont dans une table à part,
+`synapse_call_trace`, que la page d'un appel montre en onglets. Les secrets y sont masqués, les
+fichiers joints réduits à leur taille, et les en-têtes HTTP — où sont les clés — jamais relevés.
+Elles s'écrivent en développement (`kernel.debug`), et restent coupées en production tant que
+l'application ne les allume pas ; elles s'effacent d'elles-mêmes après `keep_days` jours.
+
+```yaml
+synapse:
+    traces:
+        enabled: true                         # nul par défaut : suit kernel.debug
+        keep_days: 7
+        http_clients: ['http_client.anthropic'] # les clients HTTP dont l'échange brut est relevé
+```
+
+Vertex AI, servi par le paquet, voit son échange brut relevé sans rien déclarer. Une autre
+plateforme le voit si son client HTTP est nommé dans `http_clients` ; sinon, la trace garde tout
+sauf l'onglet « Échange brut ».
+
+Elles demandent `symfony/twig-bundle` et `symfony/security-csrf`, et s'ouvrent au droit
+`ROLE_ADMIN` par défaut :
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    admin:
+        layout: base.html.twig   # le gabarit que les pages étendent
+        role: ROLE_ADMIN         # nul : l'application garde elle-même l'adresse
+
+# config/routes/synapse.yaml
+synapse_admin:
+    resource: '@SynapseBundle/config/routes/admin.php'
+    prefix: /ia
+```
+
+Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body` : les pages y
+posent leur titre, leur petite feuille de style et leur contenu.
 
 ## Les commandes
 
@@ -341,8 +425,8 @@ Seules les images et les PDF se joignent. La démonstration, sur un faux modèle
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 
-Revenir en arrière, c'est exporter une version passée et l'importer de nouveau : l'historique garde
-les deux.
+Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre
+depuis la page des versions : l'historique garde les deux.
 
 ## Les règles
 

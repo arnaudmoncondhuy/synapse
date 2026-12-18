@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\CallLog;
-use ArnaudMoncondhuy\Synapse\CallTally;
-use ArnaudMoncondhuy\Synapse\Money;
-use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -56,88 +54,27 @@ final class ReportCommand extends Command
         $table->setHeaders(['Jour', 'Usage', 'Modèle (région)', 'Appels', 'Échecs', 'Durée habituelle / plus longue', 'Dépense']);
         $previous = null;
 
-        foreach (self::byDay($tallies) as $day => $rows) {
+        foreach (DailyReport::byDay($tallies) as $day => $rows) {
             if (null !== $previous) {
                 $table->addRow(new TableSeparator());
             }
 
             $previous = $day;
-            $total = [];
 
             foreach ($rows as $row) {
-                $table->addRow([$day, $row['purpose'], $row['model'], $row['calls'], $row['failures'], self::durations($row['durations']), self::money($row['spent'])]);
-
-                foreach ($row['spent'] as $money) {
-                    $total[$money->currency->value] = isset($total[$money->currency->value]) ? $total[$money->currency->value]->plus($money) : $money;
-                }
+                $failures = [] === $row['reasons'] ? '0' : implode(', ', array_map(static fn (string $reason, int $count): string => $count.' '.$reason, array_keys($row['reasons']), $row['reasons']));
+                [$usual, $longest] = DailyReport::durations($row['durations']);
+                $durations = null === $usual ? '—' : DailyReport::seconds($usual).' / '.DailyReport::seconds($longest);
+                $table->addRow([$day, $row['purpose'], $row['model'].' ('.($row['region'] ?? '—').')', $row['calls'], $failures, $durations, DailyReport::money($row['spent'])]);
             }
 
-            $ceiling = null === $daily ? '' : ' / plafond '.self::money([$daily]);
-            $table->addRow(['', '<comment>total du jour</comment>', '', '', '', '', self::money(array_values($total)).$ceiling]);
+            $ceiling = null === $daily ? '' : ' / plafond '.DailyReport::money([$daily]);
+            $total = DailyReport::total(array_merge(...array_map(static fn (array $row): array => $row['spent'], $rows)));
+            $table->addRow(['', '<comment>total du jour</comment>', '', '', '', '', DailyReport::money($total).$ceiling]);
         }
 
         $table->render();
 
         return Command::SUCCESS;
-    }
-
-    /**
-     * @param list<CallTally> $tallies
-     *
-     * @return array<string, list<array{purpose: string, model: string, calls: int, failures: string, durations: list<int>, spent: list<Money>}>>
-     */
-    private static function byDay(array $tallies): array
-    {
-        $grouped = [];
-
-        foreach ($tallies as $tally) {
-            $model = $tally->model.' ('.($tally->region ?? '—').')';
-            $key = $tally->purpose."\0".$model;
-            $row = $grouped[$tally->day][$key] ?? ['purpose' => $tally->purpose, 'model' => $model, 'calls' => 0, 'reasons' => [], 'durations' => [], 'spent' => []];
-            $row['calls'] += $tally->calls;
-
-            if (Outcome::Answered === $tally->outcome) {
-                $row['durations'] = [...$row['durations'], ...$tally->durations];
-            } else {
-                $reason = $tally->error ?? $tally->outcome->value;
-                $row['reasons'][$reason] = ($row['reasons'][$reason] ?? 0) + $tally->calls;
-            }
-
-            $currency = $tally->spent->currency->value;
-            $row['spent'][$currency] = isset($row['spent'][$currency]) ? $row['spent'][$currency]->plus($tally->spent) : $tally->spent;
-            $grouped[$tally->day][$key] = $row;
-        }
-
-        return array_map(static fn (array $rows): array => array_values(array_map(static fn (array $row): array => [
-            'purpose' => $row['purpose'],
-            'model' => $row['model'],
-            'calls' => $row['calls'],
-            'failures' => [] === $row['reasons'] ? '0' : implode(', ', array_map(static fn (string $reason, int $count): string => $count.' '.$reason, array_keys($row['reasons']), $row['reasons'])),
-            'durations' => $row['durations'],
-            'spent' => array_values($row['spent']),
-        ], $rows)), $grouped);
-    }
-
-    /**
-     * @param list<int> $durations en millisecondes
-     */
-    private static function durations(array $durations): string
-    {
-        if ([] === $durations) {
-            return '—';
-        }
-
-        sort($durations);
-        $seconds = static fn (int $ms): string => number_format($ms / 1000, 1, ',', ' ').' s';
-
-        return $seconds($durations[intdiv(\count($durations), 2)]).' / '.$seconds($durations[\count($durations) - 1]);
-    }
-
-    /**
-     * @param list<Money> $amounts
-     */
-    private static function money(array $amounts): string
-    {
-        return [] === $amounts ? '0' : implode(' + ', array_map(static fn (Money $money): string => \sprintf('%s %s', number_format($money->amount(), 4, ',', ' '), $money->currency->value), $amounts));
     }
 }

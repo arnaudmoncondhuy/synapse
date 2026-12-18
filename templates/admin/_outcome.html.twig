@@ -1,0 +1,2 @@
+{# L'issue d'un appel : son badge, puis, s'il n'a pas eu de réponse, pourquoi en clair et le code tel que le journal le garde. Attendu : call, une ligne du journal telle que la page la reçoit. #}
+<span class="app-badge" data-tone="{{ call.tone }}">{{ call.outcome }}</span>{% if call.reason %} {{ call.reason }}{% if call.error %} <code class="app-muted">{{ call.error }}</code>{% endif %}{% endif %}

@@ -31,4 +31,28 @@ interface CallLog
      * @return list<CallTally>
      */
     public function tally(\DateTimeImmutable $since): array;
+
+    /**
+     * Les appels que la recherche retient, du plus récent au plus ancien.
+     *
+     * @return list<CallRecord>
+     */
+    public function search(CallQuery $query, int $limit = 50, int $offset = 0): array;
+
+    /**
+     * Combien d'appels la recherche retient.
+     */
+    public function count(CallQuery $query): int;
+
+    /**
+     * Les appels que la recherche retient, additionnés par jour, par modèle, par usage….
+     *
+     * @return list<CallGroup> la plus grosse dépense d'abord
+     */
+    public function breakdown(CallQuery $query, CallGrouping $by): array;
+
+    /**
+     * Un appel, par son identifiant, ou nul s'il n'est pas au journal.
+     */
+    public function get(string $id): ?CallRecord;
 }

@@ -23,6 +23,7 @@ final readonly class OpenCall
         public CallContext $context,
         public \DateTimeImmutable $startedAt,
         public int $startedNs,
+        public TraceDraft $draft = new TraceDraft(),
     ) {
     }
 }

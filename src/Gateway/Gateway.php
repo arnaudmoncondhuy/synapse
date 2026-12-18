@@ -69,6 +69,7 @@ final readonly class Gateway
         private ClockInterface $clock,
         private LoggerInterface $logger = new NullLogger(),
         private string $safeguards = Safeguards::BLOCK,
+        private ?Tracer $tracer = null,
     ) {
     }
 
@@ -103,6 +104,7 @@ final readonly class Gateway
             }
 
             $usage = $result->getMetadata()->get('token_usage');
+            $call->draft->result = $result;
             $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, self::rawData($deferred));
 
             return $result;
@@ -147,6 +149,10 @@ final readonly class Gateway
 
             $raw = $deferred->getRawResult();
             $tally = $raw instanceof SearchTally ? $raw : null;
+
+            if (null !== $this->tracer) {
+                $result->addListener(new TraceCollector($call->draft));
+            }
 
             $result->addListener(new StreamRecorder(
                 fn (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) => $this->close($call, $outcome, $usage, $error, $tally?->searched()),
@@ -294,7 +300,11 @@ final readonly class Gateway
 
             \assert($platform instanceof PlatformInterface);
 
-            return $platform->invoke($route->model, $this->prepared($input, $route->family), array_replace_recursive($settings, $options));
+            $prepared = $this->prepared($input, $route->family);
+            $final = array_replace_recursive($settings, $options);
+            $this->tracer?->begin($call->draft, $prepared, $final);
+
+            return $platform->invoke($route->model, $prepared, $final);
         } catch (\Throwable $failure) {
             $this->close($call, Outcome::Failed, null, $failure);
 
@@ -413,8 +423,10 @@ final readonly class Gateway
 
         $reference = $call->exchange->toReference($cost);
 
+        $id = Uuid::v7()->toRfc4122();
+
         try {
-            $this->log->record($this->recordOf($call, $outcome, $usage, $cost, $reference, $error));
+            $this->log->record($this->recordOf($id, $call, $outcome, $usage, $cost, $reference, $error));
         } catch (\Throwable $failure) {
             $this->logger->critical('Un appel au modèle {model} n\'a pas pu s\'écrire au journal : sa dépense manquera aux plafonds.', [
                 'model' => $route->model,
@@ -424,14 +436,16 @@ final readonly class Gateway
                 'exception' => $failure,
             ]);
         }
+
+        $this->tracer?->finish($id, $call->draft, $outcome, $raw);
     }
 
-    private function recordOf(OpenCall $call, Outcome $outcome, Usage $usage, Money $cost, Money $reference, ?\Throwable $error): CallRecord
+    private function recordOf(string $id, OpenCall $call, Outcome $outcome, Usage $usage, Money $cost, Money $reference, ?\Throwable $error): CallRecord
     {
         $route = $call->route;
 
         return new CallRecord(
-            id: Uuid::v7()->toRfc4122(),
+            id: $id,
             purpose: (string) $call->purpose->value,
             role: $call->purpose->role(),
             model: $route->model,

@@ -9,18 +9,27 @@ use ArnaudMoncondhuy\Synapse\Demo\Tool\CloseRecordTool;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\LookUpRecordTool;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
+use Symfony\AI\Platform\Bridge\Anthropic\Factory;
 use Symfony\AI\Platform\Platform;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\UX\StimulusBundle\StimulusBundle;
 
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
+
 /**
- * Une application de démonstration : la fenêtre de discussion sous ses trois formes, sur un faux
- * modèle.
+ * Une application de démonstration : la fenêtre de discussion sous ses trois formes, et les pages
+ * de suivi de l'IA, sur un faux modèle.
+ *
+ * Une clé `ANTHROPIC_API_KEY`, dans l'environnement ou dans `.env.local`, branche en plus Claude
+ * (`demo.anthropic`), dont l'échange brut est tracé ; `settings.claude.json` le sert alors aux
+ * trois rôles.
  */
 final class DemoKernel extends Kernel
 {
@@ -70,11 +79,15 @@ final class DemoKernel extends Kernel
             'orm' => ['use_schema_editor_api' => true],
         ]);
 
+        $key = self::anthropicKey($this->getProjectDir());
+
         $container->extension('synapse', [
             'purposes' => DemoPurpose::class,
-            'platforms' => ['demo.platform'],
+            'platforms' => null === $key ? ['demo.platform'] : ['demo.platform', 'demo.anthropic'],
+            'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
             'common_tools' => ['ask_person', 'read_attachment', 'report_missing'],
+            'admin' => ['layout' => 'base.html.twig', 'role' => null],
         ]);
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
@@ -83,11 +96,46 @@ final class DemoKernel extends Kernel
         $services->set(LookUpRecordTool::class);
         $services->set(CloseRecordTool::class);
         $services->set('demo.platform', Platform::class)->factory([DemoModel::class, 'create']);
+
+        if (null !== $key) {
+            $services->set('demo.anthropic_http', HttpClientInterface::class)->factory([HttpClient::class, 'create']);
+            $services->set('demo.anthropic', Platform::class)
+                ->factory([Factory::class, 'createPlatform'])
+                ->args([$key, service('demo.anthropic_http')]);
+        }
+    }
+
+    /**
+     * La clé d'API de Claude : celle de l'environnement, sinon celle de `.env.local`.
+     */
+    private static function anthropicKey(string $projectDir): ?string
+    {
+        $key = getenv('ANTHROPIC_API_KEY');
+
+        if (\is_string($key) && '' !== $key) {
+            return $key;
+        }
+
+        $file = $projectDir.'/.env.local';
+
+        if (!is_file($file)) {
+            return null;
+        }
+
+        foreach ((array) file($file, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) as $line) {
+            if (preg_match('/^ANTHROPIC_API_KEY=["\']?([^"\'\s]+)/', (string) $line, $found)) {
+                return $found[1];
+            }
+        }
+
+        return null;
     }
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
         $routes->import('@SynapseBundle/config/routes/chat.php')->prefix('/assistant');
+        $routes->import('@SynapseBundle/config/routes/admin.php')->prefix('/ia');
+        $routes->import('@DesignSystemBundle/config/routes.php')->prefix('/styleguide');
         $routes->add('demo_home', '/')->controller([DemoController::class, 'home']);
         $routes->add('demo_record', '/fiche')->controller([DemoController::class, 'record']);
     }

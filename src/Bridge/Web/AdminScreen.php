@@ -1,0 +1,790 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
+
+use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
+use ArnaudMoncondhuy\Synapse\CallGroup;
+use ArnaudMoncondhuy\Synapse\CallGrouping;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
+use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\CallTrace;
+use ArnaudMoncondhuy\Synapse\CallTraces;
+use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\MissingReport;
+use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\ProviderFailure;
+use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\Settings;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Thinking;
+use ArnaudMoncondhuy\Synapse\ToolAccess;
+use ArnaudMoncondhuy\Synapse\ToolPermission;
+use Psr\Clock\ClockInterface;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Tool\Tool;
+
+/**
+ * Ce que montrent les pages de suivi de l'IA, mis en mots et en chiffres prêts à afficher : les
+ * gabarits ne calculent rien.
+ */
+final readonly class AdminScreen
+{
+    public const int PAGE = 50;
+
+    /** Les périodes que la page des dépenses propose d'un clic. */
+    public const array PERIODS = [['value' => '24h', 'label' => '24 heures'], ['value' => '7', 'label' => '7 jours'], ['value' => '30', 'label' => '30 jours'], ['value' => '90', 'label' => '90 jours'], ['value' => 'mois', 'label' => 'un mois'], ['value' => 'dates', 'label' => 'des dates']];
+
+    /** Ce que le graphique des dépenses mesure. */
+    public const array MEASURES = ['cout' => 'coût', 'appels' => 'appels', 'tokens' => 'tokens'];
+
+    /** La période la plus longue qu'on puisse choisir, en jours. */
+    public const int LONGEST = 366;
+
+    /** Sous cette longueur, la description d'un outil est trop maigre pour que le modèle sache s'en servir. */
+    public const int THIN_DESCRIPTION = 40;
+
+    public const array ROLES = [
+        'light' => 'léger',
+        'standard' => 'ordinaire',
+        'strong' => 'fort',
+        'image' => 'image',
+    ];
+
+    public const array THINKING = [
+        'minimal' => 'minimale',
+        'low' => 'basse',
+        'medium' => 'moyenne',
+        'high' => 'haute',
+    ];
+
+    /** Pour chaque issue, son nom et le ton qui la signale. */
+    public const array OUTCOMES = [
+        'answered' => ['répondu', 'success'],
+        'interrupted' => ['interrompu', 'warning'],
+        'unreadable' => ['illisible', 'warning'],
+        'failed' => ['échoué', 'danger'],
+        'refused' => ['refusé par un plafond', 'warning'],
+    ];
+
+    /**
+     * @param class-string<Purpose> $purposes
+     * @param array<string, string> $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
+     */
+    public function __construct(
+        private CallLog $log,
+        private SettingsStore $store,
+        private SettingsEditor $editor,
+        private MissingReports $missing,
+        private ClockInterface $clock,
+        private string $purposes,
+        private ?CallTraces $traces = null,
+        private bool $tracing = false,
+        private ?Toolbox $toolbox = null,
+        private ?ToolAccess $access = null,
+        private array $toolPermissions = [],
+    ) {
+    }
+
+    /**
+     * La vue d'ensemble : la dépense du jour face à son plafond, ce que chaque usage emploie et
+     * a coûté sur sept jours, ce que les réglages ont de faux, et ce qui a manqué au modèle.
+     *
+     * @return array<string, mixed>
+     */
+    public function overview(): array
+    {
+        $today = $this->today();
+        $week = $today->modify('-6 days');
+        $settings = $this->settings();
+        $reference = $settings?->exchange->reference ?? Currency::Usd;
+        $spentToday = $this->log->spentSince($today, $reference);
+        $daily = $settings?->daily;
+        $calls = $this->log->count(new CallQuery(since: $today));
+        $answered = $this->log->count(new CallQuery(outcome: Outcome::Answered, since: $today));
+        $perPurpose = [];
+
+        foreach (DailyReport::byDay($this->log->tally($week)) as $rows) {
+            foreach ($rows as $row) {
+                $known = $perPurpose[$row['purpose']] ?? ['calls' => 0, 'failed' => 0, 'spent' => []];
+                $perPurpose[$row['purpose']] = ['calls' => $known['calls'] + $row['calls'], 'failed' => $known['failed'] + $row['failed'], 'spent' => [...$known['spent'], ...$row['spent']]];
+            }
+        }
+
+        $purposes = [];
+
+        foreach ($this->purposes::cases() as $purpose) {
+            $value = (string) $purpose->value;
+            $route = $settings?->routeFor($purpose);
+            $seen = $perPurpose[$value] ?? ['calls' => 0, 'failed' => 0, 'spent' => []];
+            $purposes[] = [
+                'value' => $value,
+                'role' => self::ROLES[$purpose->role()->value],
+                'model' => $route?->name,
+                'region' => $route?->region,
+                'thinking' => null === $route?->thinking ? null : self::THINKING[$route->thinking->value],
+                'zone' => null === $settings ? null : ('eu' === $settings->zoneFor($purpose)->value ? 'Europe' : 'partout'),
+                'calls' => $seen['calls'],
+                'failed' => $seen['failed'],
+                'spent' => DailyReport::money(DailyReport::total($seen['spent'])),
+            ];
+            unset($perPurpose[$value]);
+        }
+
+        return [
+            'today' => [
+                'spent' => DailyReport::money([$spentToday]),
+                'ceiling' => null === $daily ? null : DailyReport::money([$daily]),
+                'percent' => null === $daily || 0 === $daily->micros ? null : min(100, (int) round($spentToday->micros * 100 / $daily->micros)),
+                'calls' => $calls,
+                'failed' => $calls - $answered,
+            ],
+            'week' => DailyReport::money([$this->log->spentSince($week, $reference)]),
+            'purposes' => $purposes,
+            'others' => array_map(static fn (string $value, array $row): array => ['value' => $value, 'calls' => $row['calls'], 'spent' => DailyReport::money(DailyReport::total($row['spent']))], array_keys($perPurpose), $perPurpose),
+            'faults' => $this->editor->faultsOfCurrent(),
+            'warnings' => $this->editor->warningsOfCurrent(),
+            'missing' => array_map(self::missingRow(...), $this->missing->latest(10)),
+        ];
+    }
+
+    /**
+     * Une page du journal, du plus récent au plus ancien.
+     *
+     * @return array<string, mixed>
+     */
+    public function calls(CallQuery $query, int $page): array
+    {
+        $total = $this->log->count($query);
+        $pages = max(1, (int) ceil($total / self::PAGE));
+        $page = min(max(1, $page), $pages);
+
+        return [
+            'calls' => array_map(self::callRow(...), $this->log->search($query, self::PAGE, ($page - 1) * self::PAGE)),
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+            'purposes' => array_map(static fn (Purpose $purpose): string => (string) $purpose->value, $this->purposes::cases()),
+            'models' => $this->modelNames(),
+            'outcomes' => array_map(static fn (array $outcome): string => $outcome[0], self::OUTCOMES),
+        ];
+    }
+
+    /**
+     * Un appel, et les autres appels de la même réponse.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function call(string $id): ?array
+    {
+        $record = $this->log->get($id);
+
+        if (null === $record) {
+            return null;
+        }
+
+        $run = null === $record->run ? [] : $this->log->search(new CallQuery(run: $record->run), 100);
+        usort($run, static fn (CallRecord $a, CallRecord $b): int => [$a->startedAt, $a->id] <=> [$b->startedAt, $b->id]);
+
+        return [
+            'call' => self::callRow($record) + [
+                'role' => self::ROLES[$record->role->value],
+                'cache_read' => $record->cacheReadTokens,
+                'cache_write' => $record->cacheWriteTokens,
+                'thinking_tokens' => $record->thinkingTokens,
+                'searches' => $record->searches,
+                'invoice' => DailyReport::money([$record->cost()], 6),
+                'reference' => DailyReport::money([$record->referenceCost()], 6),
+                'converted' => $record->cost()->currency !== $record->referenceCost()->currency,
+                'account' => $record->account,
+                'subject' => $record->subject,
+                'run' => $record->run,
+            ],
+            'run' => array_map(self::callRow(...), $run),
+            'trace' => $trace = $this->traces?->get($record->id),
+            'tool_results' => null === $trace ? [] : $this->toolResults($trace, $record, $run),
+            'tracing' => $this->tracing,
+            'run_spent' => DailyReport::money(DailyReport::total(array_map(static fn (CallRecord $call): Money => $call->referenceCost(), $run))),
+        ];
+    }
+
+    /**
+     * Les dépenses d'une période : le total et le rythme d'un mois, leur cours dans le temps, et
+     * leur répartition par modèle, par usage, par compte et par raison d'échec.
+     *
+     * @param string $measure ce que le cours dans le temps mesure : une clé de {@see self::MEASURES}
+     *
+     * @return array<string, mixed>
+     */
+    public function spending(\DateTimeImmutable $since, \DateTimeImmutable $until, CallQuery $filter, string $measure): array
+    {
+        $query = new CallQuery($filter->purpose, null, $since, $until, null, $filter->model, $filter->account);
+        $hourly = $until->getTimestamp() - $since->getTimestamp() <= 86_400;
+        $grouping = $hourly ? CallGrouping::Hour : CallGrouping::Day;
+        $daily = $this->settings()?->daily;
+        $byTime = [];
+
+        foreach ($this->log->breakdown($query, $grouping) as $group) {
+            $known = $byTime[$group->key] ?? ['calls' => 0, 'tokens' => 0, 'spent' => []];
+            $byTime[$group->key] = ['calls' => $known['calls'] + $group->calls, 'tokens' => $known['tokens'] + $group->inputTokens + $group->outputTokens, 'spent' => [...$known['spent'], $group->spent]];
+        }
+
+        $steps = [];
+        $step = $hourly ? $since->setTime((int) $since->format('H'), 0) : $since->setTime(0, 0);
+
+        while ($step < $until) {
+            $key = $step->format($hourly ? 'Y-m-d H:00' : 'Y-m-d');
+            $seen = $byTime[$key] ?? ['calls' => 0, 'tokens' => 0, 'spent' => []];
+            $spent = DailyReport::total($seen['spent']);
+            $micros = array_sum(array_map(static fn (Money $money): int => $money->micros, $spent));
+            $steps[] = [
+                'label' => $step->format($hourly ? 'H:00' : 'd/m'),
+                'value' => match ($measure) {
+                    'appels' => $seen['calls'],
+                    'tokens' => $seen['tokens'],
+                    default => $micros,
+                },
+                'shown' => match ($measure) {
+                    'appels' => (string) $seen['calls'],
+                    'tokens' => number_format($seen['tokens'], 0, ',', ' '),
+                    default => [] === $spent ? '0' : DailyReport::money($spent),
+                },
+                'over' => !$hourly && null !== $daily && $daily->micros > 0 && $micros >= $daily->micros,
+            ];
+            $step = $step->modify($hourly ? '+1 hour' : '+1 day');
+        }
+
+        $peak = max([0, ...array_map(static fn (array $step): int => $step['value'], $steps)]);
+        $lineValue = 'cout' === $measure && !$hourly && null !== $daily && $daily->micros > 0 && $peak * 4 >= $daily->micros ? $daily->micros : null;
+        $highest = max([1, $lineValue ?? 0, ...array_map(static fn (array $step): int => $step['value'], $steps)]);
+        $every = max(1, (int) ceil(\count($steps) / 8));
+        $last = \count($steps) - 1;
+        $steps = array_map(static fn (int $index, array $step): array => $step + [
+            'percent' => round($step['value'] * 100 / $highest, 1),
+            'tick' => 0 === ($last - $index) % $every,
+        ], array_keys($steps), $steps);
+
+        $total = DailyReport::total(array_merge(...array_values(array_map(static fn (array $seen): array => $seen['spent'], $byTime))));
+        $calls = array_sum(array_map(static fn (array $seen): int => $seen['calls'], $byTime));
+        $days = max(1 / 24, ($until->getTimestamp() - $since->getTimestamp()) / 86_400);
+        $single = 1 === \count($total) ? $total[0] : null;
+        $failures = $this->groups($query, CallGrouping::Failure, 20);
+        $priciest = null;
+
+        foreach ($steps as $one) {
+            if ('cout' === $measure && $one['value'] > 0 && $one['value'] > ($priciest['value'] ?? 0)) {
+                $priciest = $one;
+            }
+        }
+
+        $byPurpose = $this->groups($query, CallGrouping::Purpose, 20);
+
+        return [
+            'total' => DailyReport::money($total),
+            'monthly' => null !== $single && $days < 30 ? DailyReport::money([new Money((int) round($single->micros / $days * 30), $single->currency)]) : null,
+            'per_call' => null !== $single && $calls > 0 ? DailyReport::money([new Money(intdiv($single->micros, $calls), $single->currency)]) : null,
+            'priciest' => $hourly || null === $priciest ? null : ['label' => $priciest['label'], 'shown' => $priciest['shown']],
+            'calls' => $calls,
+            'failed' => array_sum(array_map(static fn (array $row): int => $row['calls'], $failures)),
+            'ceiling' => null === $daily ? null : DailyReport::money([$daily]),
+            'line' => null === $lineValue ? null : round($lineValue * 100 / $highest, 1),
+            'hourly' => $hourly,
+            'steps' => $steps,
+            'quiet' => [] === array_filter($steps, static fn (array $step): bool => $step['value'] > 0),
+            'breakdowns' => [
+                ['title' => 'Par modèle', 'alone' => 'Un seul modèle', 'narrows' => 'modele', 'rows' => $this->groups($query, CallGrouping::Model, 20)],
+                ...($this->hasModules($byPurpose) ? [['title' => 'Par partie de l\'application', 'alone' => 'Une seule partie de l\'application', 'narrows' => null, 'rows' => $this->groups($query, CallGrouping::Module, 20)]] : []),
+                ['title' => 'Par usage', 'alone' => 'Un seul usage', 'narrows' => 'usage', 'rows' => $byPurpose],
+                ['title' => 'Les comptes qui dépensent le plus', 'alone' => 'Un seul compte', 'narrows' => 'compte', 'rows' => $this->groups($query, CallGrouping::Account, 10)],
+            ],
+            'failures' => array_map(static fn (array $row): array => $row + self::reason($row['filter']), $failures),
+            'models' => $this->modelNames(),
+            'purposes' => array_map(static fn (Purpose $purpose): string => (string) $purpose->value, $this->purposes::cases()),
+            'periods' => self::PERIODS,
+            'measures' => self::MEASURES,
+            'since' => $since->format($hourly ? 'd/m/Y H:i' : 'd/m/Y'),
+            'until' => $until->modify('-1 second')->format($hourly ? 'd/m/Y H:i' : 'd/m/Y'),
+            'months' => array_map(fn (int $back): array => ['value' => $this->today()->modify('first day of this month')->modify(\sprintf('-%d months', $back))->format('Y-m'), 'label' => self::monthName($this->today()->modify('first day of this month')->modify(\sprintf('-%d months', $back)))], range(0, 11)),
+        ];
+    }
+
+    /**
+     * Pourquoi un appel n'a pas eu de réponse, dit en clair, avec le code tel que le journal le garde.
+     *
+     * @return array{reason: string, code: string}
+     */
+    public static function reason(string $error): array
+    {
+        $reason = ProviderFailure::tryFrom($error)?->describe() ?? match ($error) {
+            Outcome::Refused->value => 'un plafond de dépense a retenu l\'appel',
+            Outcome::Interrupted->value => 'la réponse s\'est arrêtée en route',
+            Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
+            Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
+            default => 'une erreur imprévue',
+        };
+
+        return ['reason' => ucfirst($reason), 'code' => $error];
+    }
+
+    /**
+     * Les outils que l'application propose au modèle, tels qu'il les voit : leur description, leurs
+     * paramètres et le droit qu'ils demandent, avec ce qui risque de l'égarer.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function tools(): array
+    {
+        if (null === $this->toolbox) {
+            return [];
+        }
+
+        $tools = array_map(function (Tool $tool): array {
+            $class = $tool->getReference()->getClass();
+            $parameters = $tool->getParameters() ?? [];
+            /** @var array<string, array<string, mixed>> $properties */
+            $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
+            /** @var list<string> $required */
+            $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
+            $permission = $this->toolPermissions[$tool->getName()] ?? self::permissionOf($class);
+            $rows = [];
+            $alerts = [];
+
+            foreach ($properties as $name => $property) {
+                $description = \is_string($property['description'] ?? null) ? trim($property['description']) : '';
+                $rows[] = [
+                    'name' => $name,
+                    'type' => \is_string($property['type'] ?? null) ? $property['type'] : (\is_array($property['type'] ?? null) ? implode(' ou ', $property['type']) : '—'),
+                    'values' => \is_array($property['enum'] ?? null) ? implode(', ', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $property['enum'])) : null,
+                    'required' => \in_array($name, $required, true),
+                    'default' => \array_key_exists('default', $property) ? json_encode($property['default'], \JSON_UNESCAPED_UNICODE) : null,
+                    'description' => $description,
+                ];
+
+                if ('' === $description) {
+                    $alerts[] = \sprintf('Le paramètre « %s » n\'a pas de description : le modèle devine ce qu\'il attend.', $name);
+                }
+            }
+
+            if (mb_strlen(trim($tool->getDescription())) < self::THIN_DESCRIPTION) {
+                $alerts[] = 'Sa description est trop maigre pour que le modèle sache quand s\'en servir.';
+            }
+
+            $hints = $tool->getEffectHints();
+
+            if (true === $hints->destructiveHint && true !== $hints->readOnlyHint && null === $permission) {
+                $alerts[] = 'Il peut détruire, et aucun droit ne le garde.';
+            }
+
+            return [
+                'name' => $tool->getName(),
+                'description' => $tool->getDescription(),
+                'class' => $class.'::'.$tool->getReference()->getMethod(),
+                'permission' => $permission,
+                'allowed' => $this->access?->allows($tool->getName(), $class),
+                'effect' => match (true) {
+                    true === $hints->readOnlyHint => 'lit seulement',
+                    true === $hints->destructiveHint => 'peut détruire',
+                    false === $hints->destructiveHint => 'écrit',
+                    default => 'effet inconnu',
+                },
+                'tone' => match (true) {
+                    true === $hints->readOnlyHint => 'success',
+                    true === $hints->destructiveHint => 'danger',
+                    false === $hints->destructiveHint => 'info',
+                    default => null,
+                },
+                'confirmed' => is_subclass_of($class, Gesture::class),
+                'parameters' => $rows,
+                'alerts' => $alerts,
+            ];
+        }, $this->toolbox->getTools());
+
+        usort($tools, static fn (array $a, array $b): int => [[] === $a['alerts'], $a['name']] <=> [[] === $b['alerts'], $b['name']]);
+
+        return $tools;
+    }
+
+    /**
+     * Ce que chaque outil demandé par cet appel a rendu : les derniers résultats d'outils que
+     * l'appel suivant de la même réponse a envoyés au modèle, dans l'ordre des demandes. Les
+     * résultats plus anciens de la conversation, qu'il renvoie aussi, n'en sont pas.
+     *
+     * @param list<CallRecord> $run
+     *
+     * @return list<?string>
+     */
+    private function toolResults(CallTrace $trace, CallRecord $record, array $run): array
+    {
+        if ([] === $trace->toolCalls) {
+            return [];
+        }
+
+        $ids = array_map(static fn (CallRecord $call): string => $call->id, $run);
+        $place = array_search($record->id, $ids, true);
+        $next = false === $place || !isset($run[$place + 1]) ? null : $this->traces?->get($run[$place + 1]->id);
+        $answers = [];
+
+        foreach ($next->messages ?? [] as $message) {
+            if ('tool' !== $message['role'] || null === $message['tool']) {
+                $answers = [];
+
+                continue;
+            }
+
+            $answers[$message['tool']][] = $message['text'];
+        }
+
+        $seen = [];
+
+        return array_map(static function (array $asked) use ($answers, &$seen): ?string {
+            $index = $seen[$asked['name']] = ($seen[$asked['name']] ?? -1) + 1;
+            $all = $answers[$asked['name']] ?? [];
+
+            return $all[$index] ?? null;
+        }, $trace->toolCalls);
+    }
+
+    /**
+     * @return list<array{key: string, filter: string, calls: int, failed: int, input: string, output: string, spent: string, percent: int}>
+     */
+    private function groups(CallQuery $query, CallGrouping $by, int $limit): array
+    {
+        $groups = \array_slice($this->log->breakdown($query, $by), 0, $limit);
+        $highest = max([1, ...array_map(static fn (CallGroup $group): int => max($group->spent->micros, 0), $groups)]);
+
+        return array_map(static fn (CallGroup $group): array => [
+            'key' => '' === $group->key ? 'sans compte' : $group->key,
+            'filter' => $group->key,
+            'calls' => $group->calls,
+            'failed' => $group->failed,
+            'input' => number_format($group->inputTokens, 0, ',', ' '),
+            'output' => number_format($group->outputTokens, 0, ',', ' '),
+            'spent' => DailyReport::money([$group->spent]),
+            'percent' => (int) round(max($group->spent->micros, 0) * 100 / $highest),
+        ], $groups);
+    }
+
+    /**
+     * Si les appels de la période rangent leur usage par partie, en « partie.usage ».
+     *
+     * @param list<array{filter: string}> $byPurpose
+     */
+    private function hasModules(array $byPurpose): bool
+    {
+        foreach ($byPurpose as $row) {
+            if (str_contains($row['filter'], '.')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Un usage tel qu'il se lit : « learning · atelier » pour « learning.atelier ».
+     */
+    public static function purposeLabel(string $purpose): string
+    {
+        return str_replace('.', ' · ', $purpose);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function modelNames(): array
+    {
+        $names = [];
+
+        foreach ($this->store->current()->document['models'] ?? [] as $name => $model) {
+            $names[] = \is_array($model) && \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name;
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    private static function monthName(\DateTimeImmutable $month): string
+    {
+        $names = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+        return $names[(int) $month->format('n') - 1].' '.$month->format('Y');
+    }
+
+    private static function permissionOf(string $class): ?string
+    {
+        $attributes = class_exists($class) ? new \ReflectionClass($class)->getAttributes(ToolPermission::class) : [];
+
+        return [] === $attributes ? null : $attributes[0]->newInstance()->attribute;
+    }
+
+    /**
+     * Les réglages en vigueur, mis en tableaux, et les choix que le formulaire rapide propose.
+     *
+     * @return array<string, mixed>
+     */
+    public function settingsView(): array
+    {
+        $current = $this->store->current();
+        $document = $current->document ?? [];
+        /** @var array<string, array<string, mixed>> $models */
+        $models = $document['models'] ?? [];
+        /** @var array<string, array{model?: string, fallbacks?: list<string>, thinking?: ?string}> $roles */
+        $roles = $document['roles'] ?? [];
+        /** @var array<string, array{model?: ?string, fallbacks?: list<string>, thinking?: ?string, rounds?: ?int, answer?: ?float}> $own */
+        $own = $document['purposes'] ?? [];
+        /** @var array{daily?: ?float, answer?: ?float, purposes?: array<string, float>} $ceilings */
+        $ceilings = $document['ceilings'] ?? [];
+        $currency = \is_string($document['currency'] ?? null) ? $document['currency'] : Currency::Usd->value;
+        $needed = array_values(array_unique(array_map(static fn (Purpose $purpose): string => $purpose->role()->value, $this->purposes::cases())));
+        $shownRoles = array_values(array_filter(array_map(static fn (Role $role): string => $role->value, Role::cases()), static fn (string $role): bool => isset($roles[$role]) || \in_array($role, $needed, true)));
+
+        return [
+            'version' => null === $current ? null : self::versionRow($current, $current),
+            'currency' => $currency,
+            'roles' => array_map(static fn (string $role): array => [
+                'value' => $role,
+                'label' => self::ROLES[$role],
+                'model' => $roles[$role]['model'] ?? null,
+                'fallbacks' => $roles[$role]['fallbacks'] ?? [],
+                'thinking' => $roles[$role]['thinking'] ?? null,
+            ], $shownRoles),
+            'purposes' => array_map(static fn (Purpose $purpose): array => [
+                'value' => (string) $purpose->value,
+                'role' => self::ROLES[$purpose->role()->value],
+                'model' => $own[(string) $purpose->value]['model'] ?? null,
+                'fallbacks' => $own[(string) $purpose->value]['fallbacks'] ?? [],
+                'thinking' => $own[(string) $purpose->value]['thinking'] ?? null,
+                'rounds' => $own[(string) $purpose->value]['rounds'] ?? null,
+                'answer' => $own[(string) $purpose->value]['answer'] ?? null,
+                'ceiling' => $ceilings['purposes'][(string) $purpose->value] ?? null,
+            ], $this->purposes::cases()),
+            'models' => array_map(fn (string $name, array $model): array => $this->modelRow($name, $model), array_keys($models), $models),
+            'model_names' => array_keys($models),
+            'thinking' => self::THINKING,
+            'daily' => $ceilings['daily'] ?? null,
+            'answer' => $ceilings['answer'] ?? null,
+            'rounds' => $document['rounds'] ?? Settings::DEFAULT_ROUNDS,
+            'rates' => $document['exchange_rates'] ?? [],
+            'zone' => 'eu' === ($document['zones']['default'] ?? 'eu') ? 'Europe' : 'partout',
+            'faults' => $this->editor->faultsOfCurrent(),
+            'warnings' => $this->editor->warningsOfCurrent(),
+        ];
+    }
+
+    /**
+     * Le document en vigueur, complété par le formulaire rapide : le modèle et la réflexion de
+     * chaque rôle et de chaque usage, et les deux plafonds.
+     *
+     * @param array<string, mixed> $form
+     *
+     * @return array<string, mixed>
+     */
+    public function quickEdit(array $form): array
+    {
+        $document = $this->store->current()->document ?? [];
+        $text = static fn (mixed $value): ?string => \is_string($value) && '' !== trim($value) ? trim($value) : null;
+        $amount = static fn (mixed $value): mixed => null === $text($value) ? null : (is_numeric($normalized = str_replace([',', ' '], ['.', ''], (string) $value)) ? (float) $normalized : $value);
+
+        foreach (\is_array($form['roles'] ?? null) ? $form['roles'] : [] as $role => $fields) {
+            if (!\is_array($fields) || null === $text($fields['model'] ?? null)) {
+                continue;
+            }
+
+            /** @var array<string, mixed> $kept */
+            $kept = \is_array($document['roles'][$role] ?? null) ? $document['roles'][$role] : [];
+
+            if (($kept['model'] ?? null) !== $text($fields['model'])) {
+                unset($kept['fallbacks']);
+            }
+
+            $document['roles'][$role] = ['model' => $text($fields['model']), 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
+        }
+
+        foreach (\is_array($form['purposes'] ?? null) ? $form['purposes'] : [] as $purpose => $fields) {
+            if (!\is_array($fields)) {
+                continue;
+            }
+
+            /** @var array<string, mixed> $kept */
+            $kept = \is_array($document['purposes'][$purpose] ?? null) ? $document['purposes'][$purpose] : [];
+            $model = $text($fields['model'] ?? null);
+
+            if (($kept['model'] ?? null) !== $model) {
+                unset($kept['fallbacks']);
+            }
+
+            $own = ['model' => $model, 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
+
+            if (null === $own['model'] && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null)) {
+                unset($document['purposes'][$purpose]);
+            } else {
+                $document['purposes'][$purpose] = $own;
+            }
+        }
+
+        if (\array_key_exists('daily', $form)) {
+            $document['ceilings']['daily'] = $amount($form['daily']);
+        }
+
+        if (\array_key_exists('answer', $form)) {
+            $document['ceilings']['answer'] = $amount($form['answer']);
+        }
+
+        return $document;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function versions(): array
+    {
+        $current = $this->store->current();
+
+        return array_map(static fn (SettingsVersion $version): array => self::versionRow($version, $current), $this->store->history(100));
+    }
+
+    public function version(string $id): ?SettingsVersion
+    {
+        foreach ($this->store->history(500) as $version) {
+            if ($version->id === $id) {
+                return $version;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function currentDocument(): ?array
+    {
+        return $this->store->current()?->document;
+    }
+
+    public function isCurrent(SettingsVersion $version): bool
+    {
+        return $this->store->current()?->id === $version->id;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function versionRow(SettingsVersion $version, ?SettingsVersion $current): array
+    {
+        return [
+            'id' => $version->id,
+            'saved_at' => $version->savedAt->format('d/m/Y à H:i'),
+            'author' => $version->author,
+            'note' => $version->note,
+            'current' => $current?->id === $version->id,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     */
+    public static function json(array $document): string
+    {
+        return json_encode($document, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function usedModels(): array
+    {
+        return $this->settings()?->usedModels() ?? [];
+    }
+
+    private function today(): \DateTimeImmutable
+    {
+        return $this->clock->now()->setTime(0, 0);
+    }
+
+    private function settings(): ?Settings
+    {
+        return $this->store->current()?->settings();
+    }
+
+    /**
+     * @param array<string, mixed> $model
+     *
+     * @return array<string, mixed>
+     */
+    private function modelRow(string $name, array $model): array
+    {
+        $today = $this->today()->format('Y-m-d');
+        /** @var list<array{since: string, currency: string, input: float, cache_read?: float, output: float, search?: float}> $prices */
+        $prices = \is_array($model['prices'] ?? null) ? $model['prices'] : [];
+        $valid = array_values(array_filter($prices, static fn (array $price): bool => $price['since'] <= $today));
+        usort($valid, static fn (array $a, array $b): int => $b['since'] <=> $a['since']);
+        $price = $valid[0] ?? null;
+        $retires = \is_string($model['retires'] ?? null) ? $model['retires'] : null;
+
+        return [
+            'name' => $name,
+            'provider' => \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : null,
+            'platform' => $model['platform'] ?? '',
+            'family' => $model['family'] ?? '',
+            'region' => $model['region'] ?? null,
+            'retires' => null === $retires ? null : new \DateTimeImmutable($retires)->format('d/m/Y'),
+            'retired' => null !== $retires && $retires <= $today,
+            'price' => null === $price ? null : [
+                'currency' => $price['currency'],
+                'input' => $price['input'],
+                'cache_read' => $price['cache_read'] ?? 0.0,
+                'output' => $price['output'],
+                'search' => $price['search'] ?? 0.0,
+                'since' => new \DateTimeImmutable($price['since'])->format('d/m/Y'),
+            ],
+            'used' => \in_array($name, $this->usedModels(), true),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function callRow(CallRecord $record): array
+    {
+        [$label, $tone] = self::OUTCOMES[$record->outcome->value];
+
+        return [
+            'id' => $record->id,
+            'at' => $record->startedAt->format('d/m/Y H:i:s'),
+            'day' => $record->startedAt->format('d/m'),
+            'time' => $record->startedAt->format('H:i:s'),
+            'answered' => Outcome::Answered === $record->outcome,
+            'purpose' => $record->purpose,
+            'model' => $record->model,
+            'region' => $record->region,
+            'duration' => DailyReport::seconds($record->durationMs),
+            'input' => $record->inputTokens + $record->cacheReadTokens + $record->cacheWriteTokens,
+            'output' => $record->outputTokens + $record->thinkingTokens,
+            'spent' => DailyReport::money([$record->referenceCost()]),
+            'outcome' => $label,
+            'tone' => $tone,
+            'error' => $record->error,
+            'reason' => Outcome::Answered === $record->outcome ? null : self::reason($record->error ?? $record->outcome->value)['reason'],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function missingRow(MissingReport $report): array
+    {
+        return [
+            'at' => $report->reportedAt->format('d/m/Y H:i'),
+            'text' => $report->text,
+            'purpose' => $report->purpose,
+        ];
+    }
+}

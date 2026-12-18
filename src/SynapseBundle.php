@@ -12,14 +12,18 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
@@ -34,6 +38,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
+use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
 use ArnaudMoncondhuy\Synapse\Tool\GenerateImageTool;
@@ -172,6 +177,44 @@ final class SynapseBundle extends AbstractBundle
                         ->end()
                     ->end()
                 ->end()
+                ->arrayNode('traces')
+                    ->info('La trace complète de chaque appel — consigne, messages, outils, réponse, échange brut —, rangée à part du journal, secrets masqués, et lue dans le détail d\'un appel.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->booleanNode('enabled')
+                            ->info('Si les traces s\'écrivent. Nul : seulement quand l\'application tourne en mode de mise au point (kernel.debug), jamais en production sans le demander.')
+                            ->defaultNull()
+                        ->end()
+                        ->integerNode('keep_days')
+                            ->info('Combien de jours une trace se garde avant de s\'effacer.')
+                            ->min(1)
+                            ->defaultValue(7)
+                        ->end()
+                        ->scalarNode('store')
+                            ->info('Le service où se rangent les traces. Par défaut, la table du paquet.')
+                            ->defaultValue('synapse.call_traces.doctrine')
+                        ->end()
+                        ->arrayNode('http_clients')
+                            ->info('Les clients HTTP des plateformes dont l\'échange brut entre dans la trace, par leur identifiant de service. Celui de Vertex AI servi par le paquet y entre d\'office.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
+                    ->end()
+                ->end()
+                ->arrayNode('admin')
+                    ->info('Les pages de suivi de l\'IA : vue d\'ensemble, journal des appels, dépenses et réglages. Elles ne répondent que si l\'application importe leurs adresses.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('layout')
+                            ->info('Le gabarit de l\'application que les pages étendent.')
+                            ->defaultValue('base.html.twig')
+                            ->cannotBeEmpty()
+                        ->end()
+                        ->scalarNode('role')
+                            ->info('Le droit qu\'il faut pour ouvrir les pages, accordé par la sécurité de Symfony. Nul : l\'application garde elle-même leurs adresses.')
+                            ->defaultValue('ROLE_ADMIN')
+                        ->end()
+                    ->end()
+                ->end()
                 ->arrayNode('working_hours')
                     ->info('Les heures où un rendez-vous peut se prendre, pour l\'outil find_free_slots.')
                     ->addDefaultsIfNotSet()
@@ -226,7 +269,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -247,10 +290,30 @@ final class SynapseBundle extends AbstractBundle
         $services->set(UseApplicationClockPass::CLOCK, NativeClock::class);
         $clock = service(UseApplicationClockPass::CLOCK);
 
+        $tracing = $config['traces']['enabled'] ?? (bool) $builder->getParameter('kernel.debug');
+        $builder->setParameter('synapse.traces', $tracing);
+
+        $services->set('synapse.call_traces.doctrine', DoctrineCallTraces::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(CallTraces::class, $config['traces']['store']);
+
+        if ($tracing) {
+            $services->set(Tracer::class)
+                ->args([service(CallTraces::class), $clock, $config['traces']['keep_days'], service('logger')->nullOnInvalid()])
+                ->tag('kernel.reset', ['method' => 'reset'])
+                ->tag('monolog.logger', ['channel' => 'synapse']);
+
+            foreach ($config['traces']['http_clients'] as $client) {
+                $services->set('synapse.tracing.'.$client, TracingHttpClient::class)
+                    ->decorate($client)
+                    ->args([service('.inner'), service(Tracer::class)]);
+            }
+        }
+
         $regional = [];
 
         if (isset($config['vertex'])) {
-            $this->loadVertex($config['vertex']['project_id'], $config['vertex']['http_client'], $services, $clock);
+            $this->loadVertex($config['vertex']['project_id'], $config['vertex']['http_client'], $services, $clock, $tracing);
             $config['platforms'][] = self::VERTEX_PLATFORM;
             $regional[] = self::VERTEX_PLATFORM;
         }
@@ -283,6 +346,7 @@ final class SynapseBundle extends AbstractBundle
                 $clock,
                 service('logger')->nullOnInvalid(),
                 $config['safeguards'],
+                $tracing ? service(Tracer::class) : null,
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
@@ -291,6 +355,7 @@ final class SynapseBundle extends AbstractBundle
 
         $this->loadAgent($config, $services, $clock);
         $this->loadChat($config['chat'], $services);
+        $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock);
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
             ->args([service(SettingsEditor::class), service(SettingsStore::class)])
@@ -322,7 +387,7 @@ final class SynapseBundle extends AbstractBundle
         });
     }
 
-    private function loadVertex(string $projectId, string $httpClient, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    private function loadVertex(string $projectId, string $httpClient, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $tracing): void
     {
         if (!class_exists(\Symfony\AI\Platform\Bridge\VertexAi\Factory::class) || !class_exists(\Google\Auth\ApplicationDefaultCredentials::class)) {
             throw new InvalidConfigurationException('synapse.vertex demande les paquets symfony/ai-vertex-ai-platform et google/auth.');
@@ -332,8 +397,16 @@ final class SynapseBundle extends AbstractBundle
             ->factory([\Google\Auth\ApplicationDefaultCredentials::class, 'getCredentials'])
             ->args(['https://www.googleapis.com/auth/cloud-platform']);
 
+        $inner = service($httpClient);
+
+        if ($tracing) {
+            $services->set('synapse.vertex.traced_client', TracingHttpClient::class)
+                ->args([service($httpClient), service(Tracer::class)]);
+            $inner = service('synapse.vertex.traced_client');
+        }
+
         $services->set('synapse.vertex.http_client', GoogleTokenHttpClient::class)
-            ->args([service($httpClient), service('synapse.vertex.credentials'), $clock]);
+            ->args([$inner, service('synapse.vertex.credentials'), $clock]);
 
         $services->set(self::VERTEX_PLATFORM, VertexPlatforms::class)
             ->args([$projectId, service('synapse.vertex.http_client'), service('event_dispatcher')->nullOnInvalid()]);
@@ -496,6 +569,50 @@ final class SynapseBundle extends AbstractBundle
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
+    }
+
+    /**
+     * Les pages de suivi, quand l'application a de quoi les rendre.
+     *
+     * @param array{layout: string, role: ?string} $admin
+     * @param array<string, string>                $toolPermissions
+     */
+    private function loadAdmin(array $admin, string $purposes, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    {
+        if (!class_exists(Environment::class) || !interface_exists(CsrfTokenManagerInterface::class) || !interface_exists(UrlGeneratorInterface::class)) {
+            return;
+        }
+
+        $services->set(AdminScreen::class)
+            ->args([
+                service(CallLog::class),
+                service(SettingsStore::class),
+                service(SettingsEditor::class),
+                service(MissingReports::class),
+                $clock,
+                $purposes,
+                service(CallTraces::class),
+                '%synapse.traces%',
+                service('synapse.toolbox'),
+                service(ToolAccess::class),
+                $toolPermissions,
+            ]);
+        $services->set(AdminController::class)
+            ->public()
+            ->args([
+                service(AdminScreen::class),
+                service(SettingsEditor::class),
+                service('twig')->nullOnInvalid(),
+                service('security.csrf.token_manager')->nullOnInvalid(),
+                service('router'),
+                $admin['layout'],
+                $admin['role'],
+                service('security.authorization_checker')->nullOnInvalid(),
+                service('security.token_storage')->nullOnInvalid(),
+                service(Gateway::class),
+                $clock,
+            ])
+            ->tag('controller.service_arguments');
     }
 
     /**

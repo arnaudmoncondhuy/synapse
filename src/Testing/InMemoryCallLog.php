@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Testing;
 
+use ArnaudMoncondhuy\Synapse\CallGroup;
+use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\Currency;
@@ -80,5 +83,34 @@ final class InMemoryCallLog implements CallLog
             'reference_currency' => $record->referenceCurrency,
             'duration_ms' => $record->durationMs,
         ], array_values(array_filter($this->records, static fn (CallRecord $record): bool => $record->startedAt >= $since))));
+    }
+
+    public function search(CallQuery $query, int $limit = 50, int $offset = 0): array
+    {
+        $found = array_values(array_filter($this->records, $query->matches(...)));
+        usort($found, static fn (CallRecord $a, CallRecord $b): int => [$b->startedAt, $b->id] <=> [$a->startedAt, $a->id]);
+
+        return \array_slice($found, max(0, $offset), max(1, $limit));
+    }
+
+    public function count(CallQuery $query): int
+    {
+        return \count(array_filter($this->records, $query->matches(...)));
+    }
+
+    public function get(string $id): ?CallRecord
+    {
+        foreach ($this->records as $record) {
+            if ($record->id === $id) {
+                return $record;
+            }
+        }
+
+        return null;
+    }
+
+    public function breakdown(CallQuery $query, CallGrouping $by): array
+    {
+        return CallGroup::fold(array_filter($this->records, $query->matches(...)), $by);
     }
 }

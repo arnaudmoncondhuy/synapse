@@ -1,0 +1,195 @@
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_intro %}<p class="app-muted">Quel modèle sert chaque usage, ce qu'il coûte, et jusqu'où l'IA peut dépenser. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.</p>{% endblock %}
+
+{% block synapse_admin %}
+    {% set posted = form ?? null %}
+
+    {% if app.request.query.get('enregistre') %}
+        <p class="app-alert" data-tone="success">Les réglages sont enregistrés : ils servent dès le prochain appel.</p>
+    {% endif %}
+
+    {{ include('@Synapse/admin/_faults.html.twig', {faults: faults, warnings: warnings, rejected: rejected ?? []}, with_context = false) }}
+
+    <div class="synapse-toolbar" data-spread>
+        {% if version %}
+            <p class="app-muted">En vigueur : la version du {{ version.saved_at }}, par {{ version.author }}{% if version.note %} — « {{ version.note }} »{% endif %}.</p>
+        {% else %}
+            <p class="app-muted">Aucun réglage n'est encore enregistré.</p>
+        {% endif %}
+        <div class="synapse-toolbar">
+            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_versions') }}">Les versions</a>
+            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_document') }}">Modifier le document entier</a>
+        </div>
+    </div>
+
+    {% if probes is defined %}
+        <section class="app-card">
+            <h2 class="app-card-title">Essai des modèles</h2>
+            <ul class="app-list">
+                {% for probe in probes %}
+                    <li class="app-list-item">
+                        <div>
+                            <p class="app-list-title">{{ probe.model }}</p>
+                            <p class="app-list-meta">{{ probe.reason ?? 'a répondu' }} · {{ probe.duration }}</p>
+                        </div>
+                        <span class="app-badge" data-tone="{{ probe.reason is null ? 'success' : 'danger' }}">{{ probe.reason is null ? 'répond' : 'ne répond pas' }}</span>
+                    </li>
+                {% else %}
+                    <li class="app-list-item"><p class="app-muted">Aucun modèle n'est nommé par les réglages.</p></li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+
+    <form class="app-stack" method="post" action="{{ path('synapse_admin_settings') }}" data-controller="unsaved" data-unsaved-question-value="Les réglages changés ne sont pas enregistrés. Quitter quand même ?">
+        <input type="hidden" name="_token" value="{{ synapse_token }}">
+        <p class="app-alert" data-tone="warning" hidden data-unsaved-target="notice">Des réglages ont changé et ne sont pas encore enregistrés.</p>
+
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Les rôles</h2>
+                <p class="app-card-meta">Le code demande un genre de modèle ; ici se choisit le modèle qui le tient. Ses replis servent quand le fournisseur ne peut pas le servir. Changer le modèle d'un rôle efface ses replis : ils se règlent de nouveau dans le document entier.</p>
+            </div>
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack="labels">
+                    <thead><tr><th scope="col">Rôle</th><th scope="col">Modèle</th><th scope="col">Replis</th><th scope="col">Réflexion</th></tr></thead>
+                    <tbody>
+                        {% for role in roles %}
+                            {% set chosen = posted ? (posted.roles[role.value].model ?? '') : role.model %}
+                            {% set level = posted ? (posted.roles[role.value].thinking ?? '') : role.thinking %}
+                            <tr>
+                                <td data-label="Rôle">{{ role.label }}</td>
+                                <td data-label="Modèle">
+                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][model]" aria-label="Modèle du rôle {{ role.label }}">
+                                        {% if not chosen %}<option value="">— à choisir —</option>{% endif %}
+                                        {% for name in model_names %}<option value="{{ name }}"{% if name == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                    </select></div>
+                                </td>
+                                <td data-label="Replis">{{ role.fallbacks is empty ? '—' : role.fallbacks|join(', ') }}</td>
+                                <td data-label="Réflexion">
+                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][thinking]" aria-label="Réflexion du rôle {{ role.label }}">
+                                        <option value="">laissée au modèle</option>
+                                        {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                    </select></div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Les usages</h2>
+                <p class="app-card-meta">Un usage prend le modèle de son rôle, sauf s'il en nomme un autre ici. Changer son modèle efface ses replis.</p>
+            </div>
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack="labels">
+                    <thead><tr><th scope="col">Usage</th><th scope="col">Rôle</th><th scope="col">Modèle</th><th scope="col">Réflexion</th><th scope="col">Autres réglages</th></tr></thead>
+                    <tbody>
+                        {% for purpose in purposes %}
+                            {% set chosen = posted ? (posted.purposes[purpose.value].model ?? '') : purpose.model %}
+                            {% set level = posted ? (posted.purposes[purpose.value].thinking ?? '') : purpose.thinking %}
+                            <tr>
+                                <td data-label="Usage">{{ purpose.value|replace({'.': ' · '}) }}</td>
+                                <td data-label="Rôle">{{ purpose.role }}</td>
+                                <td data-label="Modèle">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de l'usage {{ purpose.value }}">
+                                        <option value="">comme son rôle</option>
+                                        {% for name in model_names %}<option value="{{ name }}"{% if name == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                    </select></div>
+                                </td>
+                                <td data-label="Réflexion">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Réflexion de l'usage {{ purpose.value }}">
+                                        <option value="">comme son rôle</option>
+                                        {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                    </select></div>
+                                </td>
+                                <td data-label="Autres réglages" class="app-muted">
+                                    {%- set extras = [] -%}
+                                    {%- if purpose.fallbacks is not empty %}{% set extras = extras|merge(['replis : ' ~ purpose.fallbacks|join(', ')]) %}{% endif -%}
+                                    {%- if purpose.rounds %}{% set extras = extras|merge([purpose.rounds ~ ' allers-retours']) %}{% endif -%}
+                                    {%- if purpose.answer is not null %}{% set extras = extras|merge(['plafond par réponse : ' ~ purpose.answer ~ ' ' ~ currency]) %}{% endif -%}
+                                    {%- if purpose.ceiling is not null %}{% set extras = extras|merge(['plafond par jour : ' ~ purpose.ceiling ~ ' ' ~ currency]) %}{% endif -%}
+                                    {{- extras is empty ? '—' : extras|join(' · ') -}}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Les plafonds</h2>
+                <p class="app-card-meta">En {{ currency }}. Vide : pas de plafond. Un appel qui le dépasserait ne part pas.</p>
+            </div>
+            <div class="app-grid" data-cols="2">
+                <div class="app-field">
+                    <label class="app-field-label" for="synapse-daily">Par jour, tous usages ensemble</label>
+                    <input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun">
+                </div>
+                <div class="app-field">
+                    <label class="app-field-label" for="synapse-answer">Par réponse, tous ses appels ensemble</label>
+                    <input id="synapse-answer" name="answer" inputmode="decimal" value="{{ posted ? posted.answer : (answer is null ? '' : answer|replace({'.': ','})) }}" placeholder="aucun">
+                </div>
+            </div>
+            <p class="app-muted">Une réponse fait au plus {{ rounds }} allers-retours d'outils. {{ zone == 'Europe' ? 'Par défaut, les données restent en Europe.' : 'Par défaut, les données vont là où le fournisseur les traite, sans contrainte de lieu.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
+        </section>
+
+        <div class="app-field">
+            <label class="app-field-label" for="synapse-note">Pourquoi ce changement</label>
+            <input id="synapse-note" name="note" maxlength="500" value="{{ posted ? posted.note ?? '' : '' }}" aria-describedby="synapse-note-hint">
+            <span class="app-field-hint" id="synapse-note-hint">Facultatif : la raison se lit ensuite dans les versions.</span>
+        </div>
+
+        <div class="app-row">
+            <button class="app-btn" type="submit">Enregistrer</button>
+        </div>
+    </form>
+
+    <section class="app-card">
+        <div>
+            <h2 class="app-card-title">Les modèles</h2>
+            <p class="app-card-meta">Les modèles que les rôles et les usages peuvent nommer, et leur prix du jour, par million de tokens. Ils s'ajoutent ou se retirent dans le document entier.</p>
+        </div>
+        <div class="app-table-wrap">
+            <table class="app-table" data-stack="labels">
+                <thead>
+                    <tr>
+                        <th scope="col">Modèle</th>
+                        <th scope="col">Plateforme</th>
+                        <th scope="col">Région</th>
+                        <th scope="col" data-numeric>Lu</th>
+                        <th scope="col" data-numeric>Écrit</th>
+                        <th scope="col">Retrait</th>
+                        <th scope="col">Employé</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for model in models %}
+                        <tr>
+                            <td data-label="Modèle">{{ model.name }}{% if model.provider %} <span class="app-muted">({{ model.provider }})</span>{% endif %}</td>
+                            <td data-label="Plateforme">{{ model.platform }} <span class="app-muted">· {{ model.family }}</span></td>
+                            <td data-label="Région">{{ model.region ?? '—' }}</td>
+                            <td data-label="Lu" data-numeric>{{ model.price ? model.price.input|replace({'.': ','}) ~ ' ' ~ model.price.currency : '—' }}</td>
+                            <td data-label="Écrit" data-numeric>{{ model.price ? model.price.output|replace({'.': ','}) ~ ' ' ~ model.price.currency : '—' }}</td>
+                            <td data-label="Retrait">{% if model.retires %}<span class="app-badge" data-tone="{{ model.retired ? 'danger' : 'warning' }}">{{ model.retired ? 'retiré le' : 'le' }} {{ model.retires }}</span>{% else %}—{% endif %}</td>
+                            <td data-label="Employé">{% if model.used %}<span class="app-badge" data-tone="accent">employé</span>{% else %}<span class="app-muted">non</span>{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <form class="app-card-footer synapse-toolbar" method="post" action="{{ path('synapse_admin_probe') }}"
+              data-controller="confirm" data-action="submit->confirm#ask"
+              data-confirm-question-value="Chaque modèle employé va recevoir une question d'un mot. L'essai se paie et s'écrit au journal. Lancer l'essai ?">
+            <input type="hidden" name="_token" value="{{ synapse_token }}">
+            <button class="app-btn" data-variant="subtle" type="submit">Essayer les modèles employés</button>
+            <span class="app-muted">Pour savoir s'ils répondent. L'essai se paie, et s'écrit au journal.</span>
+        </form>
+    </section>
+{% endblock %}

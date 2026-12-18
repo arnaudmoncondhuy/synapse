@@ -1,0 +1,82 @@
+/*
+ * Les pages de suivi de l'IA. Elles s'écrivent avec les composants du design system ; cette
+ * feuille ne garde que ce qu'ils ne donnent pas : le texte en chasse fixe des réglages et des
+ * traces, les rangées d'outils, et quelques serrages.
+ */
+.synapse-code,
+.app-field textarea.synapse-code {
+    font-family: var(--app-font-mono);
+    font-size: var(--app-text-sm);
+    line-height: var(--app-leading);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: auto;
+    tab-size: 4;
+}
+
+pre.synapse-code {
+    max-height: 60vh;
+    margin: 0;
+    padding: var(--app-space-lg);
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius-ui);
+    background: var(--app-surface);
+}
+
+/* Une date, un nom de modèle ou un montant se lit d'un bloc. */
+.synapse-nowrap {
+    white-space: nowrap;
+}
+
+/* Un message de la trace : son étiquette, puis son texte, serrés l'un contre l'autre. */
+.synapse-tight {
+    --app-stack-gap: var(--app-space-xs);
+}
+
+.synapse-tight > p {
+    margin: 0;
+}
+
+
+/* Une rangée d'outils : ce qui choisit la page, côte à côte, et qui passe à la ligne au besoin.
+   Étalée, elle pose son titre à gauche et ses réglages à droite. */
+.synapse-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--app-space-sm);
+}
+
+.synapse-toolbar[data-spread] {
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+/* Un formulaire posé dans un menu déroulant garde sa marge intérieure. */
+.synapse-menu-form {
+    padding: var(--app-space-sm);
+}
+
+/* La part d'une ligne dans la dépense prend la place que les chiffres laissent. */
+.synapse-share {
+    width: 40%;
+    min-width: 6rem;
+}
+
+/* Sur un écran étroit, les cinq pages ne tiennent pas sur une ligne : elles passent à la suivante
+   plutôt que de cacher la page courante hors de vue. */
+@media (max-width: 40em) {
+    .synapse-tabs {
+        flex-wrap: wrap;
+    }
+
+    .synapse-tabs .app-tabs-item {
+        padding-inline: var(--app-space-sm);
+    }
+}
+
+/* Un filtre en cours, qu'un clic ôte : une étiquette, pas un lien souligné. */
+.synapse-chip,
+.synapse-chip:hover {
+    text-decoration: none;
+}
