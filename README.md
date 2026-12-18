@@ -39,7 +39,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Les outils communs** : fiches de méthode (`read_guide`), question à la personne
   (`ask_person`), signalement de ce qui manque (`report_missing`), créneaux libres
   (`find_free_slots`), création d'image (`generate_image`), relecture d'une pièce jointe que
-  l'historique ne montre plus (`read_attachment`) ; un outil remet un fichier au modèle en
+  l'historique ne montre plus (`read_attachment`), sous-tâche confiée à un aide (`delegate`,
+  voir « Les aides ») ; un outil remet un fichier au modèle en
   répondant `Agent\ToolFiles` ; la recherche sur internet et la
   lecture de page se demandent au fournisseur (`Capability`).
 - **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation`,
@@ -555,6 +556,20 @@ ses propres réglages : `{{ include('@Synapse/features/_switches.html.twig', {�
 coupée ne part jamais au modèle, même quand l'application la demande : la porte des modèles la
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
+
+### Les aides
+
+Un assistant peut confier des sous-tâches à des aides, puis rassembler leurs réponses. Un aide
+est un service de l'application qui implémente `Helper` (il se range seul) : son nom, ce qu'il
+sait faire, son usage — donc son modèle, ses allers-retours et son plafond par réponse —, sa
+consigne et ses outils. L'outil commun `delegate` (sous `common_tools`) les montre au modèle,
+chacun avec sa phrase ; sans aucun aide déclaré, l'application refuse de démarrer.
+
+L'aide répond au nom de la même personne, avec ses seuls outils, dans une réponse à lui : sa
+dépense tombe sous son propre plafond par réponse, et sous les plafonds du jour de tous. Il ne
+confie jamais rien à son tour. Sa réponse revient à l'assistant comme un texte du dehors : après
+elle, rien ne change sans l'accord de la personne. Un geste qu'il voulait faire n'est pas fait ;
+l'assistant le reçoit écrit, pour le proposer lui-même.
 
 ### Les réveils
 

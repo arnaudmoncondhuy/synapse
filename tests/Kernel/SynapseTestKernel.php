@@ -26,6 +26,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatOpenings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestHelper;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
@@ -185,6 +186,7 @@ final class SynapseTestKernel extends Kernel
             $container->services()->set(TestFiles::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
             $container->services()->set(TestWake::class)->autoconfigure()->public();
+            $container->services()->set(TestHelper::class)->autoconfigure();
             $container->services()->set(ChatOpenings::class, TestChatOpenings::class);
         }
 
@@ -219,6 +221,7 @@ final class SynapseTestKernel extends Kernel
         if ($this->withBackends) {
             $services->set(BusyTimes::class, FixedBusyTimes::class);
             $services->set(ImageStore::class, KeptImages::class);
+            $services->set(TestHelper::class)->autoconfigure();
         }
 
         if ($this->withClock) {

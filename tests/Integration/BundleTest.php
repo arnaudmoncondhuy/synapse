@@ -405,7 +405,7 @@ final class BundleTest extends TestCase
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
     }
 
     public function testTheMcpServerReceivesTheAssistantsToolsOnlyWhenTheApplicationAsks(): void
@@ -499,6 +499,28 @@ final class BundleTest extends TestCase
         $named->execute(['--reveil' => 'matin']);
         self::assertSame(1, $named->getStatusCode());
         self::assertStringContainsString('Aucun réveil ne s\'appelle « matin »', $named->getDisplay());
+    }
+
+    public function testTheDelegateToolNeedsAHelperAndListsTheHelpersOfTheApplication(): void
+    {
+        $this->kernel = new SynapseTestKernel(['common_tools' => ['delegate']]);
+
+        try {
+            $this->kernel->boot();
+            self::fail('Sans aide, l\'application ne doit pas démarrer.');
+        } catch (InvalidConfigurationException $refusal) {
+            self::assertStringContainsString('doit en déclarer au moins un', $refusal->getMessage());
+        }
+
+        $this->kernel = new SynapseTestKernel(['common_tools' => ['delegate']], withChat: true);
+        $this->kernel->boot();
+        $tools = $this->service('test.assistant', Assistant::class);
+        $toolbox = new \ReflectionProperty($tools, 'tools')->getValue($tools);
+        \assert($toolbox instanceof ToolboxInterface);
+        $delegate = array_values(array_filter($toolbox->getTools(), static fn (Tool $tool): bool => 'delegate' === $tool->getName()));
+
+        self::assertCount(1, $delegate);
+        self::assertStringContainsString('- lecteur : Lit une fiche', $delegate[0]->getDescription());
     }
 
     public function testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall(): void

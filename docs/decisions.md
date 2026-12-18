@@ -238,6 +238,14 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Un modèle comparé au banc est seul essayé, sans repli, et jamais hors de la zone de l'usage. | `PaceSettingsTest::testAModelNamedByTheBenchIsTriedAloneAndOnlyInsideTheZoneOfThePurpose` |
 | 18/12/2026 | Un cas mal écrit arrête le banc avant tout appel, plutôt que de passer pour réussi. | `BundleTest::testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall` |
 
+## Les aides
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Un aide répond sous son propre usage, avec ses seuls outils, au nom de la même personne, dans une réponse à lui : son plafond par réponse est le sien, celui de l'assistant qui confie ne compte pas sa dépense (à revoir par Arnaud). Un aide ne confie rien à son tour. | `AssistantTest::testAHelperAnswersASubtaskUnderItsOwnPurposeWithOnlyItsToolsAndNeverDelegatesAgain` |
+| 18/12/2026 | La réponse d'un aide revient comme un texte du dehors : après elle, rien ne change sans l'accord de la personne (à revoir par Arnaud). | `AssistantTest::testAfterAHelpersAnswerTheLeaderChangesNothingWithoutThePersonsAccord` |
+| 18/12/2026 | L'outil delegate montre au modèle chaque aide et ce qu'il sait faire ; sans aide déclaré, l'application ne démarre pas. | `AssistantTest::testTheLeaderReadsWhichHelpersExistAndWhatEachCanDo`, `BundleTest::testTheDelegateToolNeedsAHelperAndListsTheHelpersOfTheApplication` |
+
 ## Les réveils
 
 | Date | Règle | Test |

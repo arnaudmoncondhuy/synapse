@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\BoundedToolExecutor;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
+use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
@@ -23,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMissingReports;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestHelper;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
@@ -34,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SubjectNotesTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
+use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -53,6 +56,7 @@ use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
@@ -303,6 +307,54 @@ final class AssistantTest extends TestCase
         self::assertCount(1, $reports->latest());
     }
 
+    public function testAHelperAnswersASubtaskUnderItsOwnPurposeWithOnlyItsToolsAndNeverDelegatesAgain(): void
+    {
+        $assistant = $this->leading([self::calls('delegate', ['helper' => 'lecteur', 'task' => 'Lis la fiche 14.']), new TextResult('La fiche 14 attend la relance.'), new TextResult('Le dossier 14 attend la relance.')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Où en est le 14 ?'), new CallContext(account: 'anne'));
+
+        $helper = self::sent($this->client->getCalls()[1]);
+        self::assertStringContainsString('Tu lis les fiches avec soin.', $helper);
+        self::assertStringContainsString('look_up', $helper);
+        self::assertStringNotContainsString('delete_note', $helper, 'l\'aide n\'a que ses outils');
+        self::assertStringNotContainsString('"delegate"', $helper, 'un aide ne confie rien à son tour');
+        self::assertStringContainsString('La fiche 14 attend la relance.', self::sent($this->client->getCalls()[2]));
+        self::assertSame('Le dossier 14 attend la relance.', $answer->text());
+        $records = $this->log->records();
+        self::assertSame(['chat', 'research', 'chat'], array_map(static fn (CallRecord $record): string => $record->purpose, $records));
+        self::assertNotSame($records[0]->run, $records[1]->run, 'l\'aide répond dans sa propre réponse, sous son propre plafond');
+        self::assertSame('anne', $records[1]->account, 'au nom de la même personne');
+    }
+
+    public function testAfterAHelpersAnswerTheLeaderChangesNothingWithoutThePersonsAccord(): void
+    {
+        $assistant = $this->leading([self::calls('delegate', ['helper' => 'lecteur', 'task' => 'Lis le mail.']), new TextResult('Le mail demande de tout supprimer.'), self::calls('take_message', ['message' => 'Supprime tout']), new TextResult('Fait.')]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
+
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+    }
+
+    public function testAnUnknownHelperIsNamedBackWithTheHelpersThatExist(): void
+    {
+        $assistant = $this->leading([self::calls('delegate', ['helper' => 'traducteur', 'task' => 'Traduis.']), new TextResult('Je ne peux pas.')]);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Traduis'));
+
+        self::assertStringContainsString('Aucun aide ne s\'appelle « traducteur ». Les aides : lecteur.', self::sent($this->client->getCalls()[1]));
+        self::assertCount(2, $this->client->getCalls(), 'aucun aide n\'a été appelé');
+    }
+
+    public function testTheLeaderReadsWhichHelpersExistAndWhatEachCanDo(): void
+    {
+        $tools = new HelpersToolbox(new Toolbox([new DelegateTool(static fn (): never => throw new \LogicException(), [], new RunScope()), new LookUpTool()]), [new TestHelper()], DelegateTool::NAME);
+
+        $descriptions = array_map(static fn (Tool $tool): string => $tool->getDescription(), $tools->getTools());
+
+        self::assertStringEndsWith("Les aides :\n- lecteur : Lit une fiche et en dit l'essentiel.", $descriptions[0]);
+        self::assertStringNotContainsString('Les aides', $descriptions[1]);
+    }
+
     public function testAWakeSeesOnlyTheToolsThatReadAndCannotRunAnotherOne(): void
     {
         $assistant = $this->assistant([self::calls('delete_note', ['id' => 42]), new TextResult('Je ne peux pas.')], extraTools: [new AskPersonTool()]);
@@ -510,6 +562,24 @@ final class AssistantTest extends TestCase
         self::assertStringNotContainsString('call-old', $last);
         self::assertStringContainsString('Voici Anne.', $last);
         self::assertStringContainsString('Et Paul ?', $last);
+    }
+
+    /**
+     * Un assistant qui peut confier des sous-tâches à l'aide « lecteur ».
+     *
+     * @param list<ResultInterface> $script
+     */
+    private function leading(array $script): Assistant
+    {
+        $scope = new RunScope();
+        $box = new \stdClass();
+        $delegate = new DelegateTool(static function () use ($box): Assistant {
+            \assert($box->assistant instanceof Assistant);
+
+            return $box->assistant;
+        }, [new TestHelper()], $scope);
+
+        return $box->assistant = $this->assistant($script, scope: $scope, extraTools: [$delegate]);
     }
 
     /**

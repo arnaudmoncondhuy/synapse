@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
+use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
@@ -53,6 +54,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseDelegateWithoutHelpersPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutPermissionPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
@@ -65,6 +67,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
+use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
 use ArnaudMoncondhuy\Synapse\Tool\GenerateImageTool;
 use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
@@ -104,6 +107,7 @@ use Twig\Environment;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service_closure;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
 
 /**
@@ -123,7 +127,9 @@ final class SynapseBundle extends AbstractBundle
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
     /** Les outils du paquet qu'une application peut proposer au modèle. */
-    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment'];
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate'];
+
+    public const string HELPER_TAG = 'synapse.helper';
 
     protected string $extensionAlias = 'synapse';
 
@@ -548,6 +554,8 @@ final class SynapseBundle extends AbstractBundle
         ]), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
         $container->addCompilerPass(new OfferWakesPass(self::WAKE_TAG));
         $container->registerForAutoconfiguration(Wake::class)->addTag(self::WAKE_TAG);
+        $container->registerForAutoconfiguration(Helper::class)->addTag(self::HELPER_TAG);
+        $container->addCompilerPass(new RefuseDelegateWithoutHelpersPass(self::HELPER_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
             $definition->addTag(self::TOOL_TAG);
         });
@@ -600,6 +608,15 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set('synapse.toolbox', Toolbox::class)
             ->args([tagged_iterator(self::TOOL_TAG)]);
+
+        if (\in_array(DelegateTool::NAME, $config['common_tools'], true)) {
+            $services->set('synapse.toolbox.helpers', HelpersToolbox::class)
+                ->decorate('synapse.toolbox')
+                ->args([service('.inner'), tagged_iterator(self::HELPER_TAG), DelegateTool::NAME]);
+            $services->set('synapse.tool.delegate', DelegateTool::class)
+                ->args([service_closure(Assistant::class), tagged_iterator(self::HELPER_TAG), service(RunScope::class)])
+                ->tag(self::TOOL_TAG);
+        }
 
         $services->set(GatewayPlatform::class)->args([service(Gateway::class)]);
 
