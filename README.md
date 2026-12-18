@@ -57,6 +57,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Les traces** (`CallTraces`, `Gateway\Tracer`) : ce qui est parti vers le modèle et ce qui en
   est revenu, appel par appel, dans une table à part du journal.
 - **Le serveur MCP** : les mêmes outils, avec les mêmes droits (`Bridge\Mcp\ToolboxMcpLoader`), quand l'application le demande (`mcp_server: true`).
+- **Le serveur OAuth du serveur MCP** (`mcp_oauth`), pour qu'un connecteur — celui de claude.ai —
+  agisse au nom d'une personne qui l'a autorisé. Voir « Brancher un connecteur ».
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
@@ -553,6 +555,42 @@ ses propres réglages : `{{ include('@Synapse/features/_switches.html.twig', {�
 coupée ne part jamais au modèle, même quand l'application la demande : la porte des modèles la
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
+
+## Brancher un connecteur
+
+Un connecteur comme celui de claude.ai n'a besoin que de l'adresse du serveur MCP : il s'inscrit
+seul, demande l'accord de la personne, puis appelle les outils en son nom, avec ses droits. Il
+faut les paquets `league/oauth2-server-bundle` et `symfony/rate-limiter` ; le serveur OAuth est coupé tant que
+l'application ne l'allume pas.
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    mcp_server: true
+    mcp_oauth:
+        application: 'Basile'          # le nom que la personne lit sur l'écran d'accord
+        # callbacks: les adresses de retour admises (claude.ai et claude.com par défaut)
+        # scopes: ['mcp']               # celles de league_oauth2_server.scopes.available
+        # resource_route: 'mcp'         # la route du serveur MCP
+
+# config/routes/synapse.yaml — sans préfixe : la découverte vit à la racine du domaine
+synapse_oauth:
+    resource: '@SynapseBundle/config/routes/oauth.php'
+league_oauth2_server:
+    resource: '@LeagueOAuth2ServerBundle/config/routes.php'
+    prefix: /oauth
+```
+
+Côté sécurité, le serveur MCP a son pare-feu, sans état, gardé par
+`Bridge\Oauth\TokenAuthenticator` ; `/oauth/authorize` demande une personne connectée ;
+la découverte, `/oauth/register` et `/oauth/token` sont publics. Le jeton de sécurité porte les
+portées accordées sous `TokenAuthenticator::SCOPES`.
+
+Ce qui est tenu : seules les adresses de retour admises s'inscrivent, au caractère près ; les
+inscriptions se freinent par adresse IP (`registrations_per_hour`, 10 par défaut) ; une demande
+sans défi PKCE (S256) est refusée sans écran ; le code ne part qu'après « Autoriser » sur un
+écran qu'aucune autre page ne peut encadrer, avec un jeton CSRF ; un appel sans jeton valide
+reçoit un 401 dont l'en-tête dit où demander l'accord. Le secret d'un client se garde haché.
 
 ## Les pages de suivi
 

@@ -1,0 +1,33 @@
+{#
+    L'écran où une personne connectée accorde, ou refuse, à un client du serveur MCP d'agir en
+    son nom.
+
+    Attendus :
+      synapse_layout  le gabarit de l'application que la page étend
+      action          l'adresse où renvoyer la décision
+      application     le nom de l'application
+      client          le nom que le client s'est donné en s'inscrivant
+      account         le compte de la personne connectée
+      token           le jeton du formulaire
+#}
+{% extends synapse_layout %}
+
+{% block title %}Autoriser un connecteur{% endblock %}
+
+{% block body %}
+    <div class="app-card app-stack">
+        <div>
+            <h1 class="app-card-title">Autoriser « {{ client }} » ?</h1>
+            <p class="app-card-meta">Connecté comme {{ account }}</p>
+        </div>
+        <p>Ce connecteur pourra employer les outils de {{ application }} en votre nom, avec vos droits : lire ce que vous pouvez lire, et faire ce que vous pouvez faire.</p>
+        <p class="app-muted">N'autorisez que si c'est vous qui venez de brancher ce connecteur.</p>
+        <form method="post" action="{{ action }}" data-turbo="false">
+            <input type="hidden" name="_csrf_token" value="{{ token }}">
+            <div class="app-row">
+                <button class="app-btn" data-variant="primary" type="submit" name="decision" value="allow">Autoriser</button>
+                <button class="app-btn" data-variant="ghost" type="submit" name="decision" value="deny">Refuser</button>
+            </div>
+        </form>
+    </div>
+{% endblock %}

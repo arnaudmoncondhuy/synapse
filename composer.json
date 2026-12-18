@@ -39,7 +39,9 @@
         "friendsofphp/php-cs-fixer": "^3.95",
         "google/auth": "^1.4",
         "league/commonmark": "^2.7",
+        "league/oauth2-server-bundle": "^1.2",
         "mcp/sdk": "^0.10",
+        "nyholm/psr7": "^1.8",
         "phpstan/extension-installer": "^1.4",
         "phpstan/phpstan": "^2.2",
         "phpstan/phpstan-deprecation-rules": "^2.0",
@@ -57,7 +59,10 @@
         "symfony/framework-bundle": "^8.1",
         "symfony/http-client": "^8.1",
         "symfony/mime": "^8.1",
+        "symfony/psr-http-message-bridge": "^8.1",
+        "symfony/rate-limiter": "^8.1",
         "symfony/routing": "^8.1",
+        "symfony/security-bundle": "^8.1",
         "symfony/security-core": "^8.1",
         "symfony/security-csrf": "^8.1",
         "symfony/stimulus-bundle": "^3.9",
@@ -92,7 +97,8 @@
         "league/commonmark": "Pour la fenêtre de discussion : la mise en forme des réponses.",
         "symfony/stimulus-bundle": "Pour la fenêtre de discussion : son comportement s'enregistre de lui-même.",
         "arnaudmoncondhuy/design-system": "Pour la fenêtre de discussion : sa feuille de style ne cite que les alias du design system.",
-        "symfony/ai-generic-platform": "Pour les modèles ouverts de Vertex AI (un nom « éditeur/modèle »), servis par sa porte compatible OpenAI."
+        "symfony/ai-generic-platform": "Pour les modèles ouverts de Vertex AI (un nom « éditeur/modèle »), servis par sa porte compatible OpenAI.",
+        "league/oauth2-server-bundle": "Pour que des connecteurs (claude.ai) appellent le serveur MCP au nom d'une personne (synapse.mcp_oauth)."
     },
     "repositories": [
         {

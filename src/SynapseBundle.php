@@ -25,6 +25,11 @@ use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConnectorCallbacks;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
@@ -57,8 +62,13 @@ use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\RememberTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
+use League\Bundle\OAuth2ServerBundle\Event\AuthorizationRequestResolveEvent;
+use League\Bundle\OAuth2ServerBundle\Manager\ClientManagerInterface;
+use League\Bundle\OAuth2ServerBundle\OAuth2Events;
 use League\CommonMark\MarkdownConverter;
+use League\OAuth2\Server\ResourceServer;
 use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
+use Nyholm\Psr7\Factory\Psr17Factory;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Event\ResultEvent;
@@ -74,6 +84,8 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ReferenceConfigura
 use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurator;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+use Symfony\Component\RateLimiter\RateLimiterFactory;
+use Symfony\Component\RateLimiter\Storage\CacheStorage;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Twig\Environment;
@@ -177,6 +189,28 @@ final class SynapseBundle extends AbstractBundle
                     ->useAttributeAsKey('tool')
                     ->normalizeKeys(false)
                     ->arrayPrototype()->scalarPrototype()->cannotBeEmpty()->end()->end()
+                ->end()
+                ->arrayNode('mcp_oauth')
+                    ->info('Le serveur OAuth qui laisse un connecteur, celui de claude.ai par exemple, agir au nom d\'une personne qui l\'a autorisé. Coupé par défaut ; il demande le paquet league/oauth2-server-bundle.')
+                    ->canBeEnabled()
+                    ->children()
+                        ->scalarNode('application')->info('Le nom de l\'application, tel que la personne le connaît, sur l\'écran d\'accord.')->defaultValue('l\'application')->cannotBeEmpty()->end()
+                        ->arrayNode('callbacks')
+                            ->info('Les seules adresses de retour qu\'un client peut inscrire, comparées au caractère près.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                            ->requiresAtLeastOneElement()
+                            ->defaultValue(['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'])
+                        ->end()
+                        ->arrayNode('scopes')
+                            ->info('Les portées qu\'un jeton peut porter ; ce sont celles de league_oauth2_server.scopes.available.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                            ->requiresAtLeastOneElement()
+                            ->defaultValue(['mcp'])
+                        ->end()
+                        ->scalarNode('resource_route')->info('La route du serveur MCP de l\'application.')->defaultValue('mcp')->cannotBeEmpty()->end()
+                        ->integerNode('registrations_per_hour')->info('Le plus d\'inscriptions de clients qu\'une même adresse IP fait en une heure.')->defaultValue(10)->min(1)->end()
+                        ->scalarNode('user_provider')->info('Le service qui retrouve le compte d\'un jeton.')->defaultValue('security.user_providers')->cannotBeEmpty()->end()
+                    ->end()
                 ->end()
                 ->booleanNode('mcp_server')
                     ->info('Si le serveur MCP de l\'application reçoit les outils de l\'assistant, avec les mêmes droits. Faux par défaut : une application qui sert déjà ses outils par MCP ne les verrait pas en double.')
@@ -309,7 +343,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -412,6 +446,10 @@ final class SynapseBundle extends AbstractBundle
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
 
         $this->loadAgent($config, $services, $clock);
+
+        if ($config['mcp_oauth']['enabled']) {
+            $this->loadOauth($config['mcp_oauth'], $config['chat']['layout'], $services);
+        }
 
         if (null !== $config['speech_purpose']) {
             $services->set(Speaker::class)
@@ -619,6 +657,67 @@ final class SynapseBundle extends AbstractBundle
                 ])
                 ->tag('mcp.loader');
         }
+    }
+
+    /**
+     * Le serveur OAuth du serveur MCP : la découverte, l'inscription, l'accord et le jeton.
+     *
+     * @param array{application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string} $oauth
+     */
+    private function loadOauth(array $oauth, string $layout, ServicesConfigurator $services): void
+    {
+        if (!class_exists(AuthorizationRequestResolveEvent::class)) {
+            throw new InvalidConfigurationException('synapse.mcp_oauth demande le paquet league/oauth2-server-bundle.');
+        }
+
+        if (!class_exists(RateLimiterFactory::class)) {
+            throw new InvalidConfigurationException('synapse.mcp_oauth demande le paquet symfony/rate-limiter, qui freine les inscriptions.');
+        }
+
+        $services->set(ConnectorCallbacks::class)->args([$oauth['callbacks']]);
+
+        $services->set(MetadataController::class)
+            ->public()
+            ->args([service('router'), $oauth['scopes'], $oauth['resource_route']]);
+
+        $services->set('synapse.oauth.registration_limiter', RateLimiterFactory::class)
+            ->args([
+                ['id' => 'synapse_oauth_registration', 'policy' => 'sliding_window', 'limit' => $oauth['registrations_per_hour'], 'interval' => '1 hour'],
+                inline_service(CacheStorage::class)->args([service('cache.app')]),
+            ]);
+
+        $services->set(RegistrationController::class)
+            ->public()
+            ->args([
+                service(ClientManagerInterface::class),
+                service('league.oauth2_server.password_hasher'),
+                service('synapse.oauth.registration_limiter'),
+                service(ConnectorCallbacks::class),
+                $oauth['scopes'],
+            ]);
+
+        $services->set(ConsentListener::class)
+            ->args([
+                service('request_stack'),
+                service('security.csrf.token_manager'),
+                service('twig'),
+                service(ConnectorCallbacks::class),
+                $oauth['application'],
+                $layout,
+            ])
+            ->tag('kernel.event_listener', ['event' => OAuth2Events::AUTHORIZATION_REQUEST_RESOLVE]);
+
+        $services->set(TokenAuthenticator::class)
+            ->args([
+                service(ResourceServer::class),
+                service($oauth['user_provider']),
+                inline_service(Psr17Factory::class),
+                service('router'),
+                $oauth['scopes'],
+                $oauth['application'],
+                $oauth['resource_route'],
+                service('logger')->nullOnInvalid(),
+            ]);
     }
 
     /**

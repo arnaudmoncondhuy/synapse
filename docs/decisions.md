@@ -186,6 +186,14 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Une note se range sans ses secrets et coupée à 2 000 caractères. | `MemoryTest::testANoteIsKeptWithoutItsSecretsAndCutToItsLength` |
 | 18/12/2026 | Un outil d'une fonction coupée pour la personne est refusé aussi par MCP, au moment de l'appel : la liste des outils MCP est la même pour tous, le refus se fait donc à l'appel. | `ToolAccessTest::testAnMcpToolOfAFeatureSwitchedOffForThePersonIsRefusedToHer` |
 
+## Les connecteurs
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Un connecteur n'agit au nom d'une personne qu'après son accord explicite sur un écran qu'aucune page ne peut encadrer ; un refus le renvoie sans code. | `OauthFlowTest::testAConnectorRegistersItselfAsksThePersonAndThenCallsTheMcpServerInHerName`, `OauthFlowTest::testARefusalSendsTheConnectorBackWithoutACode`, `OauthTest::testTheCodeLeavesOnlyAfterTheAccordOfThePersonOnAScreenThatNoPageCanFrame` |
+| 18/12/2026 | Seules les adresses de retour admises s'inscrivent et reçoivent un code, comparées au caractère près ; les inscriptions se freinent par adresse IP ; une demande sans PKCE est refusée. | `OauthTest::testOnlyAClientReturningToAnAdmittedAddressRegistersAndItsSecretIsKeptHashed`, `OauthTest::testRegistrationsFromOneAddressAreBraked`, `OauthTest::testADemandWithoutPkceOrReturningElsewhereIsRefusedWithoutAScreen` |
+| 18/12/2026 | Un jeton n'ouvre que les portées que l'application reconnaît ; sans portée reconnue, il n'ouvre rien. Une seule portée par défaut, « mcp », qui donne les droits de la personne : à revoir par Arnaud. | `OauthTest::testAValidTokenOpensTheAccountOfThePersonWithOnlyTheScopesTheApplicationKnows` |
+
 ## Les pages de suivi
 
 | Date | Règle | Test |

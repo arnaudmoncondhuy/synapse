@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallTraces;
@@ -29,16 +30,20 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
+use League\Bundle\OAuth2ServerBundle\LeagueOAuth2ServerBundle;
 use Psr\Clock\ClockInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Platform;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
+use Symfony\Bundle\SecurityBundle\SecurityBundle;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
 /**
  * Un noyau minimal : le cadre, Doctrine sur une base en mémoire, et le paquet.
@@ -57,6 +62,7 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withClock = false,
         private readonly bool $withChat = false,
         bool $debug = true,
+        private readonly bool $withOauth = false,
     ) {
         parent::__construct('test', $debug);
     }
@@ -73,12 +79,17 @@ final class SynapseTestKernel extends Kernel
             yield new TwigBundle();
         }
 
+        if ($this->withOauth) {
+            yield new SecurityBundle();
+            yield new LeagueOAuth2ServerBundle();
+        }
+
         yield new SynapseBundle();
     }
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth]));
     }
 
     public function getProjectDir(): string
@@ -134,6 +145,12 @@ final class SynapseTestKernel extends Kernel
             $routes->import(\dirname(__DIR__, 2).'/config/routes/chat.php')->prefix('/assistant');
             $routes->import(\dirname(__DIR__, 2).'/config/routes/admin.php')->prefix('/ia');
         }
+
+        if ($this->withOauth) {
+            $routes->import(\dirname(__DIR__, 2).'/config/routes/oauth.php');
+            $routes->import('@LeagueOAuth2ServerBundle/config/routes.php')->prefix('/oauth');
+            $routes->add('mcp', '/mcp')->controller(McpProbe::class);
+        }
     }
 
     private function configureContainer(ContainerConfigurator $container): void
@@ -165,6 +182,11 @@ final class SynapseTestKernel extends Kernel
             $container->services()->set(TestFiles::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
             $container->services()->set(ChatOpenings::class, TestChatOpenings::class);
+        }
+
+        if ($this->withOauth) {
+            $this->configureOauth($container);
+            $synapse['mcp_oauth'] = ['application' => 'Appli'];
         }
 
         $container->extension('synapse', $synapse);
@@ -203,5 +225,48 @@ final class SynapseTestKernel extends Kernel
                 ->set('test.platform', Platform::class)
                 ->factory([ScriptedPlatform::class, 'create']);
         }
+    }
+
+    /**
+     * Le serveur OAuth, ses clés tirées une fois pour toutes dans le dossier des tests, et deux
+     * pare-feu : celui de la personne connectée, et celui du serveur MCP.
+     */
+    private function configureOauth(ContainerConfigurator $container): void
+    {
+        $keys = sys_get_temp_dir().'/synapse-test/oauth';
+
+        if (!is_file($keys.'/private.key')) {
+            @mkdir($keys, 0o777, true);
+            $pair = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => \OPENSSL_KEYTYPE_RSA]);
+            \assert(false !== $pair);
+            openssl_pkey_export($pair, $private);
+            $details = openssl_pkey_get_details($pair);
+            \assert(\is_array($details));
+            file_put_contents($keys.'/private.key', $private);
+            file_put_contents($keys.'/public.key', $details['key']);
+            chmod($keys.'/private.key', 0o600);
+            chmod($keys.'/public.key', 0o600);
+        }
+
+        $container->extension('league_oauth2_server', [
+            'authorization_server' => ['private_key' => $keys.'/private.key', 'encryption_key' => 'cle-de-test-cle-de-test-cle-de-t', 'require_code_challenge_for_public_clients' => true, 'enable_password_grant' => false, 'enable_implicit_grant' => false, 'enable_client_credentials_grant' => false, 'enable_device_code_grant' => false],
+            'resource_server' => ['public_key' => $keys.'/public.key'],
+            'scopes' => ['available' => ['mcp'], 'default' => ['mcp']],
+            'persistence' => ['in_memory' => null],
+            'client' => ['allow_plaintext_secrets' => false],
+        ]);
+        $container->extension('security', [
+            'providers' => ['people' => ['memory' => ['users' => ['anne@exemple.fr' => ['password' => 'x', 'roles' => ['ROLE_USER']]]]]],
+            'firewalls' => [
+                'mcp' => ['pattern' => '^/mcp', 'stateless' => true, 'provider' => 'people', 'custom_authenticators' => [TokenAuthenticator::class]],
+                'main' => ['lazy' => true, 'provider' => 'people'],
+            ],
+            'access_control' => [
+                ['path' => '^/oauth/authorize', 'roles' => 'ROLE_USER'],
+            ],
+        ]);
+        $container->services()->set(McpProbe::class)->public()->args([service('security.token_storage')]);
+        // Le paquet OAuth demande encore le répartiteur d'événements sous son ancien nom.
+        $container->services()->alias(\Symfony\Component\EventDispatcher\EventDispatcherInterface::class, 'event_dispatcher');
     }
 }
