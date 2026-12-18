@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des interrupteurs des personnes, pour les fonctions laissées à leur choix. Le paquet
+    y écrit par la connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\FeatureChoice" table="synapse_feature_choice" read-only="true">
+        <id name="account" type="string" column="account" length="190"/>
+        <id name="feature" type="string" column="feature" length="32"/>
+        <field name="enabled" type="boolean" column="enabled"/>
+        <field name="chosenAt" type="datetime_immutable" column="chosen_at"/>
+    </entity>
+</doctrine-mapping>

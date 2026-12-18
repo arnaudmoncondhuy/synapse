@@ -389,6 +389,37 @@ final class ChatPagesTest extends TestCase
         self::assertCount(0, $this->browser->getCrawler()->filter('.app-chat-suggestions'), 'ce sujet n\'a pas de pistes');
     }
 
+    public function testEachPersonSwitchesOffForHerselfOnlyAFeatureLeftToHerChoice(): void
+    {
+        $this->service('test.editor', SettingsEditor::class)->save(['features' => ['openings' => 'choice']] + SynapseTestKernel::settings(), 'compte-7');
+        $setup = $this->service(TestChatSetup::class, TestChatSetup::class);
+
+        $this->browser->request('GET', '/assistant/fonctions');
+        $switches = $this->browser->getCrawler()->filter('.app-check[data-variant="switch"]');
+        self::assertSame(['Pistes pour commencer'], $switches->each(static fn ($switch): string => trim($switch->text())), 'une fonction toujours activée n\'a pas d\'interrupteur');
+        self::assertNotNull($switches->filter('input')->attr('checked'), 'gardée tant qu\'elle ne l\'a pas coupée');
+
+        $this->browser->request('POST', '/assistant/fonctions', ['_token' => 'faux']);
+        self::assertSame(403, $this->statusCode());
+
+        $token = (string) $this->browser->request('GET', '/assistant/fonctions')->filter('input[name="_token"]')->attr('value');
+        $this->browser->request('POST', '/assistant/fonctions', ['_token' => $token]);
+        self::assertSame(302, $this->statusCode());
+
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('.app-chat-suggestions'), 'coupée pour elle');
+
+        $setup->account = 'paul';
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertCount(2, $this->browser->getCrawler()->filter('.app-chat-suggestions button'), 'son choix ne vaut que pour elle');
+
+        $this->service('test.editor', SettingsEditor::class)->save(['features' => ['openings' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('.app-chat-suggestions'), 'désactivée : pour personne');
+        $this->browser->request('GET', '/assistant/fonctions');
+        self::assertStringContainsString('Rien à régler ici', $this->content());
+    }
+
     public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void
     {
         $thread = $this->thread('anne', 'Question');

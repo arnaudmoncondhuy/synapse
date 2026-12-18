@@ -11,6 +11,9 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\FeatureChoice;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
@@ -20,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FailingCallLog;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -397,6 +401,24 @@ final class GatewayTest extends TestCase
         self::assertStringContainsString('ne sait pas chercher sur internet', implode("\n", $logger->messages));
     }
 
+    public function testAFeatureSwitchedOffNeverReachesTheModelEvenWhenTheApplicationAsksForIt(): void
+    {
+        $choices = new InMemoryFeatureChoices();
+        $choices->choose(new FeatureChoice('anne', Feature::WebSearch, false, $this->clock->now()));
+        $search = fn (string $mode, ?string $account): bool => (function () use ($mode, $account, $choices): bool {
+            $this->client = new MockModelClient(static fn () => self::answer('Réponse', null));
+            $gateway = $this->build($this->platform($this->client), $this->log, null, [], features: ['web_search' => $mode], choices: $choices);
+            $gateway->ask(TestPurpose::Research, 'Cherche', context: new CallContext(account: $account), capabilities: [Capability::WebSearch]);
+
+            return \array_key_exists('server_tools', $this->client->getCalls()[0]['options'] ?? []) || \array_key_exists('tools', $this->client->getCalls()[0]['options'] ?? []);
+        })();
+
+        self::assertTrue($search('on', 'anne'), 'toujours activée : la recherche part');
+        self::assertFalse($search('off', 'paul'), 'désactivée : pour personne');
+        self::assertFalse($search('choice', 'anne'), 'au choix : coupée par son interrupteur');
+        self::assertTrue($search('choice', 'paul'), 'au choix : gardée par qui ne l\'a pas coupée');
+    }
+
     /**
      * @param array<string, float> $perPurpose
      */
@@ -413,9 +435,10 @@ final class GatewayTest extends TestCase
     }
 
     /**
-     * @param array<string, float> $perPurpose
+     * @param array<string, float>  $perPurpose
+     * @param array<string, string> $features
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test'): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -436,6 +459,7 @@ final class GatewayTest extends TestCase
                 'openai-test' => ['platform' => 'mock', 'family' => 'openai', 'prices' => [$usd('2026-01-01', 1.0, 4.0)]],
             ],
             'ceilings' => ['daily' => $daily, 'purposes' => $perPurpose],
+            'features' => $features,
         ])));
 
         return new Gateway(
@@ -445,6 +469,7 @@ final class GatewayTest extends TestCase
             $log,
             $this->clock,
             $logger ?? new NullLogger(),
+            features: new Features($store, $choices ?? new InMemoryFeatureChoices()),
         );
     }
 

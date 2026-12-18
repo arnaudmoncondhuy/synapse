@@ -14,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
@@ -28,6 +29,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -131,6 +133,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('missing_reports')
                     ->info('Le service où se rangent les signalements de ce qui a manqué au modèle. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.missing_reports.doctrine')
+                ->end()
+                ->scalarNode('feature_choices')
+                    ->info('Le service où se rangent les interrupteurs des personnes, pour les fonctions laissées à leur choix. Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.feature_choices.doctrine')
                 ->end()
                 ->scalarNode('mcp_calls')
                     ->info('Le service où s\'inscrivent les appels reçus par le serveur MCP. Par défaut, la table du paquet.')
@@ -283,7 +289,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -350,6 +356,11 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(CallLog::class, $config['call_log']);
         $services->alias(SettingsStore::class, $config['settings_store']);
 
+        $services->set('synapse.feature_choices.doctrine', DoctrineFeatureChoices::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(FeatureChoices::class, $config['feature_choices']);
+        $services->set(Features::class)->args([service(SettingsStore::class), service(FeatureChoices::class)]);
+
         $services->set(SettingsEditor::class)
             ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional]);
 
@@ -366,6 +377,7 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 $config['safeguards'],
                 $tracing ? service(Tracer::class) : null,
+                service(Features::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
@@ -587,7 +599,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(ChatSetup::class, $chat['setup']);
         $services->set(Markdown::class);
         $services->set(ChatScreen::class)
-            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid()]);
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class)]);
         $services->set(ChatExtension::class)
             ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');
@@ -606,6 +618,20 @@ final class SynapseBundle extends AbstractBundle
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set(FeaturesController::class)
+            ->public()
+            ->args([
+                service(Features::class),
+                service(FeatureChoices::class),
+                service(ChatSetup::class),
+                service(UseApplicationClockPass::CLOCK),
+                service('twig'),
+                service('security.csrf.token_manager'),
+                service('router'),
+                $chat['layout'],
+            ])
+            ->tag('controller.service_arguments');
 
         $services->set(UsageController::class)
             ->public()

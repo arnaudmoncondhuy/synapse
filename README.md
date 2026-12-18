@@ -408,6 +408,24 @@ Seules les images et les PDF se joignent. La démonstration, sur un faux modèle
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace.
 
+### Les fonctions qui se coupent
+
+La recherche sur internet et les pistes pour commencer peuvent se couper. Pour chacune, l'admin
+choisit, dans l'onglet « Réglages » des pages de suivi : **désactivée**, **toujours activée** ou
+**au choix de chaque personne**. Le choix se range dans le document de réglages, sous `features` :
+
+```json
+"features": { "web_search": "choice", "openings": "on" }
+```
+
+Une fonction que le document ne nomme pas est toujours activée. Au choix, chaque personne a son
+interrupteur sur `/assistant/fonctions` (lien depuis sa page de consommation), et garde la
+fonction tant qu'elle ne l'a pas coupée. Une application peut aussi poser ces interrupteurs dans
+ses propres réglages : `{{ include('@Synapse/features/_switches.html.twig', {…}) }}`. Une fonction
+coupée ne part jamais au modèle, même quand l'application la demande : la porte des modèles la
+retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
+`synapse_feature_choice`, créée par une migration de l'application.
+
 ## Les pages de suivi
 
 Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en cinq onglets :

@@ -152,7 +152,9 @@ avec ce qu'elle remplace.
 
 | Date | Règle | Test |
 |---|---|---|
-| 18/12/2026 | Une fonction qui peut se couper a, pour l'admin, trois réglages : désactivée, toujours activée, ou au choix de la personne, qui a alors son propre interrupteur. (Choix d'Arnaud.) | à écrire avec la première fonction réglable |
+| 18/12/2026 | Une fonction qui peut se couper a, pour l'admin, trois réglages : désactivée, toujours activée, ou au choix de la personne, qui a alors son propre interrupteur. (Choix d'Arnaud.) | `FeaturesTest::testAFeatureIsOffAlwaysOnOrLeftToEachPersonWhoThenHasHerOwnSwitch`, `AdminPagesTest::testTheAdminGivesEachFeatureOneOfThreeSettingsOnTheSettingsPage`, `ChatPagesTest::testEachPersonSwitchesOffForHerselfOnlyAFeatureLeftToHerChoice` |
+| 18/12/2026 | Une fonction coupée ne part jamais au modèle, même quand l'application la demande : la porte des modèles la retire, pour toutes les applications, discussion ou non. | `GatewayTest::testAFeatureSwitchedOffNeverReachesTheModelEvenWhenTheApplicationAsksForIt` |
+| 18/12/2026 | Une fonction que les réglages ne nomment pas est toujours activée, et une personne qui n'a rien choisi la garde : une version des réglages d'avant les fonctions ne coupe rien. (Recommandation de Claude, à revoir par Arnaud.) | `FeaturesTest::testSettingsSavedBeforeFeaturesExistedKeepEveryFeatureOn` |
 
 ## Les pages de suivi
 

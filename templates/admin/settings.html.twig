@@ -130,14 +130,33 @@
             <div class="app-grid" data-cols="2">
                 <div class="app-field">
                     <label class="app-field-label" for="synapse-daily">Par jour, tous usages ensemble</label>
-                    <input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun">
+                    <input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily ?? '' : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun">
                 </div>
                 <div class="app-field">
                     <label class="app-field-label" for="synapse-answer">Par réponse, tous ses appels ensemble</label>
-                    <input id="synapse-answer" name="answer" inputmode="decimal" value="{{ posted ? posted.answer : (answer is null ? '' : answer|replace({'.': ','})) }}" placeholder="aucun">
+                    <input id="synapse-answer" name="answer" inputmode="decimal" value="{{ posted ? posted.answer ?? '' : (answer is null ? '' : answer|replace({'.': ','})) }}" placeholder="aucun">
                 </div>
             </div>
             <p class="app-muted">Une réponse fait au plus {{ rounds }} allers-retours d'outils. {{ zone == 'Europe' ? 'Par défaut, les données restent en Europe.' : 'Par défaut, les données vont là où le fournisseur les traite, sans contrainte de lieu.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
+        </section>
+
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Les fonctions</h2>
+                <p class="app-card-meta">Ce qui peut se couper. Au choix de chaque personne : elle la garde tant qu'elle ne l'a pas coupée, depuis sa page de consommation.</p>
+            </div>
+            <div class="app-grid" data-cols="2">
+                {% for feature in features %}
+                    {% set mode = posted ? (posted.features[feature.value] ?? feature.mode) : feature.mode %}
+                    <div class="app-field">
+                        <label class="app-field-label" for="synapse-feature-{{ feature.value }}">{{ feature.label }}</label>
+                        <select id="synapse-feature-{{ feature.value }}" name="features[{{ feature.value }}]" aria-describedby="synapse-feature-{{ feature.value }}-hint">
+                            {% for value, label in modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                        <span class="app-field-hint" id="synapse-feature-{{ feature.value }}-hint">{{ feature.description }}</span>
+                    </div>
+                {% endfor %}
+            </div>
         </section>
 
         <div class="app-field">

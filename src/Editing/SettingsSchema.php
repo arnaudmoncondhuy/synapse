@@ -7,6 +7,8 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\FeatureMode;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\Thinking;
@@ -41,6 +43,7 @@ final class SettingsSchema
         $levels = array_map(static fn (Thinking $level): string => $level->value, Thinking::cases());
         $families = array_map(static fn (Family $family): string => $family->value, Family::cases());
         $zones = array_map(static fn (DataZone $zone): string => $zone->value, DataZone::cases());
+        $modes = array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases());
 
         $builder = new TreeBuilder('settings');
         $root = $builder->getRootNode()->children();
@@ -157,6 +160,17 @@ final class SettingsSchema
                     ->end()
                 ->end()
             ->end();
+
+        $features = $root->arrayNode('features')
+            ->info('Les fonctions qui peuvent se couper : « off », désactivée ; « on », toujours activée ; « choice », au choix de chaque personne, qui la garde tant qu\'elle ne l\'a pas coupée.')
+            ->addDefaultsIfNotSet()
+            ->children();
+
+        foreach (Feature::cases() as $feature) {
+            $features->enumNode($feature->value)->info($feature->label().'. '.$feature->description())->values($modes)->defaultValue(FeatureMode::On->value)->end();
+        }
+
+        $features->end()->end();
 
         return $builder->buildTree();
     }

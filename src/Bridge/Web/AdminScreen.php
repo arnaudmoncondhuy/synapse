@@ -15,6 +15,8 @@ use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\FeatureMode;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReport;
@@ -634,6 +636,16 @@ final readonly class AdminScreen
             'rounds' => $document['rounds'] ?? Settings::DEFAULT_ROUNDS,
             'rates' => $document['exchange_rates'] ?? [],
             'zone' => 'eu' === ($document['zones']['default'] ?? 'eu') ? 'Europe' : 'partout',
+            'features' => array_map(static fn (Feature $feature): array => [
+                'value' => $feature->value,
+                'label' => $feature->label(),
+                'description' => $feature->description(),
+                'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
+            ], Feature::cases()),
+            'modes' => array_combine(
+                array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases()),
+                array_map(static fn (FeatureMode $mode): string => $mode->label(), FeatureMode::cases()),
+            ),
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
         ];
@@ -641,7 +653,7 @@ final readonly class AdminScreen
 
     /**
      * Le document en vigueur, complété par le formulaire rapide : le modèle et la réflexion de
-     * chaque rôle et de chaque usage, et les deux plafonds.
+     * chaque rôle et de chaque usage, les deux plafonds, et le réglage de chaque fonction.
      *
      * @param array<string, mixed> $form
      *
@@ -696,6 +708,12 @@ final readonly class AdminScreen
 
         if (\array_key_exists('answer', $form)) {
             $document['ceilings']['answer'] = $amount($form['answer']);
+        }
+
+        foreach (\is_array($form['features'] ?? null) ? $form['features'] : [] as $feature => $mode) {
+            if (null !== Feature::tryFrom((string) $feature) && \is_string($mode)) {
+                $document['features'][$feature] = $mode;
+            }
         }
 
         return $document;

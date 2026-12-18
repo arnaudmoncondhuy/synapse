@@ -12,6 +12,8 @@ use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\FeatureMode;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
@@ -110,6 +112,29 @@ final class AdminPagesTest extends TestCase
         self::assertSame('Un modèle plus fort pour la discussion', $current->note);
         self::assertSame('scripted-strong', $current->settings()->route(Role::Standard)?->name);
         self::assertSame(2_500_000, $current->settings()->daily?->micros);
+    }
+
+    public function testTheAdminGivesEachFeatureOneOfThreeSettingsOnTheSettingsPage(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages');
+        $options = $this->browser->getCrawler()->filter('select[name="features[web_search]"] option');
+
+        self::assertSame(['Désactivée', 'Toujours activée', 'Au choix de chaque personne'], $options->each(static fn ($option): string => trim($option->text())));
+        self::assertSame('on', $this->browser->getCrawler()->filter('select[name="features[web_search]"] option[selected]')->attr('value'), 'sans réglage, toujours activée');
+
+        $this->browser->request('POST', '/ia/reglages', [
+            '_token' => $this->token(),
+            'features' => ['web_search' => 'choice', 'openings' => 'off', 'inconnue' => 'off'],
+        ]);
+
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages?enregistre=1'));
+        $settings = $this->store()->current()?->settings();
+        self::assertSame(FeatureMode::Choice, $settings?->featureMode(Feature::WebSearch));
+        self::assertSame(FeatureMode::Off, $settings->featureMode(Feature::Openings));
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'features' => ['web_search' => 'parfois']]);
+        self::assertSame(422, $this->browser->getResponse()->getStatusCode(), 'une valeur hors des trois est refusée');
     }
 
     public function testSettingsThatWouldLeaveACallWithoutAModelAreRefusedOnScreenAndNothingIsSaved(): void

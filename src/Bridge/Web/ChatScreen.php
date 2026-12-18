@@ -14,6 +14,8 @@ use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 
 /**
@@ -35,6 +37,7 @@ final readonly class ChatScreen
         private ChatSetup $setup,
         private Markdown $markdown,
         private ?ChatOpenings $openings = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -68,10 +71,15 @@ final readonly class ChatScreen
             $more,
             null !== $shown && $this->chat->answeringNow($shown),
             null !== $shown && $this->retriable($shown),
-            null === $shown ? $this->openings?->openings($subject) ?? [] : [],
+            null === $shown && $this->offersOpenings() ? $this->openings?->openings($subject) ?? [] : [],
             $this->chat->now(),
             null === $shown ? $this->openings?->abilities($subject) ?? [] : [],
         );
+    }
+
+    private function offersOpenings(): bool
+    {
+        return $this->features?->enabled(Feature::Openings, $this->setup->account()) ?? true;
     }
 
     /**

@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Family;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
@@ -70,6 +71,7 @@ final readonly class Gateway
         private LoggerInterface $logger = new NullLogger(),
         private string $safeguards = Safeguards::BLOCK,
         private ?Tracer $tracer = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -90,6 +92,7 @@ final readonly class Gateway
     public function ask(Purpose $purpose, array|string|object $input, array $options = [], CallContext $context = new CallContext(), array $capabilities = []): ResultInterface
     {
         $options = ['stream' => false] + $options;
+        $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities): ResultInterface {
             $deferred = $this->send($call, $input, $options, $capabilities);
@@ -129,6 +132,7 @@ final readonly class Gateway
     public function stream(Purpose $purpose, array|string|object $input, array $options = [], CallContext $context = new CallContext(), array $capabilities = []): StreamResult
     {
         $options = ['stream' => true] + $options;
+        $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities): StreamResult {
             $deferred = $this->send($call, $input, $options, $capabilities);

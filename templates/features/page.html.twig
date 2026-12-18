@@ -1,0 +1,25 @@
+{#
+    Les fonctions que la personne peut couper pour elle-même.
+
+    Attendus :
+      synapse_layout  le gabarit de l'application que la page étend
+      saved           vrai juste après un enregistrement
+      choosable       les fonctions laissées à son choix : value, label, description, enabled
+      token           le jeton du formulaire
+#}
+{% extends synapse_layout %}
+
+{% block title %}Vos fonctions de l'assistant{% endblock %}
+
+{% block body %}
+    <div class="app-stack">
+        <div>
+            <h1>Vos fonctions de l'assistant</h1>
+            <p class="app-muted">Ce que vous pouvez couper pour vous seul. Le reste est réglé pour tout le monde.</p>
+        </div>
+
+        {% if saved %}<p class="app-alert" data-tone="success" role="status">Vos choix sont enregistrés.</p>{% endif %}
+
+        {{ include('@Synapse/features/_switches.html.twig', {choosable: choosable, token: token}, with_context = false) }}
+    </div>
+{% endblock %}

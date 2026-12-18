@@ -27,6 +27,7 @@ final readonly class Settings
      * @param array<string, Thinking>                   $ownThinking par valeur d'usage, quand il garde les modèles de son rôle avec sa propre réflexion
      * @param array<string, int>                        $ownRounds   par valeur d'usage, quand il a ses propres allers-retours
      * @param array<string, Money>                      $ownAnswers  par valeur d'usage, quand il a son propre plafond par réponse
+     * @param array<string, FeatureMode>                $features    par valeur de fonction, quand elle n'est pas toujours activée
      */
     private function __construct(
         public array $document,
@@ -42,6 +43,7 @@ final readonly class Settings
         private array $ownThinking = [],
         private array $ownRounds = [],
         private array $ownAnswers = [],
+        private array $features = [],
     ) {
     }
 
@@ -59,6 +61,7 @@ final readonly class Settings
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>},
          *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float}>,
+         *     features?: array<string, string>,
          * } $document
          */
         $reference = Currency::from($document['currency']);
@@ -112,6 +115,10 @@ final readonly class Settings
             $ownThinking,
             $ownRounds,
             $ownAnswers,
+            array_filter(
+                array_map(static fn (string $mode): FeatureMode => FeatureMode::from($mode), $document['features'] ?? []),
+                static fn (FeatureMode $mode): bool => FeatureMode::On !== $mode,
+            ),
         );
     }
 
@@ -237,6 +244,14 @@ final readonly class Settings
         }
 
         return array_keys($names);
+    }
+
+    /**
+     * Le réglage de cette fonction pour toute l'application.
+     */
+    public function featureMode(Feature $feature): FeatureMode
+    {
+        return $this->features[$feature->value] ?? FeatureMode::On;
     }
 
     public function zoneFor(Purpose $purpose): DataZone
