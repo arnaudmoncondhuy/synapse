@@ -386,6 +386,23 @@ final readonly class ChatScreen
     }
 
     /**
+     * Les réponses que le dernier tour a écrites avant sa dernière — un texte avant une question,
+     * par exemple —, pour que l'événement qui le clôt en direct ne les perde pas.
+     *
+     * @return list<Bubble>
+     */
+    public function earlierAnswers(Conversation $conversation): array
+    {
+        $earlier = [];
+
+        foreach ($this->bubbles($conversation) as $bubble) {
+            $earlier = Bubble::THEIRS === $bubble->role ? [...$earlier, $bubble] : [];
+        }
+
+        return \array_slice($earlier, 0, -1);
+    }
+
+    /**
      * Les outils appelés pour la dernière réponse du fil, pour le bilan qui la suit.
      *
      * @return list<TraceLine>

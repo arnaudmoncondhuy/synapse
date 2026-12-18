@@ -110,6 +110,17 @@ final class CommonToolsTest extends TestCase
         ], array_map(static fn (array $slot): array => [$slot[0]->format('Y-m-d H:i'), $slot[1]->format('Y-m-d H:i')], $slots));
     }
 
+    public function testAFreeSlotOfTodayStartsOnTheNextQuarterHourNotOnTheMinuteItIsNow(): void
+    {
+        $paris = new \DateTimeZone('Europe/Paris');
+        $at = static fn (string $time): \DateTimeImmutable => new \DateTimeImmutable($time, $paris);
+        $hours = new WorkingHours($paris, [1, 2, 3, 4, 5], '09:00', '12:00');
+
+        $slots = FreeSlots::between($at('2026-12-18'), $at('2026-12-18 23:59'), $hours, [], 30, $at('2026-12-18 10:23:41'));
+
+        self::assertSame('10:30', $slots[0][0]->setTimezone($paris)->format('H:i'));
+    }
+
     public function testTheSlotToolAsksTheApplicationsAgendaAndSaysWhenNothingIsFree(): void
     {
         $busy = new class implements BusyTimes {

@@ -409,6 +409,10 @@ final readonly class ChatController
                 'spoken' => VoiceLine::of($answer->text()),
                 'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $last->sources ?? []]),
                 'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
+                'before' => array_map(static fn (Bubble $bubble): array => [
+                    'html' => $bubble->html,
+                    'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $bubble->trace]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $bubble->sources]),
+                ], null === $kept ? [] : $screen->earlierAnswers($kept)),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
             ];

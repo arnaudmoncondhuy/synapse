@@ -12,7 +12,8 @@ import { eventOf, shown } from '../chat_text.js';
  *
  * La réponse arrive en événements envoyés par le serveur, lus au fil de l'eau : `step` dit ce que
  * l'assistant fait, `text` apporte un morceau du texte, `done` le texte final mis en forme par le
- * serveur et les gestes qui attendent, `error` la phrase à montrer. Pendant l'arrivée, le texte se
+ * serveur, les réponses que le tour a écrites avant lui, déjà dessinées, et les gestes qui
+ * attendent, `error` la phrase à montrer. Pendant l'arrivée, le texte se
  * met en forme ici ; une fois fini, c'est la mise en forme du serveur qui reste, la même qu'au
  * rechargement.
  *
@@ -834,6 +835,13 @@ export default class extends Controller {
 
                     state.bubble.querySelector('[data-slot="trace"]').innerHTML = event.data.trace ?? '';
                     state.bubble.querySelector('[data-slot="choices"]').innerHTML = event.data.choices ?? '';
+
+                    (event.data.before ?? []).forEach((earlier) => {
+                        const bubble = this.bubble(this.theirsTemplateTarget);
+                        bubble.querySelector('[data-slot="text"]').innerHTML = earlier.html;
+                        bubble.querySelector('[data-slot="trace"]').innerHTML = earlier.trace;
+                        state.bubble.before(bubble);
+                    });
                 }
 
                 (event.data.pending ?? []).forEach((gesture) => this.addGesture(gesture));

@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallTraces;
@@ -186,6 +187,7 @@ final class SynapseTestKernel extends Kernel
             $container->services()->set(TestFiles::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
             $container->services()->set(TestWake::class)->autoconfigure()->public();
+            $container->services()->alias('test.chat_screen', ChatScreen::class)->public();
             $container->services()->set(TestHelper::class)->autoconfigure();
             $container->services()->set(ChatOpenings::class, TestChatOpenings::class);
         }

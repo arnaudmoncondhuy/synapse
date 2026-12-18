@@ -6,7 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tool;
 
 /**
  * Les créneaux libres d'une période : les heures ouvrées, moins ce qui est déjà pris et ce qui
- * est déjà passé.
+ * est déjà passé. Un créneau du jour même commence au quart d'heure qui suit l'instant présent.
  */
 final class FreeSlots
 {
@@ -19,6 +19,8 @@ final class FreeSlots
     {
         usort($busy, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
         $slots = [];
+        $quarter = 15 * 60;
+        $now = $now->setTimestamp((int) ceil($now->getTimestamp() / $quarter) * $quarter);
 
         for ($day = $firstDay->setTimezone($hours->timezone)->setTime(0, 0); $day <= $lastDay; $day = $day->modify('+1 day')) {
             $open = $hours->of($day);

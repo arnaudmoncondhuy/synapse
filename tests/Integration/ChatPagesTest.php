@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\Bubble;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
@@ -445,6 +446,24 @@ final class ChatPagesTest extends TestCase
         $paul = $this->thread('paul', 'Fil de Paul');
         $this->browser->request('GET', '/assistant/'.$paul->id.'/export');
         self::assertSame(404, $this->statusCode(), 'le fil d\'une autre personne est introuvable');
+    }
+
+    public function testATextWrittenBeforeAQuestionInTheSameTurnIsKeptWhenTheAnswerEndsLive(): void
+    {
+        $thread = $this->thread('anne', 'Un devis');
+        $at = new \DateTimeImmutable();
+        $call = ['id' => 'c1', 'name' => 'ask_person', 'arguments' => ['question' => 'Combien d\'heures ?', 'choices' => ['Une', 'Deux']], 'signature' => null];
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Fais le devis']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => 'Le devis fait 174 €.', 'calls' => [$call]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => $call, 'result' => 'Question posée.'], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 3, MessageRole::Assistant, ['text' => 'Combien d\'heures ?', 'calls' => []], $at),
+        ]);
+        $screen = $this->service('test.chat_screen', ChatScreen::class);
+        $kept = $this->chat()->find($thread->id, 'anne') ?? throw new \LogicException();
+
+        self::assertSame(['Le devis fait 174 €.'], array_map(static fn (Bubble $bubble): string => $bubble->text, $screen->earlierAnswers($kept)));
+        self::assertSame('Combien d\'heures ?', $screen->lastAnswer($kept)?->text);
     }
 
     public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void
