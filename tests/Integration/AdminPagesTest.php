@@ -170,6 +170,25 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Tu ranges des fiches.', $this->content());
     }
 
+    public function testTheCallsCanBeListedByAnswerWithTheirCallsAddedUp(): void
+    {
+        $this->boot();
+        $this->record('chat', 'claude-test', Outcome::Failed, 1000, 'timeout', 'run-a');
+        $this->record('chat', 'claude-test', Outcome::Answered, 2000, null, 'run-a');
+        $this->record('chat', 'claude-test', Outcome::Answered, 500, null, 'run-b');
+        $this->record('chat', 'claude-test', Outcome::Answered, 500);
+
+        $this->browser->request('GET', '/ia/appels', ['vue' => 'reponses']);
+
+        self::assertSame(200, $this->statusCode());
+        self::assertStringContainsString('2 réponses', $this->content(), 'un appel hors réponse ne compte pas');
+        $rows = $this->browser->getCrawler()->filter('tbody tr')->each(static fn ($row): array => $row->filter('td')->each(static fn ($cell): string => trim($cell->text())));
+        $byCalls = array_column($rows, null, 2);
+        self::assertArrayHasKey('2 appels', $byCalls);
+        self::assertSame('1 échec en route', $byCalls['2 appels'][5]);
+        self::assertArrayHasKey('1 appel', $byCalls);
+    }
+
     public function testACallSaysWhichVersionOfTheSettingsServedIt(): void
     {
         $this->boot();

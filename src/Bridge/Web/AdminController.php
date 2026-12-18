@@ -88,9 +88,14 @@ final readonly class AdminController
         $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $request->query->getString('jour')) ?: null;
         $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), model: $model, account: $account);
 
-        return $this->render('calls', 'calls', $this->screen->calls($query, $request->query->getInt('page', 1)) + [
+        $byRun = 'reponses' === $request->query->getString('vue');
+        $page = $request->query->getInt('page', 1);
+        $listed = $this->screen->calls($query, $byRun ? 1 : $page);
+
+        return $this->render('calls', 'calls', ($byRun ? $this->screen->runs($query, $page) + $listed : $listed) + [
+            'by_run' => $byRun,
             'erased' => $request->query->has('effacees') ? $request->query->getInt('effacees') : null,
-            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? ''],
+            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? '', 'vue' => $byRun ? 'reponses' : ''],
         ]);
     }
 

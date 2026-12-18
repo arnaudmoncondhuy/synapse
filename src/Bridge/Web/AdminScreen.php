@@ -184,6 +184,59 @@ final readonly class AdminScreen
         ];
     }
 
+    /** Combien d'appels récents la vue par réponse regroupe au plus. */
+    public const int RUN_WINDOW = 1000;
+
+    /**
+     * Les réponses que la recherche retient, la plus récente d'abord : chacune avec ses appels
+     * comptés, leur durée et leur coût additionnés. Seuls les appels d'une réponse (ceux qui
+     * portent un identifiant de réponse) comptent, parmi les {@see self::RUN_WINDOW} plus récents.
+     *
+     * @return array{runs: list<array<string, mixed>>, total: int, page: int, pages: int}
+     */
+    public function runs(CallQuery $query, int $page): array
+    {
+        /** @var array<string, list<CallRecord>> $runs */
+        $runs = [];
+
+        foreach ($this->log->search($query, self::RUN_WINDOW) as $record) {
+            if (null !== $record->run) {
+                $runs[$record->run][] = $record;
+            }
+        }
+
+        $total = \count($runs);
+        $pages = max(1, (int) ceil($total / self::PAGE));
+        $page = min(max(1, $page), $pages);
+
+        return [
+            'runs' => array_values(array_map(static function (array $calls): array {
+                usort($calls, static fn (CallRecord $a, CallRecord $b): int => [$a->startedAt, $a->id] <=> [$b->startedAt, $b->id]);
+                $first = $calls[0];
+                $failed = array_filter($calls, static fn (CallRecord $call): bool => Outcome::Answered !== $call->outcome);
+                $last = $calls[\count($calls) - 1];
+
+                return [
+                    'first' => $first->id,
+                    'at' => $first->startedAt->format('d/m/Y H:i:s'),
+                    'day' => $first->startedAt->format('d/m'),
+                    'time' => $first->startedAt->format('H:i:s'),
+                    'purpose' => $first->purpose,
+                    'account' => $first->account,
+                    'subject' => $first->subject,
+                    'calls' => \count($calls),
+                    'failed' => \count($failed),
+                    'answered' => Outcome::Answered === $last->outcome,
+                    'duration' => DailyReport::seconds(array_sum(array_map(static fn (CallRecord $call): int => $call->durationMs, $calls))),
+                    'spent' => DailyReport::money(DailyReport::total(array_map(static fn (CallRecord $call): Money => $call->referenceCost(), $calls))),
+                ];
+            }, \array_slice($runs, ($page - 1) * self::PAGE, self::PAGE, true))),
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ];
+    }
+
     /**
      * Un appel, et les autres appels de la même réponse.
      *

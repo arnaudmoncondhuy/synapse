@@ -142,6 +142,7 @@ avec ce qu'elle remplace.
 | Date | Règle | Test |
 |---|---|---|
 | 18/12/2026 | Les pages de suivi restent fermées tant que la sécurité de l'application n'accorde pas le droit qu'elle a nommé (`ROLE_ADMIN` par défaut) ; seule une application qui écrit `role: null` les garde elle-même. | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
+| 18/12/2026 | La page des appels se lit aussi par réponse : une ligne par réponse de l'assistant, ses appels comptés, leur durée et leur coût additionnés ; un appel hors réponse n'y compte pas. | `AdminPagesTest::testTheCallsCanBeListedByAnswerWithTheirCallsAddedUp` |
 | 18/12/2026 | La page d'un appel dit quelle version des réglages l'a servi : la dernière enregistrée avant lui. | `AdminPagesTest::testACallSaysWhichVersionOfTheSettingsServedIt` |
 | 18/12/2026 | Un réglage changé à l'écran crée une version nouvelle qui dit qui l'a faite, et sert dès l'appel suivant. | `AdminPagesTest::testSettingsChangedOnScreenServeFromTheNextCallAsANewVersionThatSaysWhoSavedIt` |
 | 18/12/2026 | Un réglage qui laisserait un appel sans modèle, ou un document illisible, est refusé à l'écran en nommant la faute, et rien n'est enregistré. | `AdminPagesTest::testSettingsThatWouldLeaveACallWithoutAModelAreRefusedOnScreenAndNothingIsSaved` |

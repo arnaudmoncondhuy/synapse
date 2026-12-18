@@ -1,16 +1,25 @@
 {% extends '@Synapse/admin/_frame.html.twig' %}
 
-{% block synapse_intro %}<p class="app-muted">Chaque appel au modèle, le plus récent d'abord. Le journal ne garde ni la consigne ni les messages : seulement qui, quoi, combien.</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">{% if by_run %}Chaque réponse de l'assistant, la plus récente d'abord, avec ses appels au modèle additionnés : la page d'une réponse les montre dans l'ordre.{% else %}Chaque appel au modèle, le plus récent d'abord. Le journal ne garde ni la consigne ni les messages : seulement qui, quoi, combien.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set kept = filter|filter(value => value != '') %}
     {% set narrowing = {usage: 'Usage', modele: 'Modèle', compte: 'Compte', issue: 'Issue', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
 
     <div class="synapse-toolbar">
+        <form method="get" action="{{ path('synapse_admin_calls') }}" data-controller="autosubmit">
+            {% for key, value in filter|filter((value, key) => value != '' and key != 'vue') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+            <div class="app-segmented" role="radiogroup" aria-label="Ce que la liste montre">
+                <label><input type="radio" name="vue" value=""{% if not by_run %} checked{% endif %} data-action="change->autosubmit#submit"><span>Chaque appel</span></label>
+                <label><input type="radio" name="vue" value="reponses"{% if by_run %} checked{% endif %} data-action="change->autosubmit#submit"><span>Chaque réponse</span></label>
+            </div>
+            <noscript><button class="app-btn" data-variant="subtle" type="submit">Voir</button></noscript>
+        </form>
         <details class="app-menu" data-controller="menu" data-align="start">
             <summary class="app-btn" data-variant="subtle" data-size="sm">Filtrer{% if narrowing is not empty %} <span class="app-badge" data-tone="accent">{{ narrowing|length }}</span>{% endif %}</summary>
             <div class="app-menu-panel">
                 <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_calls') }}">
+                    {% if by_run %}<input type="hidden" name="vue" value="reponses">{% endif %}
                     <div class="app-field">
                         <label class="app-field-label" for="synapse-calls-purpose">Usage</label>
                         <select id="synapse-calls-purpose" name="usage">
@@ -48,8 +57,8 @@
             {% set shown = key == 'usage' ? filter[key]|replace({'.': ' · '}) : (key == 'issue' ? outcomes[filter[key]] : (key == 'jour' ? filter[key]|date('d/m/Y') : filter[key])) %}
             <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_calls', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ shown }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
         {% endfor %}
-        {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls') }}">Tout ôter</a>{% endif %}
-        <span class="app-muted">{{ total }} appel{{ total > 1 ? 's' : '' }}{% if pages > 1 %} · page {{ page }} sur {{ pages }}{% endif %}</span>
+        {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls', by_run ? {vue: 'reponses'} : {}) }}">Tout ôter</a>{% endif %}
+        <span class="app-muted">{{ total }} {{ by_run ? 'réponse' : 'appel' }}{{ total > 1 ? 's' : '' }}{% if pages > 1 %} · page {{ page }} sur {{ pages }}{% endif %}</span>
         {% if tracing %}
             <form class="synapse-toolbar-end" method="post" action="{{ path('synapse_admin_erase_traces') }}"
                   data-controller="confirm" data-action="submit->confirm#ask"
@@ -66,39 +75,76 @@
         </div>
     {% endif %}
 
-    {% if calls is empty %}
-        <div class="app-empty">
-            <p class="app-empty-title">Aucun appel</p>
-            <p class="app-muted">{{ narrowing is empty ? 'L\'application n\'a encore appelé aucun modèle.' : 'Aucun appel ne répond à ces filtres.' }}</p>
-        </div>
-    {% else %}
-        {% set today = 'now'|date('d/m') %}
-        <div class="app-table-wrap">
-            <table class="app-table" data-stack>
-                <thead>
-                    <tr>
-                        <th scope="col">Quand</th>
-                        <th scope="col">Usage et modèle</th>
-                        <th scope="col" data-numeric>Durée</th>
-                        <th scope="col" class="synapse-nowrap" data-numeric>Tokens <abbr title="lus, puis écrits">lus → écrits</abbr></th>
-                        <th scope="col" data-numeric>Coût</th>
-                        <th scope="col"><span class="app-sr-only">Issue</span></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for call in calls %}
+    {% if by_run %}
+        {% if runs is empty %}
+            <div class="app-empty">
+                <p class="app-empty-title">Aucune réponse</p>
+                <p class="app-muted">{{ narrowing is empty ? 'Aucun appel n\'appartient encore à une réponse de l\'assistant.' : 'Aucune réponse ne répond à ces filtres.' }}</p>
+            </div>
+        {% else %}
+            {% set today = 'now'|date('d/m') %}
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack>
+                    <thead>
                         <tr>
-                            <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: call.id}) }}" title="{{ call.at }}">{% if call.day != today %}<span class="app-muted">{{ call.day }}</span> {% endif %}{{ call.time }}</a></td>
-                            <td data-slot="detail">{{ call.purpose|replace({'.': ' · '}) }} <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
-                            <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.duration }}</td>
-                            <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
-                            <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ call.spent }}</td>
-                            <td>{% if not call.answered %}{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}{% endif %}</td>
+                            <th scope="col">Quand</th>
+                            <th scope="col">Usage et compte</th>
+                            <th scope="col" data-numeric>Appels</th>
+                            <th scope="col" data-numeric>Durée</th>
+                            <th scope="col" data-numeric>Coût</th>
+                            <th scope="col"><span class="app-sr-only">Issue</span></th>
                         </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+                    </thead>
+                    <tbody>
+                        {% for run in runs %}
+                            <tr>
+                                <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: run.first}) }}" title="{{ run.at }}">{% if run.day != today %}<span class="app-muted">{{ run.day }}</span> {% endif %}{{ run.time }}</a></td>
+                                <td data-slot="detail">{{ run.purpose|replace({'.': ' · '}) }}{% if run.account %} <span class="app-muted synapse-nowrap">· {{ run.account }}</span>{% endif %}{% if run.subject %} <span class="app-muted synapse-nowrap">· {{ run.subject }}</span>{% endif %}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.calls }} appel{{ run.calls > 1 ? 's' : '' }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.duration }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ run.spent }}</td>
+                                <td>{% if run.failed %}<span class="app-badge" data-tone="{{ run.answered ? 'warning' : 'danger' }}">{{ run.answered ? run.failed ~ ' échec' ~ (run.failed > 1 ? 's' : '') ~ ' en route' : 'sans réponse' }}</span>{% endif %}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    {% else %}
+        {% if calls is empty %}
+            <div class="app-empty">
+                <p class="app-empty-title">Aucun appel</p>
+                <p class="app-muted">{{ narrowing is empty ? 'L\'application n\'a encore appelé aucun modèle.' : 'Aucun appel ne répond à ces filtres.' }}</p>
+            </div>
+        {% else %}
+            {% set today = 'now'|date('d/m') %}
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack>
+                    <thead>
+                        <tr>
+                            <th scope="col">Quand</th>
+                            <th scope="col">Usage et modèle</th>
+                            <th scope="col" data-numeric>Durée</th>
+                            <th scope="col" class="synapse-nowrap" data-numeric>Tokens <abbr title="lus, puis écrits">lus → écrits</abbr></th>
+                            <th scope="col" data-numeric>Coût</th>
+                            <th scope="col"><span class="app-sr-only">Issue</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for call in calls %}
+                            <tr>
+                                <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: call.id}) }}" title="{{ call.at }}">{% if call.day != today %}<span class="app-muted">{{ call.day }}</span> {% endif %}{{ call.time }}</a></td>
+                                <td data-slot="detail">{{ call.purpose|replace({'.': ' · '}) }} <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
+                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.duration }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ call.spent }}</td>
+                                <td>{% if not call.answered %}{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}{% endif %}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
     {% endif %}
 
     {% if pages > 1 %}
