@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
+use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
@@ -171,6 +172,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.assistant', Assistant::class)->public();
         $services->alias('test.toolbox', 'synapse.toolbox')->public();
         $services->alias('test.tool_places', ToolPlaces::class)->public();
+        $services->alias('test.mcp_calls', McpCalls::class)->public();
         $services->alias('test.missing_reports', MissingReports::class)->public();
         $services->alias('test.chat', Chat::class)->public();
         $services->alias('test.conversations', Conversations::class)->public();

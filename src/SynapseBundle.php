@@ -14,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
@@ -128,6 +129,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('missing_reports')
                     ->info('Le service où se rangent les signalements de ce qui a manqué au modèle. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.missing_reports.doctrine')
+                ->end()
+                ->scalarNode('mcp_calls')
+                    ->info('Le service où s\'inscrivent les appels reçus par le serveur MCP. Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.mcp_calls.doctrine')
                 ->end()
                 ->scalarNode('conversations')
                     ->info('Le service où se rangent les fils de discussion et leurs messages. Par défaut, les tables du paquet.')
@@ -276,7 +281,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -422,7 +427,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, mcp_calls: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -434,6 +439,10 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.missing_reports.doctrine', DoctrineMissingReports::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(MissingReports::class, $config['missing_reports']);
+
+        $services->set('synapse.mcp_calls.doctrine', DoctrineMcpCalls::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(McpCalls::class, $config['mcp_calls']);
 
         $services->set(RunScope::class);
 
@@ -530,7 +539,15 @@ final class SynapseBundle extends AbstractBundle
             }
 
             $services->set('synapse.mcp.loader', ToolboxMcpLoader::class)
-                ->args([service('synapse.toolbox'), service(ToolAccess::class), service(ToolPlaces::class)])
+                ->args([
+                    service('synapse.toolbox'),
+                    service(ToolAccess::class),
+                    service(ToolPlaces::class),
+                    service(McpCalls::class),
+                    $clock,
+                    service('security.token_storage')->nullOnInvalid(),
+                    service('logger')->nullOnInvalid(),
+                ])
                 ->tag('mcp.loader');
         }
     }
@@ -606,6 +623,7 @@ final class SynapseBundle extends AbstractBundle
                 service('synapse.toolbox'),
                 service(ToolAccess::class),
                 $toolPermissions,
+                service(McpCalls::class),
             ]);
         $services->set(AdminController::class)
             ->public()

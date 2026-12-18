@@ -13,6 +13,8 @@ use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\McpCall;
+use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -285,6 +287,21 @@ final class AdminPagesTest extends TestCase
         rsort($first);
         self::assertContains(true, $reviewed);
         self::assertSame($first, $reviewed, 'les outils à revoir passent en tête');
+    }
+
+    public function testTheToolsPageListsTheLatestMcpCallsAndTheirOutcome(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/outils');
+        self::assertStringNotContainsString('Appels reçus par le serveur MCP', $this->content(), 'sans appel, pas de cadre vide');
+
+        $this->service('test.mcp_calls', McpCalls::class)->add(new McpCall('01a2889f-6a6f-7838-935d-722c4c55f800', new \DateTimeImmutable('2026-12-18 09:30'), 'look_up', 'claire@example.test', ['name'], 42, McpCall::REFUSED));
+        $this->browser->request('GET', '/ia/outils');
+
+        $row = $this->browser->getCrawler()->filter('table')->last()->filter('tbody tr');
+        self::assertCount(1, $row);
+        self::assertStringContainsString('Appels reçus par le serveur MCP', $this->content());
+        self::assertSame(['18/12/2026 09:30', 'look_up', 'claire@example.test', 'name', '42 ms', 'refusé : droit manquant'], $row->filter('td')->each(static fn ($cell): string => trim($cell->text())));
     }
 
     /**

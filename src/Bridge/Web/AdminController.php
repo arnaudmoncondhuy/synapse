@@ -154,7 +154,7 @@ final readonly class AdminController
     {
         $this->guard();
 
-        return $this->render('tools', 'tools', ['tools' => $this->screen->tools()]);
+        return $this->render('tools', 'tools', ['tools' => $this->screen->tools(), 'mcp_calls' => $this->screen->mcpCalls()]);
     }
 
     public function settings(Request $request): Response

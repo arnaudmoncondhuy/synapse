@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Schema\Tool as ExposedTool;
@@ -13,8 +14,12 @@ use Mcp\Schema\ToolAnnotations;
 use Mcp\Server\Capability\Registry\Loader\ExplicitElementLoader;
 use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
 use Mcp\Server\Capability\RegistryInterface;
+use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Tool\Tool;
+use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
 /**
  * Les outils de l'assistant, servis aussi au serveur MCP de l'application : une seule définition
@@ -32,6 +37,10 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         private ToolboxInterface $tools,
         private ToolAccess $access,
         private ToolPlaces $places = new ToolPlaces(),
+        private ?McpCalls $calls = null,
+        private ClockInterface $clock = new NativeClock(),
+        private ?TokenStorageInterface $tokens = null,
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -54,7 +63,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
                     $tool->getDescription(),
                     self::annotations($tool, is_subclass_of($class, Gesture::class)),
                 ),
-                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class),
+                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger),
             ];
         }
 

@@ -68,4 +68,30 @@
         {% endfor %}
         </div>
     {% endif %}
+
+    {% if mcp_calls|default([]) is not empty %}
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Appels reçus par le serveur MCP</h2>
+                <p class="app-card-meta">Les {{ mcp_calls|length }} derniers, avec les noms des paramètres envoyés, jamais leurs valeurs.</p>
+            </div>
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack="labels">
+                    <thead><tr><th scope="col">Quand</th><th scope="col">Outil</th><th scope="col">Compte</th><th scope="col">Paramètres</th><th scope="col" data-numeric>Durée</th><th scope="col">Issue</th></tr></thead>
+                    <tbody>
+                        {% for call in mcp_calls %}
+                            <tr>
+                                <td data-label="Quand" class="synapse-nowrap">{{ call.at }}</td>
+                                <td data-label="Outil"><code>{{ call.tool }}</code></td>
+                                <td data-label="Compte">{{ call.account ?? '—' }}</td>
+                                <td data-label="Paramètres">{{ call.parameters ?: '—' }}</td>
+                                <td data-label="Durée" data-numeric class="synapse-nowrap">{{ call.duration }}</td>
+                                <td data-label="Issue"><span class="app-badge" data-tone="{{ call.outcome[1] }}">{{ call.outcome[0] }}</span></td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
 {% endblock %}

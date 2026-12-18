@@ -7,6 +7,8 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\McpToolHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\McpCall;
+use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
@@ -72,6 +74,54 @@ final class ToolAccessTest extends TestCase
         new ToolboxMcpLoader(new Toolbox([new LookUpTool(), new DeleteNoteTool()]), new PermissionToolAccess(self::granting([])), $places)->load($registry);
 
         self::assertSame(['delete_note'], array_keys($registry->getTools()->references));
+    }
+
+    public function testEveryMcpCallIsRecordedWithTheNamesOfItsParametersButNeverTheirValues(): void
+    {
+        $granted = ['ROLE_ACCOUNTING'];
+        $checker = new class($granted) implements AuthorizationCheckerInterface {
+            /**
+             * @param list<string> $granted
+             */
+            public function __construct(public array $granted)
+            {
+            }
+
+            public function isGranted(mixed $attribute, mixed $subject = null, ?\Symfony\Component\Security\Core\Authorization\AccessDecision $accessDecision = null): bool
+            {
+                return \in_array($attribute, $this->granted, true);
+            }
+        };
+        $calls = new class implements McpCalls {
+            /** @var list<McpCall> */
+            public array $kept = [];
+
+            public function add(McpCall $call): void
+            {
+                $this->kept[] = $call;
+            }
+
+            public function latest(int $limit = 50): array
+            {
+                return array_reverse($this->kept);
+            }
+        };
+        $registry = new Registry();
+        new ToolboxMcpLoader(new Toolbox([new LookUpTool(), new SecretTool()]), new PermissionToolAccess($checker), calls: $calls)->load($registry);
+        $handler = new ReferenceHandler();
+        $session = ['_session' => new Session(new InMemorySessionStore())];
+
+        $handler->handle($registry->getTool('look_up'), ['name' => 'Durand'] + $session);
+        $checker->granted = [];
+        try {
+            $handler->handle($registry->getTool('read_salaries'), $session);
+        } catch (\Throwable) {
+        }
+
+        self::assertCount(2, $calls->kept);
+        self::assertSame(['look_up', McpCall::DONE, ['name']], [$calls->kept[0]->tool, $calls->kept[0]->outcome, $calls->kept[0]->parameters]);
+        self::assertSame(['read_salaries', McpCall::REFUSED], [$calls->kept[1]->tool, $calls->kept[1]->outcome], 'un appel refusé s\'inscrit aussi');
+        self::assertStringNotContainsString('Durand', serialize($calls->kept), 'aucune valeur envoyée ne se garde');
     }
 
     public function testAnMcpCallChecksTheRightAgainWhenItIsMade(): void

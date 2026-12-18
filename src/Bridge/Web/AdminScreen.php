@@ -15,6 +15,8 @@ use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\McpCall;
+use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReport;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\Money;
@@ -91,6 +93,7 @@ final readonly class AdminScreen
         private ?Toolbox $toolbox = null,
         private ?ToolAccess $access = null,
         private array $toolPermissions = [],
+        private ?McpCalls $mcpCalls = null,
     ) {
     }
 
@@ -774,6 +777,30 @@ final readonly class AdminScreen
             'error' => $record->error,
             'reason' => Outcome::Answered === $record->outcome ? null : self::reason($record->error ?? $record->outcome->value)['reason'],
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    /**
+     * Les derniers appels reçus par le serveur MCP, du plus récent au plus ancien.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function mcpCalls(int $limit = 30): array
+    {
+        return array_map(static fn (McpCall $call): array => [
+            'at' => $call->calledAt->format('d/m/Y H:i'),
+            'tool' => $call->tool,
+            'account' => $call->account,
+            'parameters' => implode(', ', $call->parameters),
+            'duration' => $call->durationMs < 1000 ? $call->durationMs.' ms' : number_format($call->durationMs / 1000, 1, ',', ' ').' s',
+            'outcome' => match ($call->outcome) {
+                McpCall::DONE => ['fait', 'success'],
+                McpCall::REFUSED => ['refusé : droit manquant', 'warning'],
+                default => ['échoué', 'danger'],
+            },
+        ], $this->mcpCalls?->latest($limit) ?? []);
     }
 
     /**

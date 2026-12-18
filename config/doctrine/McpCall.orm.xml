@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des appels reçus par le serveur MCP. Le paquet y écrit par la connexion, sans
+    gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\McpCall" table="synapse_mcp_call" read-only="true">
+        <indexes>
+            <index name="synapse_mcp_call_called_at" columns="called_at"/>
+        </indexes>
+        <id name="id" type="guid" column="id"/>
+        <field name="calledAt" type="datetime_immutable" column="called_at"/>
+        <field name="tool" type="string" column="tool" length="64"/>
+        <field name="account" type="string" column="account" length="190" nullable="true"/>
+        <field name="parameters" type="json" column="parameters"/>
+        <field name="durationMs" type="integer" column="duration_ms"/>
+        <field name="outcome" type="string" column="outcome" length="10"/>
+    </entity>
+</doctrine-mapping>

@@ -4,17 +4,27 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
+use ArnaudMoncondhuy\Synapse\McpCall;
+use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Mcp\Server\ClientGateway;
 use Mcp\Server\Exception\ToolCallException;
 use Mcp\Server\Handler\ToolHandlerInterface;
+use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Un outil servi au serveur MCP : le droit de la personne se vérifie à chaque appel, puis l'outil
  * s'exécute comme pour l'assistant.
+ *
+ * Chaque appel, permis ou non, s'inscrit au relevé avec les noms de ses paramètres, jamais leurs
+ * valeurs. Un relevé qui ne s'écrit pas ne casse jamais l'appel.
  *
  * @internal
  */
@@ -27,21 +37,54 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ToolAccess $access,
         private string $name,
         private string $class,
+        private ?McpCalls $calls = null,
+        private ClockInterface $clock = new NativeClock(),
+        private ?TokenStorageInterface $tokens = null,
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
     public function execute(array $arguments, ClientGateway $gateway): mixed
     {
-        if (!$this->access->allows($this->name, $this->class)) {
-            throw new ToolCallException(self::REFUSED);
-        }
+        $start = hrtime(true);
+        $outcome = McpCall::FAILED;
 
         try {
-            return $this->tools->execute(new ToolCall('mcp', $this->name, $arguments))->getResult();
+            if (!$this->access->allows($this->name, $this->class)) {
+                $outcome = McpCall::REFUSED;
+
+                throw new ToolCallException(self::REFUSED);
+            }
+
+            $result = $this->tools->execute(new ToolCall('mcp', $this->name, $arguments))->getResult();
+            $outcome = McpCall::DONE;
+
+            return $result;
         } catch (ToolExecutionExceptionInterface $failure) {
             $message = $failure->getToolCallResult();
 
             throw new ToolCallException(\is_string($message) ? $message : 'L\'outil a échoué.', previous: $failure);
+        } finally {
+            $this->record($arguments, intdiv(hrtime(true) - $start, 1_000_000), $outcome);
+        }
+    }
+
+    /**
+     * @param array<mixed>                                   $arguments
+     * @param McpCall::DONE|McpCall::REFUSED|McpCall::FAILED $outcome
+     */
+    private function record(array $arguments, int $durationMs, string $outcome): void
+    {
+        if (null === $this->calls) {
+            return;
+        }
+
+        $parameters = array_values(array_filter(array_map(strval(...), array_keys($arguments)), static fn (string $name): bool => !str_starts_with($name, '_')));
+
+        try {
+            $this->calls->add(new McpCall(Uuid::v7()->toRfc4122(), $this->clock->now(), $this->name, $this->tokens?->getToken()?->getUserIdentifier(), $parameters, $durationMs, $outcome));
+        } catch (\Throwable $unwritten) {
+            $this->logger?->error('L\'appel de l\'outil « {tool} » par le serveur MCP n\'a pas pu s\'inscrire au relevé.', ['tool' => $this->name, 'exception' => $unwritten]);
         }
     }
 }
