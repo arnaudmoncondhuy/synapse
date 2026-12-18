@@ -29,6 +29,7 @@ final readonly class Settings
      * @param array<string, Money>                      $ownAnswers  par valeur d'usage, quand il a son propre plafond par réponse
      * @param array<string, FeatureMode>                $features    par valeur de fonction, quand elle n'est pas toujours activée
      * @param array<string, Pace>                       $paces       par clé, dans l'ordre déclaré : la première est celle d'un fil neuf
+     * @param array<string, Role>                       $quick       par valeur d'usage, le rôle de son passage rapide
      */
     private function __construct(
         public array $document,
@@ -46,6 +47,7 @@ final readonly class Settings
         private array $ownAnswers = [],
         private array $features = [],
         private array $paces = [],
+        private array $quick = [],
     ) {
     }
 
@@ -62,9 +64,9 @@ final readonly class Settings
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>},
-         *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float}>,
+         *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string}>,
          *     features?: array<string, string>,
-         *     paces?: array<string, array{label: string, role: string}>,
+         *     paces?: array<string, array{label: string, role: string, quick?: ?string}>,
          * } $document
          */
         $reference = Currency::from($document['currency']);
@@ -82,8 +84,13 @@ final readonly class Settings
         $ownThinking = [];
         $ownRounds = [];
         $ownAnswers = [];
+        $quick = [];
 
         foreach ($document['purposes'] ?? [] as $purpose => $own) {
+            if (null !== $role = Role::tryFrom((string) ($own['quick'] ?? ''))) {
+                $quick[$purpose] = $role;
+            }
+
             $thinking = null === $own['thinking'] ? null : Thinking::from($own['thinking']);
 
             if (null !== $own['model'] && '' !== $own['model']) {
@@ -123,11 +130,12 @@ final readonly class Settings
                 static fn (FeatureMode $mode): bool => FeatureMode::On !== $mode,
             ),
             self::pacesOf($document['paces'] ?? []),
+            $quick,
         );
     }
 
     /**
-     * @param array<string, array{label: string, role: string}> $paces
+     * @param array<string, array{label: string, role: string, quick?: ?string}> $paces
      *
      * @return array<string, Pace>
      */
@@ -140,7 +148,7 @@ final readonly class Settings
             $role = Role::tryFrom($pace['role']);
 
             if ('' !== $key && '' !== $pace['label'] && null !== $role) {
-                $kept[$key] = new Pace($key, $pace['label'], $role);
+                $kept[$key] = new Pace($key, $pace['label'], $role, Role::tryFrom((string) ($pace['quick'] ?? '')));
             }
         }
 
@@ -196,17 +204,22 @@ final readonly class Settings
      * Les modèles qu'un appel de cet usage peut essayer ce jour-là, dans l'ordre : le sien ou celui
      * de son rôle, puis ses replis, sans ceux que le fournisseur a retirés ni ceux qui sortent de
      * la zone de l'usage. Une allure déclarée prend le modèle de son rôle à la place ; une allure
-     * inconnue est sans effet.
+     * inconnue est sans effet. Pour le passage rapide, ce sont les modèles de son rôle.
      *
      * @return list<ModelRoute>
      */
-    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null): array
+    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null, bool $quick = false): array
     {
         $zone = $this->zoneFor($purpose);
         $chosen = null === $pace ? null : $this->pace($pace);
+        $role = $quick ? $this->quickFor($purpose, $pace) : $chosen?->role;
+
+        if ($quick && null === $role) {
+            return [];
+        }
 
         return array_values(array_filter(
-            null === $chosen ? $this->chainOf($purpose) : $this->routes[$chosen->role->value] ?? [],
+            null === $role ? $this->chainOf($purpose) : $this->routes[$role->value] ?? [],
             static fn (ModelRoute $route): bool => !$route->isRetiredAt($day) && $zone->allows($route->region),
         ));
     }
@@ -304,5 +317,16 @@ final readonly class Settings
     public function pace(string $key): ?Pace
     {
         return $this->paces[$key] ?? null;
+    }
+
+    /**
+     * Le rôle du passage rapide d'une réponse : celui de l'allure du fil quand elle en a une, sinon
+     * celui de l'usage ; nul quand la réponse n'en a pas.
+     */
+    public function quickFor(Purpose $purpose, ?string $pace = null): ?Role
+    {
+        $chosen = null === $pace ? null : $this->pace($pace);
+
+        return null === $chosen ? $this->quick[(string) $purpose->value] ?? null : $chosen->quick;
     }
 }

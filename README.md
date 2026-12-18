@@ -425,7 +425,14 @@ la zone des données de l'usage. Le fil garde son allure (colonne `pace` de
 `synapse_conversation`, ajoutée par une migration de l'application), et un fil neuf reprend la
 dernière choisie par la personne à cet endroit, sinon la première déclarée. Quand les allures
 n'envoient pas toutes les données au même endroit, le menu dit pour chacune si elle reste en
-Europe. Le soin d'une réponse qui ne passe pas par la fenêtre, lui, se déclare par l'usage de
+Europe.
+
+Une allure, comme un usage (`purposes.<usage>.quick`), peut déclarer un **passage rapide** :
+`"equilibree": { "label": "Équilibrée", "role": "standard", "quick": "light" }`. Le modèle du
+rôle rapide répond d'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de
+l'allure dès qu'il faut un outil, une recherche ou une vraie réflexion ; il connaît la liste des
+outils de la réponse pour savoir quand passer la main. Les deux appels se comptent dans la même
+réponse. Le soin d'une réponse qui ne passe pas par la fenêtre, lui, se déclare par l'usage de
 l'appel : son rôle, ses allers-retours (`purposes.<usage>.rounds`) et son plafond.
 
 ### Les fonctions qui se coupent

@@ -65,6 +65,11 @@
         "daily": 0.5
     },
     "paces": {
+        "equilibree": {
+            "label": "Équilibrée",
+            "role": "standard",
+            "quick": "light"
+        },
         "rapide": {
             "label": "Rapide",
             "role": "light"

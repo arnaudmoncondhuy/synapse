@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Agent;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Capability;
+use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -31,6 +32,7 @@ use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -46,6 +48,13 @@ final readonly class Assistant
 {
     private const string WRAP_UP_RECORD = <<<'TXT'
         Tu ne peux plus appeler d'outil. La liste ci-dessous est le relevé exact des appels faits pendant cette réponse, avec leurs paramètres : ce qui n'y figure pas n'a PAS été fait. En quelques phrases, dis à la personne ce qui a réellement été fait, ce qui reste à faire, et propose-lui de te demander de continuer.
+        TXT;
+
+    /** Ce que le passage rapide répond, seul, pour laisser répondre le modèle de l'usage. */
+    public const string HANDOVER = '[relais]';
+
+    private const string QUICK = <<<'TXT'
+        Tu réponds ici vite, sans outil ni recherche : ce qui se répond en quelques secondes se répond tout de suite. Quand bien répondre au dernier message demande un outil, une recherche, la lecture d'un document en entier ou une vraie réflexion, réponds seulement « [relais] », sans rien d'autre : une réflexion plus poussée, qui a les outils, répondra à ta place. Ne dis jamais que tu n'as pas accès à quelque chose : passe la main.
         TXT;
 
     public const string REFUSED = 'La personne a refusé ce geste : il n\'a pas été fait.';
@@ -127,8 +136,62 @@ final readonly class Assistant
     private function start(Purpose $purpose, MessageBag $messages, CallContext $context, array $capabilities, ?array $tools, bool $live): \Generator
     {
         $context = null === $context->run ? $context->withRun(Uuid::v7()->toRfc4122()) : $context;
+        $quick = $this->quickly($purpose, $messages, $context, $capabilities, $tools);
 
-        return $this->run(new Answer(Ending::Answered, null, $messages, $messages, $purpose, $context, [], [], null, $capabilities, $tools), $live);
+        if (null !== $quick) {
+            if ($live) {
+                yield new Text($quick);
+            }
+
+            return new Answer(Ending::Answered, new TextResult($quick), $messages->with(Message::ofAssistant($quick)), $messages, $purpose, $context, [], [], null, $capabilities, $tools);
+        }
+
+        return yield from $this->run(new Answer(Ending::Answered, null, $messages, $messages, $purpose, $context, [], [], null, $capabilities, $tools), $live);
+    }
+
+    /**
+     * Le passage rapide, quand l'usage ou l'allure du fil en déclare un : son modèle répond sans
+     * outil ni capacité, ou passe la main. Sa dépense se compte dans la réponse, qu'il ait répondu
+     * ou non ; une panne laisse répondre le modèle de l'usage.
+     *
+     * Il sait ce que la réponse entière pourrait faire, pour passer la main plutôt que de dire
+     * qu'il ne le peut pas.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return string|null sa réponse, ou nul quand le modèle de l'usage doit répondre
+     *
+     * @throws CeilingReached
+     */
+    private function quickly(Purpose $purpose, MessageBag $messages, CallContext $context, array $capabilities, ?array $tools): ?string
+    {
+        if (null === $this->settings->current()?->settings()->quickFor($purpose, $context->pace)) {
+            return null;
+        }
+
+        $original = self::withoutToolExchanges($messages);
+        $system = $original->getSystemMessage()?->getContent();
+        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $tools)->getTools());
+
+        if (\in_array(Capability::WebSearch, $capabilities, true)) {
+            $abilities[] = '- la recherche sur internet';
+        }
+
+        $quick = self::QUICK.([] === $abilities ? '' : "\nLa réflexion plus poussée peut :\n".implode("\n", $abilities));
+        $asked = $original->withSystemMessage(Message::forSystem((\is_string($system) && '' !== $system ? $system."\n\n" : '').$quick));
+
+        try {
+            $text = trim(Answer::textOf($this->gateway->ask($purpose, $asked, [], $context->quickly())));
+        } catch (CeilingReached $refusal) {
+            throw $refusal;
+        } catch (\Throwable $failure) {
+            $this->logger?->warning('Le passage rapide de l\'usage {purpose} n\'a pas répondu : {reason}', ['purpose' => $purpose->value, 'reason' => $failure->getMessage()]);
+
+            return null;
+        }
+
+        return '' === $text || str_contains(mb_strtolower($text), self::HANDOVER) ? null : $text;
     }
 
     /**

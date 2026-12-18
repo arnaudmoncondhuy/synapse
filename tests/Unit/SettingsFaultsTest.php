@@ -117,6 +117,19 @@ final class SettingsFaultsTest extends TestCase
         self::assertStringContainsString('compte plus de 32 octets', $faults);
     }
 
+    public function testAQuickPassMustNameARoleThatAModelHolds(): void
+    {
+        $config = self::config();
+        unset($config['roles']['light']);
+        $config['purposes'] = ['chat' => ['model' => null, 'fallbacks' => [], 'thinking' => null, 'rounds' => null, 'answer' => null, 'quick' => 'light']];
+        $config['paces'] = ['auto' => ['label' => 'Équilibrée', 'role' => 'strong', 'quick' => 'light']];
+
+        $faults = implode("\n", self::faultsOf($config));
+
+        self::assertStringContainsString('Le passage rapide de l\'usage « chat » demande le rôle « light »', $faults);
+        self::assertStringContainsString('Le passage rapide de l\'allure « auto » demande le rôle « light »', $faults);
+    }
+
     public function testARegionNobodySaidIsNotEurope(): void
     {
         $config = self::config();

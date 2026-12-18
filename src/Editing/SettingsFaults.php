@@ -52,8 +52,20 @@ final class SettingsFaults
             }
         }
 
-        /** @var array<string, array{label: string, role: string}> $paces */
+        /** @var array<string, array{label: string, role: string, quick?: ?string}> $paces */
         $paces = $document['paces'] ?? [];
+
+        foreach ($paces as $key => $pace) {
+            if (null !== ($pace['quick'] ?? null) && !isset($roles[$pace['quick']])) {
+                $faults[] = \sprintf('Le passage rapide de l\'allure « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $key, $pace['quick']);
+            }
+        }
+
+        foreach ($document['purposes'] ?? [] as $value => $settings) {
+            if (\is_array($settings) && \is_string($settings['quick'] ?? null) && !isset($roles[$settings['quick']])) {
+                $faults[] = \sprintf('Le passage rapide de l\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $value, $settings['quick']);
+            }
+        }
 
         foreach ($paces as $key => $pace) {
             if (\strlen((string) $key) > Pace::KEY_LENGTH) {

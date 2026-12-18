@@ -18,11 +18,14 @@ final readonly class Pace
     /**
      * @param non-empty-string $key   ce que le fil garde, et que le formulaire envoie
      * @param non-empty-string $label ce que la personne lit
+     * @param Role|null        $quick le rôle d'un passage rapide, qui répond d'abord sans outil et passe
+     *                                la main au rôle de l'allure quand il le faut
      */
     public function __construct(
         public string $key,
         public string $label,
         public Role $role,
+        public ?Role $quick = null,
     ) {
     }
 }

@@ -24,6 +24,8 @@ final readonly class CallContext
      *                                  s'écrit pas au journal
      * @param string|null $pace         l'allure choisie pour le fil : le modèle de son rôle répond à
      *                                  la place de celui de l'usage
+     * @param bool        $quick        l'appel est le passage rapide de la réponse : le modèle de son
+     *                                  rôle répond
      */
     public function __construct(
         public ?string $account = null,
@@ -31,6 +33,7 @@ final readonly class CallContext
         public ?string $run = null,
         public ?string $conversation = null,
         public ?string $pace = null,
+        public bool $quick = false,
     ) {
         foreach (['account' => $account, 'subject' => $subject, 'run' => $run, 'conversation' => $conversation] as $field => $value) {
             if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
@@ -46,6 +49,14 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace);
+        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick);
+    }
+
+    /**
+     * Le même appel, fait par le passage rapide de la réponse.
+     */
+    public function quickly(): self
+    {
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true);
     }
 }

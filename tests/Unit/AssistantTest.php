@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
@@ -80,6 +81,48 @@ final class AssistantTest extends TestCase
         self::assertSame(['look_up({"name":"Paul"})'], $answer->made);
         self::assertCount(2, $this->log->records());
         self::assertSame([$answer->run(), $answer->run()], array_map(static fn (CallRecord $record): ?string => $record->run, $this->log->records()));
+    }
+
+    public function testAQuickPassAnswersWhatCanBeAnsweredFastWithoutAnyToolAndCountsInTheAnswer(): void
+    {
+        $assistant = $this->assistant([new TextResult('Bonjour !')], purposes: ['chat' => ['quick' => 'light']]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Salut'));
+
+        self::assertSame('Bonjour !', $answer->text());
+        self::assertCount(1, $this->client->getCalls());
+        self::assertArrayNotHasKey('tools', $this->client->getCalls()[0]['options'], 'le passage rapide n\'a aucun outil');
+        self::assertStringContainsString('[relais]', self::sent($this->client->getCalls()[0]));
+        self::assertStringContainsString('- look_up : ', self::sent($this->client->getCalls()[0]), 'il sait quels outils la réponse entière a, pour passer la main plutôt que de dire qu\'il ne peut pas');
+        self::assertStringNotContainsString('read_salaries', self::sent($this->client->getCalls()[0]), 'pas ceux que la personne n\'a pas le droit d\'utiliser');
+        self::assertSame([Role::Light], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()));
+        self::assertSame($answer->run(), $this->log->records()[0]->run);
+    }
+
+    public function testAQuickPassHandsOverToTheModelOfThePurposeWhichAnswersWithItsTools(): void
+    {
+        $assistant = $this->assistant([new TextResult(' [Relais] '), self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici la fiche de Paul.')], purposes: ['chat' => ['quick' => 'light']]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Montre-moi Paul'));
+
+        self::assertSame('Voici la fiche de Paul.', $answer->text());
+        self::assertSame(['Paul'], $this->lookUp->asked);
+        self::assertSame([Role::Light, Role::Standard, Role::Standard], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()), 'le passage qui a passé la main se compte aussi');
+        self::assertCount(1, array_unique(array_map(static fn (CallRecord $record): ?string => $record->run, $this->log->records())));
+    }
+
+    public function testAQuickPassThatFailsLetsTheModelOfThePurposeAnswer(): void
+    {
+        $calls = 0;
+        $assistant = $this->assistant(static function () use (&$calls): ResultInterface {
+            if (0 === $calls++) {
+                throw new \RuntimeException('Panne du modèle rapide');
+            }
+
+            return new TextResult('Réponse posée.');
+        }, purposes: ['chat' => ['quick' => 'light']]);
+
+        self::assertSame('Réponse posée.', $assistant->answer(TestPurpose::Chat, self::question('Salut'))->text());
     }
 
     public function testAToolThePersonMayNotUseIsNeitherShownNorRun(): void
@@ -357,8 +400,9 @@ final class AssistantTest extends TestCase
     /**
      * @param list<ResultInterface>|\Closure(array<string, mixed>): ResultInterface $script
      * @param list<object>                                                          $extraTools
+     * @param array<string, array<string, mixed>>                                   $purposes
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini'): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = []): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -376,6 +420,7 @@ final class AssistantTest extends TestCase
             'models' => ['m' => ['platform' => 'mock', 'family' => $family, 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
             'rounds' => $rounds,
             'ceilings' => ['answer' => $answerCeiling],
+            'purposes' => $purposes,
         ])));
 
         $clock = new MockClock('2026-12-17 10:00:00');

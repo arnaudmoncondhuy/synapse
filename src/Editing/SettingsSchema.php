@@ -158,6 +158,7 @@ final class SettingsSchema
                         ->enumNode('thinking')->info('Combien le modèle réfléchit pour cet usage. Nul : comme son rôle, ou, avec model, le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
                         ->integerNode('rounds')->info('Les allers-retours d\'outils d\'une réponse de cet usage. Nul : le réglage commun.')->min(1)->defaultNull()->end()
                         ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->defaultNull()->end()
+                        ->enumNode('quick')->info('Le rôle d\'un passage rapide : il répond d\'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de l\'usage dès qu\'il faut un outil ou une vraie réflexion. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
                     ->end()
                 ->end()
             ->end();
@@ -171,6 +172,7 @@ final class SettingsSchema
                     ->children()
                         ->scalarNode('label')->info('Ce que la personne lit : « Rapide », « Précise ».')->isRequired()->cannotBeEmpty()->end()
                         ->enumNode('role')->info('Le rôle dont le modèle répond à cette allure.')->values($roleNames)->isRequired()->end()
+                        ->enumNode('quick')->info('Le rôle d\'un passage rapide pour cette allure, comme sous purposes. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
                     ->end()
                 ->end()
             ->end();

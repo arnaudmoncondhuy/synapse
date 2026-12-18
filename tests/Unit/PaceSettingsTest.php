@@ -43,6 +43,19 @@ final class PaceSettingsTest extends TestCase
         self::assertSame([], self::names($settings->routesFor(TestPurpose::Chat, $day, 'rapide')), 'le modèle rapide est servi hors d\'Europe : l\'usage gardé en Europe ne l\'essaie pas');
     }
 
+    public function testTheQuickPassOfAThreadIsTheOneOfItsPaceOrElseTheOneOfItsPurpose(): void
+    {
+        $settings = self::settings(['research' => ['quick' => 'light']], ['auto' => ['label' => 'Équilibrée', 'role' => 'strong', 'quick' => 'light']]);
+        $day = new \DateTimeImmutable('2026-12-18');
+
+        self::assertSame(Role::Light, $settings->quickFor(TestPurpose::Research));
+        self::assertNull($settings->quickFor(TestPurpose::Research, 'precise'), 'une allure sans passage rapide n\'en a pas');
+        self::assertSame(Role::Light, $settings->quickFor(TestPurpose::Sorting, 'auto'));
+        self::assertNull($settings->quickFor(TestPurpose::Sorting));
+        self::assertSame(['global-light'], self::names($settings->routesFor(TestPurpose::Research, $day, null, true)));
+        self::assertSame([], self::names($settings->routesFor(TestPurpose::Chat, $day, 'auto', true)), 'le passage rapide garde aussi la zone de l\'usage');
+    }
+
     /**
      * @param list<\ArnaudMoncondhuy\Synapse\ModelRoute> $routes
      *
@@ -55,8 +68,9 @@ final class PaceSettingsTest extends TestCase
 
     /**
      * @param array<string, array<string, mixed>> $purposes
+     * @param array<string, array<string, mixed>> $more
      */
-    private static function settings(array $purposes = []): Settings
+    private static function settings(array $purposes = [], array $more = []): Settings
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
 
@@ -76,6 +90,7 @@ final class PaceSettingsTest extends TestCase
             'paces' => [
                 'rapide' => ['label' => 'Rapide', 'role' => 'light'],
                 'precise' => ['label' => 'Précise', 'role' => 'strong'],
+                ...$more,
             ],
         ]));
     }

@@ -216,7 +216,7 @@ final readonly class Gateway
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose) ?? throw NoSettings::forRole($purpose->role(), $purpose);
-        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace);
+        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick);
 
         try {
             $this->ceilings->check($settings, $purpose);
@@ -263,9 +263,9 @@ final readonly class Gateway
 
     private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): OpenCall
     {
-        $pace = null === $context->pace ? null : $settings->pace($context->pace);
+        $role = $context->quick ? $settings->quickFor($purpose, $context->pace) : (null === $context->pace ? null : $settings->pace($context->pace)?->role);
 
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $pace?->role);
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role);
     }
 
     private static function reasonOf(\Throwable $failure): string
