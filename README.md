@@ -258,6 +258,14 @@ l'application de démarrer ; l'endroit `mcp` est celui du serveur MCP.
       search_people: [assistant_projet, assistant_espace, mcp]
       report_missing: [assistant_projet]
 ```
+
+Un outil qui lève ne montre jamais son message au modèle, à l'assistant comme au serveur MCP : le
+modèle lit en français qu'une panne a eu lieu et qu'il ne doit pas prétendre que c'est fait, et le
+détail va au journal de l'application. Une exception écrite pour être lue — une fiche
+introuvable — implémente `ArnaudMoncondhuy\Synapse\ToldFailure` : son message est redit tel quel,
+derrière « Rien n'a été fait », et se lève donc avant toute écriture. Un droit manquant, un
+paramètre refusé ou un service injoignable ont chacun leur phrase.
+
 Le nombre d'allers-retours (`rounds`) et le plafond par réponse (`ceilings.answer`) sont des
 réglages en base.
 

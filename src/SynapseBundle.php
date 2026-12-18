@@ -466,7 +466,9 @@ final class SynapseBundle extends AbstractBundle
                 service(SettingsStore::class),
                 service(CallLog::class),
                 service(RunScope::class),
-            ]);
+                service('logger')->nullOnInvalid(),
+            ])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $offered = array_flip($config['common_tools']);
 

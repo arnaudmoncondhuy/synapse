@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
@@ -131,6 +132,29 @@ final class ToolAccessTest extends TestCase
         self::assertSame(['look_up', McpCall::DONE, ['name']], [$calls->kept[0]->tool, $calls->kept[0]->outcome, $calls->kept[0]->parameters]);
         self::assertSame(['read_salaries', McpCall::REFUSED], [$calls->kept[1]->tool, $calls->kept[1]->outcome], 'un appel refusé s\'inscrit aussi');
         self::assertStringNotContainsString('Durand', serialize($calls->kept), 'aucune valeur envoyée ne se garde');
+    }
+
+    public function testAToolThatFailsThroughMcpExplainsItInFrenchWithoutItsTechnicalMessage(): void
+    {
+        $registry = new Registry();
+        new ToolboxMcpLoader(new Toolbox([new BrokenTool()]), new PermissionToolAccess())->load($registry);
+        $handler = new ReferenceHandler();
+        $session = ['_session' => new Session(new InMemorySessionStore())];
+
+        $told = [];
+        foreach (['panne', 'Zoé'] as $name) {
+            try {
+                $handler->handle($registry->getTool('broken'), ['name' => $name] + $session);
+            } catch (\Throwable $failure) {
+                self::assertInstanceOf(ToolCallException::class, $failure);
+                $told[] = $failure->getMessage();
+            }
+        }
+
+        self::assertCount(2, $told);
+        self::assertStringContainsString('panne interne', $told[0]);
+        self::assertStringNotContainsString('SQLSTATE', $told[0]);
+        self::assertSame('Rien n\'a été fait : aucune fiche ne s\'appelle « Zoé ».', $told[1]);
     }
 
     public function testAnMcpCallChecksTheRightAgainWhenItIsMade(): void

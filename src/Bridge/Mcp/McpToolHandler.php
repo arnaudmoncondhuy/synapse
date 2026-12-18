@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
+use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
@@ -61,9 +62,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 
             return $result;
         } catch (ToolExecutionExceptionInterface $failure) {
-            $message = $failure->getToolCallResult();
-
-            throw new ToolCallException(\is_string($message) ? $message : 'L\'outil a échoué.', previous: $failure);
+            throw new ToolCallException(ToolFailure::toldFor($this->name, $failure), previous: $failure);
         } finally {
             $this->record($arguments, intdiv(hrtime(true) - $start, 1_000_000), $outcome);
         }

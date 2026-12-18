@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
@@ -162,6 +163,20 @@ final class AssistantTest extends TestCase
         self::assertSame(Ending::CostLimit, $answer->ending);
         self::assertCount(2, $this->client->getCalls(), 'un aller-retour, puis le dernier tour');
         self::assertSame(['Paul'], $this->lookUp->asked);
+    }
+
+    public function testAToolThatFailsTellsTheModelWhatHappenedInFrenchWithoutItsTechnicalMessage(): void
+    {
+        $assistant = $this->assistant([self::calls('broken', ['name' => 'panne']), self::calls('broken', ['name' => 'Zoé']), new TextResult('Je n\'ai pas pu.')], extraTools: [new BrokenTool()]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Ouvre la fiche'));
+
+        $toolAnswers = array_values(array_map(static fn (ToolCallMessage $message): string => (string) $message->asText(), array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage)));
+        self::assertCount(2, $toolAnswers);
+        self::assertStringContainsString('panne interne', $toolAnswers[0]);
+        self::assertStringNotContainsString('SQLSTATE', $toolAnswers[0]);
+        self::assertSame('Rien n\'a été fait : aucune fiche ne s\'appelle « Zoé ».', $toolAnswers[1]);
+        self::assertStringNotContainsString('SQLSTATE', self::sent($this->client->getCalls()[2]));
     }
 
     public function testToolsKnowTheAnswerTheyWorkFor(): void

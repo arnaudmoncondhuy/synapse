@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolStep;
+use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Exception\MaxIterationsExceededException;
 use Symfony\AI\Agent\Execution\Runner;
 use Symfony\AI\Agent\Execution\Update\Progress;
@@ -61,6 +62,7 @@ final readonly class Assistant
         private SettingsStore $settings,
         private CallLog $log,
         private RunScope $scope,
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -147,7 +149,7 @@ final readonly class Assistant
         }
 
         $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools);
-        $executor = new FaultTolerantToolbox($toolbox);
+        $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
 
@@ -187,7 +189,7 @@ final readonly class Assistant
         // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
         // décomptent de ceux qui lui sont permis.
         $rounds = max(0, $settings->roundsFor($request->purpose) - self::roundsMade($request));
-        $runner = new Runner($platform, new FaultTolerantToolbox($toolbox), new SequentialToolExecutor(new FaultTolerantToolbox($toolbox)), $rounds, false, new RunEvents($toolbox));
+        $runner = new Runner($platform, new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger)), new SequentialToolExecutor(new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger))), $rounds, false, new RunEvents($toolbox));
 
         $lastRound = $request->messages;
         $update = null;
