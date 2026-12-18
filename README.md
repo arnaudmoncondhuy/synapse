@@ -385,7 +385,10 @@ une discussion vide, ce que l'assistant peut faire à cet endroit.
 
 La liste des fils se range par période ; la page de tous les fils a sa corbeille, d'où les fils se
 restaurent. Chaque réponse se copie d'un bouton, et porte un lien vers ses appels pour qui peut
-ouvrir les pages de suivi (`synapse_chat_trace(tour)` dans un gabarit).
+ouvrir les pages de suivi (`synapse_chat_trace(tour)` dans un gabarit). Un fil s'exporte en Markdown depuis son menu
+« Gérer » : son nom, chaque message avec qui le dit et quand, les pièces jointes nommées, les gestes
+acceptés ou refusés et les sources ; ni la consigne, ni le détail des outils, ni le contenu des
+pièces jointes n'y entrent.
 
 **Trois assemblages tout prêts**, faits des mêmes éléments :
 

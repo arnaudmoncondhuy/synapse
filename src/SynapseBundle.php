@@ -882,6 +882,7 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 service(Speaker::class)->nullOnInvalid(),
                 service(Features::class),
+                service(UseApplicationClockPass::CLOCK),
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);

@@ -1,5 +1,5 @@
 {#
-    Le nom de la conversation, et ce qu'on peut en faire : la renommer, la jeter.
+    Le nom de la conversation, et ce qu'on peut en faire : la renommer, l'exporter, la jeter.
 
     Attendus :
       chat  la discussion, telle que synapse_chat() la rend
@@ -20,6 +20,8 @@
                     </div>
                     <button type="submit" class="app-btn" data-size="sm">Renommer</button>
                 </form>
+                <hr class="app-menu-separator">
+                <a class="app-menu-item" href="{{ path('synapse_chat_export', {id: chat.conversation.id}) }}" download>Exporter en Markdown</a>
                 <hr class="app-menu-separator">
                 <form method="post" action="{{ path('synapse_chat_trash', {id: chat.conversation.id}) }}"
                       data-controller="confirm" data-confirm-question-value="Mettre la conversation « {{ chat.title ?: 'Sans titre' }} » à la corbeille ?"

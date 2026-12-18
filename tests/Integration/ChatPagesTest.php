@@ -412,6 +412,41 @@ final class ChatPagesTest extends TestCase
         self::assertStringNotContainsString('javascript:', $this->content());
     }
 
+    public function testAThreadIsExportedInMarkdownOnlyByItsOwnerAndOnlyWithWhatTheScreenShows(): void
+    {
+        $thread = $this->thread('anne', 'Météo : la suite ?');
+        $at = new \DateTimeImmutable();
+        $call = ['id' => 'c1', 'name' => 'look_up', 'arguments' => ['name' => 'Paul'], 'signature' => null];
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Quel temps demain ?']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => '', 'calls' => [$call]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => $call, 'result' => 'Fiche secrète de Paul'], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 3, MessageRole::Assistant, ['text' => 'Il fera **beau**.', 'calls' => [], 'sources' => [['url' => 'https://meteo.exemple.fr/', 'title' => 'Météo [demain]']]], $at),
+        ]);
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        $link = $this->browser->getCrawler()->filter('a[download]');
+        self::assertSame('Exporter en Markdown', trim($link->text()));
+
+        $this->browser->request('GET', (string) $link->attr('href'));
+        $response = $this->browser->getResponse();
+        $markdown = (string) $response->getContent();
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringStartsWith('text/markdown', (string) $response->headers->get('Content-Type'));
+        self::assertStringContainsString('attachment; filename=meteo-la-suite.md', (string) $response->headers->get('Content-Disposition'));
+        self::assertStringStartsWith("# Météo : la suite ?\n", $markdown);
+        self::assertStringContainsString('## Vous — ', $markdown);
+        self::assertStringContainsString('Quel temps demain ?', $markdown);
+        self::assertStringContainsString('Il fera **beau**.', $markdown);
+        self::assertStringContainsString('- [Météo \\[demain\\]](<https://meteo.exemple.fr/>)', $markdown);
+        self::assertStringNotContainsString('Fiche secrète', $markdown, 'le détail des outils ne sort pas');
+
+        $paul = $this->thread('paul', 'Fil de Paul');
+        $this->browser->request('GET', '/assistant/'.$paul->id.'/export');
+        self::assertSame(404, $this->statusCode(), 'le fil d\'une autre personne est introuvable');
+    }
+
     public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void
     {
         $this->browser->request('GET', '/assistant/', ['fresh' => 1]);

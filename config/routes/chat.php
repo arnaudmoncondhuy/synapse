@@ -100,6 +100,11 @@ return static function (RoutingConfigurator $routes): void {
         ->methods(['GET'])
         ->requirements(['id' => '[0-9a-f-]{36}', 'message' => '[0-9a-f-]{36}', 'place' => '\d{1,3}']);
 
+    $routes->add('synapse_chat_export', '/{id}/export')
+        ->controller([ChatController::class, 'export'])
+        ->methods(['GET'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
     $routes->add('synapse_chat_trash', '/{id}/corbeille')
         ->controller([ChatController::class, 'trash'])
         ->methods(['POST'])

@@ -19,12 +19,14 @@ use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageThumbnail;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Message;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -88,6 +90,7 @@ final readonly class ChatController
         private LoggerInterface $logger = new NullLogger(),
         private ?Speaker $speaker = null,
         private ?Features $features = null,
+        private ClockInterface $clock = new NativeClock(),
     ) {
     }
 
@@ -354,6 +357,29 @@ final readonly class ChatController
         $this->chat->rename($conversation, $request->request->getString('title'));
 
         return $this->back($request, $conversation->subject, $conversation->id);
+    }
+
+    /**
+     * Le fil de la personne, en Markdown, à garder ou à transmettre. Introuvable s'il est à la
+     * corbeille.
+     */
+    public function export(string $id): Response
+    {
+        $conversation = $this->screen->owned($id);
+
+        if (null === $conversation || null !== $conversation->trashedAt) {
+            throw new NotFoundHttpException();
+        }
+
+        $response = new Response(ThreadExport::markdown($conversation, $this->screen->bubblesOf($conversation), $this->clock->now()), Response::HTTP_OK, [
+            'Content-Type' => 'text/markdown; charset=UTF-8',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+        $response->headers->set('Content-Disposition', $response->headers->makeDisposition('attachment', ThreadExport::fileName($conversation)));
+        $response->setPrivate();
+        $response->headers->addCacheControlDirective('no-store');
+
+        return $response;
     }
 
     public function trash(Request $request, string $id): Response
