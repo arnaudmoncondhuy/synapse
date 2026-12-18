@@ -19,7 +19,8 @@ use Symfony\AI\Platform\Tool\Tool;
  * s'il est demandé quand même, comme un outil qui n'existe pas : la réponse continue. Un geste ne s'exécute pas : il attend l'accord de la personne.
  * Chaque appel fait est relevé, pour qu'une réponse arrêtée dise exactement ce qui a été fait.
  * Les fichiers qu'un outil remet au modèle se mettent de côté : la boucle ne sait en transmettre
- * que le texte, et c'est l'assistant qui les rend au modèle.
+ * que le texte, et c'est l'assistant qui les rend au modèle. Un texte venu du dehors part dans son
+ * cadre.
  */
 final class GuardedToolbox implements ToolboxInterface
 {
@@ -75,6 +76,10 @@ final class GuardedToolbox implements ToolboxInterface
 
         $result = $this->inner->execute($toolCall);
         $this->made[] = self::describeCall($toolCall);
+
+        if ($result->getResult() instanceof OutsideText) {
+            $result = new ToolResult($toolCall, $result->getResult()->told(), $result->getSources());
+        }
 
         if ($result->getResult() instanceof ToolFiles) {
             $this->files[$toolCall->getId()] = $result->getResult()->files;

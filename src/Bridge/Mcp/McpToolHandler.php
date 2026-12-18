@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
+use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
@@ -59,6 +60,10 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 
             $result = $this->tools->execute(new ToolCall('mcp', $this->name, $arguments))->getResult();
             $outcome = McpCall::DONE;
+
+            if ($result instanceof OutsideText) {
+                return $result->told();
+            }
 
             return $result;
         } catch (ToolExecutionExceptionInterface $failure) {

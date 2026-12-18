@@ -89,6 +89,20 @@ final class ChatPagesTest extends TestCase
         self::assertSame('Fil de Paul', $this->chat()->find($paul->id, 'paul')?->title);
     }
 
+    public function testEachPageListsOnlyTheThreadsOfItsOwnSubject(): void
+    {
+        $this->thread('anne', 'Fil général');
+        $this->thread('anne', 'Fil du projet', 'projet:1');
+
+        $this->browser->request('GET', '/assistant/');
+        self::assertStringContainsString('Fil général', $this->content());
+        self::assertStringNotContainsString('Fil du projet', $this->content(), 'un fil qui ne s\'ouvrirait pas ici n\'y est pas listé');
+
+        $this->browser->request('GET', '/assistant/', ['subject' => 'projet:1']);
+        self::assertStringContainsString('Fil du projet', $this->content());
+        self::assertStringNotContainsString('Fil général', $this->content());
+    }
+
     public function testASubjectThePersonCannotTalkAboutIsNotFound(): void
     {
         $this->browser->request('GET', '/assistant/', ['subject' => TestChatSetup::CLOSED]);

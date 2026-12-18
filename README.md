@@ -266,6 +266,22 @@ introuvable — implémente `ArnaudMoncondhuy\Synapse\ToldFailure` : son message
 derrière « Rien n'a été fait », et se lève donc avant toute écriture. Un droit manquant, un
 paramètre refusé ou un service injoignable ont chacun leur phrase.
 
+Un outil qui rapporte un texte qu'il n'a pas écrit — un mail, une page, une note d'un tiers — le
+rend dans un `ArnaudMoncondhuy\Synapse\Agent\OutsideText` : le modèle le reçoit dans un cadre
+dont les marques portent un aléa neuf, que le texte ne peut donc pas fermer, sans ses caractères
+invisibles, et derrière la phrase qui dit que c'est une donnée. Une application qui écrit elle-même
+sa question au modèle prend le même cadre avec `ArnaudMoncondhuy\Synapse\Fence::draw()`, qui
+donne `wrap()` pour le texte et `rule()` pour la consigne.
+
+```php
+public function __invoke(string $id): OutsideText
+{
+    $mail = $this->mails->get($id);
+
+    return new OutsideText($mail->text, 'Voici le mail de '.$mail->sender.'.');
+}
+```
+
 Le nombre d'allers-retours (`rounds`) et le plafond par réponse (`ceilings.answer`) sont des
 réglages en base.
 

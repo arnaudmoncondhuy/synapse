@@ -20,9 +20,9 @@ interface Conversations
     public function find(string $id): ?Conversation;
 
     /**
-     * Les fils d'un compte, du plus récemment actif au plus ancien, hors corbeille.
+     * Les fils d'un compte sur un sujet, du plus récemment actif au plus ancien, hors corbeille.
      *
-     * @param string|null $subject seulement ceux qui portent sur cette fiche
+     * @param string|null $subject la fiche dont ils parlent ; nul, ceux qui ne parlent d'aucune
      *
      * @return list<Conversation>
      */

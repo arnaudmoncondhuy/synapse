@@ -83,7 +83,8 @@ final readonly class Chat
     }
 
     /**
-     * Les fils de ce compte hors de la corbeille, le plus récemment actif d'abord.
+     * Les fils de ce compte sur ce sujet — nul, ceux qui ne parlent d'aucune fiche —, hors de la
+     * corbeille, le plus récemment actif d'abord.
      *
      * @return list<Conversation>
      */

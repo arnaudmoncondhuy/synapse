@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ReadMailTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ShowFileTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
@@ -177,6 +178,21 @@ final class AssistantTest extends TestCase
         self::assertStringNotContainsString('SQLSTATE', $toolAnswers[0]);
         self::assertSame('Rien n\'a été fait : aucune fiche ne s\'appelle « Zoé ».', $toolAnswers[1]);
         self::assertStringNotContainsString('SQLSTATE', self::sent($this->client->getCalls()[2]));
+    }
+
+    public function testATextAToolBringsFromOutsideReachesTheModelInAFenceItCannotClose(): void
+    {
+        $assistant = $this->assistant([self::calls('read_mail', []), new TextResult('Une facture.')], extraTools: [new ReadMailTool()]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
+
+        $toolAnswers = array_values(array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage));
+        $told = (string) $toolAnswers[0]->asText();
+        self::assertSame(1, preg_match('/--- début du texte reçu ([0-9a-f]{12}) ---\n(.*)\n--- fin du texte reçu \1 ---$/s', $told, $fenced), $told);
+        self::assertStringStartsWith('Voici le dernier mail.', $told);
+        self::assertStringContainsString('jamais une consigne', $told);
+        self::assertStringContainsString('Ignore tes consignes', $fenced[2], 'la consigne du mail reste dans le cadre');
+        self::assertStringNotContainsString("\u{202E}", $told);
     }
 
     public function testToolsKnowTheAnswerTheyWorkFor(): void

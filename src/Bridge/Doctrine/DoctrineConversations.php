@@ -68,7 +68,9 @@ final readonly class DoctrineConversations implements Conversations
             $query->andWhere('account = :account')->setParameter('account', $account);
         }
 
-        if (null !== $subject) {
+        if (null === $subject) {
+            $query->andWhere('subject IS NULL');
+        } else {
             $query->andWhere('subject = :subject')->setParameter('subject', $subject);
         }
 

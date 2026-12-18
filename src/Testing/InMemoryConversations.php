@@ -40,7 +40,7 @@ final class InMemoryConversations implements Conversations
 
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array
     {
-        $found = array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && null === $conversation->trashedAt && (null === $subject || $conversation->subject === $subject));
+        $found = array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && null === $conversation->trashedAt && $conversation->subject === $subject);
         usort($found, static fn (Conversation $a, Conversation $b): int => [$b->lastActiveAt, $b->id] <=> [$a->lastActiveAt, $a->id]);
 
         return \array_slice($found, 0, $limit);
