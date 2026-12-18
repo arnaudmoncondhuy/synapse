@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Schema\Tool as ExposedTool;
@@ -42,6 +43,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         private ClockInterface $clock = new NativeClock(),
         private ?TokenStorageInterface $tokens = null,
         private ?LoggerInterface $logger = null,
+        private ?SettingsStore $settings = null,
     ) {
     }
 
@@ -64,7 +66,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
                     $tool->getDescription(),
                     self::annotations($tool, is_subclass_of($class, Gesture::class)),
                 ),
-                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference()),
+                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings),
             ];
         }
 

@@ -63,7 +63,7 @@ final readonly class Settings
          *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
-         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>},
+         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int},
          *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string}>,
          *     features?: array<string, string>,
          *     paces?: array<string, array{label: string, role: string, quick?: ?string}>,
@@ -329,5 +329,25 @@ final readonly class Settings
         $chosen = null === $pace ? null : $this->pace($pace);
 
         return null === $chosen ? $this->quick[(string) $purpose->value] ?? null : $chosen->quick;
+    }
+
+    /**
+     * Le plus d'appels au modèle qu'une personne fait en une heure, ou nul sans frein.
+     */
+    public function personHourlyCalls(): ?int
+    {
+        $limit = $this->document['ceilings']['person_hourly'] ?? null;
+
+        return \is_int($limit) ? $limit : null;
+    }
+
+    /**
+     * Le plus d'appels d'outils qu'un agent MCP fait en une minute au nom d'une personne, ou nul sans frein.
+     */
+    public function mcpCallsPerMinute(): ?int
+    {
+        $limit = $this->document['ceilings']['mcp_per_minute'] ?? null;
+
+        return \is_int($limit) ? $limit : null;
     }
 }

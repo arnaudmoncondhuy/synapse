@@ -7,8 +7,11 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\McpToolHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
@@ -24,7 +27,11 @@ use Mcp\Server\Session\InMemorySessionStore;
 use Mcp\Server\Session\Session;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
+use Symfony\Component\Security\Core\User\InMemoryUser;
 
 final class ToolAccessTest extends TestCase
 {
@@ -102,20 +109,7 @@ final class ToolAccessTest extends TestCase
                 return \in_array($attribute, $this->granted, true);
             }
         };
-        $calls = new class implements McpCalls {
-            /** @var list<McpCall> */
-            public array $kept = [];
-
-            public function add(McpCall $call): void
-            {
-                $this->kept[] = $call;
-            }
-
-            public function latest(int $limit = 50): array
-            {
-                return array_reverse($this->kept);
-            }
-        };
+        $calls = self::calls();
         $registry = new Registry();
         new ToolboxMcpLoader(new Toolbox([new LookUpTool(), new SecretTool()]), new PermissionToolAccess($checker), calls: $calls)->load($registry);
         $handler = new ReferenceHandler();
@@ -212,5 +206,61 @@ final class ToolAccessTest extends TestCase
                 return \in_array($attribute, $this->granted, true);
             }
         };
+    }
+
+    /**
+     * @return McpCalls&object{kept: list<McpCall>}
+     */
+    private static function calls(): McpCalls
+    {
+        return new class implements McpCalls {
+            /** @var list<McpCall> */
+            public array $kept = [];
+
+            public function add(McpCall $call): void
+            {
+                $this->kept[] = $call;
+            }
+
+            public function latest(int $limit = 50): array
+            {
+                return array_reverse($this->kept);
+            }
+
+            public function countSince(string $account, \DateTimeImmutable $since): int
+            {
+                return \count(array_filter($this->kept, static fn (McpCall $call): bool => $call->account === $account && $call->calledAt >= $since && McpCall::REFUSED !== $call->outcome));
+            }
+        };
+    }
+
+    public function testAnMcpAgentIsBrakedAfterItsCallsOfTheMinuteForThePersonItSpeaksFor(): void
+    {
+        $calls = self::calls();
+        $clock = new MockClock('2026-12-18 10:00:00');
+        $tokens = new TokenStorage();
+        $settings = new InMemorySettingsStore();
+        $settings->add(new SettingsVersion('v1', $clock->now(), 'test', null, SettingsSchema::normalize(['currency' => 'USD', 'roles' => ['light' => ['model' => 'm']], 'models' => ['m' => ['platform' => 'mock', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]]]], 'ceilings' => ['mcp_per_minute' => 2]])));
+        $registry = new Registry();
+        new ToolboxMcpLoader(new Toolbox([new LookUpTool()]), new PermissionToolAccess(), calls: $calls, clock: $clock, tokens: $tokens, settings: $settings)->load($registry);
+        $handler = new ReferenceHandler();
+        $session = ['_session' => new Session(new InMemorySessionStore())];
+        $call = static function (string $account) use ($tokens, $handler, $registry, $session): ?string {
+            $tokens->setToken(new UsernamePasswordToken(new InMemoryUser($account, null), 'mcp'));
+            try {
+                $handler->handle($registry->getTool('look_up'), ['name' => 'Durand'] + $session);
+
+                return null;
+            } catch (\Throwable $failure) {
+                return $failure instanceof ToolCallException ? $failure->getMessage() : $failure::class;
+            }
+        };
+
+        $told = [$call('anne'), $call('anne'), $call('anne'), $call('paul')];
+        $clock->modify('+61 seconds');
+        $told[] = $call('anne');
+
+        self::assertSame([null, null, McpToolHandler::TOO_FAST, null, null], $told);
+        self::assertSame(McpCall::REFUSED, $calls->kept[2]->outcome, 'le refus s\'inscrit, sans compter dans le frein');
     }
 }

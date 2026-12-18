@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Mcp\Server\ClientGateway;
 use Mcp\Server\Exception\ToolCallException;
@@ -37,6 +38,8 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 {
     public const string REFUSED = 'Vous n\'avez pas le droit d\'utiliser cet outil.';
 
+    public const string TOO_FAST = 'Trop d\'appels en une minute pour cette personne : attendez un peu avant de recommencer.';
+
     public function __construct(
         private ToolboxInterface $tools,
         private ToolAccess $access,
@@ -47,6 +50,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ?TokenStorageInterface $tokens = null,
         private ?LoggerInterface $logger = null,
         private ?ExecutionReference $reference = null,
+        private ?SettingsStore $settings = null,
     ) {
     }
 
@@ -60,6 +64,12 @@ final readonly class McpToolHandler implements ToolHandlerInterface
                 $outcome = McpCall::REFUSED;
 
                 throw new ToolCallException(self::REFUSED);
+            }
+
+            if ($this->tooFast()) {
+                $outcome = McpCall::REFUSED;
+
+                throw new ToolCallException(self::TOO_FAST);
             }
 
             $call = new ToolCall('mcp', $this->name, $arguments);
@@ -84,6 +94,14 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         } finally {
             $this->record($arguments, intdiv(hrtime(true) - $start, 1_000_000), $outcome);
         }
+    }
+
+    private function tooFast(): bool
+    {
+        $limit = $this->settings?->current()?->settings()->mcpCallsPerMinute();
+        $account = $this->account();
+
+        return null !== $limit && null !== $account && null !== $this->calls && $this->calls->countSince($account, $this->clock->now()->modify('-1 minute')) >= $limit;
     }
 
     private function account(): ?string

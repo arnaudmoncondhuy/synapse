@@ -605,7 +605,7 @@ final readonly class AdminScreen
         $roles = $document['roles'] ?? [];
         /** @var array<string, array{model?: ?string, fallbacks?: list<string>, thinking?: ?string, rounds?: ?int, answer?: ?float}> $own */
         $own = $document['purposes'] ?? [];
-        /** @var array{daily?: ?float, answer?: ?float, purposes?: array<string, float>} $ceilings */
+        /** @var array{daily?: ?float, answer?: ?float, purposes?: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int} $ceilings */
         $ceilings = $document['ceilings'] ?? [];
         $currency = \is_string($document['currency'] ?? null) ? $document['currency'] : Currency::Usd->value;
         $needed = array_values(array_unique(array_map(static fn (Purpose $purpose): string => $purpose->role()->value, $this->purposes::cases())));
@@ -636,6 +636,8 @@ final readonly class AdminScreen
             'thinking' => self::THINKING,
             'daily' => $ceilings['daily'] ?? null,
             'answer' => $ceilings['answer'] ?? null,
+            'person_hourly' => $ceilings['person_hourly'] ?? null,
+            'mcp_per_minute' => $ceilings['mcp_per_minute'] ?? null,
             'rounds' => $document['rounds'] ?? Settings::DEFAULT_ROUNDS,
             'rates' => $document['exchange_rates'] ?? [],
             'zone' => 'eu' === ($document['zones']['default'] ?? 'eu') ? 'Europe' : 'partout',
@@ -711,6 +713,12 @@ final readonly class AdminScreen
 
         if (\array_key_exists('answer', $form)) {
             $document['ceilings']['answer'] = $amount($form['answer']);
+        }
+
+        foreach (['person_hourly', 'mcp_per_minute'] as $brake) {
+            if (\array_key_exists($brake, $form)) {
+                $document['ceilings'][$brake] = null === $text($form[$brake]) ? null : (ctype_digit((string) $text($form[$brake])) ? (int) $text($form[$brake]) : $form[$brake]);
+            }
         }
 
         foreach (\is_array($form['features'] ?? null) ? $form['features'] : [] as $feature => $mode) {

@@ -137,6 +137,8 @@ final class SettingsSchema
                 ->children()
                     ->floatNode('daily')->info('Pour tous les usages ensemble. Nul : pas de plafond.')->min(0)->defaultNull()->end()
                     ->floatNode('answer')->info('Pour une réponse qui enchaîne plusieurs appels, tous ensemble ; revu entre deux allers-retours. Nul : pas de plafond.')->min(0)->defaultNull()->end()
+                    ->integerNode('person_hourly')->info('Le plus d\'appels au modèle qu\'une personne fait en une heure, tous usages ensemble. Nul : pas de frein.')->min(1)->defaultNull()->end()
+                    ->integerNode('mcp_per_minute')->info('Le plus d\'appels d\'outils qu\'un agent MCP fait en une minute, au nom d\'une personne. Nul : pas de frein.')->min(1)->defaultNull()->end()
                     ->arrayNode('purposes')
                         ->info('Pour un usage, par sa valeur.')
                         ->useAttributeAsKey('purpose')

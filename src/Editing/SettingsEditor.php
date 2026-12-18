@@ -93,7 +93,7 @@ final readonly class SettingsEditor
         try {
             $normalized = SettingsSchema::normalize($document);
         } catch (InvalidConfigurationException $malformed) {
-            throw SettingsRejected::of([$malformed->getMessage()]);
+            throw SettingsRejected::of([self::told($malformed->getMessage())]);
         }
 
         $faults = SettingsFaults::of($normalized, $this->purposes, $this->platforms, $this->regional, $this->clock->now());
@@ -103,5 +103,27 @@ final readonly class SettingsEditor
         }
 
         return $normalized;
+    }
+
+    /**
+     * Redit en français les refus de forme les plus courants, en gardant l'aide du réglage.
+     */
+    private static function told(string $message): string
+    {
+        $parts = explode("\nHint: ", $message, 2);
+        $fault = $parts[0];
+        $hint = $parts[1] ?? null;
+        $fault = (string) preg_replace_callback(
+            '/^Invalid type for path "settings\.([^"]+)"\. Expected "([^"]+)".*$/s',
+            static fn (array $match): string => \sprintf('« %s » n\'a pas la bonne forme : %s.', $match[1], match (true) {
+                str_contains($match[2], 'int') => 'un nombre entier est attendu',
+                str_contains($match[2], 'float') || str_contains($match[2], 'numeric') => 'un nombre est attendu',
+                default => 'une autre sorte de valeur est attendue',
+            }),
+            $fault,
+        );
+        $fault = (string) preg_replace('/^The value (\S+) is too small for path "settings\.([^"]+)"\. Should be greater than or equal to (\S+)$/', '« $2 » vaut au moins $3, pas $1.', $fault);
+
+        return null === $hint ? $fault : $fault.' '.$hint;
     }
 }

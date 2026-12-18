@@ -614,6 +614,7 @@ final class SynapseBundle extends AbstractBundle
                     $clock,
                     service('security.token_storage')->nullOnInvalid(),
                     service('logger')->nullOnInvalid(),
+                    service(SettingsStore::class),
                 ])
                 ->tag('mcp.loader');
         }

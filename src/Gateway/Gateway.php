@@ -219,7 +219,7 @@ final readonly class Gateway
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick);
 
         try {
-            $this->ceilings->check($settings, $purpose);
+            $this->ceilings->check($settings, $purpose, $context->account);
         } catch (CeilingReached $refusal) {
             $this->close($this->callOn($purpose, $routes[0] ?? $first, $settings, $context), Outcome::Refused, null, $refusal);
 

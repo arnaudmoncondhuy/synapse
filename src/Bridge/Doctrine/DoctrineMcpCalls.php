@@ -67,4 +67,18 @@ final readonly class DoctrineMcpCalls implements McpCalls
             );
         }, $rows));
     }
+
+    public function countSince(string $account, \DateTimeImmutable $since): int
+    {
+        return (int) $this->connection->createQueryBuilder()
+            ->select('COUNT(*)')
+            ->from(self::TABLE)
+            ->where('account = :account')
+            ->andWhere('called_at >= :since')
+            ->andWhere('outcome <> :refused')
+            ->setParameter('account', $account)
+            ->setParameter('since', $since, Types::DATETIME_IMMUTABLE)
+            ->setParameter('refused', McpCall::REFUSED)
+            ->fetchOne();
+    }
 }

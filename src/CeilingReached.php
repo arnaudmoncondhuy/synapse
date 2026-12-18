@@ -20,6 +20,11 @@ final class CeilingReached extends \RuntimeException
         ));
     }
 
+    public static function personRate(int $limit): self
+    {
+        return new self(\sprintf('Vous avez fait %d demandes à l\'assistant dans l\'heure, le plus que permettent les réglages. Réessayez un peu plus tard.', $limit));
+    }
+
     public static function dailyFor(Purpose $purpose, Money $spent, Money $ceiling): self
     {
         return new self(\sprintf(

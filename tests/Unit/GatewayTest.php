@@ -235,6 +235,26 @@ final class GatewayTest extends TestCase
         $gateway->ask(TestPurpose::Sorting, 'Le tri, non');
     }
 
+    public function testAPersonIsBrakedAfterHerHourlyCallsAndOnlySheAndOnlyForAnHour(): void
+    {
+        $this->client = new MockModelClient(static fn () => self::answer('ok', null));
+        $gateway = $this->build($this->platform($this->client), $this->log, null, [], personHourly: 2);
+        $anne = new CallContext(account: 'anne');
+
+        $gateway->ask(TestPurpose::Sorting, 'Un', context: $anne);
+        $gateway->ask(TestPurpose::Sorting, 'Deux', context: $anne);
+        $refused = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Trois', context: $anne));
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Quatre', context: $anne));
+        $gateway->ask(TestPurpose::Sorting, 'Une autre personne', context: new CallContext(account: 'paul'));
+        $gateway->ask(TestPurpose::Sorting, 'Un travail sans personne');
+        $this->clock->modify('+61 minutes');
+        $gateway->ask(TestPurpose::Sorting, 'Une heure après', context: $anne);
+
+        self::assertInstanceOf(CeilingReached::class, $refused);
+        self::assertStringContainsString('2 demandes', $refused->getMessage());
+        self::assertCount(5, $this->client->getCalls(), 'les refus ne comptent pas dans le frein, et ne le prolongent pas');
+    }
+
     public function testTheDailyCeilingStartsAgainTheNextDay(): void
     {
         $gateway = $this->gateway(static fn () => self::answer('ok', new TokenUsage(promptTokens: 3_000_000, completionTokens: 0)), daily: 3.0);
@@ -455,7 +475,7 @@ final class GatewayTest extends TestCase
      * @param array<string, string>                             $features
      * @param array<string, array{label: string, role: string}> $paces
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = []): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -475,7 +495,7 @@ final class GatewayTest extends TestCase
                 'claude-test' => ['platform' => 'mock', 'family' => 'claude', 'prices' => [$usd('2026-01-01', 3.0, 15.0)]],
                 'openai-test' => ['platform' => 'mock', 'family' => 'openai', 'prices' => [$usd('2026-01-01', 1.0, 4.0)]],
             ],
-            'ceilings' => ['daily' => $daily, 'purposes' => $perPurpose],
+            'ceilings' => ['daily' => $daily, 'purposes' => $perPurpose, 'person_hourly' => $personHourly],
             'features' => $features,
             'paces' => $paces,
         ])));

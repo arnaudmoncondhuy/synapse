@@ -36,6 +36,8 @@ avec ce qu'elle remplace.
 | 17/12/2026 | Un plafond atteint empêche l'appel de partir, et le refus s'écrit au journal. | `GatewayTest::testAReachedDailyCeilingStopsTheCallBeforeItLeaves` |
 | 17/12/2026 | Le plafond d'un usage n'arrête que cet usage. | `GatewayTest::testThePurposeCeilingOnlyStopsItsOwnPurpose` |
 | 17/12/2026 | Un plafond peut être dépassé du coût des appels déjà partis : le coût d'un appel n'est connu qu'à son retour, et deux appels partis ensemble passent tous les deux. Le dépassement est accepté ; l'appel suivant, lui, est refusé. (Décision d'Arnaud.) | `GatewayTest::testACeilingMayBeExceededByTheCostOfCallsAlreadyUnderway` |
+| 18/12/2026 | Un frein de débit compte les demandes d'une personne sur une heure glissante (assistant) ou une minute glissante (agent MCP) ; une demande refusée n'y compte pas, et un appel sans personne n'est jamais freiné. Les deux freins sont vides par défaut. À revoir par Arnaud. | `GatewayTest::testAPersonIsBrakedAfterHerHourlyCallsAndOnlySheAndOnlyForAnHour`, `ToolAccessTest::testAnMcpAgentIsBrakedAfterItsCallsOfTheMinuteForThePersonItSpeaksFor` |
+| 18/12/2026 | Un réglage de mauvaise forme est refusé en français, avec l'aide du réglage. | `SettingsEditorTest::testASettingOfTheWrongFormIsRefusedInFrenchWithItsHelp` |
 
 ## Les modèles
 

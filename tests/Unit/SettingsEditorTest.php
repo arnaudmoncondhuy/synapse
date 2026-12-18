@@ -61,6 +61,18 @@ final class SettingsEditorTest extends TestCase
         self::assertNull($this->store->current());
     }
 
+    public function testASettingOfTheWrongFormIsRefusedInFrenchWithItsHelp(): void
+    {
+        $document = self::document();
+        $document['ceilings']['mcp_per_minute'] = 'abc';
+        $wrong = self::refusalOf(fn () => $this->editor->save($document, 'compte-7'));
+        $document['ceilings']['mcp_per_minute'] = 0;
+        $small = self::refusalOf(fn () => $this->editor->save($document, 'compte-7'));
+
+        self::assertStringStartsWith('« ceilings.mcp_per_minute » n\'a pas la bonne forme : un nombre entier est attendu. Le plus d', $wrong->faults[0]);
+        self::assertStringStartsWith('« ceilings.mcp_per_minute » vaut au moins 1, pas 0.', $small->faults[0]);
+    }
+
     public function testEveryVersionSaysWhoSavedIt(): void
     {
         self::refusalOf(fn () => $this->editor->save(self::document(), '  '));

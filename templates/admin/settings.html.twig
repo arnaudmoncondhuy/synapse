@@ -142,6 +142,23 @@
 
         <section class="app-card">
             <div>
+                <h2 class="app-card-title">Les freins</h2>
+                <p class="app-card-meta">Combien de demandes une même personne peut faire. Vide : pas de frein. Une demande refusée ne compte pas.</p>
+            </div>
+            <div class="app-grid" data-cols="2">
+                <div class="app-field">
+                    <label class="app-field-label" for="synapse-person-hourly">Demandes à l'assistant, par personne et par heure</label>
+                    <input id="synapse-person-hourly" name="person_hourly" inputmode="numeric" value="{{ posted ? posted.person_hourly ?? '' : person_hourly }}" placeholder="aucun">
+                </div>
+                <div class="app-field">
+                    <label class="app-field-label" for="synapse-mcp-per-minute">Appels d'un agent extérieur, par personne et par minute</label>
+                    <input id="synapse-mcp-per-minute" name="mcp_per_minute" inputmode="numeric" value="{{ posted ? posted.mcp_per_minute ?? '' : mcp_per_minute }}" placeholder="aucun">
+                </div>
+            </div>
+        </section>
+
+        <section class="app-card">
+            <div>
                 <h2 class="app-card-title">Les fonctions</h2>
                 <p class="app-card-meta">Ce qui peut se couper. Au choix de chaque personne : elle la garde tant qu'elle ne l'a pas coupée, depuis sa page de consommation.</p>
             </div>

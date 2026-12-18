@@ -14,6 +14,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   l'issue, les tokens par sorte, le coût dans la monnaie de la facture et dans celle des plafonds,
   le compte et l'objet concernés (des identifiants, jamais des noms ni des contenus).
 - **Les plafonds de dépense par jour**, pour tous les usages et par usage.
+- **Les freins de débit** : au plus tant de demandes à l'assistant par personne et par heure
+  (`ceilings.person_hourly`), au plus tant d'appels d'outils par minute pour un agent MCP au nom
+  d'une personne (`ceilings.mcp_per_minute`). Vides par défaut ; un refus n'y compte pas.
 - **Les réglages en base** (`synapse_settings_version`) : quel modèle tient chaque rôle, ses prix
   datés, les plafonds, les taux de change. Chaque enregistrement est une version complète, avec son
   auteur ; un réglage qui laisserait un appel sans modèle, sans prix ou sans taux est refusé.
