@@ -170,6 +170,26 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Tu ranges des fiches.', $this->content());
     }
 
+    public function testACallSaysWhichVersionOfTheSettingsServedIt(): void
+    {
+        $this->boot();
+        $this->gateway()->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Avant.')));
+        $before = $this->log()->search(new CallQuery(), 1, 0)[0];
+        sleep(1);
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-9', 'modèle plus rapide');
+        $this->gateway()->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Après.')));
+        $after = $this->log()->search(new CallQuery(), 1, 0)[0];
+
+        $this->browser->request('GET', '/ia/appels/'.$before->id);
+        $served = $this->browser->getCrawler()->filter('dt')->reduce(static fn ($term): bool => 'Réglages' === $term->text())->nextAll()->first()->text();
+        self::assertStringContainsString('compte-7', $served);
+        self::assertStringNotContainsString('en service aujourd\'hui', $served, 'l\'appel d\'avant a servi l\'ancienne version');
+
+        $this->browser->request('GET', '/ia/appels/'.$after->id);
+        $served = $this->browser->getCrawler()->filter('dt')->reduce(static fn ($term): bool => 'Réglages' === $term->text())->nextAll()->first()->text();
+        self::assertStringContainsString('compte-9 · « modèle plus rapide » · en service aujourd\'hui', $served);
+    }
+
     public function testErasingTheTracesKeepsTheCallLogAndAsksForTheFormToken(): void
     {
         $this->boot();

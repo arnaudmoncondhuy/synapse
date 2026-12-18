@@ -23,6 +23,7 @@
                 <dt>Durée</dt><dd class="app-tabular-nums">{{ call.duration }}</dd>
                 {% if call.account %}<dt>Compte</dt><dd>{{ call.account }}</dd>{% endif %}
                 {% if call.subject %}<dt>Sujet</dt><dd>{{ call.subject }}</dd>{% endif %}
+                <dt>Réglages</dt><dd>{% if served %}<a href="{{ path('synapse_admin_version', {id: served.id}) }}">version du {{ served.at }}</a> <span class="app-muted">· {{ served.author }}{% if served.note %} · « {{ served.note }} »{% endif %}{% if served.current %} · en service aujourd'hui{% endif %}</span>{% else %}<span class="app-muted">aucune version enregistrée avant cet appel</span>{% endif %}</dd>
             </dl>
         </section>
         <section class="app-card">

@@ -215,6 +215,7 @@ final readonly class AdminScreen
                 'run' => $record->run,
             ],
             'run' => array_map(self::callRow(...), $run),
+            'served' => $this->servedAt($record->startedAt),
             'trace' => $trace = $this->traces?->get($record->id),
             'tool_results' => null === $trace ? [] : $this->toolResults($trace, $record, $run),
             'tracing' => $this->tracing,
@@ -785,6 +786,31 @@ final readonly class AdminScreen
     /**
      * @return array<string, mixed>
      */
+    /**
+     * La version des réglages qui servait à ce moment : la dernière enregistrée avant lui, puisque
+     * des réglages enregistrés valent dès l'appel suivant et qu'une version ne se réécrit jamais.
+     *
+     * @return array{id: string, at: string, author: string, note: ?string, current: bool}|null
+     */
+    private function servedAt(\DateTimeImmutable $moment): ?array
+    {
+        $history = $this->store->history(500);
+
+        foreach ($history as $version) {
+            if ($version->savedAt <= $moment) {
+                return [
+                    'id' => $version->id,
+                    'at' => $version->savedAt->format('d/m/Y H:i'),
+                    'author' => $version->author,
+                    'note' => $version->note,
+                    'current' => $version->id === $history[0]->id,
+                ];
+            }
+        }
+
+        return null;
+    }
+
     /**
      * Efface toutes les traces écrites jusqu'ici.
      *

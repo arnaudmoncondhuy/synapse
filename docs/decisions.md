@@ -131,11 +131,18 @@ avec ce qu'elle remplace.
 | 17/12/2026 | Une décision qui laisse un geste sans réponse est refusée avant que rien ne commence : le geste attend toujours. | `ChatPagesTest::testADecisionThatLeavesAGestureUndecidedIsRefusedBeforeAnythingStarts` |
 | 17/12/2026 | Après avoir renommé ou jeté un fil, on revient à la page d'où vient le formulaire, jamais à une adresse d'un autre site. | `ChatPagesTest::testRenamingAndTrashingGoBackToThePageTheFormCameFrom` |
 
+## Les fonctions qui se coupent
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Une fonction qui peut se couper a, pour l'admin, trois réglages : désactivée, toujours activée, ou au choix de la personne, qui a alors son propre interrupteur. (Choix d'Arnaud.) | à écrire avec la première fonction réglable |
+
 ## Les pages de suivi
 
 | Date | Règle | Test |
 |---|---|---|
 | 18/12/2026 | Les pages de suivi restent fermées tant que la sécurité de l'application n'accorde pas le droit qu'elle a nommé (`ROLE_ADMIN` par défaut) ; seule une application qui écrit `role: null` les garde elle-même. | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
+| 18/12/2026 | La page d'un appel dit quelle version des réglages l'a servi : la dernière enregistrée avant lui. | `AdminPagesTest::testACallSaysWhichVersionOfTheSettingsServedIt` |
 | 18/12/2026 | Un réglage changé à l'écran crée une version nouvelle qui dit qui l'a faite, et sert dès l'appel suivant. | `AdminPagesTest::testSettingsChangedOnScreenServeFromTheNextCallAsANewVersionThatSaysWhoSavedIt` |
 | 18/12/2026 | Un réglage qui laisserait un appel sans modèle, ou un document illisible, est refusé à l'écran en nommant la faute, et rien n'est enregistré. | `AdminPagesTest::testSettingsThatWouldLeaveACallWithoutAModelAreRefusedOnScreenAndNothingIsSaved` |
 | 18/12/2026 | Revenir à une version passée l'enregistre à nouveau : rien ne s'efface. | `AdminPagesTest::testGoingBackToAPastVersionSavesItAgainWithoutErasingAnything` |
