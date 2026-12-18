@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallTraces;
+use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
@@ -20,6 +21,7 @@ use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatOpenings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
@@ -158,6 +160,7 @@ final class SynapseTestKernel extends Kernel
             $synapse['chat'] = ['setup' => TestChatSetup::class, 'layout' => 'base.html.twig'];
             $container->services()->set(TestChatSetup::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
+            $container->services()->set(ChatOpenings::class, TestChatOpenings::class);
         }
 
         $container->extension('synapse', $synapse);

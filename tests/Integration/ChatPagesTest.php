@@ -371,6 +371,62 @@ final class ChatPagesTest extends TestCase
         self::assertStringNotContainsString('SQLSTATE', $this->content());
     }
 
+    public function testAThreadNotYetStartedOffersTheOpeningsTheApplicationGives(): void
+    {
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        $buttons = $this->browser->getCrawler()->filter('.app-chat-suggestions button');
+
+        self::assertSame(['Mes rendez-vous', 'Un devis'], $buttons->each(static fn ($button): string => trim($button->text())));
+        self::assertSame('Quels sont mes rendez-vous de la semaine ?', $buttons->first()->attr('data-synapse-chat-text-param'));
+
+        $this->browser->request('GET', '/assistant/', ['subject' => 'projet:1', 'fresh' => 1]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('.app-chat-suggestions'), 'ce sujet n\'a pas de pistes');
+    }
+
+    public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void
+    {
+        $thread = $this->thread('anne', 'Question');
+        $at = new \DateTimeImmutable();
+        $ask = static fn (string $id, string $question): array => ['id' => $id, 'name' => 'ask_person', 'arguments' => ['question' => $question, 'choices' => ['Oui, classe-le', 'Non', 'Non']], 'signature' => null];
+        $rows = static fn (int $from, string $id, string $question): array => [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, $from, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Range le dossier']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, $from + 1, MessageRole::Assistant, ['text' => '', 'calls' => [$ask($id, $question)]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, $from + 2, MessageRole::Tool, ['call' => $ask($id, $question), 'result' => $question], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, $from + 3, MessageRole::Assistant, ['text' => $question, 'calls' => []], $at),
+        ];
+        $conversations = $this->service('test.conversations', Conversations::class);
+
+        $conversations->replaceFrom($thread->id, 0, $rows(0, 'q1', 'Je le classe ?'));
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertSame(['Je le classe ?'], $this->browser->getCrawler()->filter('.app-chat-thread > [data-role="assistant"] [data-slot="text"]')->each(static fn ($bubble): string => trim($bubble->text())));
+        self::assertSame(['Oui, classe-le', 'Non'], $this->browser->getCrawler()->filter('[data-slot="choices"] button')->each(static fn ($button): string => trim($button->text())));
+
+        $conversations->replaceFrom($thread->id, 4, $rows(4, 'q2', 'Lequel ?'));
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertCount(2, $this->browser->getCrawler()->filter('[data-slot="choices"] button'), 'seule la dernière question propose encore ses réponses');
+        self::assertStringContainsString('Je le classe ?', $this->content(), 'la question passée reste dans le fil');
+    }
+
+    public function testAGestureRefusedByANewMessageStaysInTheThreadWithWhatThePersonSaid(): void
+    {
+        $thread = $this->waiting();
+        $call = ['id' => 'call-1', 'name' => 'delete_note', 'arguments' => ['id' => 4], 'signature' => null];
+        $at = new \DateTimeImmutable();
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Supprime la note 4']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => '', 'calls' => [$call]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => $call, 'result' => 'en attente'], $at),
+        ]);
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'conversation' => $thread->id, 'message' => 'Non, garde-la']);
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        $cards = $this->browser->getCrawler()->filter('.app-chat-thread > .app-chat-turn')->reduce(static fn ($turn): bool => str_contains($turn->text(), 'Supprimer la note 4.'));
+
+        self::assertCount(1, $cards);
+        self::assertCount(1, $cards->filter('[data-slot="refused"]:not([hidden])'), 'la personne a refusé, et le fil le dit');
+        self::assertCount(0, $cards->filter('[data-slot="actions"]:not([hidden])'), 'plus rien à décider');
+    }
+
     private function thread(string $account, string $title, ?string $subject = null): Conversation
     {
         return $this->chat()->rename($this->chat()->open(TestPurpose::Chat, $account, $subject), $title);

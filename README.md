@@ -351,6 +351,12 @@ synapse_chat:
 Le sujet est un texte que l'application choisit — « projet:42 », « espace » — : un fil ouvert sur
 un sujet ne se montre que là.
 
+Une discussion qui n'a pas commencé propose les pistes de l'application, si elle déclare un service
+`ArnaudMoncondhuy\Synapse\ChatOpenings` (une liste de `ChatOpening` : ce que la piste propose, et le
+message qui part quand on la touche). Quand l'assistant pose une question (`ask_person`), les
+réponses probables qu'il donne s'offrent en boutons sous la dernière question. Un geste accepté ou
+refusé reste dans le fil, avec ce que la personne en a dit.
+
 **Trois assemblages tout prêts**, faits des mêmes éléments :
 
 - la page entière, à `/assistant/` : la liste des fils à côté du fil ouvert ;

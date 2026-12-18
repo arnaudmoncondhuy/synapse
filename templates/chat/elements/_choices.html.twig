@@ -1,0 +1,14 @@
+{#
+    Les réponses qu'une question de l'assistant propose : la personne touche la sienne, qui part
+    comme si elle l'avait écrite. Rien quand la question n'en propose pas.
+
+    Attendus :
+      choices  les réponses proposées, en toutes lettres
+#}
+{% if choices|default([]) is not empty %}
+    <div class="app-chat-actions">
+        {% for choice in choices %}
+            <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="synapse-chat#pick" data-synapse-chat-text-param="{{ choice }}">{{ choice }}</button>
+        {% endfor %}
+    </div>
+{% endif %}

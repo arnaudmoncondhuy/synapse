@@ -207,6 +207,8 @@ final class ChatTest extends TestCase
         $tool = $chat->messages($thread)[2];
         self::assertSame(MessageRole::Tool, $tool->role);
         self::assertStringNotContainsString('attend', (string) json_encode($tool->content, \JSON_UNESCAPED_UNICODE));
+        self::assertTrue($tool->content['decided'], 'le fil garde ce que la personne a décidé');
+        self::assertSame($paused->pending[0]->description, $tool->content['gesture']);
     }
 
     public function testAnAcceptedGestureIsMadeOnceEvenWhenTheAnswerFailsAfterIt(): void
@@ -266,6 +268,7 @@ final class ChatTest extends TestCase
         self::assertSame([], $this->deleteNote->deleted);
         self::assertNull($this->conversations->find($thread->id)?->paused);
         self::assertSame(Assistant::REFUSED, $chat->messages($thread)[2]->content['result']);
+        self::assertFalse($chat->messages($thread)[2]->content['decided'], 'un nouveau message vaut refus, et le fil le garde');
         self::assertStringContainsString('refusé', self::sent($this->client->getCalls()[1]));
     }
 

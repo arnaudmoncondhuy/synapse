@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
+use ArnaudMoncondhuy\Synapse\ChatOpening;
+use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -11,12 +13,20 @@ use ArnaudMoncondhuy\Synapse\ToolPlaces;
 
 /**
  * Une seule personne, qui peut parler de tout ; les outils des dossiers ne servent que sur une fiche.
+ * Une discussion qui commence propose trois pistes.
  */
-final readonly class DemoSetup implements ChatSetup
+final readonly class DemoSetup implements ChatSetup, ChatOpenings
 {
     public function __construct(
         private ToolPlaces $places,
     ) {
+    }
+
+    public function openings(?string $subject): array
+    {
+        return null === $subject
+            ? [new ChatOpening('Ce que tu sais faire', 'Que peux-tu faire pour moi ici ?'), new ChatOpening('Lire un dossier', 'Lis la fiche du dossier 12 et résume-la.'), new ChatOpening('Classer un dossier', 'Classe le dossier 12, il est terminé.')]
+            : [new ChatOpening('Résumer cette fiche', 'Résume cette fiche en trois lignes.'), new ChatOpening('Classer ce dossier', 'Classe ce dossier, il est terminé.')];
     }
 
     public function account(): string

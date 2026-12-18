@@ -1,0 +1,18 @@
+{#
+    Une discussion qui n'a pas commencé : ce qu'on peut y faire, et les pistes que l'application
+    propose, en boutons qui envoient leur message.
+
+    Attendus :
+      openings  les pistes, chacune avec label et message ; facultatif
+#}
+<div class="app-empty synapse-blank" data-synapse-chat-target="blank">
+    <p class="app-empty-title">Posez votre question</p>
+    <p>L'assistant vous répond ici.</p>
+    {% if openings|default([]) is not empty %}
+        <div class="app-chat-suggestions">
+            {% for opening in openings %}
+                <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="synapse-chat#pick" data-synapse-chat-text-param="{{ opening.message }}">{{ opening.label }}</button>
+            {% endfor %}
+        </div>
+    {% endif %}
+</div>

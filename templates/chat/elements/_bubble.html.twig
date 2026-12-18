@@ -6,7 +6,8 @@
       role   « user » pour la personne, « assistant » pour l'assistant
       html   le texte prêt pour la page, déjà échappé ; vide dans le modèle que la page remplit
       files  les fichiers joints, chacun avec name, conversation, message, place et image ; facultatif
-      trace  pour une réponse, les outils appelés pour la faire ; facultatif
+      trace    pour une réponse, les outils appelés pour la faire ; facultatif
+      choices  pour une question de l'assistant, les réponses qu'elle propose ; facultatif
 #}
 {% set mine = role == 'user' %}
 <div class="app-chat-turn" data-role="{{ role }}"{% if mine %} data-side="end"{% endif %}>
@@ -22,5 +23,6 @@
             {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), thumb: file.image ? path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place, vignette: 1}) : null, image: file.image}, with_context = false) }}{% endfor -%}
         </ul>
         <div class="app-chat-bubble{% if mine %} synapse-plain{% endif %}" data-slot="text">{{ html|default('')|raw }}</div>
+        {% if not mine %}<div class="synapse-choices" data-slot="choices">{{ include('@Synapse/chat/elements/_choices.html.twig', {choices: choices|default([])}, with_context = false) }}</div>{% endif %}
     </div>
 </div>

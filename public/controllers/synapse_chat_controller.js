@@ -244,6 +244,21 @@ export default class extends Controller {
         }
     }
 
+    /*
+     * Une piste ou une réponse proposée part comme si la personne l'avait écrite ; les autres
+     * réponses de la même question s'effacent.
+     */
+    pick(event) {
+        if (this.busy) {
+            return;
+        }
+
+        event.currentTarget.closest('[data-slot="choices"]')?.replaceChildren();
+        this.inputTarget.value = event.params.text;
+        this.refresh();
+        this.formTarget.requestSubmit();
+    }
+
     async stop() {
         if (!this.busy || this.conversationValue === '') {
             return;
@@ -653,6 +668,7 @@ export default class extends Controller {
                     state.bubble.querySelector('[data-slot="text"]').innerHTML = event.data.html;
 
                     state.bubble.querySelector('[data-slot="trace"]').innerHTML = event.data.trace ?? '';
+                    state.bubble.querySelector('[data-slot="choices"]').innerHTML = event.data.choices ?? '';
                 }
 
                 (event.data.pending ?? []).forEach((gesture) => this.addGesture(gesture));

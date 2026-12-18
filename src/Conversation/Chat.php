@@ -312,7 +312,7 @@ final readonly class Chat
         // plus rien à accepter. Si la reprise échoue avant d'avoir fait les gestes, l'attente revient.
         $this->conversations->update($conversation->paused(null));
 
-        return yield from $this->answering($conversation->paused(null), $from, $instructions, function (MessageBag $messages, CallContext $context, array $positions) use ($paused, $from, $purpose, $decisions): \Generator {
+        $answer = yield from $this->answering($conversation->paused(null), $from, $instructions, function (MessageBag $messages, CallContext $context, array $positions) use ($paused, $from, $purpose, $decisions): \Generator {
             $asked = new MessageBag(...array_values(array_filter(
                 $messages->getMessages(),
                 static fn (MessageInterface $message, int $index): bool => ($positions[$index] ?? -1) < $from,
@@ -321,6 +321,41 @@ final readonly class Chat
 
             return $this->assistant->resumeLive(PausedAnswer::decode($paused, $messages, $asked, $purpose, $context), $decisions);
         }, $paused);
+        $this->noteDecisions($conversation, $paused, $decisions);
+
+        return $answer;
+    }
+
+    /**
+     * Chaque geste décidé garde dans le fil ce qu'il proposait et ce que la personne en a dit :
+     * le fil le montre encore quand on le relit.
+     *
+     * @param array<string, mixed> $paused
+     * @param array<string, bool>  $decisions
+     */
+    private function noteDecisions(Conversation $conversation, array $paused, array $decisions): void
+    {
+        $from = PausedAnswer::from($paused);
+        $described = [];
+
+        foreach (PausedAnswer::pending($paused) as $gesture) {
+            $described[$gesture->id()] = $gesture->description;
+        }
+
+        $rows = [];
+
+        foreach ($this->conversations->messages($conversation->id, $from) as $row) {
+            $call = $row->content['call'] ?? null;
+            $id = \is_array($call) && \is_string($call['id'] ?? null) ? $call['id'] : null;
+
+            if (MessageRole::Tool === $row->role && null !== $id && isset($described[$id], $decisions[$id])) {
+                $row = new ConversationMessage($row->id, $row->conversation, $row->position, $row->role, ['decided' => $decisions[$id], 'gesture' => $described[$id]] + $row->content, $row->createdAt);
+            }
+
+            $rows[] = $row;
+        }
+
+        $this->conversations->replaceFrom($conversation->id, $from, $rows);
     }
 
     /**
@@ -514,6 +549,7 @@ final readonly class Chat
         }
 
         $this->conversations->replaceFrom($conversation->id, $from, $rows);
+        $this->noteDecisions($conversation, $paused, array_fill_keys($waiting, false));
         $refused = $conversation->paused(null);
         $this->conversations->update($refused);
 

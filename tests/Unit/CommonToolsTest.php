@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\CallContext;
@@ -69,6 +70,12 @@ final class CommonToolsTest extends TestCase
     public function testTheQuestionToolGivesTheQuestionAsTheAnswer(): void
     {
         self::assertSame('Pour quel jour ?', new AskPersonTool()('  Pour quel jour ? '));
+    }
+
+    public function testAQuestionOffersAtMostFourShortDistinctChoices(): void
+    {
+        self::assertSame(['Oui', 'Non', 'Plus tard', 'Jamais'], PersonQuestion::choicesOf([' Oui ', 'Non', 'Oui', '', 12, str_repeat('long ', 20), 'Plus tard', 'Jamais', 'Encore']));
+        self::assertSame([], PersonQuestion::choicesOf('Oui'));
     }
 
     public function testWhatTheModelMissedIsNotedWithoutItsSecretsAndWithTheAnswerItCameFrom(): void

@@ -14,10 +14,16 @@ final readonly class Bubble
 
     public const string THEIRS = 'assistant';
 
+    /** Un geste que la personne a accepté ou refusé. */
+    public const string GESTURE = 'gesture';
+
     /**
-     * @param string           $html  le texte prêt pour la page, déjà échappé
-     * @param list<BubbleFile> $files les fichiers joints
-     * @param list<TraceLine>  $trace les outils appelés pour cette réponse, dans l'ordre
+     * @param string           $html    le texte prêt pour la page, déjà échappé ; pour un geste, sa
+     *                                  description en toutes lettres, que le gabarit échappe
+     * @param list<BubbleFile> $files   les fichiers joints
+     * @param list<TraceLine>  $trace   les outils appelés pour cette réponse, dans l'ordre
+     * @param list<string>     $choices les réponses qu'elle propose à la personne, en boutons
+     * @param bool|null        $decided pour un geste : accepté ou refusé
      */
     public function __construct(
         public string $role,
@@ -25,6 +31,8 @@ final readonly class Bubble
         public array $files,
         public \DateTimeImmutable $at,
         public array $trace = [],
+        public array $choices = [],
+        public ?bool $decided = null,
     ) {
     }
 

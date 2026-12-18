@@ -284,9 +284,12 @@ final readonly class ChatController
         $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation): array {
             $kept = $chat->find($id, $conversation->account);
 
+            $last = null === $kept ? null : $screen->lastAnswer($kept);
+
             return [
                 'html' => $screen->answerHtml($answer->text()),
-                'trace' => null === $kept ? '' : $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $screen->lastTrace($kept)]),
+                'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]),
+                'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
             ];

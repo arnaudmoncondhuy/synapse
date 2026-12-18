@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
+use ArnaudMoncondhuy\Synapse\ChatOpening;
 use ArnaudMoncondhuy\Synapse\Conversation;
 
 /**
@@ -21,6 +22,7 @@ final readonly class ChatView
      * @param bool                 $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
      * @param bool                 $answering     une réponse se fait dans ce fil, ailleurs que sur cette page
      * @param bool                 $unanswered    la réponse au dernier message de la personne a manqué
+     * @param list<ChatOpening>    $openings      les pistes d'une discussion qui n'a pas commencé
      */
     public function __construct(
         public ?string $subject,
@@ -31,6 +33,7 @@ final readonly class ChatView
         public bool $more = false,
         public bool $answering = false,
         public bool $unanswered = false,
+        public array $openings = [],
     ) {
     }
 

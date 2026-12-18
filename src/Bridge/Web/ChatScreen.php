@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
+use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -32,6 +34,7 @@ final readonly class ChatScreen
         private Chat $chat,
         private ChatSetup $setup,
         private Markdown $markdown,
+        private ?ChatOpenings $openings = null,
     ) {
     }
 
@@ -65,6 +68,7 @@ final readonly class ChatScreen
             $more,
             null !== $shown && $this->chat->answeringNow($shown),
             null !== $shown && $this->retriable($shown),
+            null === $shown ? $this->openings?->openings($subject) ?? [] : [],
         );
     }
 
@@ -170,9 +174,22 @@ final readonly class ChatScreen
     {
         $bubbles = [];
         $trace = [];
+        $choices = [];
 
         foreach ($this->chat->messages($conversation, false) as $message) {
             if (MessageRole::Tool === $message->role) {
+                $call = \is_array($message->content['call'] ?? null) ? $message->content['call'] : [];
+
+                if (\is_bool($message->content['decided'] ?? null)) {
+                    $bubbles[] = new Bubble(Bubble::GESTURE, \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '', [], $message->createdAt, decided: $message->content['decided']);
+                } elseif (PersonQuestion::TOOL === ($call['name'] ?? null)) {
+                    // La question se lit dans la réponse qui suit ; ses choix l'accompagnent.
+                    $arguments = \is_array($call['arguments'] ?? null) ? $call['arguments'] : [];
+                    $choices = PersonQuestion::choicesOf($arguments['choices'] ?? null);
+
+                    continue;
+                }
+
                 $trace[] = $this->traceLine($message->content);
 
                 continue;
@@ -180,6 +197,7 @@ final readonly class ChatScreen
 
             if (MessageRole::User === $message->role) {
                 $trace = [];
+                $choices = [];
             }
 
             $text = MessageCodec::readable($message->role, $message->content);
@@ -191,11 +209,30 @@ final readonly class ChatScreen
 
             $bubbles[] = MessageRole::User === $message->role
                 ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt)
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace);
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace, $choices);
             $trace = [];
+            $choices = [];
+        }
+
+        // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.
+        foreach ($bubbles as $index => $bubble) {
+            if ([] !== $bubble->choices && $index !== \count($bubbles) - 1) {
+                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace);
+            }
         }
 
         return $bubbles;
+    }
+
+    /**
+     * La dernière réponse du fil, pour l'événement qui la clôt en direct.
+     */
+    public function lastAnswer(Conversation $conversation): ?Bubble
+    {
+        $bubbles = $this->bubbles($conversation);
+        $last = $bubbles[\count($bubbles) - 1] ?? null;
+
+        return null === $last || Bubble::THEIRS !== $last->role ? null : $last;
     }
 
     /**
@@ -205,10 +242,7 @@ final readonly class ChatScreen
      */
     public function lastTrace(Conversation $conversation): array
     {
-        $bubbles = $this->bubbles($conversation);
-        $last = $bubbles[\count($bubbles) - 1] ?? null;
-
-        return null === $last || $last->mine() ? [] : $last->trace;
+        return $this->lastAnswer($conversation)->trace ?? [];
     }
 
     /**

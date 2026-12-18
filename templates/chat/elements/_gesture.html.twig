@@ -1,25 +1,28 @@
 {#
     Un geste que l'assistant propose et qui attend l'accord de la personne : un message de
-    l'assistant, suivi des deux réponses possibles.
+    l'assistant, suivi des deux réponses possibles. Une fois décidé, il reste dans le fil avec ce
+    que la personne en a dit.
 
     La réponse reprend quand chaque geste en attente a reçu sa décision.
 
     Attendus :
       id           l'identifiant du geste ; vide dans le modèle que la page remplit
       description  ce que le geste fera, dit par l'assistant
+      decided      vrai s'il a été accepté, faux s'il a été refusé ; rien tant qu'il attend
 #}
-<div class="app-chat-turn" data-synapse-chat-target="gesture" data-gesture="{{ id|default('') }}">
+{% set decided = decided ?? null %}
+<div class="app-chat-turn"{% if decided is null %} data-synapse-chat-target="gesture" data-gesture="{{ id|default('') }}"{% endif %}>
     {{ include('@Synapse/chat/elements/_avatar.html.twig', with_context = false) }}
     <div class="app-chat-body">
-        <p class="app-chat-meta"><span class="app-chat-author">L'assistant attend votre accord</span></p>
+        <p class="app-chat-meta"><span class="app-chat-author">{{ decided is null ? 'L\'assistant attend votre accord' : 'L\'assistant a demandé votre accord' }}</span></p>
         <div class="app-chat-bubble">
             <p data-slot="description">{{ description|default('') }}</p>
-            <div class="app-chat-actions" data-slot="actions">
+            <div class="app-chat-actions" data-slot="actions"{% if decided is not null %} hidden{% endif %}>
                 <button type="button" class="app-btn" data-tone="accent" data-size="sm" data-action="synapse-chat#accept">Accepter</button>
                 <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="synapse-chat#refuse">Refuser</button>
             </div>
         </div>
-        <p class="app-chat-meta" data-slot="accepted" hidden>Vous avez accepté.</p>
-        <p class="app-chat-meta" data-slot="refused" hidden>Vous avez refusé.</p>
+        <p class="app-chat-meta" data-slot="accepted"{% if decided is not same as(true) %} hidden{% endif %}>Vous avez accepté.</p>
+        <p class="app-chat-meta" data-slot="refused"{% if decided is not same as(false) %} hidden{% endif %}>Vous avez refusé.</p>
     </div>
 </div>

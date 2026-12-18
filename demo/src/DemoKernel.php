@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
 use ArnaudMoncondhuy\DesignSystem\DesignSystemBundle;
+use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\CloseRecordTool;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\LookUpRecordTool;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
@@ -99,6 +100,7 @@ final class DemoKernel extends Kernel
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set(DemoSetup::class)->autowire();
+        $services->alias(ChatOpenings::class, DemoSetup::class);
         $services->set(DemoController::class)->public()->tag('controller.service_arguments');
         $services->set(LookUpRecordTool::class);
         $services->set(CloseRecordTool::class);

@@ -126,8 +126,10 @@
     white-space: pre-wrap;
 }
 
-/* La place du bilan d'une réponse ne compte pas tant qu'aucun outil n'a servi. */
-.synapse-trace:empty {
+/* La place du bilan d'une réponse, et celle des réponses qu'elle propose, ne comptent pas tant
+   qu'elles sont vides. */
+.synapse-trace:empty,
+.synapse-choices:empty {
     display: none;
 }
 
