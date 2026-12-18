@@ -7,6 +7,9 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Conversation;
@@ -26,6 +29,8 @@ use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Security\Csrf\CsrfTokenManager;
 use Symfony\Component\Uid\Uuid;
 
 final class ChatPagesTest extends TestCase
@@ -371,13 +376,14 @@ final class ChatPagesTest extends TestCase
         self::assertStringNotContainsString('SQLSTATE', $this->content());
     }
 
-    public function testAThreadNotYetStartedOffersTheOpeningsTheApplicationGives(): void
+    public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void
     {
         $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
         $buttons = $this->browser->getCrawler()->filter('.app-chat-suggestions button');
 
         self::assertSame(['Mes rendez-vous', 'Un devis'], $buttons->each(static fn ($button): string => trim($button->text())));
         self::assertSame('Quels sont mes rendez-vous de la semaine ?', $buttons->first()->attr('data-synapse-chat-text-param'));
+        self::assertSame(['Lire votre agenda', 'Préparer un devis'], $this->browser->getCrawler()->filter('.synapse-abilities li')->each(static fn ($line): string => trim($line->text())), 'la discussion dit ce que l\'assistant peut faire ici');
 
         $this->browser->request('GET', '/assistant/', ['subject' => 'projet:1', 'fresh' => 1]);
         self::assertCount(0, $this->browser->getCrawler()->filter('.app-chat-suggestions'), 'ce sujet n\'a pas de pistes');
@@ -425,6 +431,45 @@ final class ChatPagesTest extends TestCase
         self::assertCount(1, $cards);
         self::assertCount(1, $cards->filter('[data-slot="refused"]:not([hidden])'), 'la personne a refusé, et le fil le dit');
         self::assertCount(0, $cards->filter('[data-slot="actions"]:not([hidden])'), 'plus rien à décider');
+    }
+
+    public function testTrashedThreadsAreListedApartAndComeBackOnlyForTheirOwnerWithTheFormToken(): void
+    {
+        $kept = $this->thread('anne', 'Gardé');
+        $thrown = $this->chat()->trash($this->thread('anne', 'Jeté'));
+        $paul = $this->chat()->trash($this->thread('paul', 'De Paul'));
+
+        $this->browser->request('GET', '/assistant/conversations', ['corbeille' => 1]);
+        self::assertSame(['Jeté'], $this->browser->getCrawler()->filter('tbody tr td:nth-child(2)')->each(static fn ($cell): string => trim($cell->text())));
+        $this->browser->request('GET', '/assistant/conversations');
+        self::assertSame(['Gardé'], $this->titlesListed(), 'la corbeille ne se mêle pas aux autres fils');
+
+        $this->browser->request('POST', '/assistant/conversations/restauration', ['_token' => 'faux', 'ids' => [$thrown->id]]);
+        self::assertSame(404, $this->statusCode());
+        $this->browser->request('POST', '/assistant/conversations/restauration', ['_token' => $this->token(), 'ids' => [$thrown->id, $paul->id, $kept->id]]);
+        self::assertSame('/assistant/conversations?corbeille=1&restaurees=1', $this->browser->getInternalResponse()->getHeader('Location'));
+
+        self::assertNull($this->chat()->find($thrown->id, 'anne')?->trashedAt);
+        self::assertNotNull($this->chat()->find($paul->id, 'paul')?->trashedAt, 'le fil d\'un autre reste où il est');
+    }
+
+    public function testAnAnswerKeepsItsRunAndLinksToItsCallsOnlyForWhoCanOpenTheFollowUpPages(): void
+    {
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Salut']);
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+        $thread = $this->chat()->find($id, 'anne');
+        self::assertNotNull($thread);
+        $messages = $this->chat()->messages($thread);
+        $run = $messages[\count($messages) - 1]->content['run'] ?? null;
+        self::assertIsString($run, 'la réponse garde le tour qui l\'a faite');
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $id]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('[data-slot="run"]'), 'sans le rôle des pages de suivi, pas de lien');
+
+        $screen = new ChatScreen($this->chat(), $this->service(TestChatSetup::class, TestChatSetup::class), new Markdown());
+        $open = new ChatExtension($screen, new CsrfTokenManager(), $this->service('router', UrlGeneratorInterface::class));
+        self::assertSame('/ia/appels?vue=reponses&reponse='.$run, $open->trace($run), 'pages de suivi ouvertes à tous : le lien mène aux appels de ce tour');
+        self::assertNull($open->trace(null));
     }
 
     private function thread(string $account, string $title, ?string $subject = null): Conversation

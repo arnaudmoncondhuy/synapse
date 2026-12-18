@@ -86,7 +86,8 @@ final readonly class AdminController
         $account = $text($request->query->getString('compte'));
         $outcome = Outcome::tryFrom($request->query->getString('issue'));
         $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $request->query->getString('jour')) ?: null;
-        $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), model: $model, account: $account);
+        $run = $text($request->query->getString('reponse'));
+        $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), $run, $model, $account);
 
         $byRun = 'reponses' === $request->query->getString('vue');
         $page = $request->query->getInt('page', 1);

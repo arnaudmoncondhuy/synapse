@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Les pistes qu'une application propose pour commencer une discussion. Facultatif : sans ce
- * service, une discussion vide ne montre que sa phrase d'accueil.
+ * Ce qu'une application montre dans une discussion qui n'a pas commencé : ce que l'assistant peut
+ * faire à cet endroit, et des pistes pour commencer. Facultatif : sans ce service, une discussion
+ * vide ne montre que sa phrase d'accueil.
  */
 interface ChatOpenings
 {
@@ -17,4 +18,12 @@ interface ChatOpenings
      * @return list<ChatOpening>
      */
     public function openings(?string $subject): array;
+
+    /**
+     * Ce que l'assistant peut faire sur ce sujet, une ligne chacun, dit à la personne : « Lire et
+     * résumer la fiche du dossier ». Vide, la discussion n'en dit rien.
+     *
+     * @return list<string>
+     */
+    public function abilities(?string $subject): array;
 }

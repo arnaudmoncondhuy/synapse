@@ -1,7 +1,7 @@
 {#
     Les conversations de la personne sur ce sujet, et la porte d'une nouvelle.
 
-    Chaque lien mène à la page entière ; dans une fenêtre de discussion, il change de fil sans
+    Les fils se rangent par période de leur dernier échange. Chaque lien mène à la page entière ; dans une fenêtre de discussion, il change de fil sans
     recharger la page.
 
     Attendus :
@@ -14,7 +14,9 @@
         <p class="app-muted">Aucune conversation pour l'instant.</p>
     {% else %}
         <div class="app-nav" data-orientation="vertical">
-            {% for conversation in chat.conversations %}
+            {% for period in chat.periods %}
+            <p class="app-nav-heading">{{ period.label }}</p>
+            {% for conversation in period.conversations %}
                 <a class="app-nav-item" href="{{ path('synapse_chat', {subject: chat.subject, conversation: conversation.id}) }}"
                    data-action="synapse-chat#open" data-conversation="{{ conversation.id }}"
                    {%- if chat.conversation and chat.conversation.id == conversation.id %} aria-current="page"{% endif %}>
@@ -23,6 +25,7 @@
                         <p class="app-chat-preview"><time datetime="{{ conversation.lastActiveAt|date('c') }}">{{ conversation.lastActiveAt|date('d/m/Y H:i') }}</time></p>
                     </div>
                 </a>
+            {% endfor %}
             {% endfor %}
         </div>
         {% if chat.more %}

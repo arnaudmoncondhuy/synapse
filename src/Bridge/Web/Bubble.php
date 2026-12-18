@@ -24,6 +24,7 @@ final readonly class Bubble
      * @param list<TraceLine>  $trace   les outils appelés pour cette réponse, dans l'ordre
      * @param list<string>     $choices les réponses qu'elle propose à la personne, en boutons
      * @param bool|null        $decided pour un geste : accepté ou refusé
+     * @param string|null      $run     pour une réponse, le tour qui l'a faite
      */
     public function __construct(
         public string $role,
@@ -33,6 +34,7 @@ final readonly class Bubble
         public array $trace = [],
         public array $choices = [],
         public ?bool $decided = null,
+        public ?string $run = null,
     ) {
     }
 

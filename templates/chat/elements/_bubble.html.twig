@@ -8,6 +8,8 @@
       files  les fichiers joints, chacun avec name, conversation, message, place et image ; facultatif
       trace    pour une réponse, les outils appelés pour la faire ; facultatif
       choices  pour une question de l'assistant, les réponses qu'elle propose ; facultatif
+      run      pour une réponse, le tour qui l'a faite : un lien vers ses appels s'offre à qui
+               peut ouvrir les pages de suivi ; facultatif
 #}
 {% set mine = role == 'user' %}
 <div class="app-chat-turn" data-role="{{ role }}"{% if mine %} data-side="end"{% endif %}>
@@ -16,7 +18,12 @@
         {% if mine %}
             <p class="app-sr-only">Vous</p>
         {% else %}
-            <p class="app-chat-meta"><span class="app-chat-author">Assistant</span></p>
+            {% set trace_url = synapse_chat_trace(run|default(null)) %}
+            <p class="app-chat-meta"><span class="app-chat-author">Assistant</span>
+                <button type="button" class="app-btn synapse-copy" data-variant="ghost" data-size="sm" data-icon aria-label="Copier la réponse" data-tooltip="Copier la réponse"
+                        data-done="Réponse copiée" data-action="synapse-chat#copy">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'copy'}, with_context = false) }}</button>
+                {% if trace_url %}<a href="{{ trace_url }}" data-slot="run">Voir les appels</a>{% endif %}
+            </p>
             <div class="synapse-trace" data-slot="trace">{{ include('@Synapse/chat/elements/_trace.html.twig', {trace: trace|default([])}, with_context = false) }}</div>
         {% endif %}
         <ul class="app-chat-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>

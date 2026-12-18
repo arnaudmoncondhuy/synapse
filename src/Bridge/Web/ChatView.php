@@ -16,13 +16,15 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 final readonly class ChatView
 {
     /**
-     * @param list<Conversation>   $conversations les fils du compte sur ce sujet, le plus récent d'abord
-     * @param list<Bubble>         $bubbles
-     * @param list<PendingGesture> $pending       les gestes qui attendent l'accord de la personne
-     * @param bool                 $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
-     * @param bool                 $answering     une réponse se fait dans ce fil, ailleurs que sur cette page
-     * @param bool                 $unanswered    la réponse au dernier message de la personne a manqué
-     * @param list<ChatOpening>    $openings      les pistes d'une discussion qui n'a pas commencé
+     * @param list<Conversation>      $conversations les fils du compte sur ce sujet, le plus récent d'abord
+     * @param list<Bubble>            $bubbles
+     * @param list<PendingGesture>    $pending       les gestes qui attendent l'accord de la personne
+     * @param bool                    $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
+     * @param bool                    $answering     une réponse se fait dans ce fil, ailleurs que sur cette page
+     * @param bool                    $unanswered    la réponse au dernier message de la personne a manqué
+     * @param list<ChatOpening>       $openings      les pistes d'une discussion qui n'a pas commencé
+     * @param \DateTimeImmutable|null $now           l'heure de la page, qui range les fils par période
+     * @param list<string>            $abilities     ce que l'assistant peut faire ici, dit à la personne
      */
     public function __construct(
         public ?string $subject,
@@ -34,7 +36,40 @@ final readonly class ChatView
         public bool $answering = false,
         public bool $unanswered = false,
         public array $openings = [],
+        public ?\DateTimeImmutable $now = null,
+        public array $abilities = [],
     ) {
+    }
+
+    /**
+     * Les fils rangés par période de leur dernier échange : aujourd'hui, hier, les sept derniers
+     * jours, les trente derniers, puis plus ancien. Une période sans fil n'apparaît pas.
+     *
+     * @return list<array{label: string, conversations: list<Conversation>}>
+     */
+    public function periods(): array
+    {
+        $today = ($this->now ?? new \DateTimeImmutable())->setTime(0, 0);
+        $bounds = [
+            'Aujourd\'hui' => $today,
+            'Hier' => $today->modify('-1 day'),
+            'Les sept derniers jours' => $today->modify('-7 days'),
+            'Les trente derniers jours' => $today->modify('-30 days'),
+            'Plus ancien' => null,
+        ];
+        $periods = [];
+
+        foreach ($this->conversations as $conversation) {
+            foreach ($bounds as $label => $since) {
+                if (null === $since || $conversation->lastActiveAt->setTimezone($today->getTimezone()) >= $since) {
+                    $periods[$label][] = $conversation;
+
+                    break;
+                }
+            }
+        }
+
+        return array_map(static fn (string $label, array $conversations): array => ['label' => $label, 'conversations' => $conversations], array_keys($periods), array_values($periods));
     }
 
     /**

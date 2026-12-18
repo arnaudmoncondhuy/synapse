@@ -69,23 +69,25 @@ final readonly class ChatScreen
             null !== $shown && $this->chat->answeringNow($shown),
             null !== $shown && $this->retriable($shown),
             null === $shown ? $this->openings?->openings($subject) ?? [] : [],
+            $this->chat->now(),
+            null === $shown ? $this->openings?->abilities($subject) ?? [] : [],
         );
     }
 
     /**
      * Une page de tous les fils de la personne sur ce sujet, ceux qui contiennent ces mots si elle
-     * en a donné.
+     * en a donné ; ceux de sa corbeille, si elle la regarde.
      *
      * @return array{conversations: list<Conversation>, more: bool}|null nul quand la personne ne
      *                                                                   peut pas parler de ce sujet
      */
-    public function threads(?string $subject, string $words, int $page): ?array
+    public function threads(?string $subject, string $words, int $page, bool $trashed = false): ?array
     {
         if (!$this->setup->allows($subject)) {
             return null;
         }
 
-        $found = $this->chat->search($this->setup->account(), $subject, $words, self::PER_PAGE + 1, (max(1, $page) - 1) * self::PER_PAGE);
+        $found = $this->chat->search($this->setup->account(), $subject, $words, self::PER_PAGE + 1, (max(1, $page) - 1) * self::PER_PAGE, $trashed);
 
         return ['conversations' => \array_slice($found, 0, self::PER_PAGE), 'more' => \count($found) > self::PER_PAGE];
     }
@@ -127,6 +129,29 @@ final readonly class ChatScreen
         $last = $messages[\count($messages) - 1] ?? null;
 
         return null !== $last && MessageRole::User === $last->role;
+    }
+
+    /**
+     * Sort de la corbeille ceux de ces fils qui sont à la personne ; les autres sont ignorés.
+     *
+     * @param list<string> $ids
+     *
+     * @return int le nombre de fils restaurés
+     */
+    public function restoreMany(array $ids): int
+    {
+        $restored = 0;
+
+        foreach (array_unique($ids) as $id) {
+            $conversation = $this->owned($id);
+
+            if (null !== $conversation && null !== $conversation->trashedAt) {
+                $this->chat->restore($conversation);
+                ++$restored;
+            }
+        }
+
+        return $restored;
     }
 
     /**
@@ -209,7 +234,7 @@ final readonly class ChatScreen
 
             $bubbles[] = MessageRole::User === $message->role
                 ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt)
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace, $choices);
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null);
             $trace = [];
             $choices = [];
         }
@@ -217,7 +242,7 @@ final readonly class ChatScreen
         // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.
         foreach ($bubbles as $index => $bubble) {
             if ([] !== $bubble->choices && $index !== \count($bubbles) - 1) {
-                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace);
+                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run);
             }
         }
 

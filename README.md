@@ -355,7 +355,12 @@ Une discussion qui n'a pas commencé propose les pistes de l'application, si ell
 `ArnaudMoncondhuy\Synapse\ChatOpenings` (une liste de `ChatOpening` : ce que la piste propose, et le
 message qui part quand on la touche). Quand l'assistant pose une question (`ask_person`), les
 réponses probables qu'il donne s'offrent en boutons sous la dernière question. Un geste accepté ou
-refusé reste dans le fil, avec ce que la personne en a dit.
+refusé reste dans le fil, avec ce que la personne en a dit. `ChatOpenings::abilities()` dit, dans
+une discussion vide, ce que l'assistant peut faire à cet endroit.
+
+La liste des fils se range par période ; la page de tous les fils a sa corbeille, d'où les fils se
+restaurent. Chaque réponse se copie d'un bouton, et porte un lien vers ses appels pour qui peut
+ouvrir les pages de suivi (`synapse_chat_trace(tour)` dans un gabarit).
 
 **Trois assemblages tout prêts**, faits des mêmes éléments :
 

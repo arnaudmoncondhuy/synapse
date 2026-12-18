@@ -39,6 +39,10 @@ return static function (RoutingConfigurator $routes): void {
         ->controller([ChatController::class, 'trashMany'])
         ->methods(['POST']);
 
+    $routes->add('synapse_chat_restore_many', '/conversations/restauration')
+        ->controller([ChatController::class, 'restoreMany'])
+        ->methods(['POST']);
+
     $routes->add('synapse_chat_send', '/messages')
         ->controller([ChatController::class, 'send'])
         ->methods(['POST']);

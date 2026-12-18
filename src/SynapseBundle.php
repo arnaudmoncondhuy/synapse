@@ -373,7 +373,7 @@ final class SynapseBundle extends AbstractBundle
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
 
         $this->loadAgent($config, $services, $clock);
-        $this->loadChat($config['chat'], $services);
+        $this->loadChat($config['chat'], $config['admin']['role'], $services);
         $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock);
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
@@ -565,8 +565,9 @@ final class SynapseBundle extends AbstractBundle
      * La fenêtre de discussion, quand l'application a dit qui parle et de quoi.
      *
      * @param array{setup: ?string, layout: string} $chat
+     * @param string|null                           $adminRole le rôle qui ouvre les pages de suivi
      */
-    private function loadChat(array $chat, ServicesConfigurator $services): void
+    private function loadChat(array $chat, ?string $adminRole, ServicesConfigurator $services): void
     {
         if (null === $chat['setup']) {
             return;
@@ -588,7 +589,7 @@ final class SynapseBundle extends AbstractBundle
         $services->set(ChatScreen::class)
             ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid()]);
         $services->set(ChatExtension::class)
-            ->args([service(ChatScreen::class), service('security.csrf.token_manager')])
+            ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');
         $services->set(ChatController::class)
             ->public()

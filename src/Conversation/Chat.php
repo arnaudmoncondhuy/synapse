@@ -108,13 +108,18 @@ final readonly class Chat
 
     /**
      * Les fils de ce compte sur ce sujet dont le titre ou un message contient ces mots ; sans
-     * mots, tous, le plus récemment actif d'abord.
+     * mots, tous, le plus récemment actif d'abord. Avec la corbeille, ceux qui y sont.
      *
      * @return list<Conversation>
      */
-    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0, bool $trashed = false): array
     {
-        return $this->conversations->search($account, $subject, $words, $limit, $offset);
+        return $this->conversations->search($account, $subject, $words, $limit, $offset, $trashed);
+    }
+
+    public function now(): \DateTimeImmutable
+    {
+        return $this->clock->now();
     }
 
     /**
@@ -417,6 +422,7 @@ final readonly class Chat
 
             $answer = $live->getReturn();
             $this->keep($conversation, $history, $answer->messages, $from);
+            $this->markRun($conversation, $from, $answer->run());
             $conversation = $conversation->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $from) : null);
         } catch (\Throwable $failure) {
             if (!$decided) {
@@ -429,6 +435,21 @@ final readonly class Chat
         }
 
         return $answer;
+    }
+
+    /**
+     * Le dernier message de la réponse garde le tour qui l'a faite : de quoi retrouver ses appels.
+     */
+    private function markRun(Conversation $conversation, int $from, string $run): void
+    {
+        $kept = $this->conversations->messages($conversation->id, $from);
+        $last = $kept[\count($kept) - 1] ?? null;
+
+        if ('' === $run || null === $last || MessageRole::Assistant !== $last->role) {
+            return;
+        }
+
+        $this->conversations->replaceFrom($conversation->id, $last->position, [new ConversationMessage($last->id, $last->conversation, $last->position, $last->role, ['run' => $run] + $last->content, $last->createdAt)]);
     }
 
     /**

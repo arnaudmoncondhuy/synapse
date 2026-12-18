@@ -9,13 +9,13 @@
 #}
 <div class="app-chat-thread" role="log" data-synapse-chat-target="log" aria-live="polite">
     {% if chat.bubbles is empty %}
-        {{ include('@Synapse/chat/elements/_blank.html.twig', {openings: chat.openings}, with_context = false) }}
+        {{ include('@Synapse/chat/elements/_blank.html.twig', {openings: chat.openings, abilities: chat.abilities}, with_context = false) }}
     {% endif %}
     {% for bubble in chat.bubbles %}
         {% if bubble.role == 'gesture' %}
             {{ include('@Synapse/chat/elements/_gesture.html.twig', {description: bubble.html, decided: bubble.decided}, with_context = false) }}
         {% else %}
-            {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files, trace: bubble.trace, choices: bubble.choices}, with_context = false) }}
+            {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files, trace: bubble.trace, choices: bubble.choices, run: bubble.run}, with_context = false) }}
         {% endif %}
     {% endfor %}
     {% for gesture in chat.pending %}

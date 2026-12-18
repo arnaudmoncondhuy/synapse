@@ -29,6 +29,13 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
             : [new ChatOpening('Résumer cette fiche', 'Résume cette fiche en trois lignes.'), new ChatOpening('Classer ce dossier', 'Classe ce dossier, il est terminé.')];
     }
 
+    public function abilities(?string $subject): array
+    {
+        return null === $subject
+            ? ['Lire et résumer la fiche d\'un dossier', 'Signaler ce qui lui manque pour vous aider']
+            : ['Lire et résumer ce dossier', 'Le classer, avec votre accord'];
+    }
+
     public function account(): string
     {
         return 'demo';

@@ -223,7 +223,8 @@ final readonly class ChatController
         $subject = self::subjectOf($request->query->getString('subject'));
         $words = trim($request->query->getString('q'));
         $page = max(1, $request->query->getInt('page', 1));
-        $found = $this->screen->threads($subject, $words, $page) ?? throw new NotFoundHttpException();
+        $inTrash = $request->query->getBoolean('corbeille');
+        $found = $this->screen->threads($subject, $words, $page, $inTrash) ?? throw new NotFoundHttpException();
 
         return new Response($this->twig->render('@Synapse/threads/page.html.twig', [
             'synapse_layout' => $this->layout,
@@ -233,6 +234,8 @@ final readonly class ChatController
             'conversations' => $found['conversations'],
             'more' => $found['more'],
             'trashed' => $request->query->has('supprimees') ? $request->query->getInt('supprimees') : null,
+            'restored' => $request->query->has('restaurees') ? $request->query->getInt('restaurees') : null,
+            'in_trash' => $inTrash,
         ]));
     }
 
@@ -253,6 +256,27 @@ final readonly class ChatController
             'subject' => $subject,
             'q' => trim($request->request->getString('q')),
             'supprimees' => $trashed,
+        ], static fn (string|int|null $value): bool => null !== $value && '' !== $value)), Response::HTTP_SEE_OTHER);
+    }
+
+    /**
+     * Sort de la corbeille les fils cochés, puis revient à la corbeille, à la même recherche.
+     */
+    public function restoreMany(Request $request): Response
+    {
+        if (!$this->tokenValid($request)) {
+            throw new NotFoundHttpException();
+        }
+
+        $ids = array_values(array_filter($request->request->all('ids'), static fn (mixed $id): bool => \is_string($id)));
+        $subject = self::subjectOf($request->request->getString('subject'));
+        $restored = $this->screen->restoreMany($ids);
+
+        return new RedirectResponse($this->urls->generate('synapse_chat_threads', array_filter([
+            'subject' => $subject,
+            'q' => trim($request->request->getString('q')),
+            'corbeille' => 1,
+            'restaurees' => $restored,
         ], static fn (string|int|null $value): bool => null !== $value && '' !== $value)), Response::HTTP_SEE_OTHER);
     }
 

@@ -78,9 +78,9 @@ final readonly class DoctrineConversations implements Conversations
         return array_values(array_map($this->conversation(...), $query->fetchAllAssociative()));
     }
 
-    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0, bool $trashed = false): array
     {
-        $query = $this->select()->where('trashed_at IS NULL')->orderBy('last_active_at', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults($limit)->setFirstResult($offset);
+        $query = $this->select()->where($trashed ? 'trashed_at IS NOT NULL' : 'trashed_at IS NULL')->orderBy('last_active_at', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults($limit)->setFirstResult($offset);
 
         if (null === $account) {
             $query->andWhere('account IS NULL');

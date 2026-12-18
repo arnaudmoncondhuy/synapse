@@ -1,6 +1,7 @@
 {#
     Tous les fils de la personne sur un sujet : une recherche dans leur titre et leurs messages, et
-    plusieurs fils mis à la corbeille d'un coup.
+    plusieurs fils mis à la corbeille d'un coup. Le second onglet montre la corbeille, d'où les fils
+    se restaurent de la même façon.
 
     Attendus :
       synapse_layout  le gabarit de l'application que la page étend
@@ -9,6 +10,8 @@
       page            le numéro de la page, à partir de 1 ; more, s'il y en a une suivante
       conversations   les fils de cette page, le plus récemment actif d'abord
       trashed         le nombre de fils qui viennent d'être mis à la corbeille, ou nul
+      restored        le nombre de fils qui viennent d'en sortir, ou nul
+      in_trash        vrai quand la page montre la corbeille
 #}
 {% extends synapse_layout %}
 
@@ -20,22 +23,34 @@
 {% endblock %}
 
 {% block body %}
-    {% set query = {subject: subject, q: words ?: null}|filter(value => value is not null) %}
+    {% set base = {subject: subject}|filter(value => value is not null) %}
+    {% set query = base|merge({q: words ?: null, corbeille: in_trash ? 1 : null})|filter(value => value is not null) %}
     <div class="app-stack">
         <div>
             <p><a href="{{ path('synapse_chat', subject is null ? {} : {subject: subject}) }}">← Retour à l'assistant</a></p>
             <h1>Toutes les conversations</h1>
-            <p class="app-muted">Cherchez dans leur nom et dans ce qui s'y est dit ; cochez-en plusieurs pour les mettre à la corbeille d'un coup.</p>
+            <p class="app-muted">{{ in_trash ? 'Les conversations mises à la corbeille : cochez celles à restaurer.' : 'Cherchez dans leur nom et dans ce qui s\'y est dit ; cochez-en plusieurs pour les mettre à la corbeille d\'un coup.' }}</p>
         </div>
+
+        <nav class="app-tabs" aria-label="Conversations ou corbeille">
+            <a class="app-tabs-item" href="{{ path('synapse_chat_threads', base) }}"{% if not in_trash %} aria-current="page"{% endif %}>Conversations</a>
+            <a class="app-tabs-item" href="{{ path('synapse_chat_threads', base|merge({corbeille: 1})) }}"{% if in_trash %} aria-current="page"{% endif %}>Corbeille</a>
+        </nav>
 
         {% if trashed is not null %}
             <div class="app-alert" data-tone="success" role="status">
                 <p>{{ trashed == 0 ? 'Aucune conversation n\'a été cochée : rien n\'a changé.' : (trashed == 1 ? 'Une conversation mise à la corbeille.' : trashed ~ ' conversations mises à la corbeille.') }}</p>
             </div>
         {% endif %}
+        {% if restored is not null %}
+            <div class="app-alert" data-tone="success" role="status">
+                <p>{{ restored == 0 ? 'Aucune conversation n\'a été cochée : rien n\'a changé.' : (restored == 1 ? 'Une conversation restaurée.' : restored ~ ' conversations restaurées.') }}</p>
+            </div>
+        {% endif %}
 
         <form class="synapse-toolbar" method="get" action="{{ path('synapse_chat_threads') }}" role="search">
             {% if subject is not null %}<input type="hidden" name="subject" value="{{ subject }}">{% endif %}
+            {% if in_trash %}<input type="hidden" name="corbeille" value="1">{% endif %}
             <div class="app-field">
                 <label class="app-sr-only" for="synapse-threads-q">Chercher dans les conversations</label>
                 <div class="app-input-group">
@@ -43,7 +58,7 @@
                     <button type="submit" class="app-btn" data-variant="subtle">Chercher</button>
                 </div>
             </div>
-            {% if words != '' %}<a class="app-btn" data-variant="ghost" href="{{ path('synapse_chat_threads', subject is null ? {} : {subject: subject}) }}">Tout afficher</a>{% endif %}
+            {% if words != '' %}<a class="app-btn" data-variant="ghost" href="{{ path('synapse_chat_threads', base|merge(in_trash ? {corbeille: 1} : {})) }}">Tout afficher</a>{% endif %}
         </form>
 
         {% if conversations is empty %}
@@ -51,15 +66,17 @@
                 {% if words != '' %}
                     <p class="app-empty-title">Aucune conversation ne contient « {{ words }} »</p>
                     <p class="app-muted">Essayez un autre mot, ou un mot plus court.</p>
+                {% elseif in_trash %}
+                    <p class="app-empty-title">La corbeille est vide</p>
+                    <p class="app-muted">Les conversations mises à la corbeille s'afficheront ici.</p>
                 {% else %}
                     <p class="app-empty-title">Aucune conversation pour l'instant</p>
                     <p class="app-muted">Les conversations avec l'assistant s'afficheront ici.</p>
                 {% endif %}
             </div>
         {% else %}
-            <form method="post" action="{{ path('synapse_chat_trash_many') }}" data-controller="select confirm"
-                  data-action="submit->confirm#ask"
-                  data-confirm-question-value="Mettre les conversations cochées à la corbeille ?">
+            <form method="post" action="{{ path(in_trash ? 'synapse_chat_restore_many' : 'synapse_chat_trash_many') }}"
+                  {%- if in_trash %} data-controller="select"{% else %} data-controller="select confirm" data-action="submit->confirm#ask" data-confirm-question-value="Mettre les conversations cochées à la corbeille ?"{% endif %}>
                 <input type="hidden" name="_token" value="{{ synapse_chat_token() }}">
                 {% if subject is not null %}<input type="hidden" name="subject" value="{{ subject }}">{% endif %}
                 <input type="hidden" name="q" value="{{ words }}">
@@ -77,7 +94,7 @@
                                 {% for conversation in conversations %}
                                     <tr>
                                         <td><label class="app-check"><input type="checkbox" name="ids[]" value="{{ conversation.id }}" data-select-target="item" data-action="select#refresh" aria-label="Cocher « {{ conversation.title ?: 'Sans titre' }} »"></label></td>
-                                        <td><a href="{{ path('synapse_chat', {subject: subject, conversation: conversation.id}|filter(value => value is not null)) }}">{{ conversation.title ?: 'Sans titre' }}</a></td>
+                                        <td>{% if in_trash %}{{ conversation.title ?: 'Sans titre' }}{% else %}<a href="{{ path('synapse_chat', {subject: subject, conversation: conversation.id}|filter(value => value is not null)) }}">{{ conversation.title ?: 'Sans titre' }}</a>{% endif %}</td>
                                         <td class="app-tabular-nums"><time datetime="{{ conversation.lastActiveAt|date('c') }}">{{ conversation.lastActiveAt|date('d/m/Y H:i') }}</time></td>
                                     </tr>
                                 {% endfor %}
@@ -85,7 +102,11 @@
                         </table>
                     </div>
                     <div class="synapse-toolbar">
-                        <button type="submit" class="app-btn" data-tone="danger" data-select-target="action">Mettre à la corbeille <span class="app-badge" data-select-target="count">0</span></button>
+                        {% if in_trash %}
+                            <button type="submit" class="app-btn" data-tone="accent" data-select-target="action">Restaurer <span class="app-badge" data-select-target="count">0</span></button>
+                        {% else %}
+                            <button type="submit" class="app-btn" data-tone="danger" data-select-target="action">Mettre à la corbeille <span class="app-badge" data-select-target="count">0</span></button>
+                        {% endif %}
                         {% if page > 1 or more %}
                             <nav class="synapse-toolbar synapse-toolbar-end" aria-label="Pages">
                                 {% if page > 1 %}<a class="app-btn" data-variant="subtle" href="{{ path('synapse_chat_threads', query|merge({page: page - 1})) }}">Page précédente</a>{% endif %}

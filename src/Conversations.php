@@ -33,10 +33,11 @@ interface Conversations
      * récemment actif au plus ancien, hors corbeille. Sans mots, tous ses fils sur ce sujet.
      *
      * @param string|null $subject la fiche dont ils parlent ; nul, ceux qui ne parlent d'aucune
+     * @param bool        $trashed ceux de la corbeille, au lieu des autres
      *
      * @return list<Conversation>
      */
-    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array;
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0, bool $trashed = false): array;
 
     /**
      * Les messages du fil, dans l'ordre, à partir d'une place.

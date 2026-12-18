@@ -259,6 +259,28 @@ export default class extends Controller {
         this.formTarget.requestSubmit();
     }
 
+    /*
+     * Le texte d'une réponse part dans le presse-papiers ; le bouton dit, un instant, que c'est fait.
+     */
+    async copy(event) {
+        const button = event.currentTarget;
+        const text = button.closest('.app-chat-body')?.querySelector('[data-slot="text"]')?.innerText ?? '';
+
+        try {
+            await navigator.clipboard.writeText(text.trim());
+        } catch {
+            return;
+        }
+
+        const label = button.getAttribute('aria-label');
+        button.setAttribute('aria-label', button.dataset.done);
+        button.dataset.tooltip = button.dataset.done;
+        window.setTimeout(() => {
+            button.setAttribute('aria-label', label);
+            button.dataset.tooltip = label;
+        }, 2000);
+    }
+
     async stop() {
         if (!this.busy || this.conversationValue === '') {
             return;

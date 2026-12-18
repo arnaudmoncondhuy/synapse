@@ -133,6 +133,11 @@
     display: none;
 }
 
+/* Ce que l'assistant peut faire ici se lit comme une liste, même au milieu d'un état vide centré. */
+.synapse-abilities {
+    text-align: start;
+}
+
 .synapse-rename {
     min-width: var(--app-sidebar-width);
     padding: var(--app-space-sm);
