@@ -26,6 +26,7 @@ final readonly class Answer
      * @param list<Capability>     $capabilities
      * @param list<string>|null    $tools        les outils permis à la réponse ; nul, tous
      * @param MessageBag           $asked        la conversation telle qu'elle a été confiée, avant tout outil
+     * @param string|null          $shown        le texte tel qu'il se montre, une fois passé le garde-fou de sortie
      */
     public function __construct(
         public Ending $ending,
@@ -39,6 +40,7 @@ final readonly class Answer
         public ?string $endedBy = null,
         public array $capabilities = [],
         public ?array $tools = null,
+        public ?string $shown = null,
     ) {
     }
 
@@ -47,7 +49,15 @@ final readonly class Answer
      */
     public function text(): string
     {
-        return null === $this->result ? '' : self::textOf($this->result);
+        return $this->shown ?? (null === $this->result ? '' : self::textOf($this->result));
+    }
+
+    /**
+     * La même réponse, montrée avec ce texte, que la conversation garde aussi à sa place.
+     */
+    public function showing(string $text, MessageBag $messages): self
+    {
+        return new self($this->ending, $this->result, $messages, $this->asked, $this->purpose, $this->context, $this->pending, $this->made, $this->endedBy, $this->capabilities, $this->tools, $text);
     }
 
     /**

@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\NoSettings;
+use ArnaudMoncondhuy\Synapse\OutputGuard;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
@@ -27,6 +28,7 @@ use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResultConverter;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Text as TextContent;
 use Symfony\AI\Platform\Message\Content\Text as TextPart;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
@@ -76,6 +78,7 @@ final readonly class Assistant
         private RunScope $scope,
         private ?LoggerInterface $logger = null,
         private ?Features $features = null,
+        private OutputGuard $guard = new OutputGuard(),
     ) {
     }
 
@@ -87,7 +90,7 @@ final readonly class Assistant
      */
     public function answer(Purpose $purpose, MessageBag $messages, CallContext $context = new CallContext(), array $capabilities = [], ?array $tools = null): Answer
     {
-        return self::drain($this->start($purpose, $messages, $context, $capabilities, $tools, false));
+        return self::drain($this->guarded($this->start($purpose, $messages, $context, $capabilities, $tools, false)));
     }
 
     /**
@@ -104,7 +107,7 @@ final readonly class Assistant
      */
     public function answerLive(Purpose $purpose, MessageBag $messages, CallContext $context = new CallContext(), array $capabilities = [], ?array $tools = null): \Generator
     {
-        return $this->start($purpose, $messages, $context, $capabilities, $tools, true);
+        return $this->guarded($this->start($purpose, $messages, $context, $capabilities, $tools, true));
     }
 
     /**
@@ -116,7 +119,7 @@ final readonly class Assistant
      */
     public function resume(Answer $paused, array $decisions): Answer
     {
-        return self::drain($this->resuming($paused, $decisions, false));
+        return self::drain($this->guarded($this->resuming($paused, $decisions, false)));
     }
 
     /**
@@ -128,7 +131,7 @@ final readonly class Assistant
      */
     public function resumeLive(Answer $paused, array $decisions): \Generator
     {
-        return $this->resuming($paused, $decisions, true);
+        return $this->guarded($this->resuming($paused, $decisions, true));
     }
 
     /**
@@ -467,6 +470,57 @@ final readonly class Assistant
     /**
      * @param \Generator<int, Step|Text|Checkpoint, mixed, Answer> $live
      */
+    /**
+     * La réponse passée au garde-fou de sortie : son texte en direct sans brouillon de réflexion,
+     * puis son texte entier nettoyé, à l'écran comme dans la conversation gardée.
+     *
+     * @param \Generator<int, Step|Text|Checkpoint, mixed, Answer> $live
+     *
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
+     */
+    private function guarded(\Generator $live): \Generator
+    {
+        $thinking = new ThinkingFilter();
+
+        foreach ($live as $event) {
+            if ($event instanceof Text) {
+                $text = $thinking->push($event->text);
+
+                if ('' !== $text) {
+                    yield new Text($text);
+                }
+
+                continue;
+            }
+
+            yield $event;
+        }
+
+        $rest = $thinking->flush();
+
+        if ('' !== $rest) {
+            yield new Text($rest);
+        }
+
+        $answer = $live->getReturn();
+        $raw = $answer->text();
+        $clean = $this->guard->clean($raw, array_values(array_map(static fn (Tool $tool): string => $tool->getName(), $this->tools->getTools())));
+
+        if ($clean === $raw) {
+            return $answer;
+        }
+
+        $messages = $answer->messages;
+        $all = $messages->getMessages();
+        $last = end($all);
+
+        if ($last instanceof AssistantMessage && !$last->hasToolCalls() && $last->asText() === $raw) {
+            $messages = $messages->replace($last->getId(), new AssistantMessage(...$last->getThinking(), ...[new TextContent($clean)]));
+        }
+
+        return $answer->showing($clean, $messages);
+    }
+
     private static function drain(\Generator $live): Answer
     {
         foreach ($live as $ignored) {

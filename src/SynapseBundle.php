@@ -39,6 +39,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
+use ArnaudMoncondhuy\Synapse\Bridge\Routing\RouterLinkCheck;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
@@ -181,6 +182,16 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('feature_choices')
                     ->info('Le service où se rangent les interrupteurs des personnes, pour les fonctions laissées à leur choix. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.feature_choices.doctrine')
+                ->end()
+                ->arrayNode('output')
+                    ->info('Le garde-fou de sortie : ce qu\'une réponse ne montre jamais.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->arrayNode('hosts')
+                            ->info('Les hôtes de l\'application : un lien vers l\'un d\'eux sans route qui y réponde est réduit à son libellé, comme un chemin de l\'application. Les liens vers d\'autres sites ne sont jamais touchés.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
+                    ->end()
                 ->end()
                 ->scalarNode('initiatives')
                     ->info('Le service où s\'inscrit chaque passage d\'un réveil (Initiatives). Par défaut, la table du paquet.')
@@ -381,7 +392,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -587,7 +598,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -620,6 +631,11 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set(GatewayPlatform::class)->args([service(Gateway::class)]);
 
+        $services->set('synapse.link_check', RouterLinkCheck::class)
+            ->args([service('router')]);
+        $services->set(OutputGuard::class)
+            ->args([service('synapse.link_check')->nullOnInvalid(), $config['output']['hosts']]);
+
         $services->set(Assistant::class)
             ->args([
                 service(Gateway::class),
@@ -630,6 +646,7 @@ final class SynapseBundle extends AbstractBundle
                 service(RunScope::class),
                 service('logger')->nullOnInvalid(),
                 service(Features::class),
+                service(OutputGuard::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 

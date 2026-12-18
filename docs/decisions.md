@@ -238,6 +238,14 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Un modèle comparé au banc est seul essayé, sans repli, et jamais hors de la zone de l'usage. | `PaceSettingsTest::testAModelNamedByTheBenchIsTriedAloneAndOnlyInsideTheZoneOfThePurpose` |
 | 18/12/2026 | Un cas mal écrit arrête le banc avant tout appel, plutôt que de passer pour réussi. | `BundleTest::testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall` |
 
+## Le garde-fou de sortie
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Le brouillon du modèle entre balises de réflexion ne se montre jamais, même non refermé, ni en direct, ni dans le fil gardé. | `OutputGuardTest::testTheDraftOfTheModelBetweenThinkingTagsIsNeverShownEvenUnclosed`, `OutputGuardTest::testTheDraftIsAlsoHeldBackWhileTheAnswerArrivesEvenWhenATagIsCutInTwo`, `AssistantTest::testTheAnswerIsShownAndKeptWithoutTheDraftOfTheModelNorTheToolsItCites` |
+| 18/12/2026 | Seul un crochet qui ne contient que des noms d'outils de l'application est retiré ; une case à cocher, un lien ou une remarque ne bougent pas. | `OutputGuardTest::testOnlyABracketHoldingNothingButToolNamesIsRemoved` |
+| 18/12/2026 | Un lien vers une page de l'application qu'aucune route ne sert garde son seul libellé ; un lien vers un autre site n'est jamais touché. | `OutputGuardTest::testALinkToAPageOfTheApplicationThatDoesNotExistKeepsOnlyItsLabelAndOtherSitesAreNeverTouched` |
+
 ## Les aides
 
 | Date | Règle | Test |

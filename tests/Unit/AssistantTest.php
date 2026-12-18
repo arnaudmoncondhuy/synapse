@@ -40,6 +40,7 @@ use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
@@ -305,6 +306,19 @@ final class AssistantTest extends TestCase
 
         self::assertSame(Ending::Answered, $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'))->ending);
         self::assertCount(1, $reports->latest());
+    }
+
+    public function testTheAnswerIsShownAndKeptWithoutTheDraftOfTheModelNorTheToolsItCites(): void
+    {
+        $assistant = $this->assistant([new TextResult("<think>Saluer d'abord.</think>\n\nBonjour Anne [look_up].")]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Bonjour'));
+
+        self::assertSame('Bonjour Anne.', $answer->text());
+        $all = $answer->messages->getMessages();
+        $last = end($all);
+        self::assertInstanceOf(AssistantMessage::class, $last);
+        self::assertSame('Bonjour Anne.', $last->asText(), 'la conversation gardée ne relit pas le brouillon');
     }
 
     public function testAHelperAnswersASubtaskUnderItsOwnPurposeWithOnlyItsToolsAndNeverDelegatesAgain(): void

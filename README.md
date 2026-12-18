@@ -557,6 +557,15 @@ coupée ne part jamais au modèle, même quand l'application la demande : la por
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
 
+### Le garde-fou de sortie
+
+Quoi que le modèle écrive, une réponse ne montre jamais son brouillon entre balises de réflexion
+(`<think>`, `<thinking>`, `<reasoning>`, même non refermées, et même en direct), ni les noms des
+outils qu'il cite entre crochets. Un lien vers une page de l'application qu'aucune route ne sert
+est réduit à son libellé : un chemin (`/projets/`), ou une adresse de l'un des hôtes que nomme
+`output.hosts`. Les liens vers d'autres sites ne sont jamais touchés. Le texte nettoyé est celui
+qui s'affiche, part à l'API et reste dans le fil.
+
 ### Les aides
 
 Un assistant peut confier des sous-tâches à des aides, puis rassembler leurs réponses. Un aide
