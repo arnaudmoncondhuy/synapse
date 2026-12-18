@@ -99,7 +99,7 @@ final readonly class ReadAttachmentTool
         }
 
         if (str_starts_with($file->format, 'text/')) {
-            return new OutsideText($file->bytes, \sprintf('Voici le fichier « %s ».', $file->name));
+            return new OutsideText($file->bytes, \sprintf('Voici le fichier « %s ».', $file->name), contacts: true);
         }
 
         return new ToolFiles(\sprintf('Voici le fichier « %s ».', $file->name), [self::content(new ConversationAttachment('', '', 0, $file->name, $file->format, $file->bytes))]);

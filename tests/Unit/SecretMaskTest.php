@@ -99,4 +99,10 @@ final class SecretMaskTest extends TestCase
 
         self::assertSame($once, SecretMask::hide($once));
     }
+
+    public function testTheContactsOfOthersAreHiddenButNotTheNumbersOfARecord(): void
+    {
+        self::assertSame('Appelez-moi au ••• ou •••, ou écrivez à •••.', SecretMask::hideContacts('Appelez-moi au 06 12 34 56 78 ou +33 6 12 34 56 78, ou écrivez à jean.dupont@exemple.fr.'));
+        self::assertSame('SIRET 123 456 789 00012, commande 1234 5678 9012, le 12/12/2026, 1 234,56 €.', SecretMask::hideContacts('SIRET 123 456 789 00012, commande 1234 5678 9012, le 12/12/2026, 1 234,56 €.'));
+    }
 }

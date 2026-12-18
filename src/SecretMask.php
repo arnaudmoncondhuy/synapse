@@ -22,6 +22,15 @@ final class SecretMask
 {
     public const string MASK = '•••';
 
+    /** Une adresse de courriel. */
+    private const string EMAIL = '/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/u';
+
+    /**
+     * Un numéro de téléphone : « 06 12 34 56 78 », « 06.12.34.56.78 », « +33 6 12 34 56 78 »,
+     * « (0)6 12… ». Il faut au moins neuf chiffres pour qu'une suite soit prise pour un numéro.
+     */
+    private const string PHONE = '/(?<![\p{L}\p{N}])(?:\+\d{1,3}[\s.-]?)?(?:\(0\)[\s.-]?)?\d{1,4}(?:[\s.-]?\d{2,4}){3,5}(?![\p{L}\p{N}])/u';
+
     /** Combien de mots après l'annonce la valeur peut se trouver (« code du portail de la maison : 4512 »). */
     private const int REACH = 6;
 
@@ -45,6 +54,28 @@ final class SecretMask
 
     /** Un numéro qui passe le contrôle d'une carte mais en est un autre, d'après le mot qui le précède. */
     private const array NOT_CARDS = ['siret', 'siren', 'tva', 'commande', 'facture', 'colis', 'suivi'];
+
+    /**
+     * Le texte sans ses adresses de courriel ni ses numéros de téléphone : ce qu'un texte venu du
+     * dehors porte des coordonnées d'autres personnes.
+     */
+    public static function hideContacts(string $text): string
+    {
+        $text = (string) preg_replace(self::EMAIL, self::MASK, $text);
+
+        return (string) preg_replace_callback(self::PHONE, static function (array $match) use ($text): string {
+            [$number, $at] = $match[0];
+            $before = mb_strtolower(mb_scrub(substr($text, max(0, $at - 24), min($at, 24))));
+
+            foreach (self::NOT_CARDS as $word) {
+                if (str_contains($before, $word)) {
+                    return $number;
+                }
+            }
+
+            return \strlen((string) preg_replace('/\D/', '', $number)) >= 9 ? self::MASK : $number;
+        }, $text, flags: \PREG_OFFSET_CAPTURE);
+    }
 
     public static function hide(string $text): string
     {

@@ -170,7 +170,7 @@ final class MessageCodec
         }
 
         if (str_starts_with($file->format, 'text/') && mb_check_encoding($file->bytes, 'UTF-8')) {
-            return ['type' => 'text', 'text' => new OutsideText(mb_substr($file->bytes, 0, self::REFERENCE_TEXT_LENGTH), \sprintf(self::REFERENCE_TEXT, $file->name))->told()];
+            return ['type' => 'text', 'text' => new OutsideText(mb_substr($file->bytes, 0, self::REFERENCE_TEXT_LENGTH), \sprintf(self::REFERENCE_TEXT, $file->name), contacts: true)->told()];
         }
 
         return ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, $file->name)];

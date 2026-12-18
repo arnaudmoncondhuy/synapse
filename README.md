@@ -269,7 +269,9 @@ paramètre refusé ou un service injoignable ont chacun leur phrase.
 Un outil qui rapporte un texte qu'il n'a pas écrit — un mail, une page, une note d'un tiers — le
 rend dans un `ArnaudMoncondhuy\Synapse\Agent\OutsideText` : le modèle le reçoit dans un cadre
 dont les marques portent un aléa neuf, que le texte ne peut donc pas fermer, sans ses caractères
-invisibles, et derrière la phrase qui dit que c'est une donnée. Une application qui écrit elle-même
+invisibles, derrière la phrase qui dit que c'est une donnée, et sans ses secrets, ses courriels ni
+ses numéros de téléphone — sauf quand l'outil en a besoin pour son travail
+(`new OutsideText($text, $intro, contacts: true)`) ; les secrets ne passent jamais. Une application qui écrit elle-même
 sa question au modèle prend le même cadre avec `ArnaudMoncondhuy\Synapse\Fence::draw()`, qui
 donne `wrap()` pour le texte et `rule()` pour la consigne.
 
