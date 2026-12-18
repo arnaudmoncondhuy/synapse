@@ -189,7 +189,7 @@ final readonly class Assistant
         // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
         // décomptent de ceux qui lui sont permis.
         $rounds = max(0, $settings->roundsFor($request->purpose) - self::roundsMade($request));
-        $runner = new Runner($platform, new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger)), new SequentialToolExecutor(new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger))), $rounds, false, new RunEvents($toolbox));
+        $runner = new Runner($platform, new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger)), new BoundedToolExecutor(new SequentialToolExecutor(new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger)))), $rounds, false, new RunEvents($toolbox));
 
         $lastRound = $request->messages;
         $update = null;

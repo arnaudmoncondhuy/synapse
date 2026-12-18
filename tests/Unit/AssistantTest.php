@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\BoundedToolExecutor;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -195,6 +197,31 @@ final class AssistantTest extends TestCase
         self::assertStringNotContainsString("\u{202E}", $told);
     }
 
+    public function testARoundRunsAtMostTenToolsAndTellsTheModelAboutTheOthers(): void
+    {
+        $many = self::callsMany(array_map(static fn (int $n): array => ['look_up', ['name' => 'P'.$n]], range(1, 12)));
+        $assistant = $this->assistant([$many, new TextResult('Fini.')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Cherche-les tous'));
+
+        self::assertCount(BoundedToolExecutor::CALLS_PER_ROUND, $this->lookUp->asked);
+        $toolAnswers = array_values(array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage));
+        self::assertCount(12, $toolAnswers, 'chaque appel a sa réponse');
+        self::assertStringStartsWith('Pas fait : un tour demande au plus 10 outils', (string) $toolAnswers[11]->asText());
+    }
+
+    public function testAnAnswerProposesAtMostTenGesturesToThePerson(): void
+    {
+        $many = self::callsMany(array_map(static fn (int $n): array => ['delete_note', ['id' => $n]], range(1, 12)));
+        $assistant = $this->assistant([$many, new TextResult('?')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Supprime tout'));
+
+        self::assertSame(Ending::AwaitingApproval, $answer->ending);
+        self::assertCount(GuardedToolbox::GESTURES_PER_ANSWER, $answer->pending);
+        self::assertSame([], $this->deleteNote->deleted);
+    }
+
     public function testToolsKnowTheAnswerTheyWorkFor(): void
     {
         $scope = new RunScope();
@@ -365,6 +392,17 @@ final class AssistantTest extends TestCase
     {
         $result = new ToolCallResult([new ToolCall('call-'.$tool, $tool, $arguments)]);
         $result->getMetadata()->add('token_usage', $usage ?? new TokenUsage(promptTokens: 100, completionTokens: 10));
+
+        return $result;
+    }
+
+    /**
+     * @param list<array{string, array<string, mixed>}> $calls
+     */
+    private static function callsMany(array $calls): ToolCallResult
+    {
+        $result = new ToolCallResult(array_map(static fn (array $call, int $n): ToolCall => new ToolCall('call-'.$n, $call[0], $call[1]), $calls, array_keys($calls)));
+        $result->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 100, completionTokens: 10));
 
         return $result;
     }

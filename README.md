@@ -282,6 +282,9 @@ public function __invoke(string $id): OutsideText
 }
 ```
 
+Un tour exécute au plus 10 outils, et une réponse propose au plus 10 gestes : le modèle apprend
+dans la réponse de chaque appel en trop qu'il n'a pas été fait.
+
 Le nombre d'allers-retours (`rounds`) et le plafond par réponse (`ceilings.answer`) sont des
 réglages en base.
 

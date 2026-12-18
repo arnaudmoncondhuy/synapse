@@ -16,7 +16,8 @@ use Symfony\AI\Platform\Tool\Tool;
  * Les outils d'une réponse, tels que la personne a le droit de s'en servir.
  *
  * Un outil interdit, ou que la réponse ne permet pas, n'est pas montré au modèle, et il est refusé
- * s'il est demandé quand même, comme un outil qui n'existe pas : la réponse continue. Un geste ne s'exécute pas : il attend l'accord de la personne.
+ * s'il est demandé quand même, comme un outil qui n'existe pas : la réponse continue. Un geste ne
+ * s'exécute pas : il attend l'accord de la personne, et une réponse n'en propose qu'un nombre borné.
  * Chaque appel fait est relevé, pour qu'une réponse arrêtée dise exactement ce qui a été fait.
  * Les fichiers qu'un outil remet au modèle se mettent de côté : la boucle ne sait en transmettre
  * que le texte, et c'est l'assistant qui les rend au modèle. Un texte venu du dehors part dans son
@@ -25,6 +26,13 @@ use Symfony\AI\Platform\Tool\Tool;
 final class GuardedToolbox implements ToolboxInterface
 {
     public const string AWAITING_APPROVAL = 'Ce geste attend l\'accord de la personne : il n\'a pas encore été fait.';
+
+    /** Le plus de gestes qu'une réponse propose à la personne. */
+    public const int GESTURES_PER_ANSWER = 10;
+
+    public const string TOO_MANY_GESTURES = 'Pas proposé : une réponse propose au plus '.self::GESTURES_PER_ANSWER.' gestes à la personne. Dis-lui ce qui reste à faire, elle le redemandera.';
+
+    private int $gestures = 0;
 
     /** @var list<PendingGesture> */
     private array $pending = [];
@@ -69,6 +77,10 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         if (is_subclass_of($class, Gesture::class) && !isset($this->approved[$toolCall->getId()])) {
+            if (++$this->gestures > self::GESTURES_PER_ANSWER) {
+                return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
+            }
+
             $this->pending[] = new PendingGesture($toolCall, $class::describe($toolCall->getArguments()));
 
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);
