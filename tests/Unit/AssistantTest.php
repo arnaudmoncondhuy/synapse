@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
@@ -30,6 +31,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ReadMailTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ShowFileTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SubjectNotesTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
@@ -254,6 +256,23 @@ final class AssistantTest extends TestCase
         self::assertStringNotContainsString('anne@exemple.fr', new OutsideText($mail)->told());
         self::assertStringContainsString('anne@exemple.fr', new OutsideText($mail, contacts: true)->told(), 'un outil qui en a besoin garde les coordonnées');
         self::assertStringNotContainsString('Xk9#pL2!q', new OutsideText($mail, contacts: true)->told(), 'jamais les secrets');
+    }
+
+    public function testAParameterImposedByTheContextIsNeitherShownToTheModelNorChosenByIt(): void
+    {
+        $notes = new SubjectNotesTool();
+        $assistant = $this->assistant([self::calls('subject_notes', ['topic' => 'devis', 'subject' => 'projet:autre']), new TextResult('Voilà.'), self::calls('subject_notes', ['topic' => 'devis']), new TextResult('Rien.')], extraTools: [$notes]);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Les notes ?'), new CallContext('anne', 'projet:7'));
+        $sent = (string) json_encode([$this->client->getCalls()[0]['payload'], $this->client->getCalls()[0]['options']], \JSON_UNESCAPED_UNICODE);
+        self::assertStringContainsString('subject_notes', $sent);
+        self::assertStringNotContainsString('le sujet du fil', $sent, 'le modèle ne voit pas le paramètre');
+        self::assertSame(['projet:7'], $notes->read, 'le sujet du fil remplace celui que le modèle a donné');
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Les notes ?'), new CallContext('anne'));
+        self::assertSame(['projet:7'], $notes->read, 'sans sujet, l\'outil ne s\'exécute pas');
+        $toolAnswers = array_values(array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage));
+        self::assertStringContainsString('il demande un sujet', (string) $toolAnswers[0]->asText());
     }
 
     public function testOnceAnAnswerHasReadOutsideTextAToolThatChangesThingsWaitsForThePersonsAccord(): void

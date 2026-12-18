@@ -176,7 +176,7 @@ final readonly class Assistant
 
         $original = self::withoutToolExchanges($messages);
         $system = $original->getSystemMessage()?->getContent();
-        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $tools, $this->features, $context->account)->getTools());
+        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $tools, $this->features, $context)->getTools());
 
         if (\in_array(Capability::WebSearch, $capabilities, true)) {
             $abilities[] = '- la recherche sur internet';
@@ -215,7 +215,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools, $this->features, $paused->context->account);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools, $this->features, $paused->context);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -276,7 +276,7 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools, $this->features, $request->context->account);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools, $this->features, $request->context);
 
         if (self::readOutside($request)) {
             $toolbox->readOutside();

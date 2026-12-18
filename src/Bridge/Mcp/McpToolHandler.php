@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
+use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
+use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
@@ -17,6 +19,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Uid\Uuid;
@@ -43,6 +46,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ClockInterface $clock = new NativeClock(),
         private ?TokenStorageInterface $tokens = null,
         private ?LoggerInterface $logger = null,
+        private ?ExecutionReference $reference = null,
     ) {
     }
 
@@ -58,7 +62,16 @@ final readonly class McpToolHandler implements ToolHandlerInterface
                 throw new ToolCallException(self::REFUSED);
             }
 
-            $result = $this->tools->execute(new ToolCall('mcp', $this->name, $arguments))->getResult();
+            $call = new ToolCall('mcp', $this->name, $arguments);
+            $call = null === $this->reference ? $call : ContextArguments::imposed($call, $this->reference, new CallContext($this->account()));
+
+            if (\is_string($call)) {
+                $outcome = McpCall::REFUSED;
+
+                throw new ToolCallException($call);
+            }
+
+            $result = $this->tools->execute($call)->getResult();
             $outcome = McpCall::DONE;
 
             if ($result instanceof OutsideText) {
@@ -71,6 +84,13 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         } finally {
             $this->record($arguments, intdiv(hrtime(true) - $start, 1_000_000), $outcome);
         }
+    }
+
+    private function account(): ?string
+    {
+        $account = $this->tokens?->getToken()?->getUserIdentifier();
+
+        return null === $account || '' === $account ? null : $account;
     }
 
     /**

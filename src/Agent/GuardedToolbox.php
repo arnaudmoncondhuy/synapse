@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
@@ -11,6 +12,7 @@ use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\AI\Platform\Tool\Tool;
 
 /**
@@ -57,25 +59,25 @@ final class GuardedToolbox implements ToolboxInterface
 
     /**
      * @param list<string>|null $only    les seuls outils permis à cette réponse ; nul, tous
-     * @param string|null       $account la personne de la réponse, pour les fonctions qu'elle a coupées
+     * @param CallContext|null  $context la réponse : sa personne, pour les fonctions qu'elle a coupées, et ce que les outils tirent du contexte
      */
     public function __construct(
         private readonly ToolboxInterface $inner,
         private readonly ToolAccess $access,
         private readonly ?array $only = null,
         private readonly ?Features $features = null,
-        private readonly ?string $account = null,
+        private readonly ?CallContext $context = null,
     ) {
     }
 
     public function getTools(): array
     {
-        return array_values(array_filter(
+        return array_values(array_map(ContextArguments::hidden(...), array_filter(
             $this->inner->getTools(),
             fn (Tool $tool): bool => (null === $this->only || \in_array($tool->getName(), $this->only, true))
                 && $this->access->allows($tool->getName(), $tool->getReference()->getClass())
                 && $this->featureAllows($tool->getReference()->getClass()),
-        ));
+        )));
     }
 
     private function featureAllows(string $class): bool
@@ -84,7 +86,7 @@ final class GuardedToolbox implements ToolboxInterface
             return true;
         }
 
-        return null !== $this->features && $this->features->enabled($class::feature(), $this->account);
+        return null !== $this->features && $this->features->enabled($class::feature(), $this->context?->account);
     }
 
     public function execute(ToolCall $toolCall): ToolResult
@@ -107,7 +109,13 @@ final class GuardedToolbox implements ToolboxInterface
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);
         }
 
-        $result = $this->inner->execute($toolCall);
+        $imposed = ContextArguments::imposed($toolCall, $this->referenceOf($toolCall), $this->context);
+
+        if (\is_string($imposed)) {
+            return new ToolResult($toolCall, $imposed);
+        }
+
+        $result = $this->inner->execute($imposed);
         $this->made[] = self::describeCall($toolCall);
 
         if ($result->getResult() instanceof OutsideText) {
@@ -203,6 +211,17 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         return null;
+    }
+
+    private function referenceOf(ToolCall $toolCall): ExecutionReference
+    {
+        foreach ($this->getTools() as $tool) {
+            if ($tool->getName() === $toolCall->getName()) {
+                return $tool->getReference();
+            }
+        }
+
+        throw ToolNotFoundException::notFoundForToolCall($toolCall);
     }
 
     private function readOnly(ToolCall $toolCall): bool

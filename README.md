@@ -291,6 +291,16 @@ outil qui ne fait que lire se déclare donc ainsi, pour ne pas demander d'accord
 outils du paquet qui écrivent sans rien changer de ce que l'application garde — le signalement de
 ce qui manque, l'image créée — restent permis (`Agent\LeavesNoTrace`).
 
+Un paramètre que le modèle ne doit pas choisir — la personne, le sujet du fil, le fil — se marque
+`#[FromContext(FromContext::SUBJECT)]` (ou `ACCOUNT`, `CONVERSATION`) : le modèle ne le voit pas
+dans la description de l'outil, et il est rempli au moment de l'appel, par-dessus ce que le
+modèle aurait donné. Sans cette valeur — un fil sans sujet —, l'outil ne s'exécute pas et le
+modèle apprend pourquoi. Le serveur MCP fait de même, avec la personne du jeton.
+
+```php
+public function __invoke(string $topic, #[FromContext(FromContext::SUBJECT)] string $subject): string
+```
+
 Un tour exécute au plus 10 outils, et une réponse propose au plus 10 gestes : le modèle apprend
 dans la réponse de chaque appel en trop qu'il n'a pas été fait.
 
