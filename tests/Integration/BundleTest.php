@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -421,6 +422,14 @@ final class BundleTest extends TestCase
         \assert($container instanceof ContainerInterface);
 
         self::assertInstanceOf(ToolboxMcpLoader::class, $container->get('test.mcp_loader'));
+        self::assertInstanceOf(ServerInstructions::class, $this->kernel->getContainer()->get(ServerInstructions::class));
+
+        $this->kernel->shutdown();
+        $this->kernel = new SynapseTestKernel(['mcp_server' => true, 'common_tools' => ['read_guide'], 'guides' => \dirname(__DIR__).'/Fixture/guides', 'mcp_instructions' => 'Ce serveur ouvre les notes.']);
+        $this->kernel->boot();
+        $instructions = $this->kernel->getContainer()->get(ServerInstructions::class);
+        self::assertInstanceOf(ServerInstructions::class, $instructions);
+        self::assertStringContainsString('- `essai` : Quand on essaie.', $instructions->text());
     }
 
     public function testACommonToolAskedForWithoutWhatItNeedsStopsTheApplication(): void

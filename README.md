@@ -556,6 +556,22 @@ coupée ne part jamais au modèle, même quand l'application la demande : la por
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
 
+## Les consignes du serveur MCP
+
+Un agent lit à la connexion ce que le serveur dit de lui-même. L'application écrit son texte sous
+`synapse.mcp_instructions` ; le paquet y ajoute la liste des fiches de méthode (quand `read_guide`
+est offert), chacune avec la ligne qui dit quand l'ouvrir, puis les protections. La fabrique du
+serveur passe par `ServerInstructions::fit` :
+
+```yaml
+# config/services.yaml
+mcp.server.basile.builder.instructed:
+    class: Mcp\Server\Builder
+    decorates: 'mcp.server.basile.builder'
+    factory: ['@ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions', 'fit']
+    arguments: ['@.inner']
+```
+
 ## Brancher un connecteur
 
 Un connecteur comme celui de claude.ai n'a besoin que de l'adresse du serveur MCP : il s'inscrit

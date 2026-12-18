@@ -192,6 +192,7 @@ avec ce qu'elle remplace.
 |---|---|---|
 | 18/12/2026 | Un connecteur n'agit au nom d'une personne qu'après son accord explicite sur un écran qu'aucune page ne peut encadrer ; un refus le renvoie sans code. | `OauthFlowTest::testAConnectorRegistersItselfAsksThePersonAndThenCallsTheMcpServerInHerName`, `OauthFlowTest::testARefusalSendsTheConnectorBackWithoutACode`, `OauthTest::testTheCodeLeavesOnlyAfterTheAccordOfThePersonOnAScreenThatNoPageCanFrame` |
 | 18/12/2026 | Seules les adresses de retour admises s'inscrivent et reçoivent un code, comparées au caractère près ; les inscriptions se freinent par adresse IP ; une demande sans PKCE est refusée. | `OauthTest::testOnlyAClientReturningToAnAdmittedAddressRegistersAndItsSecretIsKeptHashed`, `OauthTest::testRegistrationsFromOneAddressAreBraked`, `OauthTest::testADemandWithoutPkceOrReturningElsewhereIsRefusedWithoutAScreen` |
+| 18/12/2026 | Les consignes du serveur MCP finissent toujours par la liste des fiches de méthode, puis par les protections, quel que soit le texte de l'application. | `ServerInstructionsTest::testAnAgentReadsAtConnectionTheApplicationTextThenItsGuidesThenTheSafeguards` |
 | 18/12/2026 | Un jeton n'ouvre que les portées que l'application reconnaît ; sans portée reconnue, il n'ouvre rien. Une seule portée par défaut, « mcp », qui donne les droits de la personne : à revoir par Arnaud. | `OauthTest::testAValidTokenOpensTheAccountOfThePersonWithOnlyTheScopesTheApplicationKnows` |
 
 ## Les pages de suivi

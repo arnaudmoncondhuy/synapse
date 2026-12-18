@@ -24,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConnectorCallbacks;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
@@ -212,6 +213,10 @@ final class SynapseBundle extends AbstractBundle
                         ->scalarNode('user_provider')->info('Le service qui retrouve le compte d\'un jeton.')->defaultValue('security.user_providers')->cannotBeEmpty()->end()
                     ->end()
                 ->end()
+                ->scalarNode('mcp_instructions')
+                    ->info('Ce que le serveur MCP dit de lui-même à la connexion. Le paquet y ajoute la liste des fiches de méthode et les protections ; la fabrique du serveur passe par ArnaudMoncondhuy\\Synapse\\Bridge\\Mcp\\ServerInstructions::fit.')
+                    ->defaultValue('')
+                ->end()
                 ->booleanNode('mcp_server')
                     ->info('Si le serveur MCP de l\'application reçoit les outils de l\'assistant, avec les mêmes droits. Faux par défaut : une application qui sert déjà ses outils par MCP ne les verrait pas en double.')
                     ->defaultFalse()
@@ -343,7 +348,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -517,7 +522,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -656,6 +661,14 @@ final class SynapseBundle extends AbstractBundle
                     service(Features::class),
                 ])
                 ->tag('mcp.loader');
+
+            $services->set(ServerInstructions::class)
+                ->public()
+                ->args([
+                    $config['mcp_instructions'],
+                    $config['safeguards'],
+                    isset($offered['read_guide']) && null !== $config['guides'] ? inline_service(\Closure::class)->factory([\Closure::class, 'fromCallable'])->args([[service('synapse.guides'), 'index']]) : null,
+                ]);
         }
     }
 
