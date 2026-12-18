@@ -817,3 +817,6 @@ Chaque règle de comportement, et le test qui la tient, est dans [docs/decisions
 ```bash
 ./check.sh
 ```
+
+La routine fait aussi tourner les tests du JavaScript de la fenêtre de discussion
+(`node --test tests/js/*.test.mjs`), sans dépendance à installer : Node suffit.

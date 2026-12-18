@@ -1,6 +1,6 @@
 import { Controller } from '@hotwired/stimulus';
-import { Marked } from '../vendor/marked.js';
 import { afterTheWord } from '../wake_word.js';
+import { eventOf, shown } from '../chat_text.js';
 
 /*
  * La fenêtre de discussion : envoyer, lire la réponse en direct, décider d'un geste, changer de
@@ -27,46 +27,10 @@ import { afterTheWord } from '../wake_word.js';
 const FOLLOW_EVERY = 2000;
 const TIME_AFTER = 3;
 
-const SAFE_LINK = /^(https?:|mailto:|\/(?!\/)|#)/i;
 const PLACEHOLDER = '00000000-0000-0000-0000-000000000000';
 
 // La reconnaissance de la parole du navigateur, là où il en a une.
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
-
-// La réponse sans la phrase écrite pour être dite ; tant que sa balise n'est pas refermée, ce qui
-// la suit est encore cette phrase, et ne s'affiche pas.
-const withoutVoice = (text) => text
-    .replace(/<voix>[\s\S]*?<\/voix>\s*/, '')
-    .replace(/<voix>[\s\S]*$/, '')
-    .replace(/<\/?voix>/g, '');
-
-const escape = (text) => String(text).replace(/[&<>"']/g, (character) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[character]));
-
-/*
- * Rien de ce que dit la réponse ne s'exécute ni ne se charge : le HTML s'affiche en toutes
- * lettres, un lien qui lancerait du code perd son adresse, et une image se lit par son texte —
- * charger l'image d'une adresse dictée par la réponse enverrait une requête que personne n'a
- * voulue.
- */
-const markdown = new Marked({
-    gfm: true,
-    breaks: false,
-    renderer: {
-        html(token) {
-            return escape(token.text ?? token.raw ?? '');
-        },
-        link(token) {
-            const text = this.parser.parseInline(token.tokens);
-
-            return SAFE_LINK.test(token.href) ? `<a href="${escape(token.href)}" rel="noopener noreferrer">${text}</a>` : text;
-        },
-        image(token) {
-            return escape(token.text ?? '');
-        },
-    },
-});
 
 export default class extends Controller {
     static targets = [
@@ -822,7 +786,7 @@ export default class extends Controller {
                 let cut;
 
                 while ((cut = buffer.indexOf('\n\n')) !== -1) {
-                    this.handle(this.parse(buffer.slice(0, cut)), state);
+                    this.handle(eventOf(buffer.slice(0, cut)), state);
                     buffer = buffer.slice(cut + 2);
                 }
             }
@@ -843,29 +807,6 @@ export default class extends Controller {
         }
     }
 
-    parse(block) {
-        let name = null;
-        let data = '';
-
-        block.split('\n').forEach((line) => {
-            if (line.startsWith('event: ')) {
-                name = line.slice(7);
-            } else if (line.startsWith('data: ')) {
-                data += line.slice(6);
-            }
-        });
-
-        if (name === null) {
-            return null;
-        }
-
-        try {
-            return { name, data: JSON.parse(data) };
-        } catch {
-            return null;
-        }
-    }
-
     handle(event, state) {
         if (event === null) {
             return;
@@ -880,7 +821,7 @@ export default class extends Controller {
             case 'text':
                 state.bubble ??= this.bubble(this.theirsTemplateTarget);
                 state.text += event.data.text;
-                state.bubble.querySelector('[data-slot="text"]').innerHTML = markdown.parse(withoutVoice(state.text));
+                state.bubble.querySelector('[data-slot="text"]').innerHTML = shown(state.text);
                 this.stepTarget.hidden = true;
                 break;
             case 'done':

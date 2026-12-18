@@ -102,6 +102,21 @@ else
     echo -e "${RED}✘ Des tests échouent.${NC}"
 fi
 
+# ── 5 bis. Tests du JavaScript ─────────────────────────────────────────────────────────────
+# Le lanceur de tests de Node, sans dépendance : ce qui se lit sans navigateur dans la fenêtre de
+# discussion (mise en forme, flux, mot de réveil).
+echo -e "\n${YELLOW}Étape 5 bis : tests du JavaScript (node --test)…${NC}"
+if ! command -v node >/dev/null 2>&1; then
+    JS_EXIT=1
+    echo -e "${RED}✘ Node est absent : les tests du JavaScript ne peuvent pas tourner.${NC}"
+elif node --test tests/js/*.test.mjs; then
+    JS_EXIT=0
+    echo -e "${GREEN}✔ Tests du JavaScript OK.${NC}"
+else
+    JS_EXIT=1
+    echo -e "${RED}✘ Des tests du JavaScript échouent.${NC}"
+fi
+
 # ── 6. Secrets ─────────────────────────────────────────────────────────────────────────────
 # `detect` scanne l'historique complet, pas seulement le diff : un secret retiré d'un fichier
 # reste dans les objets git.
@@ -193,7 +208,7 @@ fi
 # Rector n'y figure pas : il propose, il ne juge pas.
 echo -e "\n----------------------------------------"
 if [ "${COMPOSER_EXIT:-0}" -eq 0 ] && [ "${DEBUG_EXIT:-0}" -eq 0 ] && [ "${CS_EXIT:-0}" -eq 0 ] \
-   && [ "${STAN_EXIT:-0}" -eq 0 ] && [ "${UNIT_EXIT:-0}" -eq 0 ] \
+   && [ "${STAN_EXIT:-0}" -eq 0 ] && [ "${UNIT_EXIT:-0}" -eq 0 ] && [ "${JS_EXIT:-0}" -eq 0 ] \
    && [ "${GITLEAKS_EXIT:-0}" -eq 0 ] && [ "${DEPTRAC_EXIT:-0}" -eq 0 ]; then
     echo -e "${GREEN}TOUT EST OK — le paquet est publiable.${NC}"
     exit 0
