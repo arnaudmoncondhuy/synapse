@@ -64,6 +64,7 @@ use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
@@ -488,8 +489,11 @@ final class SynapseBundle extends AbstractBundle
                 $config['safeguards'],
                 $tracing ? service(Tracer::class) : null,
                 service(Features::class),
+                service(FoundSources::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set(FoundSources::class)->tag('kernel.reset', ['method' => 'reset']);
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
@@ -647,6 +651,7 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 service(Features::class),
                 service(OutputGuard::class),
+                service(FoundSources::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 

@@ -557,6 +557,16 @@ coupée ne part jamais au modèle, même quand l'application la demande : la por
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
 
+### Les sources d'une recherche sur internet
+
+Quand le modèle a cherché sur internet pour répondre, les pages qu'il a trouvées se replient sous
+la réponse, sous une ligne qui les compte (« 3 sources »), et chaque lien s'ouvre à part. Claude
+les nomme dans le résultat de sa recherche, Gemini dans les morceaux qui fondent sa réponse, en
+direct comme d'un bloc. Seule une adresse sûre est montrée : une page `https` ou `http` d'un hôte
+public, sans identifiants ; une adresse qui lancerait du code, viserait la machine elle-même ou un
+réseau privé est écartée, et un titre n'est jamais que du texte. Au plus huit sources, sans double.
+Elles restent dans le fil avec la réponse, et l'API pour téléphone les donne aussi (`sources`).
+
 ### Le garde-fou de sortie
 
 Quoi que le modèle écrive, une réponse ne montre jamais son brouillon entre balises de réflexion

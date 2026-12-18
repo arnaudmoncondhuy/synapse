@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
+use ArnaudMoncondhuy\Synapse\WebSource;
+
 /**
  * Un message tel que la page le montre : qui parle, ce qu'il dit, ce qu'il a joint, et pour une
  * réponse, les outils appelés pour la faire.
@@ -26,6 +28,7 @@ final readonly class Bubble
      * @param bool|null        $decided pour un geste : accepté ou refusé
      * @param string|null      $run     pour une réponse, le tour qui l'a faite
      * @param string           $text    le texte tel qu'il s'écrit, en Markdown pour une réponse
+     * @param list<WebSource>  $sources pour une réponse, les pages trouvées en cherchant sur internet
      */
     public function __construct(
         public string $role,
@@ -37,6 +40,7 @@ final readonly class Bubble
         public ?bool $decided = null,
         public ?string $run = null,
         public string $text = '',
+        public array $sources = [],
     ) {
     }
 

@@ -15,7 +15,7 @@
         {% if bubble.role == 'gesture' %}
             {{ include('@Synapse/chat/elements/_gesture.html.twig', {description: bubble.html, decided: bubble.decided}, with_context = false) }}
         {% else %}
-            {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files, trace: bubble.trace, choices: bubble.choices, run: bubble.run}, with_context = false) }}
+            {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files, trace: bubble.trace, sources: bubble.sources, choices: bubble.choices, run: bubble.run}, with_context = false) }}
         {% endif %}
     {% endfor %}
     {% for gesture in chat.pending %}

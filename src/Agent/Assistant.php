@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
+use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\OutputGuard;
@@ -79,6 +80,7 @@ final readonly class Assistant
         private ?LoggerInterface $logger = null,
         private ?Features $features = null,
         private OutputGuard $guard = new OutputGuard(),
+        private ?FoundSources $found = null,
     ) {
     }
 
@@ -472,7 +474,8 @@ final readonly class Assistant
      */
     /**
      * La réponse passée au garde-fou de sortie : son texte en direct sans brouillon de réflexion,
-     * puis son texte entier nettoyé, à l'écran comme dans la conversation gardée.
+     * puis son texte entier nettoyé, à l'écran comme dans la conversation gardée, et les pages
+     * trouvées en cherchant sur internet. Une réponse qui attend un accord les garde pour sa reprise.
      *
      * @param \Generator<int, Step|Text|Checkpoint, mixed, Answer> $live
      *
@@ -506,7 +509,9 @@ final readonly class Assistant
         $raw = $answer->text();
         $clean = $this->guard->clean($raw, array_values(array_map(static fn (Tool $tool): string => $tool->getName(), $this->tools->getTools())));
 
-        if ($clean === $raw) {
+        $sources = Ending::AwaitingApproval === $answer->ending || null === $this->found ? [] : $this->found->take($answer->run());
+
+        if ($clean === $raw && [] === $sources) {
             return $answer;
         }
 
@@ -514,11 +519,11 @@ final readonly class Assistant
         $all = $messages->getMessages();
         $last = end($all);
 
-        if ($last instanceof AssistantMessage && !$last->hasToolCalls() && $last->asText() === $raw) {
+        if ($clean !== $raw && $last instanceof AssistantMessage && !$last->hasToolCalls() && $last->asText() === $raw) {
             $messages = $messages->replace($last->getId(), new AssistantMessage(...$last->getThinking(), ...[new TextContent($clean)]));
         }
 
-        return $answer->showing($clean, $messages);
+        return $answer->finished($clean === $raw ? $answer->shown : $clean, $messages, $sources);
     }
 
     private static function drain(\Generator $live): Answer

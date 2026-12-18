@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Agent;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\WebSource;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
@@ -27,6 +28,7 @@ final readonly class Answer
      * @param list<string>|null    $tools        les outils permis à la réponse ; nul, tous
      * @param MessageBag           $asked        la conversation telle qu'elle a été confiée, avant tout outil
      * @param string|null          $shown        le texte tel qu'il se montre, une fois passé le garde-fou de sortie
+     * @param list<WebSource>      $sources      les pages que le fournisseur a trouvées en cherchant sur internet
      */
     public function __construct(
         public Ending $ending,
@@ -41,6 +43,7 @@ final readonly class Answer
         public array $capabilities = [],
         public ?array $tools = null,
         public ?string $shown = null,
+        public array $sources = [],
     ) {
     }
 
@@ -53,11 +56,14 @@ final readonly class Answer
     }
 
     /**
-     * La même réponse, montrée avec ce texte, que la conversation garde aussi à sa place.
+     * La même réponse finie : montrée avec ce texte, que la conversation garde aussi à sa place,
+     * et avec les pages trouvées en cherchant.
+     *
+     * @param list<WebSource> $sources
      */
-    public function showing(string $text, MessageBag $messages): self
+    public function finished(?string $text, MessageBag $messages, array $sources): self
     {
-        return new self($this->ending, $this->result, $messages, $this->asked, $this->purpose, $this->context, $this->pending, $this->made, $this->endedBy, $this->capabilities, $this->tools, $text);
+        return new self($this->ending, $this->result, $messages, $this->asked, $this->purpose, $this->context, $this->pending, $this->made, $this->endedBy, $this->capabilities, $this->tools, $text, $sources);
     }
 
     /**

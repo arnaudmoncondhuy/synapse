@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
+use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\ChatOpening;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
@@ -58,7 +59,7 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
 
     public function capabilities(Conversation $conversation): array
     {
-        return [];
+        return [Capability::WebSearch];
     }
 
     public function tools(Conversation $conversation): ?array

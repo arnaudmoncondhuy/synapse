@@ -381,7 +381,7 @@ final readonly class ChatController
             return [
                 'html' => $screen->answerHtml(VoiceLine::removedFrom($answer->text())),
                 'spoken' => VoiceLine::of($answer->text()),
-                'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]),
+                'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $last->sources ?? []]),
                 'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,

@@ -1,0 +1,17 @@
+{#
+    Les pages que l'assistant a trouvées en cherchant sur internet pour une réponse, repliées sous
+    une ligne qui les compte. Rien quand il n'a rien cherché.
+
+    Attendus :
+      sources  les pages, chacune avec url et title ; seules des adresses sûres y arrivent
+#}
+{% if sources|default([]) is not empty %}
+    <details class="app-chat-trace" data-slot="sources">
+        <summary>{{ sources|length == 1 ? '1 source' : sources|length ~ ' sources' }}</summary>
+        <ol>
+            {% for source in sources %}
+                <li><a href="{{ source.url }}" rel="noopener noreferrer nofollow" target="_blank">{{ source.title }}</a></li>
+            {% endfor %}
+        </ol>
+    </details>
+{% endif %}

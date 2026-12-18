@@ -390,6 +390,28 @@ final class ChatPagesTest extends TestCase
         self::assertStringNotContainsString('SQLSTATE', $this->content());
     }
 
+    public function testAnAnswerListsThePagesFoundOnTheWebOpeningApartAndNeverAnUnsafeAddress(): void
+    {
+        $thread = $this->thread('anne', 'Avec recherche');
+        $at = new \DateTimeImmutable();
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Quel temps demain ?']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => 'Il fera beau.', 'calls' => [], 'sources' => [
+                ['url' => 'https://meteo.exemple.fr/demain', 'title' => 'Météo de demain'],
+                ['url' => 'javascript:alert(1)', 'title' => 'Piège'],
+                ['url' => 'https://pluie.exemple.fr/', 'title' => 'Pluie'],
+            ]], $at),
+        ]);
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        $sources = $this->browser->getCrawler()->filter('[data-slot="sources"]');
+
+        self::assertSame('2 sources', trim($sources->filter('summary')->text()));
+        self::assertSame(['https://meteo.exemple.fr/demain', 'https://pluie.exemple.fr/'], $sources->filter('a')->each(static fn ($link): string => (string) $link->attr('href')));
+        self::assertSame('noopener noreferrer nofollow', $sources->filter('a')->first()->attr('rel'));
+        self::assertStringNotContainsString('javascript:', $this->content());
+    }
+
     public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void
     {
         $this->browser->request('GET', '/assistant/', ['fresh' => 1]);

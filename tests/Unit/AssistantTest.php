@@ -18,6 +18,7 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
+use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -38,6 +39,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
+use ArnaudMoncondhuy\Synapse\WebSource;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Message\AssistantMessage;
@@ -596,12 +598,31 @@ final class AssistantTest extends TestCase
         return $box->assistant = $this->assistant($script, scope: $scope, extraTools: [$delegate]);
     }
 
+    public function testAnAnswerCarriesThePagesItsCallsFoundOnTheWebAndForgetsThoseOfAnotherAnswer(): void
+    {
+        $scope = new RunScope();
+        $found = new FoundSources();
+        $found->add('une-autre-reponse', [WebSource::safe('https://ailleurs.exemple.fr/') ?? throw new \LogicException()]);
+        $assistant = $this->assistant(static function () use ($scope, $found): ResultInterface {
+            $found->add($scope->context()->run ?? '', [WebSource::safe('https://meteo.exemple.fr/', 'Météo') ?? throw new \LogicException()]);
+
+            return new TextResult('Il fera beau.');
+        }, scope: $scope, found: $found);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Quel temps demain ?'));
+
+        self::assertSame('Il fera beau.', $answer->text());
+        self::assertSame(['Météo'], array_map(static fn (WebSource $source): string => $source->title, $answer->sources));
+        self::assertSame([], $found->take($answer->run()), 'reprises par la réponse, elles ne restent pas');
+        self::assertCount(1, $found->take('une-autre-reponse'));
+    }
+
     /**
      * @param list<ResultInterface>|\Closure(array<string, mixed>): ResultInterface $script
      * @param list<object>                                                          $extraTools
      * @param array<string, array<string, mixed>>                                   $purposes
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = []): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -626,7 +647,7 @@ final class AssistantTest extends TestCase
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
         $tools = new Toolbox([$this->lookUp, $this->deleteNote, new TakeMessageTool(), $this->secret, ...$extraTools]);
 
-        return new Assistant($gateway, $tools, new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope());
+        return new Assistant($gateway, $tools, new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), found: $found);
     }
 
     /**

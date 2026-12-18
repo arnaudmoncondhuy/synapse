@@ -18,6 +18,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
+use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\Message;
@@ -348,6 +349,7 @@ final readonly class ApiController
                 'url' => $file->url ?? $this->urls->generate('synapse_api_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]),
             ], $bubble->files),
             'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state], $bubble->trace),
+            'sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $bubble->sources),
             'choices' => $bubble->choices,
             'decided' => $bubble->decided,
         ];

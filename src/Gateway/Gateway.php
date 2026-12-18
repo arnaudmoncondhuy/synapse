@@ -72,6 +72,7 @@ final readonly class Gateway
         private string $safeguards = Safeguards::BLOCK,
         private ?Tracer $tracer = null,
         private ?Features $features = null,
+        private ?FoundSources $found = null,
     ) {
     }
 
@@ -426,6 +427,10 @@ final readonly class Gateway
             ? new Usage()
             : FamilyDialect::usage($route->family, $reported, FamilyDialect::searches($route->family, $reported, $raw));
         $price = $route->tariff->at($call->startedAt);
+
+        if (null !== $call->context->run && null !== $this->found) {
+            $this->found->add($call->context->run, FamilyDialect::sources($route->family, $raw));
+        }
 
         if (null === $price) {
             $this->logger->warning('Aucun prix connu pour le modèle {model} à la date de l\'appel : il est compté à zéro.', ['model' => $route->model]);

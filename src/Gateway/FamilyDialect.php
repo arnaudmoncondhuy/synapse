@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
 use ArnaudMoncondhuy\Synapse\Usage;
+use ArnaudMoncondhuy\Synapse\WebSource;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -187,5 +188,49 @@ final class FamilyDialect
         }
 
         return $searches;
+    }
+
+    /**
+     * Les pages que le fournisseur a trouvées en cherchant, quand il les nomme : Claude dans le
+     * résultat de sa recherche, Gemini dans les morceaux qui fondent sa réponse. Seules les
+     * adresses sûres restent.
+     *
+     * @param array<mixed>|null $raw la réponse brute entière, ou ce qu'un flux en a relevé
+     *
+     * @return list<WebSource>
+     */
+    public static function sources(Family $family, ?array $raw): array
+    {
+        $found = [];
+
+        if (Family::Claude === $family) {
+            foreach (\is_array($raw['content'] ?? null) ? $raw['content'] : [] as $block) {
+                if (!\is_array($block) || 'web_search_tool_result' !== ($block['type'] ?? null) || !\is_array($block['content'] ?? null)) {
+                    continue;
+                }
+
+                foreach ($block['content'] as $hit) {
+                    if (\is_array($hit) && \is_string($hit['url'] ?? null)) {
+                        $found[] = WebSource::safe($hit['url'], \is_string($hit['title'] ?? null) ? $hit['title'] : '');
+                    }
+                }
+            }
+        }
+
+        if (Family::Gemini === $family) {
+            foreach (\is_array($raw['candidates'] ?? null) ? $raw['candidates'] : [] as $candidate) {
+                $chunks = \is_array($candidate) && \is_array($candidate['groundingMetadata'] ?? null) && \is_array($candidate['groundingMetadata']['groundingChunks'] ?? null) ? $candidate['groundingMetadata']['groundingChunks'] : [];
+
+                foreach ($chunks as $chunk) {
+                    $web = \is_array($chunk) && \is_array($chunk['web'] ?? null) ? $chunk['web'] : [];
+
+                    if (\is_string($web['uri'] ?? null)) {
+                        $found[] = WebSource::safe($web['uri'], \is_string($web['title'] ?? null) ? $web['title'] : '');
+                    }
+                }
+            }
+        }
+
+        return WebSource::distinct(array_values(array_filter($found)));
     }
 }

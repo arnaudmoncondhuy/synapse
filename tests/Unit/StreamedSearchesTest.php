@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
+use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\WebSource;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Bridge\VertexAi\Gemini\ResultConverter;
 use Symfony\AI\Platform\Bridge\VertexAi\ModelCatalog;
@@ -69,7 +72,26 @@ final class StreamedSearchesTest extends TestCase
         self::assertSame(1_000_000 * 1 + 20_000, $record->costMicros, 'mille tokens à un dollar, et deux recherches à dix dollars les mille');
     }
 
-    private function gateway(InMemoryCallLog $log): Gateway
+    public function testThePagesGeminiFoundWhileAnsweringLiveAreKeptForTheAnswerAndOnlyTheSafeOnes(): void
+    {
+        $found = new FoundSources();
+        $platform = new GatewayPlatform($this->gateway(new InMemoryCallLog(), $found));
+
+        $result = $platform->invoke('ignoré', new MessageBag(Message::ofUser('Quel temps demain ?')), [
+            GatewayPlatform::PURPOSE => TestPurpose::Chat,
+            GatewayPlatform::CAPABILITIES => [Capability::WebSearch],
+            GatewayPlatform::CONTEXT => new CallContext(run: 'r1'),
+            'stream' => true,
+        ])->getResult();
+
+        self::assertInstanceOf(StreamResult::class, $result);
+        iterator_to_array($result->getContent(), false);
+
+        self::assertSame([['url' => 'https://meteo.exemple.fr/demain', 'title' => 'Météo de demain']], array_map(static fn (WebSource $source): array => $source->toArray(), $found->take('r1')));
+        self::assertSame([], $found->take('r1'), 'une fois reprises, elles s\'oublient');
+    }
+
+    private function gateway(InMemoryCallLog $log, ?FoundSources $found = null): Gateway
     {
         $client = new class($this->sent) implements ModelClientInterface {
             /**
@@ -91,7 +113,7 @@ final class StreamedSearchesTest extends TestCase
 
                 return new InMemoryRawResult(dataStream: [
                     ['candidates' => [['content' => ['parts' => [['text' => 'Il fera ']]], 'groundingMetadata' => ['webSearchQueries' => ['météo demain']]]]],
-                    ['candidates' => [['content' => ['parts' => [['text' => 'beau.']]], 'finishReason' => 'STOP', 'groundingMetadata' => ['webSearchQueries' => ['météo demain', 'pluie demain']]]], 'usageMetadata' => ['promptTokenCount' => 1_000_000, 'candidatesTokenCount' => 0, 'totalTokenCount' => 1_000_000]],
+                    ['candidates' => [['content' => ['parts' => [['text' => 'beau.']]], 'finishReason' => 'STOP', 'groundingMetadata' => ['webSearchQueries' => ['météo demain', 'pluie demain'], 'groundingChunks' => [['web' => ['uri' => 'https://meteo.exemple.fr/demain', 'title' => 'Météo de demain']], ['web' => ['uri' => 'http://192.168.0.1/', 'title' => 'Box']]]]]], 'usageMetadata' => ['promptTokenCount' => 1_000_000, 'candidatesTokenCount' => 0, 'totalTokenCount' => 1_000_000]],
                 ], object: $response);
             }
         };
@@ -109,6 +131,6 @@ final class StreamedSearchesTest extends TestCase
         ])));
         $clock = new MockClock('2026-12-17 10:00:00');
 
-        return new Gateway($store, new ServiceLocator(['vertex' => static fn (): PlatformInterface => $vertex]), new Ceilings($log, $clock), $log, $clock);
+        return new Gateway($store, new ServiceLocator(['vertex' => static fn (): PlatformInterface => $vertex]), new Ceilings($log, $clock), $log, $clock, found: $found);
     }
 }

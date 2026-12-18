@@ -26,6 +26,7 @@ use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
+use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
@@ -454,7 +455,7 @@ final readonly class Chat
 
             $answer = $live->getReturn();
             $this->keep($conversation, $history, $answer->messages, $from);
-            $this->markRun($conversation, $from, $answer->run());
+            $this->markRun($conversation, $from, $answer->run(), $answer->sources);
             $conversation = $conversation->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $from) : null);
         } catch (\Throwable $failure) {
             if (!$decided) {
@@ -504,7 +505,10 @@ final readonly class Chat
     /**
      * Le dernier message de la réponse garde le tour qui l'a faite : de quoi retrouver ses appels.
      */
-    private function markRun(Conversation $conversation, int $from, string $run): void
+    /**
+     * @param list<WebSource> $sources les pages trouvées en cherchant, rangées sous la réponse
+     */
+    private function markRun(Conversation $conversation, int $from, string $run, array $sources = []): void
     {
         $kept = $this->conversations->messages($conversation->id, $from);
         $last = $kept[\count($kept) - 1] ?? null;
@@ -513,7 +517,7 @@ final readonly class Chat
             return;
         }
 
-        $this->conversations->replaceFrom($conversation->id, $last->position, [new ConversationMessage($last->id, $last->conversation, $last->position, $last->role, ['run' => $run] + $last->content, $last->createdAt)]);
+        $this->conversations->replaceFrom($conversation->id, $last->position, [new ConversationMessage($last->id, $last->conversation, $last->position, $last->role, ['run' => $run] + ([] === $sources ? [] : ['sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $sources)]) + $last->content, $last->createdAt)]);
     }
 
     /**

@@ -8,6 +8,7 @@
       files  les fichiers joints, chacun avec name, conversation, message, place, image, cited et url ; facultatif
       trace    pour une réponse, les outils appelés pour la faire ; facultatif
       choices  pour une question de l'assistant, les réponses qu'elle propose ; facultatif
+      sources  pour une réponse, les pages trouvées en cherchant sur internet ; facultatif
       run      pour une réponse, le tour qui l'a faite : un lien vers ses appels s'offre à qui
                peut ouvrir les pages de suivi ; facultatif
 #}
@@ -24,7 +25,7 @@
                         data-done="Réponse copiée" data-action="synapse-chat#copy">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'copy'}, with_context = false) }}</button>
                 {% if trace_url %}<a href="{{ trace_url }}" data-slot="run">Voir les appels</a>{% endif %}
             </p>
-            <div class="synapse-trace" data-slot="trace">{{ include('@Synapse/chat/elements/_trace.html.twig', {trace: trace|default([])}, with_context = false) }}</div>
+            <div class="synapse-trace" data-slot="trace">{{ include('@Synapse/chat/elements/_trace.html.twig', {trace: trace|default([])}, with_context = false) }}{{ include('@Synapse/chat/elements/_sources.html.twig', {sources: sources|default([])}, with_context = false) }}</div>
         {% endif %}
         <ul class="app-chat-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
             {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: file.cited ? file.url : path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), thumb: file.cited or not file.image ? null : path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place, vignette: 1}), image: file.image and (not file.cited or file.url)}, with_context = false) }}{% endfor -%}
