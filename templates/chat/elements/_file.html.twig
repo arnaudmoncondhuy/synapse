@@ -7,8 +7,17 @@
       url    l'adresse du fichier ; facultative, vide dans le modèle que la page remplit
       image  vrai pour une image ; facultatif
       thumb  l'adresse de sa petite copie, pour la vignette ; facultative, l'image elle-même sinon
+      made   vrai pour une image que l'IA a dessinée : elle se montre en grand, son nom écrit dessous ;
+             facultatif
 #}
-{% if image|default(false) %}
+{% if made|default(false) %}
+<li class="synapse-made">
+    <a class="synapse-tile-link" href="{{ url }}" target="_blank" rel="noopener">
+        <img class="synapse-made-image" alt="{{ name }}" src="{{ url }}" loading="lazy">
+    </a>
+    <span class="synapse-made-mention">{{ name }}</span>
+</li>
+{% elseif image|default(false) %}
 <li class="synapse-tile">
     <a class="synapse-tile-link" data-slot="link"{% if url|default %} href="{{ url }}" target="_blank" rel="noopener"{% endif %}>
         <img class="synapse-tile-image" data-slot="thumb" alt="{{ name|default('') }}"{% if url|default %} src="{{ thumb|default(url) }}" loading="lazy"{% endif %}>

@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Des appels additionnés : combien, combien sans réponse, ce qu'ils ont lu et écrit, et ce qu'ils
- * ont coûté dans la monnaie des plafonds du moment.
+ * Des appels additionnés : combien, combien sans réponse, ce qu'ils ont lu et écrit, ce que le
+ * cache du fournisseur leur a resservi, et ce qu'ils ont coûté dans la monnaie des plafonds du
+ * moment.
  */
 final readonly class CallGroup
 {
@@ -17,6 +18,8 @@ final readonly class CallGroup
         public int $inputTokens,
         public int $outputTokens,
         public Money $spent,
+        /** parmi les tokens lus, ceux que le cache du fournisseur a resservis, à prix réduit */
+        public int $cacheReadTokens = 0,
     ) {
     }
 
@@ -49,6 +52,7 @@ final readonly class CallGroup
                 $known->inputTokens + $record->inputTokens + $record->cacheReadTokens + $record->cacheWriteTokens,
                 $known->outputTokens + $record->outputTokens + $record->thinkingTokens,
                 $known->spent->plus($record->referenceCost()),
+                $known->cacheReadTokens + $record->cacheReadTokens,
             );
         }
 

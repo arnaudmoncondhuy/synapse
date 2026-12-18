@@ -251,7 +251,9 @@ synapse:
 
 Certains demandent en plus leur appui, sans quoi l'application ne démarre pas : `read_guide` le
 dossier des fiches (`guides`), `generate_image` l'usage qui dessine (`image_purpose`, de rôle
-`image`) et un service `ImageStore`, `find_free_slots` un service `BusyTimes` (heures ouvrées sous
+`image`) et un service `ImageStore` — il range l'image et rend l'adresse où la personne de la
+conversation la voit, que l'application sert à elle seule ; la fenêtre la montre alors en grand dans
+la réponse, avec la mention « Image créée par une IA » —, `find_free_slots` un service `BusyTimes` (heures ouvrées sous
 `working_hours`). `tool_permissions` donne le droit qu'un outil du paquet demande.
 
 Une application qui a plusieurs endroits — l'assistant d'un projet, la lecture des mails, le
@@ -725,7 +727,8 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en cinq 
   appel sans réponse dit pourquoi en clair, avec le code que le journal garde ; chaque appel montre
   ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
 - **les dépenses** : sur 24 heures, 7, 30 ou 90 jours, un mois ou deux dates (366 jours au plus),
-  filtrées par modèle, par usage ou par compte ; la dépense, le coût moyen d'un appel, son rythme
+  filtrées par modèle, par usage ou par compte ; la dépense, le coût moyen d'un appel (avec la part
+  des tokens envoyés que le cache du fournisseur a resservie, à prix réduit), son rythme
   sur un mois (ou, sur une longue période, le jour le plus cher), un graphique heure par heure ou
   jour par jour avec la ligne du plafond, puis la part de chaque modèle, de chaque partie de
   l'application, de chaque usage et des comptes qui dépensent le plus — une répartition d'une seule

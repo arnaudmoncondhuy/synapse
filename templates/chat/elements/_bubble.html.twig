@@ -5,7 +5,7 @@
     Attendus :
       role   « user » pour la personne, « assistant » pour l'assistant
       html   le texte prêt pour la page, déjà échappé ; vide dans le modèle que la page remplit
-      files  les fichiers joints, chacun avec name, conversation, message, place, image, cited et url ; facultatif
+      files  les fichiers joints, chacun avec name, conversation, message, place, image, cited, url et made ; facultatif
       trace    pour une réponse, les outils appelés pour la faire ; facultatif
       choices  pour une question de l'assistant, les réponses qu'elle propose ; facultatif
       sources  pour une réponse, les pages trouvées en cherchant sur internet ; facultatif
@@ -28,7 +28,7 @@
             <div class="synapse-trace" data-slot="trace">{{ include('@Synapse/chat/elements/_trace.html.twig', {trace: trace|default([])}, with_context = false) }}{{ include('@Synapse/chat/elements/_sources.html.twig', {sources: sources|default([])}, with_context = false) }}</div>
         {% endif %}
         <ul class="app-chat-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
-            {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: file.cited ? file.url : path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), thumb: file.cited or not file.image ? null : path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place, vignette: 1}), image: file.image and (not file.cited or file.url)}, with_context = false) }}{% endfor -%}
+            {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: file.cited ? file.url : path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), thumb: file.cited or not file.image ? null : path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place, vignette: 1}), image: file.image and (not file.cited or file.url), made: file.made|default(false)}, with_context = false) }}{% endfor -%}
         </ul>
         <div class="app-chat-bubble{% if mine %} synapse-plain{% endif %}" data-slot="text">{{ html|default('')|raw }}</div>
         {% if not mine %}<div class="synapse-choices" data-slot="choices">{{ include('@Synapse/chat/elements/_choices.html.twig', {choices: choices|default([])}, with_context = false) }}</div>{% endif %}

@@ -35,7 +35,7 @@ use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Psr\Clock\ClockInterface;
-use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Tool\Tool;
 
 /**
@@ -95,7 +95,7 @@ final readonly class AdminScreen
         private string $purposes,
         private ?CallTraces $traces = null,
         private bool $tracing = false,
-        private ?Toolbox $toolbox = null,
+        private ?ToolboxInterface $toolbox = null,
         private ?ToolAccess $access = null,
         private array $toolPermissions = [],
         private ?McpCalls $mcpCalls = null,
@@ -296,10 +296,14 @@ final readonly class AdminScreen
         $grouping = $hourly ? CallGrouping::Hour : CallGrouping::Day;
         $daily = $this->settings()?->daily;
         $byTime = [];
+        $sent = 0;
+        $cached = 0;
 
         foreach ($this->log->breakdown($query, $grouping) as $group) {
             $known = $byTime[$group->key] ?? ['calls' => 0, 'tokens' => 0, 'spent' => []];
             $byTime[$group->key] = ['calls' => $known['calls'] + $group->calls, 'tokens' => $known['tokens'] + $group->inputTokens + $group->outputTokens, 'spent' => [...$known['spent'], $group->spent]];
+            $sent += $group->inputTokens;
+            $cached += $group->cacheReadTokens;
         }
 
         $steps = [];
@@ -358,6 +362,7 @@ final readonly class AdminScreen
             'per_call' => null !== $single && $calls > 0 ? DailyReport::money([new Money(intdiv($single->micros, $calls), $single->currency)]) : null,
             'priciest' => $hourly || null === $priciest ? null : ['label' => $priciest['label'], 'shown' => $priciest['shown']],
             'calls' => $calls,
+            'cached' => $sent > 0 && $cached > 0 ? max(1, (int) round($cached * 100 / $sent)) : null,
             'failed' => array_sum(array_map(static fn (array $row): int => $row['calls'], $failures)),
             'ceiling' => null === $daily ? null : DailyReport::money([$daily]),
             'line' => null === $lineValue ? null : round($lineValue * 100 / $highest, 1),

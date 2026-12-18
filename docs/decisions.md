@@ -90,6 +90,7 @@ avec ce qu'elle remplace.
 
 | Date | Règle | Test |
 |---|---|---|
+| 18/12/2026 | Un dessin demandé pendant une conversation part chez le modèle du rôle image, quels que soient l'allure, le passage rapide ou le modèle choisis pour la conversation ; il reste compté au compte de la conversation. | `CommonToolsTest::testAnImageDrawnDuringAConversationGoesToTheImageRoleWhateverPaceOrModelTheConversationChose` |
 | 17/12/2026 | Chaque aller-retour d'une réponse passe par la porte unique et se compte, sous le même identifiant de réponse. | `AssistantTest::testEveryRoundOfAnAnswerIsCountedUnderTheSameAnswer` |
 | 17/12/2026 | Un outil que la personne n'a pas le droit d'utiliser n'est pas montré au modèle, et il est refusé s'il est demandé quand même. Un droit qu'on ne sait pas vérifier ne se suppose pas. | `AssistantTest::testAToolThePersonMayNotUseIsNeitherShownNorRun`, `ToolAccessTest::testAPermissionThatCannotBeCheckedIsNotAssumed` |
 | 18/12/2026 | Chaque outil dit qui peut s'en servir — un droit, ou `ToolPermission::ANYONE` s'il est ouvert à tous ; un outil qui ne dit rien est fermé, et l'application refuse de démarrer avec lui tant que le paquet tient les droits. Un oubli ne passe pas pour une ouverture. (Recommandation de Claude, d'après Basile ; remplace ce que faisait le code, qui ouvrait l'outil muet.) **À revoir par Arnaud.** | `ToolAccessTest::testAToolThatSaysNothingIsClosedAndOneOpenToAnyoneIsOpen`, `RefuseToolsWithoutPermissionPassTest::testAToolThatDoesNotSayWhoMayUseItStopsTheApplication` |
@@ -142,6 +143,7 @@ avec ce qu'elle remplace.
 
 | Date | Règle | Test |
 |---|---|---|
+| 18/12/2026 | Une image que l'IA dessine se montre en grand dans la réponse qui suit son dessin, avec dessous la mention « Image créée par une IA ». L'application la range et donne son adresse (une adresse du site même, ou en https), qu'elle sert à la seule personne de la conversation ; une autre adresse ne se montre pas. (À revoir par Arnaud.) | `ChatPagesTest::testAnImageTheAssistantDrewShowsInItsAnswerSayingItIsMadeByAnAiAndOnlyFromAnAddressAPageMayShow` |
 | 17/12/2026 | Synapse livre la fenêtre de discussion en éléments — une bulle, l'étape en cours, la carte d'un geste, la saisie, la liste des fils, le haut d'un fil — et en assemblages tout prêts (page entière, onglet d'une page, panneau contre le bord droit) faits seulement de ces éléments. Une application prend un assemblage, ou compose le sien avec les éléments. (Décision d'Arnaud.) | `ChatElementsTest::testAnAssemblyOnlyPlacesElements`, `ChatElementsTest::testEveryElementIsPlacedByAnAssembly` |
 | 18/12/2026 | Chaque personne voit ce que ses propres demandes ont coûté, et sa part de la dépense de toute l'application ; les appels des autres ne comptent que dans ce total. | `ChatPagesTest::testAPersonSeesHerOwnSpendingAndOnlyHerShareOfEveryonesTotal` |
 | 17/12/2026 | La fenêtre ne cite que des alias du design system : aucune couleur ni taille écrite en dur. | `ChatElementsTest::testTheChatStylesheetCitesOnlyDesignSystemAliases` |
@@ -211,6 +213,7 @@ avec ce qu'elle remplace.
 
 | Date | Règle | Test |
 |---|---|---|
+| 18/12/2026 | La page des dépenses dit quelle part des tokens envoyés le cache du fournisseur a resservie, à prix réduit, et n'en dit rien quand il n'a rien resservi. La mise en cache elle-même reste celle des fournisseurs : Claude garde la consigne, les outils et le dernier message pendant cinq minutes, Gemini de lui-même. (À revoir par Arnaud.) | `AdminPagesTest::testSpendingSaysWhatShareOfTheTokensSentTheProviderCacheServedBackAndSaysNothingWithoutCache` |
 | 18/12/2026 | Les pages de suivi restent fermées tant que la sécurité de l'application n'accorde pas le droit qu'elle a nommé (`ROLE_ADMIN` par défaut) ; seule une application qui écrit `role: null` les garde elle-même. | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
 | 18/12/2026 | La page des appels se lit aussi par réponse : une ligne par réponse de l'assistant, ses appels comptés, leur durée et leur coût additionnés ; un appel hors réponse n'y compte pas. | `AdminPagesTest::testTheCallsCanBeListedByAnswerWithTheirCallsAddedUp` |
 | 18/12/2026 | La page d'un appel dit quelle version des réglages l'a servi : la dernière enregistrée avant lui. | `AdminPagesTest::testACallSaysWhichVersionOfTheSettingsServedIt` |

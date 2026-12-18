@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMissingReports;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
@@ -159,6 +160,19 @@ final class CommonToolsTest extends TestCase
         self::assertSame('drawing', $log->last()?->purpose);
     }
 
+    public function testAnImageDrawnDuringAConversationGoesToTheImageRoleWhateverPaceOrModelTheConversationChose(): void
+    {
+        $client = new MockModelClient(static fn () => new BinaryResult('PNG-BYTES', 'image/png'));
+        $log = new InMemoryCallLog();
+        $tool = $this->drawingTool($client, new KeptImages(), $log, $scope = new RunScope());
+
+        $said = $scope->during(DrawingPurpose::Drawing, new CallContext('anne', pace: 'rapide', quick: true, model: 'texte'), static fn (): string => $tool('Un phare'));
+
+        self::assertStringContainsString('Image créée (image-1)', $said);
+        self::assertSame('m', $log->last()?->model, 'la conversation parle au modèle de son allure, le dessin à celui du rôle image');
+        self::assertSame('anne', $log->last()->account, 'le dessin reste compté au compte de la conversation');
+    }
+
     public function testAnImageThatFailsIsSaidSimplyWithoutBreakingTheAnswer(): void
     {
         $client = new MockModelClient(static fn () => new TextResult('Je ne dessine pas.'));
@@ -172,18 +186,22 @@ final class CommonToolsTest extends TestCase
         self::assertSame('Le modèle n\'a pas rendu d\'image. Dis-le simplement à la personne.', $this->drawingTool($client, $store, new InMemoryCallLog())('Un phare'));
     }
 
-    private function drawingTool(MockModelClient $client, ImageStore $store, InMemoryCallLog $log): GenerateImageTool
+    private function drawingTool(MockModelClient $client, ImageStore $store, InMemoryCallLog $log, RunScope $scope = new RunScope()): GenerateImageTool
     {
         $platform = new Platform([new Provider('mock', [$client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
         $settings = new InMemorySettingsStore();
         $settings->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
             'zones' => ['default' => 'any'],
-            'roles' => ['standard' => ['model' => 'm'], 'image' => ['model' => 'm']],
-            'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 30.0]]]],
+            'roles' => ['standard' => ['model' => 'm'], 'light' => ['model' => 'texte'], 'image' => ['model' => 'm']],
+            'models' => [
+                'm' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 30.0]]],
+                'texte' => ['platform' => 'mock', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 5.0]]],
+            ],
+            'paces' => ['rapide' => ['label' => 'Rapide', 'role' => 'light']],
         ])));
         $clock = new MockClock('2026-12-17 10:00:00');
         $gateway = new Gateway($settings, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($log, $clock), $log, $clock);
 
-        return new GenerateImageTool($gateway, DrawingPurpose::Drawing, $store, new RunScope());
+        return new GenerateImageTool($gateway, DrawingPurpose::Drawing, $store, $scope);
     }
 }

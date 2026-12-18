@@ -322,6 +322,19 @@ final class AdminPagesTest extends TestCase
         self::assertStringNotContainsString('Pourquoi des appels', $this->content(), 'sans échec, la rubrique des raisons ne s\'affiche pas');
     }
 
+    public function testSpendingSaysWhatShareOfTheTokensSentTheProviderCacheServedBackAndSaysNothingWithoutCache(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+        $this->browser->request('GET', '/ia/depenses');
+        self::assertStringNotContainsString('relu dans le cache', $this->content(), 'sans rien de relu, la page ne parle pas du cache');
+
+        $this->log()->record(new CallRecord(Uuid::v7()->toRfc4122(), 'chat', Role::Standard, 'scripted-light', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 300, 0, 20, 0, 0, 500, Currency::Usd, 500, Currency::Usd, null, 'anne', null, null));
+        $this->browser->request('GET', '/ia/depenses');
+
+        self::assertStringContainsString('dont 60 % de l\'envoi relu dans le cache, à prix réduit', $this->content(), '300 tokens relus sur 500 envoyés en tout');
+    }
+
     public function testDatesThatCannotBeReadSayWhichPeriodThePageShowsInstead(): void
     {
         $this->boot();
@@ -347,6 +360,16 @@ final class AdminPagesTest extends TestCase
         self::assertSame(200, $this->statusCode(), strip_tags($this->content()));
         self::assertStringContainsString('Heure par heure', $this->content());
         self::assertCount(24, $this->browser->getCrawler()->filter('.app-chart-bar'));
+    }
+
+    public function testThePagesOpenWhenTheAssistantMayDelegateToHelpers(): void
+    {
+        $this->boot(synapse: ['common_tools' => ['ask_person', 'delegate']]);
+
+        foreach (['/ia/', '/ia/depenses', '/ia/outils'] as $page) {
+            $this->browser->request('GET', $page);
+            self::assertSame(200, $this->statusCode(), $page.' s\'ouvre quand les aides enveloppent les outils');
+        }
     }
 
     public function testTheToolsPageShowsWhatTheModelReadsAndOnlyTheEffectEachToolDeclares(): void

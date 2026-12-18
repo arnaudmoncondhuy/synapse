@@ -113,7 +113,7 @@
         <div class="app-stat">
             <p class="app-stat-label">Un appel coûte</p>
             <p class="app-stat-value app-tabular-nums">{{ per_call ?? '—' }}</p>
-            <p class="app-stat-hint">en moyenne</p>
+            <p class="app-stat-hint">en moyenne{% if cached %}, dont {{ cached }} % de l'envoi relu dans le cache, à prix réduit{% endif %}</p>
         </div>
         {% if monthly %}
             <div class="app-stat">

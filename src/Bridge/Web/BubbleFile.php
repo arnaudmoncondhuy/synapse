@@ -13,6 +13,7 @@ final readonly class BubbleFile
      * @param int         $place la place du fichier parmi les parties de son message
      * @param bool        $cited vrai pour un fichier de l'application, cité sans être copié
      * @param string|null $url   où l'application montre le fichier cité ; nulle quand elle n'en a pas
+     * @param bool        $made  vrai pour une image que l'IA a dessinée dans la conversation
      */
     public function __construct(
         public string $name,
@@ -22,6 +23,7 @@ final readonly class BubbleFile
         public bool $image,
         public bool $cited = false,
         public ?string $url = null,
+        public bool $made = false,
     ) {
     }
 }

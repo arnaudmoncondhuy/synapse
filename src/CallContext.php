@@ -63,6 +63,16 @@ final readonly class CallContext
     }
 
     /**
+     * Le même appel pour un usage qui a son propre rôle — dessiner, par exemple : il garde le
+     * compte, le sujet et la réponse dont il fait partie, mais ni l'allure, ni le passage rapide,
+     * ni le modèle choisis pour la conversation, qui le feraient partir chez un modèle de texte.
+     */
+    public function forOwnRole(): self
+    {
+        return new self($this->account, $this->subject, $this->run, $this->conversation, rehearsal: $this->rehearsal, background: $this->background);
+    }
+
+    /**
      * Le même appel, fait par le passage rapide de la réponse.
      */
     public function quickly(): self

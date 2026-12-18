@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\FileReference;
+use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
@@ -315,6 +316,7 @@ final readonly class ChatScreen
         $bubbles = [];
         $trace = [];
         $choices = [];
+        $drawn = [];
 
         foreach ($this->chat->messages($conversation, false) as $message) {
             if (MessageRole::Tool === $message->role) {
@@ -331,6 +333,11 @@ final readonly class ChatScreen
                 }
 
                 $trace[] = $this->traceLine($message->content);
+                $address = KeptImage::TOOL === ($call['name'] ?? null) && \is_string($message->content['result'] ?? null) ? KeptImage::addressIn($message->content['result']) : null;
+
+                if (null !== $address) {
+                    $drawn[] = new BubbleFile(KeptImage::MENTION, $conversation->id, $message->id, \count($drawn), true, true, $address, true);
+                }
 
                 continue;
             }
@@ -338,10 +345,15 @@ final readonly class ChatScreen
             if (MessageRole::User === $message->role) {
                 $trace = [];
                 $choices = [];
+                $drawn = [];
             }
 
             $text = MessageCodec::readable($message->role, $message->content);
             $files = array_map(fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/'), null !== $file['reference'], null === $file['reference'] ? null : $this->referenced?->url($file['reference'])), MessageCodec::attachments($message->role, $message->content));
+
+            if (MessageRole::User !== $message->role) {
+                $files = [...$files, ...$drawn];
+            }
 
             if ('' === trim($text) && [] === $files) {
                 continue;
@@ -349,9 +361,10 @@ final readonly class ChatScreen
 
             $bubbles[] = MessageRole::User === $message->role
                 ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text)
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))));
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))));
             $trace = [];
             $choices = [];
+            $drawn = [];
         }
 
         // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.

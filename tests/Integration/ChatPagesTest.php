@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
@@ -464,6 +465,32 @@ final class ChatPagesTest extends TestCase
 
         self::assertSame(['Le devis fait 174 €.'], array_map(static fn (Bubble $bubble): string => $bubble->text, $screen->earlierAnswers($kept)));
         self::assertSame('Combien d\'heures ?', $screen->lastAnswer($kept)?->text);
+    }
+
+    public function testAnImageTheAssistantDrewShowsInItsAnswerSayingItIsMadeByAnAiAndOnlyFromAnAddressAPageMayShow(): void
+    {
+        $thread = $this->thread('anne', 'Un dessin');
+        $at = new \DateTimeImmutable();
+        $draw = static fn (string $id): array => ['id' => $id, 'name' => KeptImage::TOOL, 'arguments' => ['prompt' => 'Un phare'], 'signature' => null];
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Dessine un phare']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => '', 'calls' => [$draw('c1'), $draw('c2'), $draw('c3')]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => $draw('c1'), 'result' => KeptImage::told('/images/phare.png')], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 3, MessageRole::Tool, ['call' => $draw('c2'), 'result' => KeptImage::told('//ailleurs.example/x.png')], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 4, MessageRole::Tool, ['call' => $draw('c3'), 'result' => KeptImage::told('javascript:alert(1)')], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 5, MessageRole::Assistant, ['text' => 'Voici un phare.', 'calls' => []], $at),
+        ]);
+
+        $this->browser->request('GET', '/assistant/fil', ['conversation' => $thread->id]);
+        $drawn = $this->browser->getCrawler()->filter('.app-chat-turn .synapse-made');
+
+        self::assertCount(1, $drawn, 'une adresse d\'un autre site, ou qui n\'en est pas une, ne se montre pas');
+        self::assertSame('/images/phare.png', $drawn->filter('img')->attr('src'));
+        self::assertSame(KeptImage::MENTION, $drawn->filter('img')->attr('alt'));
+        self::assertSame(KeptImage::MENTION, trim($drawn->filter('.synapse-made-mention')->text()), 'la mention se lit sous l\'image');
+        self::assertStringContainsString('Voici un phare.', $drawn->closest('.app-chat-turn')?->text() ?? '', 'l\'image se range dans la réponse qui suit son dessin');
+        self::assertSame('https://images.example/a.png', KeptImage::addressIn(KeptImage::told('https://images.example/a.png')));
+        self::assertNull(KeptImage::addressIn(KeptImage::told('http://images.example/a.png')), 'une adresse sans chiffrement ne se montre pas');
     }
 
     public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void

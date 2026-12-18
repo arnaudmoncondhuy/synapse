@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
+use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use Psr\Log\LoggerInterface;
@@ -27,7 +28,7 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
  * range là où l'application les montre.
  */
 #[ToolPermission(ToolPermission::ANYONE)]
-#[AsTool('generate_image', 'Crée une image (illustration, schéma, dessin, scène, photo réaliste) et la montre à la personne. À appeler quand elle demande de dessiner, illustrer ou montrer quelque chose en image. `prompt` : une description visuelle précise (sujet, décor, style, couleurs, cadrage). N\'y mets jamais le nom d\'une personne ni une information personnelle : seulement ce qui se voit. Une image par appel.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: true))]
+#[AsTool(KeptImage::TOOL, 'Crée une image (illustration, schéma, dessin, scène, photo réaliste) et la montre à la personne. À appeler quand elle demande de dessiner, illustrer ou montrer quelque chose en image. `prompt` : une description visuelle précise (sujet, décor, style, couleurs, cadrage). N\'y mets jamais le nom d\'une personne ni une information personnelle : seulement ce qui se voit. Une image par appel.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: true))]
 final readonly class GenerateImageTool implements LeavesNoTrace
 {
     public function __construct(
@@ -49,7 +50,7 @@ final readonly class GenerateImageTool implements LeavesNoTrace
                 $this->purpose,
                 new MessageBag(Message::ofUser($prompt)),
                 [],
-                $this->scope->context() ?? new CallContext(),
+                ($this->scope->context() ?? new CallContext())->forOwnRole(),
                 [Capability::ImageOutput],
             );
         } catch (\Throwable $failure) {
@@ -66,7 +67,7 @@ final readonly class GenerateImageTool implements LeavesNoTrace
 
         $reference = $this->images->keep($image->getContent(), $image->getMimeType() ?? 'image/png', $prompt);
 
-        return \sprintf('Image créée (%s) : elle s\'affiche dans la conversation, avec la mention qu\'elle est faite par une IA. N\'écris ni lien ni syntaxe d\'image, et ne la décris pas en détail : dis en une phrase ce que tu as dessiné.', $reference);
+        return KeptImage::told($reference);
     }
 
     private static function imageOf(ResultInterface $result): ?BinaryResult

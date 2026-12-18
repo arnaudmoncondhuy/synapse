@@ -16,6 +16,9 @@
         "strong": {
             "model": "claude-sonnet",
             "thinking": "high"
+        },
+        "image": {
+            "model": "demo-image"
         }
     },
     "models": {
@@ -76,6 +79,18 @@
                     "input": 1.0,
                     "output": 5.0,
                     "search": 10.0
+                }
+            ]
+        },
+        "demo-image": {
+            "platform": "demo.platform",
+            "family": "gemini",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.5,
+                    "output": 60.0
                 }
             ]
         }

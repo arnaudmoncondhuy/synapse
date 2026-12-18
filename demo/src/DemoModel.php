@@ -52,6 +52,13 @@ final class DemoModel
         $client = new MockModelClient(static function ($model, $payload, array $options): ResultInterface {
             $usage = new TokenUsage(promptTokens: 1200, completionTokens: 180);
 
+            if (['TEXT', 'IMAGE'] === ($options['generationConfig']['responseModalities'] ?? null)) {
+                $picture = new BinaryResult(self::picture(), 'image/png');
+                $picture->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 30, completionTokens: 1290));
+
+                return $picture;
+            }
+
             if (['AUDIO'] === ($options['generationConfig']['responseModalities'] ?? null)) {
                 $sound = new BinaryResult(self::tone(), 'audio/L16;rate=24000');
                 $sound->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 40, completionTokens: 300));
@@ -98,6 +105,28 @@ final class DemoModel
      * Deux notes brèves, en son brut de 16 bits : de quoi entendre que la lecture marche, sans
      * fournisseur.
      */
+    /**
+     * Un dégradé du bleu au orangé, dessiné point par point : la fausse image de la démonstration.
+     */
+    private static function picture(): string
+    {
+        [$width, $height] = [480, 300];
+        $rows = '';
+
+        for ($y = 0; $y < $height; ++$y) {
+            $rows .= "\0";
+            $mix = $y / ($height - 1);
+
+            for ($x = 0; $x < $width; ++$x) {
+                $rows .= \chr((int) (40 + 200 * $mix)).\chr((int) (70 + 80 * $mix)).\chr((int) (150 - 90 * $mix));
+            }
+        }
+
+        $chunk = static fn (string $type, string $data): string => pack('N', \strlen($data)).$type.$data.pack('N', crc32($type.$data));
+
+        return "\x89PNG\r\n\x1a\n".$chunk('IHDR', pack('NNCCCCC', $width, $height, 8, 2, 0, 0, 0)).$chunk('IDAT', (string) gzcompress($rows)).$chunk('IEND', '');
+    }
+
     private static function tone(): string
     {
         $pcm = '';
@@ -147,6 +176,9 @@ final class DemoModel
         $reference = strtoupper($found[0] ?? 'R-2026-031');
 
         return match (true) {
+            str_contains($after, 'Image créée') => 'Voici le dessin demandé : un ciel du soir au-dessus de l\'atelier.',
+            str_contains($after, 'generate_image') => 'Le dessin n\'a pas pu se faire cette fois.',
+            str_contains($said, 'dessine') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'generate_image', ['prompt' => 'Un ciel du soir au-dessus d\'un atelier de réparation']),
             str_contains($after, 'classée') => \sprintf('C\'est fait : la réparation **%s** est classée. Elle n\'apparaîtra plus dans les réparations en cours.', $reference),
             str_contains($after, 'close_record') => \sprintf('Entendu, je laisse la réparation **%s** ouverte.', $reference),
             str_contains($said, 'class') || str_contains($said, 'ferme') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'close_record', ['reference' => $reference]),

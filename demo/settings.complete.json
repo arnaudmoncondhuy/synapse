@@ -19,6 +19,9 @@
         "strong": {
             "model": "claude-sonnet",
             "thinking": "high"
+        },
+        "image": {
+            "model": "gemini-image"
         }
     },
     "models": {
@@ -109,6 +112,20 @@
                     "input": 1.5,
                     "output": 7.5,
                     "search": 14.0
+                }
+            ]
+        },
+        "gemini-image": {
+            "model": "gemini-3.1-flash-image",
+            "platform": "synapse.platform.vertexai",
+            "family": "gemini",
+            "region": "global",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.5,
+                    "output": 60.0
                 }
             ]
         }

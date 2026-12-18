@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\CloseRecordTool;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\ListRecordsTool;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\LookUpRecordTool;
+use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Symfony\AI\Platform\Bridge\Anthropic\Factory;
@@ -97,7 +98,8 @@ final class DemoKernel extends Kernel
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig', 'wake_word' => 'Synapse, Synaps'],
             'speech_purpose' => DemoPurpose::Voice->value,
-            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate'],
+            'image_purpose' => DemoPurpose::Image->value,
+            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate', 'generate_image'],
             'working_hours' => ['timezone' => 'Europe/Paris', 'days' => [1, 2, 3, 4, 5, 6], 'from' => '08:00', 'to' => '18:00'],
             'referenced_files' => DemoFiles::class,
             'tool_places' => [
@@ -106,6 +108,7 @@ final class DemoKernel extends Kernel
                 'list_records' => ['atelier'],
                 'find_free_slots' => ['atelier'],
                 'delegate' => ['atelier'],
+                'generate_image' => ['atelier'],
                 'ask_person' => ['dossier', 'atelier'],
                 'read_attachment' => ['dossier', 'atelier'],
                 'report_missing' => ['dossier', 'atelier'],
@@ -126,6 +129,8 @@ final class DemoKernel extends Kernel
         $services->set(DemoBusyTimes::class);
         $services->alias(BusyTimes::class, DemoBusyTimes::class);
         $services->set(DemoWake::class);
+        $services->set(DemoImages::class)->args(['%kernel.project_dir%/var/images']);
+        $services->alias(ImageStore::class, DemoImages::class);
         $services->set('demo.platform', Platform::class)->factory([DemoModel::class, 'create']);
 
         if (null !== $key) {
@@ -188,6 +193,7 @@ final class DemoKernel extends Kernel
         $routes->import('@DesignSystemBundle/config/routes.php')->prefix('/styleguide');
         $routes->add('demo_home', '/')->controller([DemoController::class, 'home']);
         $routes->add('demo_repairs', '/reparations')->controller([DemoController::class, 'repairs']);
+        $routes->add('demo_image', '/images/{name}')->controller([DemoController::class, 'image'])->requirements(['name' => '[0-9a-f-]{36}\\.(png|jpg|webp)'])->methods(['GET']);
         $routes->add('demo_repair', '/reparations/{reference}')->controller([DemoController::class, 'repair'])->requirements(['reference' => 'R-\d{4}-\d{3}']);
     }
 }

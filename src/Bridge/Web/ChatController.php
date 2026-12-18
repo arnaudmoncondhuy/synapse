@@ -409,9 +409,11 @@ final readonly class ChatController
                 'spoken' => VoiceLine::of($answer->text()),
                 'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $last->sources ?? []]),
                 'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
+                'drawn' => self::drawn($twig, $last->files ?? []),
                 'before' => array_map(static fn (Bubble $bubble): array => [
                     'html' => $bubble->html,
                     'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $bubble->trace]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $bubble->sources]),
+                    'drawn' => self::drawn($twig, $bubble->files),
                 ], null === $kept ? [] : $screen->earlierAnswers($kept)),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
@@ -527,5 +529,15 @@ final readonly class ChatController
         $plain = preg_replace('/[^\x20-\x7e]|[\/\\\\%"]/', '_', $name) ?? '';
 
         return '' === $plain ? 'fichier' : $plain;
+    }
+
+    /**
+     * Les images que l'IA a dessinées pour une réponse, rendues comme la page les montre.
+     *
+     * @param list<BubbleFile> $files
+     */
+    private static function drawn(Environment $twig, array $files): string
+    {
+        return implode('', array_map(static fn (BubbleFile $file): string => $twig->render('@Synapse/chat/elements/_file.html.twig', ['name' => $file->name, 'url' => $file->url, 'image' => true, 'made' => true]), array_filter($files, static fn (BubbleFile $file): bool => $file->made)));
     }
 }

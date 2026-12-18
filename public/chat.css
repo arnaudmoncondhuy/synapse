@@ -178,6 +178,29 @@
     object-fit: cover;
 }
 
+/* Une image que l'IA a dessinée est la réponse même : elle se montre en grand, dans ses
+   proportions, et dit dessous qu'elle est faite par une IA. */
+.synapse-made {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-2xs);
+    max-width: calc(var(--app-touch) * 9);
+}
+
+.synapse-made-image {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius);
+    background: var(--app-raised);
+}
+
+.synapse-made-mention {
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-xs);
+}
+
 .synapse-composer-tile {
     --synapse-tile-size: calc(var(--app-touch) * 1.75);
 }

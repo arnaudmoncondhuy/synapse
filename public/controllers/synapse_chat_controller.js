@@ -835,11 +835,13 @@ export default class extends Controller {
 
                     state.bubble.querySelector('[data-slot="trace"]').innerHTML = event.data.trace ?? '';
                     state.bubble.querySelector('[data-slot="choices"]').innerHTML = event.data.choices ?? '';
+                    this.fillDrawn(state.bubble, event.data.drawn ?? '');
 
                     (event.data.before ?? []).forEach((earlier) => {
                         const bubble = this.bubble(this.theirsTemplateTarget);
                         bubble.querySelector('[data-slot="text"]').innerHTML = earlier.html;
                         bubble.querySelector('[data-slot="trace"]').innerHTML = earlier.trace;
+                        this.fillDrawn(bubble, earlier.drawn ?? '');
                         state.bubble.before(bubble);
                     });
                 }
@@ -942,6 +944,13 @@ export default class extends Controller {
      * l'ordinateur de la personne jusqu'au prochain affichage du fil ; un fichier cité garde celle
      * que l'application lui donne.
      */
+    /** Les images que l'IA a dessinées pour cette réponse, telles que la page les a rendues. */
+    fillDrawn(bubble, html) {
+        const list = bubble.querySelector('[data-slot="files"]');
+        list.innerHTML = html;
+        list.hidden = html.trim() === '';
+    }
+
     fillFiles(bubble, files) {
         const list = bubble.querySelector('[data-slot="files"]');
         list.replaceChildren(...files.map((file) => {
