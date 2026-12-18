@@ -17,4 +17,7 @@ enum Capability: string
 
     /** Rendre une image, et pas seulement du texte. */
     case ImageOutput = 'image_output';
+
+    /** Rendre de la voix : le texte de la demande, lu à voix haute. */
+    case SpeechOutput = 'speech_output';
 }

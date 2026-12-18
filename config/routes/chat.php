@@ -52,6 +52,10 @@ return static function (RoutingConfigurator $routes): void {
         ->controller([ChatController::class, 'send'])
         ->methods(['POST']);
 
+    $routes->add('synapse_chat_speech', '/voix')
+        ->controller([ChatController::class, 'speak'])
+        ->methods(['POST']);
+
     $routes->add('synapse_chat_decide', '/{id}/decision')
         ->controller([ChatController::class, 'decide'])
         ->methods(['POST'])

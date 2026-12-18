@@ -60,7 +60,7 @@ final readonly class Settings
          *     currency: string,
          *     exchange_rates: array<string, float>,
          *     roles: array<string, array{model: non-empty-string, fallbacks?: list<non-empty-string>, thinking: ?string}>,
-         *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
+         *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>},
@@ -156,8 +156,8 @@ final readonly class Settings
     }
 
     /**
-     * @param non-empty-string                                                                                                                                                                                                                                         $name
-     * @param array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>} $model
+     * @param non-empty-string                                                                                                                                                                                                                                                          $name
+     * @param array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>} $model
      */
     private static function routeOf(string $name, array $model, ?Thinking $thinking): ModelRoute
     {
@@ -181,6 +181,7 @@ final readonly class Settings
             $thinking,
             $name,
             null === $retires ? null : new \DateTimeImmutable($retires),
+            '' === ($model['voice'] ?? '') ? null : (string) $model['voice'],
         );
     }
 
@@ -262,7 +263,7 @@ final readonly class Settings
      */
     public function model(string $name): ?ModelRoute
     {
-        /** @var array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}> $models */
+        /** @var array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}> $models */
         $models = $this->document['models'];
 
         return isset($models[$name]) && '' !== $name ? self::routeOf($name, $models[$name], null) : null;

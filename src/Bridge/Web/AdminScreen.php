@@ -62,6 +62,7 @@ final readonly class AdminScreen
         'standard' => 'ordinaire',
         'strong' => 'fort',
         'image' => 'image',
+        'voice' => 'voix',
     ];
 
     public const array THINKING = [

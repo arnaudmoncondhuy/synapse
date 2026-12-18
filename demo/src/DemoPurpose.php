@@ -11,8 +11,13 @@ enum DemoPurpose: string implements Purpose
 {
     case Chat = 'assistant.chat';
 
+    case Voice = 'assistant.voix';
+
     public function role(): Role
     {
-        return Role::Standard;
+        return match ($this) {
+            self::Chat => Role::Standard,
+            self::Voice => Role::Voice,
+        };
     }
 }

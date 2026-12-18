@@ -15,6 +15,7 @@ final readonly class ModelRoute
      * @param string              $platform l'identifiant du service de la plateforme qui le sert
      * @param string              $name     le nom du modèle dans les réglages
      * @param ?\DateTimeImmutable $retires  le jour où le fournisseur le retire, s'il est annoncé
+     * @param ?string             $voice    la voix d'un modèle qui parle, sous le nom de son fournisseur
      */
     public function __construct(
         public string $model,
@@ -25,6 +26,7 @@ final readonly class ModelRoute
         public ?Thinking $thinking,
         public string $name = '',
         public ?\DateTimeImmutable $retires = null,
+        public ?string $voice = null,
     ) {
     }
 
@@ -33,7 +35,7 @@ final readonly class ModelRoute
      */
     public function thinking(Thinking $level): self
     {
-        return new self($this->model, $this->platform, $this->family, $this->region, $this->tariff, $level, $this->name, $this->retires);
+        return new self($this->model, $this->platform, $this->family, $this->region, $this->tariff, $level, $this->name, $this->retires, $this->voice);
     }
 
     public function isRetiredAt(\DateTimeImmutable $day): bool

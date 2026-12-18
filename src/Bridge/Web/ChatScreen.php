@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
+use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
@@ -42,6 +43,7 @@ final readonly class ChatScreen
         private ?ChatOpenings $openings = null,
         private ?Features $features = null,
         private ?SettingsStore $settings = null,
+        private ?Speaker $speaker = null,
     ) {
     }
 
@@ -79,6 +81,7 @@ final readonly class ChatScreen
             $this->chat->now(),
             null === $shown ? $this->openings?->abilities($subject) ?? [] : [],
             $this->paceChoices($subject, null === $shown ? $this->lastPace($conversations) : $shown->pace),
+            null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account()),
         );
     }
 

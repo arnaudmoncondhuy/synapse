@@ -29,6 +29,16 @@ const TIME_AFTER = 3;
 const SAFE_LINK = /^(https?:|mailto:|\/(?!\/)|#)/i;
 const PLACEHOLDER = '00000000-0000-0000-0000-000000000000';
 
+// La reconnaissance de la parole du navigateur, là où il en a une.
+const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
+
+// La réponse sans la phrase écrite pour être dite ; tant que sa balise n'est pas refermée, ce qui
+// la suit est encore cette phrase, et ne s'affiche pas.
+const withoutVoice = (text) => text
+    .replace(/<voix>[\s\S]*?<\/voix>\s*/, '')
+    .replace(/<voix>[\s\S]*$/, '')
+    .replace(/<\/?voix>/g, '');
+
 const escape = (text) => String(text).replace(/[&<>"']/g, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[character]));
@@ -62,7 +72,7 @@ export default class extends Controller {
         'body', 'log', 'blank', 'step', 'stepLabel', 'stepTime', 'error', 'errorText', 'retry', 'stopButton',
         'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
         'form', 'input', 'files', 'chosen', 'chosenTemplate', 'chosenImageTemplate', 'fileTemplate', 'imageTemplate', 'sendButton', 'conversationField',
-        'title', 'list', 'drawer', 'panel', 'paceLabel',
+        'title', 'list', 'drawer', 'panel', 'paceLabel', 'micButton', 'spokenField',
     ];
 
     static values = {
@@ -95,11 +105,17 @@ export default class extends Controller {
         this.restoreDraft();
         this.scrollDown();
         this.followIfAnswering();
+
+        if (this.hasMicButtonTarget && Recognition) {
+            this.micButtonTarget.hidden = false;
+        }
     }
 
     disconnect() {
         this.unfollow();
         this.stopClock();
+        this.listening?.abort();
+        this.silence();
 
         if (this.asked) {
             window.removeEventListener('synapse:toggle-panel', this.asked);
@@ -410,6 +426,78 @@ export default class extends Controller {
         window.dispatchEvent(new CustomEvent('synapse:answered', { detail: { conversation: this.conversationValue, ...detail } }));
     }
 
+    // La dictée : ce que le navigateur entend s'écrit dans la saisie, et le message part seul à la
+    // fin, marqué comme dicté. Un second appui l'arrête.
+    dictate() {
+        if (this.listening) {
+            this.listening.stop();
+
+            return;
+        }
+
+        const listening = new Recognition();
+        const before = this.inputTarget.value.trim();
+        let heard = '';
+
+        listening.lang = document.documentElement.lang || 'fr-FR';
+        listening.interimResults = true;
+        listening.onresult = (event) => {
+            heard = [...event.results].map((result) => result[0].transcript).join(' ').trim();
+            this.inputTarget.value = [before, heard].filter((part) => part !== '').join(' ');
+            this.typed();
+        };
+        listening.onend = () => {
+            this.listening = null;
+            this.micButtonTarget.setAttribute('aria-pressed', 'false');
+
+            if (heard !== '' && this.hasSpokenFieldTarget) {
+                this.spokenFieldTarget.value = '1';
+                this.formTarget.requestSubmit();
+            }
+        };
+        listening.onerror = () => {
+            heard = '';
+        };
+
+        this.silence();
+        this.listening = listening;
+        this.micButtonTarget.setAttribute('aria-pressed', 'true');
+        listening.start();
+    }
+
+    // La phrase courte d'une réponse à un message dicté, lue à voix haute.
+    async speak(text) {
+        if (!this.hasMicButtonTarget) {
+            return;
+        }
+
+        const body = new FormData();
+        body.append('_token', this.formTarget.querySelector('[name="_token"]').value);
+        body.append('text', text);
+
+        try {
+            const response = await fetch(this.micButtonTarget.dataset.speechUrl, { method: 'POST', body });
+
+            if (!response.ok) {
+                return;
+            }
+
+            this.silence();
+            this.voice = new Audio(URL.createObjectURL(await response.blob()));
+            await this.voice.play();
+        } catch {
+            // Une lecture qui échoue laisse la réponse écrite, qui suffit.
+        }
+    }
+
+    silence() {
+        if (this.voice) {
+            this.voice.pause();
+            URL.revokeObjectURL(this.voice.src);
+            this.voice = null;
+        }
+    }
+
     send(event) {
         event.preventDefault();
 
@@ -422,6 +510,13 @@ export default class extends Controller {
 
         const body = new FormData(this.formTarget);
         files.forEach((file) => body.append('files[]', file, file.name));
+        this.speakNext = body.get('spoken') === '1';
+
+        if (this.hasSpokenFieldTarget) {
+            this.spokenFieldTarget.value = '0';
+        }
+
+        this.silence();
 
         const bubble = this.bubble(this.mineTemplateTarget);
         bubble.querySelector('[data-slot="text"]').textContent = text;
@@ -693,7 +788,7 @@ export default class extends Controller {
             case 'text':
                 state.bubble ??= this.bubble(this.theirsTemplateTarget);
                 state.text += event.data.text;
-                state.bubble.querySelector('[data-slot="text"]').innerHTML = markdown.parse(state.text);
+                state.bubble.querySelector('[data-slot="text"]').innerHTML = markdown.parse(withoutVoice(state.text));
                 this.stepTarget.hidden = true;
                 break;
             case 'done':
@@ -709,6 +804,12 @@ export default class extends Controller {
                 }
 
                 (event.data.pending ?? []).forEach((gesture) => this.addGesture(gesture));
+
+                if (this.speakNext && event.data.spoken) {
+                    this.speak(event.data.spoken);
+                }
+
+                this.speakNext = false;
 
                 if (event.data.title) {
                     this.retitle(event.data.title);

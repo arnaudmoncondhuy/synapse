@@ -87,6 +87,7 @@ final class DemoKernel extends Kernel
             'platforms' => null === $key ? ['demo.platform'] : ['demo.platform', 'demo.anthropic'],
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
+            'speech_purpose' => DemoPurpose::Voice->value,
             'common_tools' => ['ask_person', 'read_attachment', 'report_missing'],
             'tool_places' => [
                 'close_record' => ['dossier'],

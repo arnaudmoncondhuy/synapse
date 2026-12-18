@@ -326,6 +326,7 @@
     gap: var(--app-space-2xs);
     color: var(--app-ink-muted);
     font-size: var(--app-text-sm);
+    font-weight: inherit;
 }
 
 .synapse-pace .app-menu-item .synapse-icon {
@@ -343,4 +344,10 @@
 
 .synapse-pace .app-menu-item:has(input:focus-visible) {
     box-shadow: var(--app-shadow-focus);
+}
+
+/* Le micro qui écoute : l'état est dit par `aria-pressed`, que la teinte double. */
+.app-btn.synapse-mic[aria-pressed="true"] {
+    background: var(--app-accent-soft);
+    color: var(--app-accent-ink);
 }

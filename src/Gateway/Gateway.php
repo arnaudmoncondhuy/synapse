@@ -296,7 +296,7 @@ final readonly class Gateway
             $settings = array_replace_recursive(
                 isset($options['max_tokens']) ? [] : FamilyDialect::defaultOptions($route->family),
                 null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, $route->thinking),
-                FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities),
+                FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities, $route->voice),
             );
 
             $platform = $this->platforms->get($route->platform);

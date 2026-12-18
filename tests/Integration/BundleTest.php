@@ -486,6 +486,18 @@ final class BundleTest extends TestCase
         }
     }
 
+    public function testThePurposeThatSpeaksMustAskForTheVoiceRole(): void
+    {
+        $this->kernel = new SynapseTestKernel(['speech_purpose' => 'chat']);
+
+        try {
+            $this->kernel->boot();
+            self::fail('L\'application ne doit pas démarrer.');
+        } catch (InvalidConfigurationException $refusal) {
+            self::assertStringContainsString('doit demander le rôle « voice »', $refusal->getMessage());
+        }
+    }
+
     public function testAnApplicationWhosePurposesAreNotTextValuesDoesNotStart(): void
     {
         $this->kernel = new SynapseTestKernel(['purposes' => IntPurpose::class]);

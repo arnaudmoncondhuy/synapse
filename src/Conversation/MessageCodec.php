@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
+use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
@@ -56,7 +57,8 @@ final class MessageCodec
     }
 
     /**
-     * Une réponse sans texte ni appel d'outil ne s'écrit pas : relue, elle serait un message vide,
+     * La phrase écrite pour être dite ne s'écrit pas : le modèle qui relit le fil ne la reprend
+     * pas. Une réponse sans texte ni appel d'outil ne s'écrit pas : relue, elle serait un message vide,
      * que certains fournisseurs refusent. Ce que le modèle a pensé ne s'écrit que devant des appels
      * d'outils, où il le demande pour continuer.
      *
@@ -64,7 +66,7 @@ final class MessageCodec
      */
     private static function assistantContent(AssistantMessage $message): ?array
     {
-        $text = $message->asText() ?? '';
+        $text = VoiceLine::removedFrom($message->asText() ?? '');
         $calls = array_map(self::call(...), $message->getToolCalls());
 
         if ('' === trim($text) && [] === $calls) {

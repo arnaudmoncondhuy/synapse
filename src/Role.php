@@ -23,4 +23,7 @@ enum Role: string
 
     /** Dessiner : un modèle qui rend des images. */
     case Image = 'image';
+
+    /** Parler : un modèle qui lit un texte à voix haute. */
+    case Voice = 'voice';
 }

@@ -3,6 +3,9 @@
         "default": "any"
     },
     "roles": {
+        "voice": {
+            "model": "demo-voice"
+        },
         "light": {
             "model": "claude-haiku"
         },
@@ -16,6 +19,19 @@
         }
     },
     "models": {
+        "demo-voice": {
+            "platform": "demo.platform",
+            "family": "gemini",
+            "voice": "Sulafat",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.5,
+                    "output": 10.0
+                }
+            ]
+        },
         "claude-haiku": {
             "model": "claude-haiku-5-5",
             "platform": "demo.anthropic",

@@ -6,13 +6,19 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
+use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
+use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageThumbnail;
+use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
@@ -78,7 +84,43 @@ final readonly class ChatController
         private string $layout,
         private ?Pulse $pulse = null,
         private LoggerInterface $logger = new NullLogger(),
+        private ?Speaker $speaker = null,
+        private ?Features $features = null,
     ) {
+    }
+
+    /**
+     * La phrase d'une réponse, lue à voix haute : un fichier WAV. Introuvable là où la voix n'est
+     * pas offerte à la personne.
+     */
+    public function speak(Request $request): Response
+    {
+        if (!$this->tokenValid($request)) {
+            return self::refused(self::EXPIRED, Response::HTTP_FORBIDDEN);
+        }
+
+        $account = $this->setup->account();
+
+        if (null === $this->speaker || false === $this->features?->enabled(Feature::Voice, $account)) {
+            throw new NotFoundHttpException();
+        }
+
+        try {
+            $sound = $this->speaker->say($request->request->getString('text'), new CallContext($account));
+        } catch (CeilingReached) {
+            return self::refused('La lecture à voix haute a atteint son plafond de dépense.', Response::HTTP_TOO_MANY_REQUESTS);
+        } catch (\Throwable $failure) {
+            // Le texte lu ne s'écrit jamais au journal : il peut porter des données personnelles.
+            $this->logger->warning('La lecture à voix haute a échoué : {error}.', ['error' => $failure::class]);
+
+            return self::refused('La lecture à voix haute est indisponible.', Response::HTTP_BAD_GATEWAY);
+        }
+
+        if (null === $sound) {
+            return self::refused('Il n\'y a rien à lire.');
+        }
+
+        return new Response($sound, Response::HTTP_OK, ['Content-Type' => 'audio/wav', 'Cache-Control' => 'no-store']);
     }
 
     public function page(Request $request): Response
@@ -158,7 +200,13 @@ final readonly class ChatController
         }
 
         $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
-        $live = $this->chat->say($conversation, $said, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
+        $instructions = $this->setup->instructions($conversation);
+
+        if ($request->request->getBoolean('spoken') && $this->voiceOffered()) {
+            $instructions = trim($instructions."\n\n".VoiceLine::INSTRUCTION);
+        }
+
+        $live = $this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
 
         return $this->live($live, $conversation);
     }
@@ -317,7 +365,8 @@ final readonly class ChatController
             $last = null === $kept ? null : $screen->lastAnswer($kept);
 
             return [
-                'html' => $screen->answerHtml($answer->text()),
+                'html' => $screen->answerHtml(VoiceLine::removedFrom($answer->text())),
+                'spoken' => VoiceLine::of($answer->text()),
                 'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]),
                 'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
                 'conversation' => $id,
@@ -327,6 +376,11 @@ final readonly class ChatController
         $response->headers->set('Synapse-Conversation', $id);
 
         return $response;
+    }
+
+    private function voiceOffered(): bool
+    {
+        return null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account());
     }
 
     private function view(Request $request): ChatView

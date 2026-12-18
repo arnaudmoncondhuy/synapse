@@ -117,7 +117,7 @@ final class FamilyDialect
      *
      * @throws UnsupportedCapability
      */
-    public static function capabilityOptions(Family $family, string $model, array $capabilities): array
+    public static function capabilityOptions(Family $family, string $model, array $capabilities, ?string $voice = null): array
     {
         $tools = [];
         $options = [];
@@ -125,6 +125,16 @@ final class FamilyDialect
         foreach ($capabilities as $capability) {
             if ([Family::Gemini, Capability::ImageOutput] === [$family, $capability]) {
                 $options['generationConfig']['responseModalities'] = ['TEXT', 'IMAGE'];
+
+                continue;
+            }
+
+            if ([Family::Gemini, Capability::SpeechOutput] === [$family, $capability]) {
+                $options['generationConfig']['responseModalities'] = ['AUDIO'];
+
+                if (null !== $voice) {
+                    $options['generationConfig']['speechConfig']['voiceConfig']['prebuiltVoiceConfig']['voiceName'] = $voice;
+                }
 
                 continue;
             }

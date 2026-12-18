@@ -3,6 +3,9 @@
         "default": "any"
     },
     "roles": {
+        "voice": {
+            "model": "demo-voice"
+        },
         "light": {
             "model": "demo-model"
         },
@@ -14,6 +17,19 @@
         }
     },
     "models": {
+        "demo-voice": {
+            "platform": "demo.platform",
+            "family": "gemini",
+            "voice": "Sulafat",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.5,
+                    "output": 10.0
+                }
+            ]
+        },
         "demo-model": {
             "platform": "demo.platform",
             "family": "claude",

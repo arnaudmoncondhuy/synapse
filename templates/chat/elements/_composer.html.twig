@@ -11,6 +11,10 @@
     haut, choisit celle du fil : des boutons radio, que le formulaire envoie avec le message ; il
     dit aussi où vont les données, si toutes les allures ne les gardent pas au même endroit.
 
+    Là où la personne a la voix, un micro dicte le message, qui part seul à la fin de la dictée ;
+    la réponse à un message dicté lit sa phrase courte à voix haute. Le micro ne se montre que si
+    le navigateur sait écouter.
+
     Entrée envoie, Maj + Entrée passe à la ligne. Une capture collée dans le champ, ou un fichier
     déposé sur la fenêtre, se joint comme par le trombone. Ce qui est écrit et pas encore envoyé
     se garde dans le navigateur, et revient quand on rouvre la conversation.
@@ -23,6 +27,9 @@
     <input type="hidden" name="_token" value="{{ synapse_chat_token() }}">
     <input type="hidden" name="subject" value="{{ chat.subject }}">
     <input type="hidden" name="conversation" value="{{ chat.conversation ? chat.conversation.id : '' }}" data-synapse-chat-target="conversationField">
+    {% if chat.voice %}
+        <input type="hidden" name="spoken" value="0" data-synapse-chat-target="spokenField">
+    {% endif %}
 
     <ul class="app-chat-files synapse-chosen" data-synapse-chat-target="chosen" hidden></ul>
     <template data-synapse-chat-target="chosenTemplate">
@@ -75,10 +82,16 @@
                 </details>
             {% endif %}
         </div>
-        <button type="button" class="app-btn" data-icon aria-label="Arrêter la réponse" data-tooltip="Arrêter la réponse"
-                data-synapse-chat-target="stopButton" data-action="synapse-chat#stop" hidden>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'square'}, with_context = false) }}</button>
-        <button type="submit" class="app-btn" data-tone="accent" data-icon aria-label="Envoyer" data-tooltip="Envoyer (Entrée) — Maj + Entrée pour aller à la ligne"
-                data-synapse-chat-target="sendButton" disabled>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'send'}, with_context = false) }}</button>
+        <div class="app-row">
+            {% if chat.voice %}
+                <button type="button" class="app-btn synapse-mic" data-variant="ghost" data-icon aria-label="Dicter le message" aria-pressed="false" data-tooltip="Dicter le message"
+                        data-synapse-chat-target="micButton" data-speech-url="{{ path('synapse_chat_speech') }}" data-action="synapse-chat#dictate" hidden>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'mic'}, with_context = false) }}</button>
+            {% endif %}
+            <button type="button" class="app-btn" data-icon aria-label="Arrêter la réponse" data-tooltip="Arrêter la réponse"
+                    data-synapse-chat-target="stopButton" data-action="synapse-chat#stop" hidden>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'square'}, with_context = false) }}</button>
+            <button type="submit" class="app-btn" data-tone="accent" data-icon aria-label="Envoyer" data-tooltip="Envoyer (Entrée) — Maj + Entrée pour aller à la ligne"
+                    data-synapse-chat-target="sendButton" disabled>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'send'}, with_context = false) }}</button>
+        </div>
     </div>
 </form>
 <p class="app-chat-note synapse-caution">L'assistant peut se tromper. Vérifiez ce qui compte.</p>

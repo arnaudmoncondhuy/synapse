@@ -8,6 +8,7 @@ use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
@@ -49,8 +50,20 @@ final class DemoModel
     public static function create(): Platform
     {
         $client = new MockModelClient(static function ($model, $payload, array $options): ResultInterface {
-            $text = self::answer(\is_array($payload) ? $payload : []);
             $usage = new TokenUsage(promptTokens: 1200, completionTokens: 180);
+
+            if (['AUDIO'] === ($options['generationConfig']['responseModalities'] ?? null)) {
+                $sound = new BinaryResult(self::tone(), 'audio/L16;rate=24000');
+                $sound->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 40, completionTokens: 300));
+
+                return $sound;
+            }
+
+            $text = self::answer(\is_array($payload) ? $payload : []);
+
+            if (\is_string($text) && str_contains((string) json_encode($payload, \JSON_UNESCAPED_UNICODE), 'LUE À VOIX HAUTE')) {
+                $text = '<voix>Voici ma réponse, lue à voix haute par la fausse voix de la démonstration.</voix>'.$text;
+            }
 
             if (true !== ($options['stream'] ?? false)) {
                 $result = new TextResult(\is_string($text) ? $text : '');
@@ -79,6 +92,24 @@ final class DemoModel
             [new Provider('demo', [$client], [new MockResultConverter()], new FallbackModelCatalog())],
             new CatalogBasedModelRouter(),
         );
+    }
+
+    /**
+     * Deux notes brèves, en son brut de 16 bits : de quoi entendre que la lecture marche, sans
+     * fournisseur.
+     */
+    private static function tone(): string
+    {
+        $pcm = '';
+
+        foreach ([523.25, 659.25] as $frequency) {
+            for ($sample = 0; $sample < 7200; ++$sample) {
+                $fade = min(1.0, $sample / 600, (7200 - $sample) / 600);
+                $pcm .= pack('v', (int) (sin(2 * \M_PI * $frequency * $sample / 24000) * 9000 * $fade) & 0xFFFF);
+            }
+        }
+
+        return $pcm;
     }
 
     /**

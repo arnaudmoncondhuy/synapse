@@ -93,6 +93,7 @@ final class SettingsSchema
                         ->scalarNode('platform')->info('L\'identifiant du service de la plateforme Symfony AI qui sert ce modèle.')->isRequired()->cannotBeEmpty()->end()
                         ->enumNode('family')->info('La famille du modèle, qui dit comment il compte et comment il entend la réflexion.')->values($families)->isRequired()->end()
                         ->scalarNode('region')->info('La région qui le sert : « eu », « europe-west4 », « global »… Une plateforme régionale l\'appelle là ; pour une autre, elle doit dire celle que sa plateforme sert. Elle décide de la zone des données, et du tarif : Google facture « global » et les autres régions à deux prix.')->defaultNull()->end()
+                        ->scalarNode('voice')->info('La voix d\'un modèle qui parle, sous le nom que lui donne son fournisseur : « Sulafat »… Nul : celle du fournisseur.')->defaultNull()->end()
                         ->scalarNode('retires')->info('Le jour où le fournisseur retire ce modèle, en AAAA-MM-JJ, s\'il est annoncé. Dès ce jour, ses replis le remplacent.')->defaultNull()->end()
                         ->arrayNode('prices')
                             ->info('Ses prix successifs, au plein tarif, par million de tokens.')

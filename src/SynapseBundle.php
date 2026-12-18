@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
@@ -178,6 +179,10 @@ final class SynapseBundle extends AbstractBundle
                     ->info('Le dossier des fiches de méthode, un fichier Markdown par fiche, que lit l\'outil read_guide.')
                     ->defaultNull()
                 ->end()
+                ->scalarNode('speech_purpose')
+                    ->info('La valeur de l\'usage qui lit les réponses à voix haute, dont le rôle est « voice ». Nul : la fenêtre ne parle pas.')
+                    ->defaultNull()
+                ->end()
                 ->scalarNode('image_purpose')
                     ->info('La valeur de l\'usage qui dessine les images, dont le rôle est « image », pour l\'outil generate_image.')
                     ->defaultNull()
@@ -289,11 +294,11 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose'])];
+        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose'])];
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
@@ -385,6 +390,12 @@ final class SynapseBundle extends AbstractBundle
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
 
         $this->loadAgent($config, $services, $clock);
+
+        if (null !== $config['speech_purpose']) {
+            $services->set(Speaker::class)
+                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']])]);
+        }
+
         $this->loadChat($config['chat'], $config['admin']['role'], $services);
         $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock);
 
@@ -599,7 +610,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(ChatSetup::class, $chat['setup']);
         $services->set(Markdown::class);
         $services->set(ChatScreen::class)
-            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class)]);
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid()]);
         $services->set(ChatExtension::class)
             ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');
@@ -615,6 +626,8 @@ final class SynapseBundle extends AbstractBundle
                 $chat['layout'],
                 service(Pulse::class),
                 service('logger')->nullOnInvalid(),
+                service(Speaker::class)->nullOnInvalid(),
+                service(Features::class),
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
@@ -707,6 +720,24 @@ final class SynapseBundle extends AbstractBundle
         }
 
         return Role::Image === $purpose->role() ? [\sprintf('L\'usage « %s », qui résume les fils, doit demander un rôle qui écrit du texte.', $value)] : [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function speechPurposeFaults(mixed $purposes, ?string $value): array
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return [];
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return [\sprintf('synapse.speech_purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes)];
+        }
+
+        return Role::Voice === $purpose->role() ? [] : [\sprintf('L\'usage « %s », qui lit les réponses à voix haute, doit demander le rôle « voice ».', $value)];
     }
 
     /**

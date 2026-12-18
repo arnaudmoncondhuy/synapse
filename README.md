@@ -435,9 +435,28 @@ outils de la réponse pour savoir quand passer la main. Les deux appels se compt
 réponse. Le soin d'une réponse qui ne passe pas par la fenêtre, lui, se déclare par l'usage de
 l'appel : son rôle, ses allers-retours (`purposes.<usage>.rounds`) et son plafond.
 
+### La voix
+
+Une application qui nomme l'usage de la lecture à voix haute (`speech_purpose`, un usage dont le
+rôle est `voice`) offre la voix dans sa fenêtre :
+
+```yaml
+synapse:
+    speech_purpose: assistant.voix
+```
+
+Le rôle `voice` nomme un modèle qui parle — un Gemini « tts » — et sa voix (`models.<nom>.voice`,
+« Sulafat » par exemple). Un micro se pose alors dans la barre de saisie, si le navigateur sait
+écouter : la dictée écrit dans la saisie, et le message part seul à la fin. La réponse à un
+message dicté s'ouvre par une phrase courte, `<voix>…</voix>`, que la fenêtre cache et lit à voix
+haute ; elle ne reste pas dans le fil. Avant d'être lue, la phrase perd ce qui ne se prononce pas
+(emphase, puce, titre, code, adresse) et se coupe à 400 caractères. La lecture passe par la
+porte des modèles : elle se compte sous son usage et tombe sous ses plafonds. La voix est une
+fonction qui se coupe (`features.voice`).
+
 ### Les fonctions qui se coupent
 
-La recherche sur internet et les pistes pour commencer peuvent se couper. Pour chacune, l'admin
+La recherche sur internet, les pistes pour commencer et la voix peuvent se couper. Pour chacune, l'admin
 choisit, dans l'onglet « Réglages » des pages de suivi : **désactivée**, **toujours activée** ou
 **au choix de chaque personne**. Le choix se range dans le document de réglages, sous `features` :
 

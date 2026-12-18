@@ -454,6 +454,18 @@ final class ChatPagesTest extends TestCase
         self::assertCount(0, $this->browser->getCrawler()->filter('input[name="pace"]'), 'une seule allure : rien à choisir');
     }
 
+    public function testWithoutAPurposeThatSpeaksTheWindowHasNoMicrophoneAndReadsNothingAloud(): void
+    {
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('.synapse-mic, input[name="spoken"]'));
+
+        $this->browser->request('POST', '/assistant/voix', ['_token' => 'faux', 'text' => 'Bonjour']);
+        self::assertSame(403, $this->statusCode());
+
+        $this->browser->request('POST', '/assistant/voix', ['_token' => $this->token(), 'text' => 'Bonjour']);
+        self::assertSame(404, $this->statusCode());
+    }
+
     public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void
     {
         $thread = $this->thread('anne', 'Question');
