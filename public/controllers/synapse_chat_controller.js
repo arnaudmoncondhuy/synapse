@@ -410,6 +410,8 @@ export default class extends Controller {
             this.blankTarget.remove();
         }
 
+        this.scrollDown();
+
         const state = { bubble: null, text: '', finished: false };
 
         try {
@@ -610,6 +612,7 @@ export default class extends Controller {
             link.target = '_blank';
 
             if (image) {
+                item.querySelector('[data-slot="thumb"]').addEventListener('load', () => this.scrollDown(), { once: true });
                 item.querySelector('[data-slot="thumb"]').src = url;
                 item.querySelector('[data-slot="thumb"]').alt = file.name;
             } else {
@@ -659,9 +662,19 @@ export default class extends Controller {
         this.element.toggleAttribute('aria-busy', busy);
     }
 
+    /*
+     * Le bout du fil sous les yeux : le fil défile lui-même dans un panneau ou une fenêtre posée,
+     * c'est la page qui défile en page entière.
+     */
     scrollDown() {
-        if (this.hasLogTarget) {
+        if (!this.hasLogTarget) {
+            return;
+        }
+
+        if (['auto', 'scroll'].includes(getComputedStyle(this.logTarget).overflowY)) {
             this.logTarget.scrollTop = this.logTarget.scrollHeight;
+        } else {
+            window.scrollTo({ top: document.documentElement.scrollHeight });
         }
     }
 

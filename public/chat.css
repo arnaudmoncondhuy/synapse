@@ -25,14 +25,51 @@
     min-height: 0;
 }
 
-/* La page entière tient dans la fenêtre : c'est le fil qui défile, pas la page, et la saisie
-   reste sous les yeux. */
+/* En page entière, c'est la page qui défile, avec sa propre barre : le fil s'y déroule, la saisie
+   reste au bas de l'écran dans sa bande, et la liste des fils reste sous les yeux à côté. La carte
+   occupe au moins la fenêtre, pour que la saisie d'un fil court soit déjà en bas, et descend
+   jusqu'au bas de la page, ouverte : arrivée au bout du fil, la saisie ne remonte pas. */
 .synapse-chat[data-form="page"] {
     display: grid;
     grid-template-columns: var(--app-sidebar-width) minmax(0, 1fr);
-    height: calc(100vh - var(--app-topbar-height) - 2 * var(--app-space-2xl));
-    height: calc(100dvh - var(--app-topbar-height) - 2 * var(--app-space-2xl));
-    min-height: calc(var(--app-touch) * 10);
+    align-items: start;
+}
+
+.synapse-chat[data-form="page"] .synapse-chat-main {
+    min-height: calc(100vh - var(--app-topbar-height) - var(--app-space-2xl));
+    min-height: calc(100dvh - var(--app-topbar-height) - var(--app-space-2xl));
+    margin-bottom: calc(-1 * var(--app-space-2xl));
+    padding-bottom: 0;
+    border-bottom: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+}
+
+/* Sous le seuil où le menu latéral passe en haut, deux barres s'empilent : la marque, puis
+   l'en-tête. */
+@media (max-width: 59.99em) {
+    .synapse-chat[data-form="page"] .synapse-chat-main {
+        min-height: calc(100vh - 2 * var(--app-topbar-height) - var(--app-space-2xl));
+        min-height: calc(100dvh - 2 * var(--app-topbar-height) - var(--app-space-2xl));
+    }
+}
+
+.synapse-chat[data-form="page"] .app-chat-thread {
+    overflow: visible;
+}
+
+.synapse-chat[data-form="page"] > .synapse-chat-side {
+    position: sticky;
+    top: calc(var(--app-topbar-height) + var(--app-space-lg));
+    max-height: calc(100vh - var(--app-topbar-height) - 2 * var(--app-space-lg));
+    max-height: calc(100dvh - var(--app-topbar-height) - 2 * var(--app-space-lg));
+}
+
+/* Hors de la page entière, c'est le fil qui défile au-dessus de la saisie : la bande n'a rien à
+   recouvrir, elle ne garde ni fondu ni marge. */
+.synapse-chat:not([data-form="page"]) .app-chat-dock {
+    padding-block: 0;
+    background: none;
 }
 
 .synapse-chat-side {
@@ -48,7 +85,13 @@
 @media (max-width: 48em) {
     .synapse-chat[data-form="page"] {
         grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+    }
+
+    /* Le bouton de la liste passe au-dessus de la carte, qui lui laisse sa place. */
+    .synapse-chat[data-form="page"] .synapse-chat-main {
+        min-height: calc(100vh - 2 * var(--app-topbar-height) - var(--app-space-2xl) - var(--app-touch) - var(--app-gap));
+        min-height: calc(100dvh - 2 * var(--app-topbar-height) - var(--app-space-2xl) - var(--app-touch) - var(--app-gap));
     }
 
     .synapse-chat[data-form="page"] > .synapse-chat-side {
