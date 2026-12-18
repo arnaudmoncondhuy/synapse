@@ -289,6 +289,22 @@ final class AdminPagesTest extends TestCase
         self::assertSame($first, $reviewed, 'les outils à revoir passent en tête');
     }
 
+    public function testTheToolsPageShowsWhereEachToolIsOfferedWhenTheApplicationPlacesThem(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/outils');
+        self::assertStringNotContainsString('Où chaque outil est proposé', $this->content(), 'sans placement, pas de tableau');
+
+        $this->kernel->shutdown();
+        $this->boot(synapse: ['tool_places' => ['look_up' => ['assistant', 'mcp'], 'delete_note' => ['assistant']]]);
+        $this->browser->request('GET', '/ia/outils');
+
+        $table = $this->browser->getCrawler()->filter('table')->reduce(static fn ($table): bool => str_contains($table->text(), 'serveur MCP'));
+        self::assertCount(1, $table);
+        self::assertSame(['Outil', 'assistant', 'serveur MCP'], $table->filter('thead th')->each(static fn ($cell): string => trim($cell->text())));
+        self::assertSame([['delete_note', 'proposé', '—'], ['look_up', 'proposé', 'proposé']], $table->filter('tbody tr')->each(static fn ($row): array => $row->filter('td')->each(static fn ($cell): string => trim($cell->text()))));
+    }
+
     public function testTheToolsPageListsTheLatestMcpCallsAndTheirOutcome(): void
     {
         $this->boot();
@@ -305,13 +321,14 @@ final class AdminPagesTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed>|null $admin  la configuration des pages ; nulle, elles sont ouvertes
-     * @param array<string, mixed>      $traces la configuration des traces
-     * @param bool                      $debug  le mode développement
+     * @param array<string, mixed>|null $admin   la configuration des pages ; nulle, elles sont ouvertes
+     * @param array<string, mixed>      $traces  la configuration des traces
+     * @param bool                      $debug   le mode développement
+     * @param array<string, mixed>      $synapse le reste de la configuration du paquet
      */
-    private function boot(?array $admin = null, array $traces = [], bool $debug = true): void
+    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = []): void
     {
-        $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces], withChat: true, debug: $debug);
+        $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug);
         $this->kernel->boot();
 
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);

@@ -624,6 +624,7 @@ final class SynapseBundle extends AbstractBundle
                 service(ToolAccess::class),
                 $toolPermissions,
                 service(McpCalls::class),
+                service(ToolPlaces::class),
             ]);
         $services->set(AdminController::class)
             ->public()

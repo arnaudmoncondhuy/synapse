@@ -87,11 +87,18 @@ final class DemoKernel extends Kernel
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
             'common_tools' => ['ask_person', 'read_attachment', 'report_missing'],
+            'tool_places' => [
+                'close_record' => ['dossier'],
+                'look_up_record' => ['dossier', 'espace'],
+                'ask_person' => ['dossier', 'espace'],
+                'read_attachment' => ['dossier', 'espace'],
+                'report_missing' => ['dossier', 'espace'],
+            ],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],
         ]);
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
-        $services->set(DemoSetup::class);
+        $services->set(DemoSetup::class)->autowire();
         $services->set(DemoController::class)->public()->tag('controller.service_arguments');
         $services->set(LookUpRecordTool::class);
         $services->set(CloseRecordTool::class);

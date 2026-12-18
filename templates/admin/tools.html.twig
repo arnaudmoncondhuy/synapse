@@ -69,6 +69,30 @@
         </div>
     {% endif %}
 
+    {% if placements|default(null) %}
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Où chaque outil est proposé</h2>
+                <p class="app-card-meta">Le placement de <code>synapse.tool_places</code> : un outil n'est montré au modèle qu'aux endroits où il est marqué « proposé », et seulement à qui en a le droit.</p>
+            </div>
+            <div class="app-table-wrap">
+                <table class="app-table">
+                    <thead><tr><th scope="col">Outil</th>{% for place in placements.places %}<th scope="col" data-numeric>{{ place == 'mcp' ? 'serveur MCP' : place|replace({'_': ' '}) }}</th>{% endfor %}</tr></thead>
+                    <tbody>
+                        {% for row in placements.rows %}
+                            <tr>
+                                <td><code>{{ row.tool }}</code></td>
+                                {% for offered in row.in %}
+                                    <td data-numeric>{% if offered %}<span class="app-badge" data-tone="success">proposé</span>{% else %}<span class="app-muted" aria-label="non proposé">—</span>{% endif %}</td>
+                                {% endfor %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+
     {% if mcp_calls|default([]) is not empty %}
         <section class="app-card">
             <div>

@@ -30,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Psr\Clock\ClockInterface;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Tool\Tool;
@@ -94,6 +95,7 @@ final readonly class AdminScreen
         private ?ToolAccess $access = null,
         private array $toolPermissions = [],
         private ?McpCalls $mcpCalls = null,
+        private ToolPlaces $places = new ToolPlaces(),
     ) {
     }
 
@@ -782,6 +784,31 @@ final readonly class AdminScreen
     /**
      * @return array<string, mixed>
      */
+    /**
+     * Où chaque outil est proposé, quand l'application place ses outils : un tableau des outils
+     * par endroit, ou nul.
+     *
+     * @return array{places: list<string>, rows: list<array{tool: string, in: list<bool>}>}|null
+     */
+    public function placements(): ?array
+    {
+        if (!$this->places->declared() || null === $this->toolbox) {
+            return null;
+        }
+
+        $places = $this->places->places();
+        $names = array_map(static fn (Tool $tool): string => $tool->getName(), $this->toolbox->getTools());
+        sort($names);
+
+        return [
+            'places' => $places,
+            'rows' => array_map(fn (string $tool): array => [
+                'tool' => $tool,
+                'in' => array_map(fn (string $place): bool => $this->places->offers($tool, $place), $places),
+            ], $names),
+        ];
+    }
+
     /**
      * Les derniers appels reçus par le serveur MCP, du plus récent au plus ancien.
      *

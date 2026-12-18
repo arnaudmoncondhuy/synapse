@@ -7,12 +7,18 @@ namespace ArnaudMoncondhuy\Synapse\Demo;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 
 /**
- * Une seule personne, qui peut parler de tout.
+ * Une seule personne, qui peut parler de tout ; les outils des dossiers ne servent que sur une fiche.
  */
-final class DemoSetup implements ChatSetup
+final readonly class DemoSetup implements ChatSetup
 {
+    public function __construct(
+        private ToolPlaces $places,
+    ) {
+    }
+
     public function account(): string
     {
         return 'demo';
@@ -40,6 +46,6 @@ final class DemoSetup implements ChatSetup
 
     public function tools(Conversation $conversation): ?array
     {
-        return null;
+        return $this->places->in(null !== $conversation->subject && str_starts_with($conversation->subject, 'dossier:') ? 'dossier' : 'espace');
     }
 }
