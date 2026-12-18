@@ -1,0 +1,403 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
+
+use ArnaudMoncondhuy\Synapse\Agent\Answer;
+use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
+use ArnaudMoncondhuy\Synapse\Agent\Speaker;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
+use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\ChatSetup;
+use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\VoiceLine;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+
+/**
+ * L'assistant pour une application qui dessine elle-même ses écrans — celle d'un téléphone : des
+ * réponses en JSON, et chaque réponse de l'assistant en lignes JSON qui arrivent à mesure.
+ *
+ * Chaque requête dit la révision du contrat qu'elle parle, dans l'en-tête {@see HEADER} ; en
+ * dessous de {@see MINIMUM}, elle reçoit un 426 et l'application se met à jour. Cet en-tête est
+ * aussi ce qui garde une page d'un autre site d'écrire ici : un formulaire ne sait pas l'envoyer.
+ *
+ * Qui parle, et de quoi il peut parler, c'est la sécurité de l'application et sa {@see ChatSetup}
+ * qui le disent, comme pour la fenêtre de discussion.
+ */
+final readonly class ApiController
+{
+    public const string HEADER = 'Synapse-Contract';
+
+    public const int REVISION = 1;
+
+    public const int MINIMUM = 1;
+
+    public const string NO_CONTRACT = 'Chaque requête dit la révision du contrat qu\'elle parle, dans l\'en-tête Synapse-Contract.';
+
+    public const string OUTDATED = 'Cette application est trop ancienne pour l\'assistant : mettez-la à jour.';
+
+    public const string NOT_JSON = 'Le corps de la requête n\'est pas un objet JSON.';
+
+    public function __construct(
+        private Chat $chat,
+        private ChatScreen $screen,
+        private ChatSetup $setup,
+        private ChatController $window,
+        private UrlGeneratorInterface $urls,
+        private ?Pulse $pulse = null,
+        private LoggerInterface $logger = new NullLogger(),
+        private ?Speaker $speaker = null,
+        private ?Features $features = null,
+    ) {
+    }
+
+    /**
+     * Ce que l'assistant offre ici : les allures, la voix, les pistes, les fichiers.
+     */
+    public function settings(Request $request): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
+            $view = $this->screen->view(self::subjectOf($request->query->getString('subject')), fresh: true) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new JsonResponse([
+                'revision' => self::REVISION,
+                'minimum' => self::MINIMUM,
+                'subject' => $view->subject,
+                'voice' => $view->voice,
+                'wakeWord' => $view->wakeWord,
+                'paces' => array_map(static fn (PaceChoice $pace): array => ['key' => $pace->key, 'label' => $pace->label, 'chosen' => $pace->chosen, 'europe' => $pace->europe], $view->paces),
+                'openings' => array_map(static fn (\ArnaudMoncondhuy\Synapse\ChatOpening $opening): array => ['label' => $opening->label, 'message' => $opening->message], $view->openings),
+                'abilities' => $view->abilities,
+                'files' => ['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => ChatController::MAX_BYTES, 'types' => ChatController::acceptedFormats()],
+                'references' => array_map(static fn (array $file): array => ['reference' => $file['reference'], 'name' => $file['name'], 'format' => $file['format']], $view->references),
+            ]);
+        });
+    }
+
+    /**
+     * Les fils de la personne sur ce sujet, page par page, avec une recherche.
+     */
+    public function threads(Request $request): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
+            $found = $this->screen->threads(self::subjectOf($request->query->getString('subject')), trim($request->query->getString('q')), max(1, $request->query->getInt('page', 1)), $request->query->getBoolean('trash')) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new JsonResponse([
+                'conversations' => array_map(self::summary(...), $found['conversations']),
+                'more' => $found['more'],
+            ]);
+        });
+    }
+
+    /**
+     * Un fil, message par message, avec ce qui attend l'accord de la personne.
+     */
+    public function thread(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new JsonResponse(self::summary($conversation) + [
+                'pace' => $conversation->pace,
+                'answering' => $this->chat->answeringNow($conversation),
+                'retriable' => $this->screen->retriable($conversation),
+                'messages' => array_map($this->message(...), $this->screen->bubblesOf($conversation)),
+                'pending' => null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], PausedAnswer::pending($conversation->paused)),
+            ]);
+        });
+    }
+
+    /**
+     * Un message de la personne, et la réponse en lignes JSON. Le corps est un objet JSON — ou un
+     * formulaire en plusieurs parties quand il porte des fichiers (`files[]`).
+     */
+    public function send(Request $request): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
+            $body = $this->body($request);
+            $subject = self::subjectOf(self::string($body, 'subject'));
+            $text = trim(self::string($body, 'message'));
+            $contents = ChatController::attachments($request);
+
+            if (\is_string($contents)) {
+                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, $contents);
+            }
+
+            $references = \is_array($body['references'] ?? null) ? array_values(array_filter($body['references'], 'is_string')) : [];
+            $cited = $this->screen->cited($references, $subject) ?? throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, ChatController::NOT_OFFERED);
+
+            if (\count($contents) + \count($cited) > ChatController::MAX_FILES) {
+                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, ChatController::TOO_MANY);
+            }
+
+            $contents = [...$contents, ...$cited];
+
+            if ('' === $text && [] === $contents) {
+                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, ChatController::EMPTY);
+            }
+
+            $id = self::string($body, 'conversation');
+            $conversation = '' === $id
+                ? ($this->setup->allows($subject) ? $this->chat->open($this->setup->purpose($subject), $this->setup->account(), $subject) : null)
+                : $this->screen->find($id, $subject);
+
+            if (!$conversation instanceof Conversation) {
+                throw new Refused(Response::HTTP_NOT_FOUND);
+            }
+
+            $pace = $this->screen->declaredPace(self::string($body, 'pace'));
+
+            if (null !== $pace) {
+                $conversation = $this->chat->pace($conversation, $pace);
+            }
+
+            $instructions = $this->setup->instructions($conversation);
+
+            if (true === ($body['spoken'] ?? null) || '1' === ($body['spoken'] ?? null)) {
+                $instructions = trim($instructions."\n\n".VoiceLine::INSTRUCTION);
+            }
+
+            $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
+
+            return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
+        });
+    }
+
+    /**
+     * Les décisions de la personne sur les gestes qui attendent, et la suite de la réponse.
+     */
+    public function decide(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request, $id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+            $body = $this->body($request);
+            $decisions = [];
+
+            foreach (\is_array($body['decisions'] ?? null) ? $body['decisions'] : [] as $gesture => $accepted) {
+                $decisions[(string) $gesture] = true === $accepted;
+            }
+
+            $waiting = null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): string => $gesture->id(), PausedAnswer::pending($conversation->paused));
+
+            if ([] === $waiting || [] !== array_diff($waiting, array_keys($decisions))) {
+                throw new Refused(Response::HTTP_CONFLICT, ChatController::NOTHING_WAITING);
+            }
+
+            return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
+        });
+    }
+
+    public function retry(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            if (!$this->screen->retriable($conversation)) {
+                throw new Refused(Response::HTTP_CONFLICT, ChatController::NOTHING_TO_RETRY);
+            }
+
+            return $this->live($this->chat->retry($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
+        });
+    }
+
+    public function stop(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new Response(null, $this->chat->stop($conversation) ? Response::HTTP_ACCEPTED : Response::HTTP_NO_CONTENT);
+        });
+    }
+
+    public function rename(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request, $id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new JsonResponse(self::summary($this->chat->rename($conversation, self::string($this->body($request), 'title'))));
+        });
+    }
+
+    public function trash(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new JsonResponse(self::summary($this->chat->trash($conversation)));
+        });
+    }
+
+    /**
+     * Le fichier joint à un message, comme la fenêtre de discussion le donne.
+     */
+    public function file(Request $request, string $id, string $message, int $place): Response
+    {
+        return $this->refusal($request) ?? $this->window->file($request, $id, $message, $place);
+    }
+
+    /**
+     * Une phrase lue à voix haute, en WAV. Introuvable là où la voix n'est pas offerte.
+     */
+    public function speak(Request $request): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
+            $account = $this->setup->account();
+
+            if (null === $this->speaker || false === $this->features?->enabled(Feature::Voice, $account)) {
+                throw new Refused(Response::HTTP_NOT_FOUND);
+            }
+
+            try {
+                $sound = $this->speaker->say(self::string($this->body($request), 'text'), new CallContext($account));
+            } catch (CeilingReached) {
+                throw new Refused(Response::HTTP_TOO_MANY_REQUESTS, 'La lecture à voix haute a atteint son plafond de dépense.');
+            } catch (Refused $refused) {
+                throw $refused;
+            } catch (\Throwable $failure) {
+                // Le texte lu ne s'écrit jamais au journal : il peut porter des données personnelles.
+                $this->logger->warning('La lecture à voix haute a échoué : {error}.', ['error' => $failure::class]);
+
+                throw new Refused(Response::HTTP_BAD_GATEWAY, 'La lecture à voix haute est indisponible.');
+            }
+
+            if (null === $sound) {
+                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, 'Il n\'y a rien à lire.');
+            }
+
+            return new Response($sound, Response::HTTP_OK, ['Content-Type' => 'audio/wav', 'Cache-Control' => 'no-store']);
+        });
+    }
+
+    /**
+     * Le refus d'une requête qui ne dit pas sa révision, ou en dit une trop ancienne.
+     */
+    private function refusal(Request $request): ?Response
+    {
+        $revision = $request->headers->get(self::HEADER);
+
+        if (null === $revision || 1 !== preg_match('/^\d+$/', $revision)) {
+            return self::error(Response::HTTP_BAD_REQUEST, self::NO_CONTRACT);
+        }
+
+        return (int) $revision < self::MINIMUM ? self::error(Response::HTTP_UPGRADE_REQUIRED, self::OUTDATED) : null;
+    }
+
+    /**
+     * @param \Closure(): Response $action
+     */
+    private function guarded(\Closure $action): Response
+    {
+        try {
+            $response = $action();
+        } catch (Refused $refused) {
+            return self::error($refused->status, $refused->getMessage());
+        }
+
+        $response->headers->set(self::HEADER, (string) self::REVISION);
+
+        return $response;
+    }
+
+    /**
+     * @param \Generator<int, object, mixed, Answer> $live
+     */
+    private function live(\Generator $live, Conversation $conversation): Response
+    {
+        $chat = $this->chat;
+        $id = $conversation->id;
+        $response = LiveAnswer::lines($live, static function (Answer $answer) use ($chat, $id, $conversation): array {
+            $kept = $chat->find($id, $conversation->account);
+
+            return [
+                'answer' => VoiceLine::removedFrom($answer->text()),
+                'spoken' => VoiceLine::of($answer->text()),
+                'conversation' => $id,
+                'title' => null === $kept ? '' : $kept->title,
+            ];
+        }, $this->logger, $this->pulse);
+        $response->headers->set('Synapse-Conversation', $id);
+
+        return $response;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function message(Bubble $bubble): array
+    {
+        return [
+            'role' => $bubble->role,
+            'text' => Bubble::THEIRS === $bubble->role ? VoiceLine::removedFrom($bubble->text) : $bubble->text,
+            'at' => $bubble->at->format(\DATE_ATOM),
+            'files' => array_map(fn (BubbleFile $file): array => [
+                'name' => $file->name,
+                'image' => $file->image,
+                'url' => $file->url ?? $this->urls->generate('synapse_api_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]),
+            ], $bubble->files),
+            'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state], $bubble->trace),
+            'choices' => $bubble->choices,
+            'decided' => $bubble->decided,
+        ];
+    }
+
+    /**
+     * @return array{id: string, title: string, subject: ?string, lastActiveAt: string, trashed: bool}
+     */
+    private static function summary(Conversation $conversation): array
+    {
+        return [
+            'id' => $conversation->id,
+            'title' => $conversation->title,
+            'subject' => $conversation->subject,
+            'lastActiveAt' => $conversation->lastActiveAt->format(\DATE_ATOM),
+            'trashed' => null !== $conversation->trashedAt,
+        ];
+    }
+
+    /**
+     * Le corps de la requête : un objet JSON, ou les champs d'un formulaire en plusieurs parties.
+     *
+     * @return array<mixed>
+     */
+    private function body(Request $request): array
+    {
+        if (str_starts_with((string) $request->headers->get('Content-Type'), 'multipart/form-data')) {
+            return $request->request->all();
+        }
+
+        $body = json_decode($request->getContent() ?: '{}', true);
+
+        return \is_array($body) ? $body : throw new Refused(Response::HTTP_BAD_REQUEST, self::NOT_JSON);
+    }
+
+    /**
+     * @param array<mixed> $body
+     */
+    private static function string(array $body, string $key): string
+    {
+        return \is_string($body[$key] ?? null) ? $body[$key] : '';
+    }
+
+    private static function subjectOf(string $subject): ?string
+    {
+        return '' === $subject ? null : $subject;
+    }
+
+    private static function error(int $status, string $message): JsonResponse
+    {
+        return new JsonResponse(['message' => $message], $status, [self::HEADER => (string) self::REVISION]);
+    }
+}

@@ -178,7 +178,7 @@ final readonly class ChatController
 
         $subject = self::subjectOf($request->request->getString('subject'));
         $text = trim($request->request->getString('message'));
-        $contents = $this->attachments($request);
+        $contents = self::attachments($request);
 
         if (\is_string($contents)) {
             return self::refused($contents);
@@ -444,7 +444,7 @@ final readonly class ChatController
     /**
      * @return list<ContentInterface>|string les pièces jointes, ou la phrase qui dit pourquoi elles sont refusées
      */
-    private function attachments(Request $request): array|string
+    public static function attachments(Request $request): array|string
     {
         $files = array_values(array_filter($request->files->all('files'), static fn (mixed $file): bool => $file instanceof UploadedFile));
 
@@ -467,6 +467,16 @@ final readonly class ChatController
         }
 
         return $contents;
+    }
+
+    /**
+     * Les formats qu'un fichier joint peut avoir.
+     *
+     * @return list<string>
+     */
+    public static function acceptedFormats(): array
+    {
+        return array_keys(self::ACCEPTED);
     }
 
     private static function subjectOf(string $subject): ?string

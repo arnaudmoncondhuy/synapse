@@ -144,6 +144,7 @@ final class SynapseTestKernel extends Kernel
         if ($this->withChat) {
             $routes->import(\dirname(__DIR__, 2).'/config/routes/chat.php')->prefix('/assistant');
             $routes->import(\dirname(__DIR__, 2).'/config/routes/admin.php')->prefix('/ia');
+            $routes->import(\dirname(__DIR__, 2).'/config/routes/api.php')->prefix('/api/assistant');
         }
 
         if ($this->withOauth) {

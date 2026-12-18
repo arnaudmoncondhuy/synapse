@@ -614,6 +614,39 @@ sans défi PKCE (S256) est refusée sans écran ; le code ne part qu'après « A
 écran qu'aucune autre page ne peut encadrer, avec un jeton CSRF ; un appel sans jeton valide
 reçoit un 401 dont l'en-tête dit où demander l'accord. Le secret d'un client se garde haché.
 
+## L'assistant pour une application de téléphone
+
+Une application qui dessine elle-même ses écrans parle à l'assistant en JSON :
+
+```yaml
+# config/routes/synapse.yaml — derrière le pare-feu qui reconnaît les téléphones
+synapse_api:
+    resource: '@SynapseBundle/config/routes/api.php'
+    prefix: /api/assistant
+```
+
+Chaque requête porte l'en-tête `Synapse-Contract` avec la révision qu'elle parle (1 aujourd'hui) ;
+sans lui, elle reçoit un 400 ; en dessous du minimum, un 426, et l'application se met à jour. Cet
+en-tête garde aussi une page d'un autre site d'écrire ici.
+
+| Échange | Requête | Réponse |
+|---|---|---|
+| Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix, pistes, fichiers admis, fichiers citables |
+| Les fils | `GET /fils?subject=&q=&page=&trash=` | `conversations`, `more` |
+| Un fil | `GET /fils/<id>` | ses messages (texte en Markdown, fichiers, outils appelés, choix), ce qui attend l'accord |
+| Parler | `POST /fils` — `{subject, conversation, message, references, pace, spoken}`, ou un formulaire avec `files[]` | un flux en lignes JSON |
+| Trancher les gestes | `POST /fils/<id>/decisions` — `{decisions: {<geste>: true}}` | un flux |
+| Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
+| Arrêter | `POST /fils/<id>/arret` | `202`, ou `204` si rien ne se faisait |
+| Renommer, jeter | `POST /fils/<id>/nom` — `{title}`, `POST /fils/<id>/corbeille` | le fil |
+| Un fichier joint | `GET /fils/<id>/messages/<m>/fichiers/<n>` | le fichier |
+| Faire dire une phrase | `POST /voix` — `{text}` | `audio/wav` |
+
+Le flux (`application/x-ndjson`) porte une ligne par événement : `step`, `text`, puis `done`
+(`answer`, `spoken`, `conversation`, `title`, `pending`) ou `error` (`message`, une phrase à
+montrer telle quelle). Pendant un long silence du modèle, une ligne `{"type":"ping"}` part toutes
+les dix secondes. Un refus est un objet `{message}` en français.
+
 ## Les pages de suivi
 
 Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en cinq onglets :

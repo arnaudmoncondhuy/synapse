@@ -320,7 +320,7 @@ final readonly class ChatScreen
                 $call = \is_array($message->content['call'] ?? null) ? $message->content['call'] : [];
 
                 if (\is_bool($message->content['decided'] ?? null)) {
-                    $bubbles[] = new Bubble(Bubble::GESTURE, \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '', [], $message->createdAt, decided: $message->content['decided']);
+                    $bubbles[] = new Bubble(Bubble::GESTURE, \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '', [], $message->createdAt, decided: $message->content['decided'], text: \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '');
                 } elseif (PersonQuestion::TOOL === ($call['name'] ?? null)) {
                     // La question se lit dans la réponse qui suit ; ses choix l'accompagnent.
                     $arguments = \is_array($call['arguments'] ?? null) ? $call['arguments'] : [];
@@ -347,8 +347,8 @@ final readonly class ChatScreen
             }
 
             $bubbles[] = MessageRole::User === $message->role
-                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt)
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null);
+                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text)
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text);
             $trace = [];
             $choices = [];
         }
@@ -356,11 +356,21 @@ final readonly class ChatScreen
         // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.
         foreach ($bubbles as $index => $bubble) {
             if ([] !== $bubble->choices && $index !== \count($bubbles) - 1) {
-                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run);
+                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text);
             }
         }
 
         return $bubbles;
+    }
+
+    /**
+     * Les bulles d'un fil, telles que les lit une application qui les dessine elle-même.
+     *
+     * @return list<Bubble>
+     */
+    public function bubblesOf(Conversation $conversation): array
+    {
+        return $this->bubbles($conversation);
     }
 
     /**

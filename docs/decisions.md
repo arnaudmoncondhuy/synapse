@@ -195,6 +195,14 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Les consignes du serveur MCP finissent toujours par la liste des fiches de méthode, puis par les protections, quel que soit le texte de l'application. | `ServerInstructionsTest::testAnAgentReadsAtConnectionTheApplicationTextThenItsGuidesThenTheSafeguards` |
 | 18/12/2026 | Un jeton n'ouvre que les portées que l'application reconnaît ; sans portée reconnue, il n'ouvre rien. Une seule portée par défaut, « mcp », qui donne les droits de la personne : à revoir par Arnaud. | `OauthTest::testAValidTokenOpensTheAccountOfThePersonWithOnlyTheScopesTheApplicationKnows` |
 
+## L'API des applications
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Chaque requête de l'API dit la révision du contrat qu'elle parle ; sans elle, un refus ; en dessous du minimum, un 426 qui demande la mise à jour. L'en-tête sert aussi de garde contre les formulaires d'autres sites. | `ApiTest::testEveryRequestSaysItsRevisionAndAnOutdatedApplicationIsAskedToUpdate` |
+| 18/12/2026 | Une réponse de l'assistant à une application arrive en lignes JSON, avec un battement pendant les silences. | `LiveAnswerTest::testAnApplicationWithoutBrowserReceivesOneJsonLinePerEventAndAPingDuringASilence`, `ApiTest::testAMessageInJsonIsAnsweredInJsonLinesAndItsThreadReadsBackMessageByMessage` |
+| 18/12/2026 | Un fil ne se lit, ne se renomme et ne se jette par l'API que par la personne à qui il est. | `ApiTest::testAThreadIsRenamedAndTrashedOnlyByThePersonItBelongsTo` |
+
 ## Les pages de suivi
 
 | Date | Règle | Test |

@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
+use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -39,6 +40,30 @@ final class LiveAnswerTest extends TestCase
             ."event: text\ndata: {\"text\":\"Voici \"}\n\n"
             ."event: text\ndata: {\"text\":\"Paul.\"}\n\n"
             ."event: done\ndata: {\"ending\":\"answered\",\"text\":\"Voici Paul.\",\"pending\":[],\"made\":0,\"conversation\":\"fil-1\"}\n\n",
+            $sent,
+        );
+    }
+
+    public function testAnApplicationWithoutBrowserReceivesOneJsonLinePerEventAndAPingDuringASilence(): void
+    {
+        $pulse = new Pulse(0);
+        $live = (static function () use ($pulse): \Generator {
+            yield new Step('Je regarde la fiche', 'look_up');
+            $pulse->beat();
+            yield new Text('Voici Paul.');
+
+            return new Answer(Ending::Answered, new TextResult('Voici Paul.'), new MessageBag(), new MessageBag(), TestPurpose::Chat, new CallContext());
+        })();
+
+        $response = LiveAnswer::lines($live, static fn (Answer $answer): array => ['conversation' => 'fil-1'], pulse: $pulse);
+        $sent = self::sent($response);
+
+        self::assertSame('application/x-ndjson', $response->headers->get('Content-Type'));
+        self::assertSame(
+            "{\"type\":\"step\",\"label\":\"Je regarde la fiche\",\"tool\":\"look_up\"}\n"
+            ."{\"type\":\"ping\"}\n"
+            ."{\"type\":\"text\",\"text\":\"Voici Paul.\"}\n"
+            ."{\"type\":\"done\",\"ending\":\"answered\",\"text\":\"Voici Paul.\",\"pending\":[],\"made\":0,\"conversation\":\"fil-1\"}\n",
             $sent,
         );
     }

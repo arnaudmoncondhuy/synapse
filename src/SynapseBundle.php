@@ -35,6 +35,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
@@ -783,6 +784,22 @@ final class SynapseBundle extends AbstractBundle
                 service('security.csrf.token_manager'),
                 service('router'),
                 $chat['layout'],
+                service(Pulse::class),
+                service('logger')->nullOnInvalid(),
+                service(Speaker::class)->nullOnInvalid(),
+                service(Features::class),
+            ])
+            ->tag('controller.service_arguments')
+            ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set(ApiController::class)
+            ->public()
+            ->args([
+                service(Chat::class),
+                service(ChatScreen::class),
+                service(ChatSetup::class),
+                service(ChatController::class),
+                service('router'),
                 service(Pulse::class),
                 service('logger')->nullOnInvalid(),
                 service(Speaker::class)->nullOnInvalid(),

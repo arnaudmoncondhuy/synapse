@@ -148,6 +148,7 @@ final class DemoKernel extends Kernel
     {
         $routes->import('@SynapseBundle/config/routes/chat.php')->prefix('/assistant');
         $routes->import('@SynapseBundle/config/routes/admin.php')->prefix('/ia');
+        $routes->import('@SynapseBundle/config/routes/api.php')->prefix('/api/assistant');
         $routes->import('@DesignSystemBundle/config/routes.php')->prefix('/styleguide');
         $routes->add('demo_home', '/')->controller([DemoController::class, 'home']);
         $routes->add('demo_record', '/fiche')->controller([DemoController::class, 'record']);

@@ -45,23 +45,70 @@ final class LiveAnswer
      */
     public static function of(\Generator $live, ?\Closure $done = null, LoggerInterface $logger = new NullLogger(), ?Pulse $pulse = null): StreamedResponse
     {
-        return new StreamedResponse(static function () use ($live, $done, $logger, $pulse): void {
-            ignore_user_abort(true);
-            $pulse?->watch(static function (): void {
+        return self::stream(
+            $live,
+            $done,
+            $logger,
+            $pulse,
+            static function (string $event, array $data): void {
+                self::write('event: '.$event."\n".'data: '.self::json($data)."\n\n");
+            },
+            static function (): void {
                 self::write(": ping\n\n");
-            });
+            },
+            'text/event-stream',
+        );
+    }
+
+    /**
+     * La même réponse, une ligne JSON par événement, pour une application qui n'a pas de navigateur.
+     *
+     * Chaque ligne porte son `type` (`step`, `text`, `done`, `error`) à côté des mêmes données ;
+     * pendant un long silence, une ligne `{"type":"ping"}` dit que la réponse se fait encore.
+     *
+     * @param \Generator<int, object, mixed, Answer>        $live
+     * @param (\Closure(Answer): array<string, mixed>)|null $done ce que l'application ajoute à la ligne de fin
+     */
+    public static function lines(\Generator $live, ?\Closure $done = null, LoggerInterface $logger = new NullLogger(), ?Pulse $pulse = null): StreamedResponse
+    {
+        return self::stream(
+            $live,
+            $done,
+            $logger,
+            $pulse,
+            static function (string $event, array $data): void {
+                self::write(self::json(['type' => $event] + $data)."\n");
+            },
+            static function (): void {
+                self::write(self::json(['type' => 'ping'])."\n");
+            },
+            'application/x-ndjson',
+        );
+    }
+
+    /**
+     * @param \Generator<int, object, mixed, Answer>        $live
+     * @param (\Closure(Answer): array<string, mixed>)|null $done
+     * @param \Closure(string, array<string, mixed>): void  $send
+     * @param \Closure(): void                              $ping
+     */
+    private static function stream(\Generator $live, ?\Closure $done, LoggerInterface $logger, ?Pulse $pulse, \Closure $send, \Closure $ping, string $type): StreamedResponse
+    {
+        return new StreamedResponse(static function () use ($live, $done, $logger, $pulse, $send, $ping): void {
+            ignore_user_abort(true);
+            $pulse?->watch($ping);
 
             try {
                 foreach ($live as $event) {
                     match (true) {
-                        $event instanceof Step => self::send('step', ['label' => $event->label, 'tool' => $event->tool]),
-                        $event instanceof Text => self::send('text', ['text' => $event->text]),
+                        $event instanceof Step => $send('step', ['label' => $event->label, 'tool' => $event->tool]),
+                        $event instanceof Text => $send('text', ['text' => $event->text]),
                         default => null,
                     };
                 }
 
                 $answer = $live->getReturn();
-                self::send('done', [
+                $send('done', [
                     'ending' => $answer->ending->value,
                     'text' => $answer->text(),
                     'pending' => array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], $answer->pending),
@@ -72,12 +119,12 @@ final class LiveAnswer
                     $logger->error('Une réponse en direct a échoué.', ['exception' => $failure::class, 'code' => $failure->getCode()]);
                 }
 
-                self::send('error', ['message' => self::sentence($failure)]);
+                $send('error', ['message' => self::sentence($failure)]);
             } finally {
                 $pulse?->forget();
             }
         }, 200, [
-            'Content-Type' => 'text/event-stream',
+            'Content-Type' => $type,
             'Cache-Control' => 'no-cache',
             'X-Accel-Buffering' => 'no',
         ]);
@@ -96,9 +143,9 @@ final class LiveAnswer
     /**
      * @param array<string, mixed> $data
      */
-    private static function send(string $event, array $data): void
+    private static function json(array $data): string
     {
-        self::write('event: '.$event."\n".'data: '.json_encode($data, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_INVALID_UTF8_SUBSTITUTE)."\n\n");
+        return (string) json_encode($data, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     private static function write(string $text): void

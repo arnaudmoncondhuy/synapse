@@ -25,6 +25,7 @@ final readonly class Bubble
      * @param list<string>     $choices les réponses qu'elle propose à la personne, en boutons
      * @param bool|null        $decided pour un geste : accepté ou refusé
      * @param string|null      $run     pour une réponse, le tour qui l'a faite
+     * @param string           $text    le texte tel qu'il s'écrit, en Markdown pour une réponse
      */
     public function __construct(
         public string $role,
@@ -35,6 +36,7 @@ final readonly class Bubble
         public array $choices = [],
         public ?bool $decided = null,
         public ?string $run = null,
+        public string $text = '',
     ) {
     }
 
