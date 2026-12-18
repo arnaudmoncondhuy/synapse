@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Conversation;
 
+use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\FileReference;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Symfony\AI\Platform\Message\AssistantMessage;
@@ -38,6 +41,17 @@ use Symfony\AI\Platform\Result\ToolCallResult;
  */
 final class MessageCodec
 {
+    public const string REFERENCE = ConversationMessage::REFERENCE;
+
+    public const string REFERENCE_GONE = '[Le fichier « %s » n\'est plus accessible : il a été retiré, ou la personne n\'a plus le droit de le lire.]';
+
+    public const string REFERENCE_UNREADABLE = '[Le fichier « %s » est joint, mais son format ne se lit pas ici.]';
+
+    public const string REFERENCE_TEXT = 'Contenu du fichier « %s » :';
+
+    /** Le plus de caractères d'un fichier texte cité que le modèle lit. */
+    public const int REFERENCE_TEXT_LENGTH = 50_000;
+
     /**
      * @return array{MessageRole, array<string, mixed>}|null nul pour une consigne
      *
@@ -112,6 +126,57 @@ final class MessageCodec
     }
 
     /**
+     * Le contenu d'un message de la personne, ses fichiers cités remplacés par ce que
+     * l'application en rouvre : le fichier lui-même, son texte, ou une phrase qui dit pourquoi le
+     * modèle ne le voit pas.
+     *
+     * @param array<string, mixed>              $content
+     * @param \Closure(string): ?ReferencedFile $open
+     *
+     * @return array<string, mixed>
+     */
+    public static function withReferencesOpened(array $content, \Closure $open): array
+    {
+        $parts = self::listOf($content['parts'] ?? []);
+
+        foreach ($parts as $place => $part) {
+            if (self::REFERENCE !== ($part['type'] ?? null) || '' === self::text($part['reference'] ?? '')) {
+                continue;
+            }
+
+            $name = self::text($part['name'] ?? '');
+            $file = $open(self::text($part['reference']));
+            $parts[$place] = null === $file ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_GONE, $name)] : self::opened($file);
+        }
+
+        return ['parts' => $parts] + $content;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function opened(ReferencedFile $file): array
+    {
+        if (str_starts_with($file->format, 'image/')) {
+            $clean = ImageMetadata::strip($file->bytes, $file->format);
+
+            return null === $clean
+                ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, $file->name)]
+                : ['type' => 'image', 'format' => $file->format, 'name' => $file->name, 'data' => base64_encode($clean)];
+        }
+
+        if ('application/pdf' === $file->format) {
+            return ['type' => 'document', 'format' => $file->format, 'name' => $file->name, 'data' => base64_encode($file->bytes)];
+        }
+
+        if (str_starts_with($file->format, 'text/') && mb_check_encoding($file->bytes, 'UTF-8')) {
+            return ['type' => 'text', 'text' => new OutsideText(mb_substr($file->bytes, 0, self::REFERENCE_TEXT_LENGTH), \sprintf(self::REFERENCE_TEXT, $file->name))->told()];
+        }
+
+        return ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, $file->name)];
+    }
+
+    /**
      * Les parties d'un message de la personne, à leur place : celle qui désigne ses pièces jointes.
      *
      * @param array<string, mixed> $content
@@ -129,7 +194,7 @@ final class MessageCodec
      *
      * @param array<string, mixed> $content
      *
-     * @return list<array{place: int, name: string, format: string}>
+     * @return list<array{place: int, name: string, format: string, reference: ?string}>
      */
     public static function attachments(MessageRole $role, array $content): array
     {
@@ -141,7 +206,9 @@ final class MessageCodec
 
         foreach (self::parts($content) as $place => $part) {
             if (\in_array($part['type'] ?? null, ConversationMessage::FILES, true)) {
-                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? '')];
+                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? ''), 'reference' => null];
+            } elseif (self::REFERENCE === ($part['type'] ?? null) && '' !== self::text($part['reference'] ?? '')) {
+                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? ''), 'reference' => self::text($part['reference'])];
             }
         }
 
@@ -157,6 +224,7 @@ final class MessageCodec
     {
         return match (true) {
             $part instanceof Text => ['type' => 'text', 'text' => $part->getText()],
+            $part instanceof CitedFile => ['type' => self::REFERENCE, 'reference' => $part->file->reference, 'name' => $part->file->name, 'format' => $part->file->format],
             $part instanceof Image => self::file('image', $part, ImageMetadata::strip($part->asBinary(), $part->getFormat()) ?? throw UncleanableImage::of($part->getFormat())),
             $part instanceof Document => self::file('document', $part, $part->asBinary()),
             $part instanceof Audio => self::file('audio', $part, $part->asBinary()),
@@ -191,6 +259,7 @@ final class MessageCodec
             'file' => new File($data(), $format, $name),
             'image_url' => new ImageUrl(self::text($part['url'] ?? '')),
             'document_url' => new DocumentUrl(self::text($part['url'] ?? '')),
+            self::REFERENCE => '' === self::text($part['reference'] ?? '') ? new Text('') : new CitedFile(new FileReference(self::text($part['reference']), self::text($part['name'] ?? ''), $format)),
             default => new Text(self::text($part['text'] ?? '')),
         };
     }

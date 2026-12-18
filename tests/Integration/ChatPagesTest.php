@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\VoicePurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
@@ -481,6 +482,26 @@ final class ChatPagesTest extends TestCase
 
         $this->browser->request('POST', '/assistant/voix', ['_token' => $this->token(), 'text' => 'Bonjour']);
         self::assertSame(404, $this->statusCode());
+    }
+
+    public function testOnlyAFileTheApplicationOffersHereCanBeCitedAndItsBubbleLinksToTheApplication(): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['referenced_files' => TestFiles::class]);
+
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertSame(['fiche:1'], $this->browser->getCrawler()->filter('.synapse-cite [data-reference]')->each(static fn ($item): string => (string) $item->attr('data-reference')));
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Lis-la', 'references' => ['fiche:2']]);
+        self::assertSame(422, $this->statusCode());
+        self::assertSame(ChatController::NOT_OFFERED, $this->refusal(), 'un fichier que l\'application ne propose pas ici est refusé');
+
+        $thread = $this->thread('anne', 'Fiche');
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Lis-la'], ['type' => 'reference', 'reference' => 'fiche:1', 'name' => 'Fiche 1.txt', 'format' => 'text/plain']]], new \DateTimeImmutable()),
+        ]);
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertSame('/fichiers/fiche:1', $this->browser->getCrawler()->filter('[data-slot="files"] a')->attr('href'));
     }
 
     public function testAPersonSeesWritesAndForgetsHerNotesButNeverThoseOfAnother(): void

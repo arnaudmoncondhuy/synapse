@@ -16,18 +16,19 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 final readonly class ChatView
 {
     /**
-     * @param list<Conversation>      $conversations les fils du compte sur ce sujet, le plus récent d'abord
-     * @param list<Bubble>            $bubbles
-     * @param list<PendingGesture>    $pending       les gestes qui attendent l'accord de la personne
-     * @param bool                    $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
-     * @param bool                    $answering     une réponse se fait dans ce fil, ailleurs que sur cette page
-     * @param bool                    $unanswered    la réponse au dernier message de la personne a manqué
-     * @param list<ChatOpening>       $openings      les pistes d'une discussion qui n'a pas commencé
-     * @param \DateTimeImmutable|null $now           l'heure de la page, qui range les fils par période
-     * @param list<string>            $abilities     ce que l'assistant peut faire ici, dit à la personne
-     * @param list<PaceChoice>        $paces         les allures à choisir, ou rien quand il n'y a pas à choisir
-     * @param bool                    $voice         la personne peut dicter, et entendre la réponse
-     * @param string|null             $wakeWord      le mot qui réveille l'assistant en mains libres
+     * @param list<Conversation>                                                         $conversations les fils du compte sur ce sujet, le plus récent d'abord
+     * @param list<Bubble>                                                               $bubbles
+     * @param list<PendingGesture>                                                       $pending       les gestes qui attendent l'accord de la personne
+     * @param bool                                                                       $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
+     * @param bool                                                                       $answering     une réponse se fait dans ce fil, ailleurs que sur cette page
+     * @param bool                                                                       $unanswered    la réponse au dernier message de la personne a manqué
+     * @param list<ChatOpening>                                                          $openings      les pistes d'une discussion qui n'a pas commencé
+     * @param \DateTimeImmutable|null                                                    $now           l'heure de la page, qui range les fils par période
+     * @param list<string>                                                               $abilities     ce que l'assistant peut faire ici, dit à la personne
+     * @param list<PaceChoice>                                                           $paces         les allures à choisir, ou rien quand il n'y a pas à choisir
+     * @param bool                                                                       $voice         la personne peut dicter, et entendre la réponse
+     * @param string|null                                                                $wakeWord      le mot qui réveille l'assistant en mains libres
+     * @param list<array{reference: string, name: string, format: string, url: ?string}> $references    les fichiers de l'application que la personne peut citer ici
      */
     public function __construct(
         public ?string $subject,
@@ -44,6 +45,7 @@ final readonly class ChatView
         public array $paces = [],
         public bool $voice = false,
         public ?string $wakeWord = null,
+        public array $references = [],
     ) {
     }
 

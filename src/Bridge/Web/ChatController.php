@@ -58,6 +58,8 @@ final readonly class ChatController
 
     public const string NOT_ACCEPTED = 'Ce fichier ne peut pas être joint : seules les images (JPEG, PNG, GIF, WebP) et les PDF de 10 Mo au plus le peuvent.';
 
+    public const string NOT_OFFERED = 'Ce fichier ne peut pas être joint : il n\'est pas proposé ici, ou vous n\'y avez plus accès.';
+
     public const string NOTHING_WAITING = 'Rien n\'attend plus votre accord dans cette conversation : rechargez la page.';
 
     public const string NOTHING_TO_RETRY = 'Il n\'y a rien à refaire dans cette conversation : rechargez la page.';
@@ -181,6 +183,18 @@ final readonly class ChatController
         if (\is_string($contents)) {
             return self::refused($contents);
         }
+
+        $cited = $this->screen->cited(array_values(array_filter($request->request->all('references'), 'is_string')), $subject);
+
+        if (null === $cited) {
+            return self::refused(self::NOT_OFFERED);
+        }
+
+        if (\count($contents) + \count($cited) > self::MAX_FILES) {
+            return self::refused(self::TOO_MANY);
+        }
+
+        $contents = [...$contents, ...$cited];
 
         if ('' === $text && [] === $contents) {
             return self::refused(self::EMPTY);

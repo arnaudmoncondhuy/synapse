@@ -138,6 +138,10 @@ final class SynapseBundle extends AbstractBundle
                     ->info('Le service où se rangent les signalements de ce qui a manqué au modèle. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.missing_reports.doctrine')
                 ->end()
+                ->scalarNode('referenced_files')
+                    ->info('Le service de l\'application qui laisse citer ses fichiers dans une discussion (ReferencedFiles) : le fichier reste chez elle, et elle le rouvre à chaque réponse. Aucun par défaut.')
+                    ->defaultNull()
+                ->end()
                 ->scalarNode('memories')
                     ->info('Le service où se rangent les notes de l\'assistant, quand l\'outil remember est offert. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.memories.doctrine')
@@ -305,7 +309,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -414,7 +418,7 @@ final class SynapseBundle extends AbstractBundle
                 ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']])]);
         }
 
-        $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $services);
+        $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services);
         $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock);
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
@@ -475,7 +479,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -568,7 +572,7 @@ final class SynapseBundle extends AbstractBundle
 
         if (isset($offered['read_attachment'])) {
             $services->set('synapse.tool.read_attachment', ReadAttachmentTool::class)
-                ->args([service(Conversations::class), service(RunScope::class)])
+                ->args([service(Conversations::class), service(RunScope::class), null === $config['referenced_files'] ? null : service($config['referenced_files'])])
                 ->tag(self::TOOL_TAG);
         }
 
@@ -593,6 +597,7 @@ final class SynapseBundle extends AbstractBundle
                 null === $config['summary_purpose'] ? null : service('synapse.summarizer'),
                 \in_array(RememberTool::NAME, $config['common_tools'], true) ? service(Memories::class) : null,
                 service(Features::class),
+                null === $config['referenced_files'] ? null : service($config['referenced_files']),
             ]);
 
         if ($config['mcp_server']) {
@@ -618,10 +623,11 @@ final class SynapseBundle extends AbstractBundle
      * La fenêtre de discussion, quand l'application a dit qui parle et de quoi.
      *
      * @param array{setup: ?string, layout: string, wake_word: ?string} $chat
-     * @param string|null                                               $adminRole le rôle qui ouvre les pages de suivi
-     * @param bool                                                      $memory    vrai quand l'application offre la mémoire
+     * @param string|null                                               $adminRole       le rôle qui ouvre les pages de suivi
+     * @param bool                                                      $memory          vrai quand l'application offre la mémoire
+     * @param string|null                                               $referencedFiles le service qui laisse citer les fichiers de l'application
      */
-    private function loadChat(array $chat, ?string $adminRole, bool $memory, ServicesConfigurator $services): void
+    private function loadChat(array $chat, ?string $adminRole, bool $memory, ?string $referencedFiles, ServicesConfigurator $services): void
     {
         if (null === $chat['setup']) {
             return;
@@ -641,7 +647,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(ChatSetup::class, $chat['setup']);
         $services->set(Markdown::class);
         $services->set(ChatScreen::class)
-            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid(), $chat['wake_word']]);
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid(), $chat['wake_word'], null === $referencedFiles ? null : service($referencedFiles)]);
         $services->set(ChatExtension::class)
             ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');

@@ -469,6 +469,26 @@ majuscules et une lettre de travers (deux au-delà de six lettres), et plusieurs
 séparent par des virgules (`'Synapse, Synaps'`).
 L'écoute reste celle du navigateur : rien de ce qui est entendu avant le mot ne quitte la page.
 
+### Les fichiers de l'application, cités
+
+Une application peut laisser citer ses propres fichiers dans une discussion, sans qu'ils soient
+copiés : elle branche un service qui implémente `ReferencedFiles`.
+
+```yaml
+synapse:
+    referenced_files: App\Assistant\ProjectFiles
+```
+
+Le service dit quels fichiers une personne peut joindre dans un fil (`offered`), les rouvre
+(`open`) et donne, s'il y en a une, l'adresse où il les montre (`url`). Dans la fenêtre, un menu à
+côté du trombone propose ces fichiers ; un fichier choisi se joint comme un fichier envoyé. Le fil
+ne garde que la référence : à chaque réponse, l'application rouvre le fichier **au nom de la
+personne du fil**. Un fichier retiré, ou que la personne n'a plus le droit de lire, ne part pas ; le
+modèle lit à sa place une phrase qui le dit. Une image perd ses métadonnées, un PDF part tel quel,
+un texte part dans un cadre qui le marque comme une donnée venue du dehors. Une application qui
+appelle `Chat::say()` elle-même cite un fichier par un `Conversation\CitedFile` dans le message. Seul un
+fichier que le service propose dans ce fil peut être cité depuis la fenêtre.
+
 ### La mémoire
 
 Une application qui offre l'outil `remember` donne une mémoire à son assistant :

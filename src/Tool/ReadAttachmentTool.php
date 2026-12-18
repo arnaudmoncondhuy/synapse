@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
+use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFiles;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolStep;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
@@ -32,13 +34,14 @@ final readonly class ReadAttachmentTool
     public function __construct(
         private Conversations $conversations,
         private RunScope $scope,
+        private ?ReferencedFiles $referenced = null,
     ) {
     }
 
     /**
      * @param string $name le nom du fichier, par exemple « devis.pdf »
      */
-    public function __invoke(string $name): ToolFiles|string
+    public function __invoke(string $name): ToolFiles|OutsideText|string
     {
         $conversation = $this->scope->context()?->conversation;
 
@@ -49,6 +52,8 @@ final readonly class ReadAttachmentTool
         $found = null;
         $names = [];
 
+        $cited = null;
+
         foreach ($this->conversations->messages($conversation, 0, false) as $message) {
             foreach ($message->files() as $place => $part) {
                 $named = \is_string($part['name'] ?? null) ? $part['name'] : '';
@@ -58,10 +63,22 @@ final readonly class ReadAttachmentTool
                     $found = [$message->id, $place];
                 }
             }
+
+            foreach ($message->references() as $part) {
+                $names[] = $part['name'];
+
+                if (trim($part['name']) === trim($name)) {
+                    $cited = $part;
+                }
+            }
         }
 
         if ([] === $names) {
             return self::NONE;
+        }
+
+        if (null !== $cited) {
+            return $this->cited($cited['reference'], $cited['name']);
         }
 
         $attachment = null === $found ? null : $this->conversations->attachment($conversation, $found[0], $found[1]);
@@ -71,6 +88,21 @@ final readonly class ReadAttachmentTool
         }
 
         return new ToolFiles(\sprintf('Voici la pièce jointe « %s ».', $attachment->name), [self::content($attachment)]);
+    }
+
+    private function cited(string $reference, string $name): ToolFiles|OutsideText|string
+    {
+        $file = $this->referenced?->open($reference, $this->scope->context()?->account);
+
+        if (null === $file) {
+            return \sprintf('Le fichier « %s » n\'est plus accessible : il a été retiré, ou la personne n\'a plus le droit de le lire.', $name);
+        }
+
+        if (str_starts_with($file->format, 'text/')) {
+            return new OutsideText($file->bytes, \sprintf('Voici le fichier « %s ».', $file->name));
+        }
+
+        return new ToolFiles(\sprintf('Voici le fichier « %s ».', $file->name), [self::content(new ConversationAttachment('', '', 0, $file->name, $file->format, $file->bytes))]);
     }
 
     private static function content(ConversationAttachment $attachment): File

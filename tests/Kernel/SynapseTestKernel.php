@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatOpenings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
@@ -161,6 +162,7 @@ final class SynapseTestKernel extends Kernel
             $container->extension('twig', ['default_path' => __DIR__.'/../Fixture/templates']);
             $synapse['chat'] = ['setup' => TestChatSetup::class, 'layout' => 'base.html.twig', ...(\is_array($this->synapse['chat'] ?? null) ? $this->synapse['chat'] : [])];
             $container->services()->set(TestChatSetup::class)->public();
+            $container->services()->set(TestFiles::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
             $container->services()->set(ChatOpenings::class, TestChatOpenings::class);
         }

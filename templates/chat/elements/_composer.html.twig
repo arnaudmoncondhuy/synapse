@@ -7,6 +7,10 @@
     texte : leur étiquette accessible porte le sens, et l'infobulle le rend à qui survole. Sous le
     cadre, une ligne rappelle que la réponse d'un assistant se vérifie.
 
+    Quand l'application laisse citer ses fichiers, un menu à côté du trombone en propose la liste :
+    un fichier choisi se joint comme un fichier envoyé, mais reste chez l'application, qui le
+    rouvre à chaque réponse.
+
     Quand les réglages déclarent plusieurs allures, un menu à côté du trombone, ouvert vers le
     haut, choisit celle du fil : des boutons radio, que le formulaire envoie avec le message ; il
     dit aussi où vont les données, si toutes les allures ne les gardent pas au même endroit.
@@ -62,6 +66,22 @@
             <input class="app-sr-only" type="file" multiple tabindex="-1" aria-hidden="true"
                    accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"
                    data-synapse-chat-target="files" data-action="change->synapse-chat#choose">
+            {% if chat.references is not empty %}
+                <details class="app-menu synapse-cite" data-controller="menu" data-drop="up" data-align="start">
+                    <summary class="app-btn" data-variant="ghost" data-icon aria-label="Joindre un fichier de l'application" data-tooltip="Joindre un fichier de l'application">
+                        {{- include('@Synapse/chat/elements/_icon.html.twig', {name: 'folder-open'}, with_context = false) -}}
+                    </summary>
+                    <div class="app-menu-panel" role="menu" aria-label="Fichiers de l'application">
+                        {% for file in chat.references %}
+                            <button type="button" class="app-menu-item" role="menuitem" data-action="synapse-chat#cite"
+                                    data-reference="{{ file.reference }}" data-name="{{ file.name }}" data-format="{{ file.format }}" data-url="{{ file.url }}">
+                                {{- include('@Synapse/chat/elements/_icon.html.twig', {name: 'file-text'}, with_context = false) -}}
+                                <span>{{ file.name }}</span>
+                            </button>
+                        {% endfor %}
+                    </div>
+                </details>
+            {% endif %}
             {% if chat.paces is not empty %}
                 {% set european = chat.paces|filter(pace => pace.europe)|length %}
                 {% set chosen = chat.paces|filter(pace => pace.chosen)|first %}

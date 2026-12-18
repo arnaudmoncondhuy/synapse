@@ -16,6 +16,9 @@ final readonly class ConversationMessage
     /** Les parties d'un message qui sont des fichiers, et portent leur contenu dans « data ». */
     public const array FILES = ['image', 'document', 'audio', 'file'];
 
+    /** Le type de la partie qui cite un fichier de l'application, sans le copier. */
+    public const string REFERENCE = 'reference';
+
     /**
      * @param int                  $position la place du message dans le fil, à partir de 0
      * @param array<string, mixed> $content
@@ -57,6 +60,28 @@ final readonly class ConversationMessage
         }
 
         return array_filter($this->parts(), static fn (array $part): bool => \in_array($part['type'] ?? null, self::FILES, true));
+    }
+
+    /**
+     * Les fichiers de l'application que le message cite, sans les avoir copiés.
+     *
+     * @return list<array{reference: string, name: string, format: string}>
+     */
+    public function references(): array
+    {
+        if (MessageRole::User !== $this->role) {
+            return [];
+        }
+
+        $references = [];
+
+        foreach ($this->parts() as $part) {
+            if (self::REFERENCE === ($part['type'] ?? null) && \is_string($part['reference'] ?? null) && '' !== $part['reference']) {
+                $references[] = ['reference' => $part['reference'], 'name' => \is_string($part['name'] ?? null) ? $part['name'] : '', 'format' => \is_string($part['format'] ?? null) ? $part['format'] : ''];
+            }
+        }
+
+        return $references;
     }
 
     /**

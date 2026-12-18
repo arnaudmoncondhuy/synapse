@@ -12,14 +12,17 @@ use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\CitedFile;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\FileReference;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Pace;
+use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 
 /**
@@ -45,6 +48,7 @@ final readonly class ChatScreen
         private ?SettingsStore $settings = null,
         private ?Speaker $speaker = null,
         private ?string $wakeWord = null,
+        private ?ReferencedFiles $referenced = null,
     ) {
     }
 
@@ -84,7 +88,49 @@ final readonly class ChatScreen
             $this->paceChoices($subject, null === $shown ? $this->lastPace($conversations) : $shown->pace),
             null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account()),
             $this->wakeWord,
+            array_map(fn (FileReference $file): array => ['reference' => $file->reference, 'name' => $file->name, 'format' => $file->format, 'url' => $this->referenced?->url($file->reference)], $this->offeredFiles($subject)),
         );
+    }
+
+    /**
+     * Les fichiers cités par un message, s'ils sont tous proposés à la personne dans ce fil ; nul
+     * dès que l'un ne l'est pas.
+     *
+     * @param list<string> $references
+     *
+     * @return list<CitedFile>|null
+     */
+    public function cited(array $references, ?string $subject): ?array
+    {
+        if ([] === $references) {
+            return [];
+        }
+
+        $offered = [];
+
+        foreach ($this->offeredFiles($subject) as $file) {
+            $offered[$file->reference] = $file;
+        }
+
+        $cited = [];
+
+        foreach (array_unique($references) as $reference) {
+            if (!isset($offered[$reference])) {
+                return null;
+            }
+
+            $cited[] = new CitedFile($offered[$reference]);
+        }
+
+        return $cited;
+    }
+
+    /**
+     * @return list<FileReference>
+     */
+    private function offeredFiles(?string $subject): array
+    {
+        return $this->referenced?->offered($this->setup->account(), $subject) ?? [];
     }
 
     /**
@@ -294,7 +340,7 @@ final readonly class ChatScreen
             }
 
             $text = MessageCodec::readable($message->role, $message->content);
-            $files = array_map(static fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/')), MessageCodec::attachments($message->role, $message->content));
+            $files = array_map(fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/'), null !== $file['reference'], null === $file['reference'] ? null : $this->referenced?->url($file['reference'])), MessageCodec::attachments($message->role, $message->content));
 
             if ('' === trim($text) && [] === $files) {
                 continue;

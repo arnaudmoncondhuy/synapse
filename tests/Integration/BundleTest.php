@@ -310,7 +310,7 @@ final class BundleTest extends TestCase
         self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM '.DoctrineConversations::ATTACHMENTS.' WHERE conversation = ?', [$thread]));
 
         $shown = $kept->messages($thread, 0, false)[0];
-        self::assertSame([['place' => 1, 'name' => 'rouge.png', 'format' => 'image/png'], ['place' => 2, 'name' => 'devis.pdf', 'format' => 'application/pdf']], MessageCodec::attachments($shown->role, $shown->content));
+        self::assertSame([['place' => 1, 'name' => 'rouge.png', 'format' => 'image/png', 'reference' => null], ['place' => 2, 'name' => 'devis.pdf', 'format' => 'application/pdf', 'reference' => null]], MessageCodec::attachments($shown->role, $shown->content));
         self::assertArrayNotHasKey('data', MessageCodec::parts($shown->content)[2], 'le fil se dessine sans lire les fichiers');
 
         $read = $kept->messages($thread)[0];

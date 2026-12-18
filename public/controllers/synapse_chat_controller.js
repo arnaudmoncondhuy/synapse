@@ -218,13 +218,28 @@ export default class extends Controller {
         this.drawPending();
     }
 
+    /*
+     * Un fichier de l'application se joint comme un fichier envoyé, mais seule sa référence part :
+     * l'application le rouvre elle-même pour la réponse.
+     */
+    cite(event) {
+        const { reference, name, format, url } = event.currentTarget.dataset;
+        event.currentTarget.closest('details')?.removeAttribute('open');
+
+        if (!this.pending.some((file) => file.reference === reference)) {
+            this.take([{ reference, name, type: format ?? '', url: url || null }]);
+        }
+
+        this.inputTarget.focus();
+    }
+
     drawPending() {
         this.chosenTarget.querySelectorAll('img[src^="blob:"]').forEach((thumb) => URL.revokeObjectURL(thumb.src));
         this.chosenTarget.replaceChildren(...this.pending.map((file) => {
-            if (file.type.startsWith('image/')) {
+            if (file.type.startsWith('image/') && (!file.reference || file.url)) {
                 const item = this.chosenImageTemplateTarget.content.firstElementChild.cloneNode(true);
                 const thumb = item.querySelector('[data-slot="thumb"]');
-                thumb.src = URL.createObjectURL(file);
+                thumb.src = file.reference ? file.url : URL.createObjectURL(file);
                 thumb.alt = file.name;
 
                 return item;
@@ -585,7 +600,7 @@ export default class extends Controller {
         }
 
         const body = new FormData(this.formTarget);
-        files.forEach((file) => body.append('files[]', file, file.name));
+        files.forEach((file) => (file.reference ? body.append('references[]', file.reference) : body.append('files[]', file, file.name)));
         this.speakNext = body.get('spoken') === '1';
 
         if (this.hasSpokenFieldTarget) {
@@ -974,18 +989,22 @@ export default class extends Controller {
     }
 
     /*
-     * Le message vient de partir : ses fichiers n'ont pas encore d'adresse, ils se montrent
-     * depuis l'ordinateur de la personne jusqu'au prochain affichage du fil.
+     * Le message vient de partir : un fichier envoyé n'a pas encore d'adresse, il se montre depuis
+     * l'ordinateur de la personne jusqu'au prochain affichage du fil ; un fichier cité garde celle
+     * que l'application lui donne.
      */
     fillFiles(bubble, files) {
         const list = bubble.querySelector('[data-slot="files"]');
         list.replaceChildren(...files.map((file) => {
-            const image = file.type.startsWith('image/');
+            const url = file.reference ? file.url : URL.createObjectURL(file);
+            const image = file.type.startsWith('image/') && url !== null;
             const item = (image ? this.imageTemplateTarget : this.fileTemplateTarget).content.firstElementChild.cloneNode(true);
-            const url = URL.createObjectURL(file);
             const link = item.querySelector('[data-slot="link"]');
-            link.href = url;
-            link.target = '_blank';
+
+            if (url !== null) {
+                link.href = url;
+                link.target = '_blank';
+            }
 
             if (image) {
                 item.querySelector('[data-slot="thumb"]').addEventListener('load', () => this.scrollDown(), { once: true });

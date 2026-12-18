@@ -10,7 +10,9 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 final readonly class BubbleFile
 {
     /**
-     * @param int $place la place du fichier parmi les parties de son message
+     * @param int         $place la place du fichier parmi les parties de son message
+     * @param bool        $cited vrai pour un fichier de l'application, cité sans être copié
+     * @param string|null $url   où l'application montre le fichier cité ; nulle quand elle n'en a pas
      */
     public function __construct(
         public string $name,
@@ -18,6 +20,8 @@ final readonly class BubbleFile
         public string $message,
         public int $place,
         public bool $image,
+        public bool $cited = false,
+        public ?string $url = null,
     ) {
     }
 }

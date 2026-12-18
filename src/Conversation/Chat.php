@@ -23,6 +23,8 @@ use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\ReferencedFile;
+use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use Psr\Clock\ClockInterface;
 use Symfony\AI\Platform\Message\Message;
@@ -83,6 +85,7 @@ final readonly class Chat
         private ?Summarizer $summarizer = null,
         private ?Memories $memories = null,
         private ?Features $features = null,
+        private ?ReferencedFiles $referenced = null,
     ) {
     }
 
@@ -409,7 +412,8 @@ final readonly class Chat
             $dropped ? self::FORGOTTEN : '',
             [] === $unseen ? '' : self::UNSEEN_FILES.' '.implode(', ', array_map(static fn (string $name): string => '« '.$name.' »', $unseen)).'.',
         ])));
-        $messages = array_map(static fn (ConversationMessage $message): MessageInterface => MessageCodec::decode($message->role, $message->content), $history);
+        $open = fn (string $reference): ?ReferencedFile => $this->referenced?->open($reference, $conversation->account);
+        $messages = array_map(static fn (ConversationMessage $message): MessageInterface => MessageCodec::decode($message->role, MessageRole::User === $message->role ? MessageCodec::withReferencesOpened($message->content, $open) : $message->content), $history);
         $positions = array_map(static fn (ConversationMessage $message): int => $message->position, $history);
 
         if ('' !== $system) {

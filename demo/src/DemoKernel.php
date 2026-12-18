@@ -89,6 +89,7 @@ final class DemoKernel extends Kernel
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig', 'wake_word' => 'Synapse, Synaps'],
             'speech_purpose' => DemoPurpose::Voice->value,
             'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing'],
+            'referenced_files' => DemoFiles::class,
             'tool_places' => [
                 'close_record' => ['dossier'],
                 'look_up_record' => ['dossier', 'espace'],
@@ -102,6 +103,7 @@ final class DemoKernel extends Kernel
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set(DemoSetup::class)->autowire();
+        $services->set(DemoFiles::class);
         $services->alias(ChatOpenings::class, DemoSetup::class);
         $services->set(DemoController::class)->public()->tag('controller.service_arguments');
         $services->set(LookUpRecordTool::class);
