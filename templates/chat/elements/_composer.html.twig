@@ -4,7 +4,8 @@
     La zone de saisie du design system : un seul cadre, qui s'allume quand on y écrit. Au-dessus du
     champ, les fichiers choisis ; dessous, à gauche ce qu'on ajoute au message, à droite l'envoi — ou, pendant que
     la réponse arrive, de quoi l'arrêter. Les commandes ne portent pas de
-    texte : leur étiquette accessible porte le sens, et l'infobulle le rend à qui survole.
+    texte : leur étiquette accessible porte le sens, et l'infobulle le rend à qui survole. Sous le
+    cadre, une ligne rappelle que la réponse d'un assistant se vérifie.
 
     Entrée envoie, Maj + Entrée passe à la ligne. Une capture collée dans le champ, ou un fichier
     déposé sur la fenêtre, se joint comme par le trombone. Ce qui est écrit et pas encore envoyé
@@ -53,3 +54,4 @@
                 data-synapse-chat-target="sendButton" disabled>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'send'}, with_context = false) }}</button>
     </div>
 </form>
+<p class="app-chat-note synapse-caution">L'assistant peut se tromper. Vérifiez ce qui compte.</p>

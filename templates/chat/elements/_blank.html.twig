@@ -7,6 +7,7 @@
       abilities  ce que l'assistant peut faire ici, une ligne chacun ; facultatif
 #}
 <div class="app-empty synapse-blank" data-synapse-chat-target="blank">
+    <span class="app-empty-icon">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'sparkles'}, with_context = false) }}</span>
     <p class="app-empty-title">Posez votre question</p>
     <p>L'assistant vous répond ici.</p>
     {% if abilities|default([]) is not empty %}

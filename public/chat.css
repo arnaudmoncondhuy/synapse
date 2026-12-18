@@ -134,6 +134,12 @@
 }
 
 /* Ce que l'assistant peut faire ici se lit comme une liste, même au milieu d'un état vide centré. */
+/* Sous la saisie, le rappel que la réponse d'un assistant se vérifie. */
+.synapse-caution {
+    margin: var(--app-space-xs) auto 0;
+    font-size: var(--app-text-xs);
+}
+
 .synapse-abilities {
     text-align: start;
 }
