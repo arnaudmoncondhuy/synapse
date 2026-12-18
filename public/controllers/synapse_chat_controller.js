@@ -651,6 +651,8 @@ export default class extends Controller {
                 if ((event.data.html ?? '').trim() !== '' && (event.data.text ?? '').trim() !== '') {
                     state.bubble ??= this.bubble(this.theirsTemplateTarget);
                     state.bubble.querySelector('[data-slot="text"]').innerHTML = event.data.html;
+
+                    state.bubble.querySelector('[data-slot="trace"]').innerHTML = event.data.trace ?? '';
                 }
 
                 (event.data.pending ?? []).forEach((gesture) => this.addGesture(gesture));

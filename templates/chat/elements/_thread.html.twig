@@ -12,7 +12,7 @@
         <p class="app-chat-note synapse-blank" data-synapse-chat-target="blank">Posez votre question : l'assistant vous répond ici.</p>
     {% endif %}
     {% for bubble in chat.bubbles %}
-        {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files}, with_context = false) }}
+        {{ include('@Synapse/chat/elements/_bubble.html.twig', {role: bubble.role, html: bubble.html, files: bubble.files, trace: bubble.trace}, with_context = false) }}
     {% endfor %}
     {% for gesture in chat.pending %}
         {{ include('@Synapse/chat/elements/_gesture.html.twig', {id: gesture.id, description: gesture.description}, with_context = false) }}

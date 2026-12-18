@@ -19,6 +19,24 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
  */
 final class ToolFailure
 {
+    /** Le début de chaque phrase que {@see toldFor()} rend, et d'aucun résultat qui a abouti. */
+    private const array OPENINGS = ['Rien n\'a été fait : ', 'L\'outil « '];
+
+    /**
+     * Ce résultat est-il la phrase d'une panne ? Un outil qui commencerait son propre résultat de
+     * la même façon serait pris pour une panne : il n'y en a aucun dans ce paquet.
+     */
+    public static function told(string $result): bool
+    {
+        foreach (self::OPENINGS as $opening) {
+            if (str_starts_with($result, $opening) && ('L\'outil « ' !== $opening || 1 === preg_match('/^L\'outil « [^»]+ » (n\'a pas pu joindre|a échoué)/u', $result))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function toldFor(string $tool, \Throwable $failure): string
     {
         $cause = self::rootCause($failure);

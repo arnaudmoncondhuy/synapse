@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Agent\Step;
+use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -344,6 +345,30 @@ final class ChatPagesTest extends TestCase
         $conversations->update($thread->doing('Je regarde la fiche', new \DateTimeImmutable('-1 hour')));
         $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
         self::assertCount(0, $this->browser->getCrawler()->filter('[data-synapse-chat-target="step"]:not([hidden])'), 'son processus a disparu : la page ne l\'attend pas');
+    }
+
+    public function testEachAnswerShowsTheToolsCalledToMakeItAndWhichOnesFailed(): void
+    {
+        $thread = $this->thread('anne', 'Avec outils');
+        $at = new \DateTimeImmutable();
+        $call = static fn (string $id): array => ['id' => $id, 'name' => 'look_up', 'arguments' => ['name' => 'Paul'], 'signature' => null];
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Lis mes pièces']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => '', 'calls' => [$call('c1'), $call('c2')]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => $call('c1'), 'result' => 'Fiche de Paul'], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 3, MessageRole::Tool, ['call' => $call('c2'), 'result' => ToolFailure::toldFor('look_up', new \RuntimeException('SQLSTATE secret'))], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 4, MessageRole::Assistant, ['text' => 'J\'en ai lu une.', 'calls' => []], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 5, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Merci']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 6, MessageRole::Assistant, ['text' => 'De rien.', 'calls' => []], $at),
+        ]);
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        $traces = $this->browser->getCrawler()->filter('.app-chat-trace');
+
+        self::assertCount(1, $traces, 'une réponse faite sans outil n\'a pas de bilan');
+        self::assertSame('2 outils utilisés · 1 a échoué', trim($traces->filter('summary')->text()));
+        self::assertSame(['Je regarde la fiche', 'Je regarde la fiche a échoué'], $traces->filter('li')->each(static fn ($line): string => trim(preg_replace('/\s+/', ' ', $line->text()) ?? '')));
+        self::assertStringNotContainsString('SQLSTATE', $this->content());
     }
 
     private function thread(string $account, string $title, ?string $subject = null): Conversation

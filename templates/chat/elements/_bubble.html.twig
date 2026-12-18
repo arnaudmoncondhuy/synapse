@@ -6,6 +6,7 @@
       role   « user » pour la personne, « assistant » pour l'assistant
       html   le texte prêt pour la page, déjà échappé ; vide dans le modèle que la page remplit
       files  les fichiers joints, chacun avec name, conversation, message, place et image ; facultatif
+      trace  pour une réponse, les outils appelés pour la faire ; facultatif
 #}
 {% set mine = role == 'user' %}
 <div class="app-chat-turn" data-role="{{ role }}"{% if mine %} data-side="end"{% endif %}>
@@ -15,6 +16,7 @@
             <p class="app-sr-only">Vous</p>
         {% else %}
             <p class="app-chat-meta"><span class="app-chat-author">Assistant</span></p>
+            <div class="synapse-trace" data-slot="trace">{{ include('@Synapse/chat/elements/_trace.html.twig', {trace: trace|default([])}, with_context = false) }}</div>
         {% endif %}
         <ul class="app-chat-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
             {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), thumb: file.image ? path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place, vignette: 1}) : null, image: file.image}, with_context = false) }}{% endfor -%}

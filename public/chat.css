@@ -126,6 +126,11 @@
     white-space: pre-wrap;
 }
 
+/* La place du bilan d'une réponse ne compte pas tant qu'aucun outil n'a servi. */
+.synapse-trace:empty {
+    display: none;
+}
+
 .synapse-rename {
     min-width: var(--app-sidebar-width);
     padding: var(--app-space-sm);

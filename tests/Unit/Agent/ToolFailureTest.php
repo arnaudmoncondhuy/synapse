@@ -61,4 +61,14 @@ final class ToolFailureTest extends TestCase
     {
         return ToolExecutionException::executionFailed(new ToolCall('c1', 'broken', []), $cause);
     }
+
+    public function testEveryFailureSentenceIsRecognisedAndAnOrdinaryResultIsNot(): void
+    {
+        foreach ([new \RuntimeException('panne'), new RecordNotFound('La fiche 4 n\'existe pas.')] as $failure) {
+            self::assertTrue(ToolFailure::told(ToolFailure::toldFor('look_up', $failure)));
+        }
+
+        self::assertFalse(ToolFailure::told('Fiche de Paul'));
+        self::assertFalse(ToolFailure::told('L\'outil « agenda » a trouvé trois rendez-vous.'));
+    }
 }

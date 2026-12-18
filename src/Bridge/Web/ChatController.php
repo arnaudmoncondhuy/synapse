@@ -279,11 +279,17 @@ final readonly class ChatController
     {
         $screen = $this->screen;
         $chat = $this->chat;
+        $twig = $this->twig;
         $id = $conversation->id;
-        $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $id, $conversation): array {
+        $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation): array {
             $kept = $chat->find($id, $conversation->account);
 
-            return ['html' => $screen->answerHtml($answer->text()), 'conversation' => $id, 'title' => null === $kept ? '' : $kept->title];
+            return [
+                'html' => $screen->answerHtml($answer->text()),
+                'trace' => null === $kept ? '' : $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $screen->lastTrace($kept)]),
+                'conversation' => $id,
+                'title' => null === $kept ? '' : $kept->title,
+            ];
         }, $this->logger, $this->pulse);
         $response->headers->set('Synapse-Conversation', $id);
 

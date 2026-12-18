@@ -162,6 +162,14 @@ final readonly class Chat
     }
 
     /**
+     * Ce que la personne lit d'un outil : l'étape qu'il déclare.
+     */
+    public function stepOf(string $tool): string
+    {
+        return $this->assistant->stepOf($tool);
+    }
+
+    /**
      * Une réponse est en train de se faire dans ce fil, ailleurs que dans cette requête peut-être.
      */
     public function answeringNow(Conversation $conversation): bool

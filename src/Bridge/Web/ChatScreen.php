@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
+use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -167,10 +169,17 @@ final readonly class ChatScreen
     private function bubbles(Conversation $conversation): array
     {
         $bubbles = [];
+        $trace = [];
 
         foreach ($this->chat->messages($conversation, false) as $message) {
             if (MessageRole::Tool === $message->role) {
+                $trace[] = $this->traceLine($message->content);
+
                 continue;
+            }
+
+            if (MessageRole::User === $message->role) {
+                $trace = [];
             }
 
             $text = MessageCodec::readable($message->role, $message->content);
@@ -182,9 +191,39 @@ final readonly class ChatScreen
 
             $bubbles[] = MessageRole::User === $message->role
                 ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt)
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt);
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), [], $message->createdAt, $trace);
+            $trace = [];
         }
 
         return $bubbles;
+    }
+
+    /**
+     * Les outils appelés pour la dernière réponse du fil, pour le bilan qui la suit.
+     *
+     * @return list<TraceLine>
+     */
+    public function lastTrace(Conversation $conversation): array
+    {
+        $bubbles = $this->bubbles($conversation);
+        $last = $bubbles[\count($bubbles) - 1] ?? null;
+
+        return null === $last || $last->mine() ? [] : $last->trace;
+    }
+
+    /**
+     * @param array<string, mixed> $content
+     */
+    private function traceLine(array $content): TraceLine
+    {
+        $call = $content['call'] ?? [];
+        $name = \is_array($call) && \is_string($call['name'] ?? null) ? $call['name'] : '';
+        $result = \is_string($content['result'] ?? null) ? $content['result'] : '';
+
+        return new TraceLine($this->chat->stepOf($name), match (true) {
+            Assistant::REFUSED === $result => TraceLine::REFUSED,
+            ToolFailure::told($result) => TraceLine::FAILED,
+            default => TraceLine::DONE,
+        });
     }
 }

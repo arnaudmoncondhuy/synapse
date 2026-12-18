@@ -303,7 +303,10 @@ final readonly class Assistant
         };
     }
 
-    private function stepOf(string $tool): string
+    /**
+     * Ce que la personne lit pendant qu'un outil travaille : l'étape qu'il déclare, ou la phrase commune.
+     */
+    public function stepOf(string $tool): string
     {
         foreach ($this->tools->getTools() as $known) {
             if ($known->getName() !== $tool) {
