@@ -599,7 +599,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(ChatSetup::class, $chat['setup']);
         $services->set(Markdown::class);
         $services->set(ChatScreen::class)
-            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class)]);
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class)]);
         $services->set(ChatExtension::class)
             ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');

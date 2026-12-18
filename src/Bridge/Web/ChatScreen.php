@@ -14,9 +14,12 @@ use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
+use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\Pace;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 
 /**
  * Ce que la page montre d'une discussion, pour la personne qui la regarde.
@@ -38,6 +41,7 @@ final readonly class ChatScreen
         private Markdown $markdown,
         private ?ChatOpenings $openings = null,
         private ?Features $features = null,
+        private ?SettingsStore $settings = null,
     ) {
     }
 
@@ -74,7 +78,58 @@ final readonly class ChatScreen
             null === $shown && $this->offersOpenings() ? $this->openings?->openings($subject) ?? [] : [],
             $this->chat->now(),
             null === $shown ? $this->openings?->abilities($subject) ?? [] : [],
+            $this->paceChoices($subject, null === $shown ? $this->lastPace($conversations) : $shown->pace),
         );
+    }
+
+    /**
+     * L'allure qu'un formulaire envoie, si les réglages la déclarent ; sinon nulle.
+     */
+    public function declaredPace(string $posted): ?string
+    {
+        $settings = $this->settings?->current()?->settings();
+
+        return null === $settings || \count($settings->paces()) < 2 ? null : $settings->pace($posted)?->key;
+    }
+
+    /**
+     * L'allure du dernier fil de la personne ici : un fil neuf la reprend.
+     *
+     * @param list<Conversation> $conversations
+     */
+    private function lastPace(array $conversations): ?string
+    {
+        foreach ($conversations as $conversation) {
+            if (null !== $conversation->pace) {
+                return $conversation->pace;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<PaceChoice>
+     */
+    private function paceChoices(?string $subject, ?string $current): array
+    {
+        $settings = $this->settings?->current()?->settings();
+        $paces = $settings?->paces() ?? [];
+
+        if (null === $settings || \count($paces) < 2) {
+            return [];
+        }
+
+        $chosen = null !== $current && null !== $settings->pace($current) ? $current : $paces[0]->key;
+        $purpose = $this->setup->purpose($subject);
+        $now = $this->chat->now();
+
+        return array_map(static fn (Pace $pace): PaceChoice => new PaceChoice(
+            $pace->key,
+            $pace->label,
+            $pace->key === $chosen,
+            DataZone::inEurope(($settings->routesFor($purpose, $now, $pace->key)[0] ?? null)?->region),
+        ), $paces);
     }
 
     private function offersOpenings(): bool

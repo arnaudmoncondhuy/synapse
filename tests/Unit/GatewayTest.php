@@ -419,6 +419,22 @@ final class GatewayTest extends TestCase
         self::assertTrue($search('choice', 'paul'), 'au choix : gardée par qui ne l\'a pas coupée');
     }
 
+    public function testAPaceChosenForAThreadAnswersWithTheModelOfItsRoleInsteadOfThePurposeOne(): void
+    {
+        $this->client = new MockModelClient(static fn (Model $model) => self::answer($model->getName(), null));
+        $gateway = $this->build($this->platform($this->client), $this->log, null, [], paces: [
+            'rapide' => ['label' => 'Rapide', 'role' => 'light'],
+            'precise' => ['label' => 'Précise', 'role' => 'strong'],
+        ]);
+
+        $gateway->ask(TestPurpose::Research, 'Cherche', context: new CallContext(pace: 'rapide'));
+        $gateway->ask(TestPurpose::Research, 'Cherche', context: new CallContext(pace: 'inconnue'));
+        $gateway->ask(TestPurpose::Research, 'Cherche');
+
+        self::assertSame(['gemini-test', 'claude-test', 'claude-test'], array_map(static fn (array $call): string => $call['model']->getName(), $this->client->getCalls()));
+        self::assertSame([Role::Light, Role::Strong, Role::Strong], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()), 'le journal dit le rôle qui a vraiment répondu');
+    }
+
     /**
      * @param array<string, float> $perPurpose
      */
@@ -435,10 +451,11 @@ final class GatewayTest extends TestCase
     }
 
     /**
-     * @param array<string, float>  $perPurpose
-     * @param array<string, string> $features
+     * @param array<string, float>                              $perPurpose
+     * @param array<string, string>                             $features
+     * @param array<string, array{label: string, role: string}> $paces
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = []): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -460,6 +477,7 @@ final class GatewayTest extends TestCase
             ],
             'ceilings' => ['daily' => $daily, 'purposes' => $perPurpose],
             'features' => $features,
+            'paces' => $paces,
         ])));
 
         return new Gateway(

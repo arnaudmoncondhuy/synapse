@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -418,6 +419,38 @@ final class ChatPagesTest extends TestCase
         self::assertCount(0, $this->browser->getCrawler()->filter('.app-chat-suggestions'), 'désactivée : pour personne');
         $this->browser->request('GET', '/assistant/fonctions');
         self::assertStringContainsString('Rien à régler ici', $this->content());
+    }
+
+    public function testEachThreadKeepsThePaceItsPersonChoseAndHerNextThreadStartsWithIt(): void
+    {
+        $paces = ['rapide' => ['label' => 'Rapide', 'role' => 'light'], 'precise' => ['label' => 'Précise', 'role' => 'strong']];
+        $this->service('test.editor', SettingsEditor::class)->save(['paces' => $paces] + SynapseTestKernel::settings(), 'compte-7');
+        $offered = fn (): array => $this->browser->getCrawler()->filter('select[name="pace"] option')->each(static fn ($option): string => trim($option->text()).(null === $option->attr('selected') ? '' : ' *'));
+
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertSame(['Rapide *', 'Précise'], $offered(), 'un fil neuf part sur la première allure, sans dire où vont les données quand toutes vont au même endroit');
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Salut', 'pace' => 'precise']);
+        self::assertSame(200, $this->statusCode());
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+        self::assertSame('precise', $this->chat()->find($id, 'anne')?->pace);
+        self::assertSame('scripted-strong', $this->service('test.call_log', CallLog::class)->search(new CallQuery(), 1)[0]->model ?? null, 'le modèle du rôle de l\'allure a répondu');
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'conversation' => $id, 'message' => 'Encore', 'pace' => 'inventee']);
+        self::assertSame('precise', $this->chat()->find($id, 'anne')?->pace, 'une allure que les réglages ne déclarent pas ne change rien');
+
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertSame(['Rapide', 'Précise *'], $offered(), 'son fil suivant reprend la dernière allure qu\'elle a choisie');
+
+        $european = SynapseTestKernel::settings();
+        $european['models']['scripted-light']['region'] = 'europe-west4';
+        $this->service('test.editor', SettingsEditor::class)->save(['paces' => $paces] + $european, 'compte-7');
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertSame(['Rapide · en Europe', 'Précise · hors d’Europe *'], $offered(), 'quand les allures n\'envoient pas les données au même endroit, chacune le dit');
+
+        $this->service('test.editor', SettingsEditor::class)->save(['paces' => ['rapide' => $paces['rapide']]] + SynapseTestKernel::settings(), 'compte-7');
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('select[name="pace"]'), 'une seule allure : rien à choisir');
     }
 
     public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void

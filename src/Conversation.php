@@ -22,6 +22,7 @@ final readonly class Conversation
     /**
      * @param int|null                  $summaryThrough la place du dernier message que le résumé couvre
      * @param array<string, mixed>|null $paused         la réponse arrêtée sur des gestes, de quoi la reprendre
+     * @param string|null               $pace           l'allure que la personne a choisie pour ce fil, ou nulle pour celle de l'usage
      */
     public function __construct(
         public string $id,
@@ -37,6 +38,7 @@ final readonly class Conversation
         public ?string $doing = null,
         public ?\DateTimeImmutable $doingSince = null,
         public ?array $paused = null,
+        public ?string $pace = null,
     ) {
         if (mb_strlen($title) > self::TITLE_LENGTH) {
             throw new \InvalidArgumentException(\sprintf('Le titre d\'une conversation compte au plus %d caractères.', self::TITLE_LENGTH));
@@ -45,7 +47,7 @@ final readonly class Conversation
 
     public function titled(string $title): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace);
     }
 
     /**
@@ -53,27 +55,27 @@ final readonly class Conversation
      */
     public function serving(string $purpose): self
     {
-        return new self($this->id, $this->account, $this->subject, $purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+        return new self($this->id, $this->account, $this->subject, $purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace);
     }
 
     public function activeAt(\DateTimeImmutable $at): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $at, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $at, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace);
     }
 
     public function trashed(?\DateTimeImmutable $at): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $at, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $at, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace);
     }
 
     public function summarized(string $summary, int $through): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $summary, $through, $this->doing, $this->doingSince, $this->paused);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $summary, $through, $this->doing, $this->doingSince, $this->paused, $this->pace);
     }
 
     public function doing(?string $step, ?\DateTimeImmutable $since): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, null === $step ? null : mb_substr($step, 0, self::DOING_LENGTH), null === $step ? null : $since, $this->paused);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, null === $step ? null : mb_substr($step, 0, self::DOING_LENGTH), null === $step ? null : $since, $this->paused, $this->pace);
     }
 
     /**
@@ -81,6 +83,14 @@ final readonly class Conversation
      */
     public function paused(?array $paused): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $paused);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $paused, $this->pace);
+    }
+
+    /**
+     * Le fil répond désormais à cette allure, ou à celle de son usage quand elle est nulle.
+     */
+    public function pacing(?string $pace): self
+    {
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $pace);
     }
 }

@@ -408,6 +408,26 @@ Seules les images et les PDF se joignent. La démonstration, sur un faux modèle
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace.
 
+### L'allure d'un fil
+
+Les réglages peuvent proposer à chaque personne plusieurs allures de réponse, sous `paces` :
+
+```json
+"paces": {
+    "rapide": { "label": "Rapide", "role": "light" },
+    "precise": { "label": "Précise", "role": "strong" }
+}
+```
+
+Dès deux allures, un menu se pose à côté du trombone. Chaque allure nomme un rôle, jamais un
+modèle : le modèle de ce rôle répond au fil à la place de celui de l'usage, sans jamais sortir de
+la zone des données de l'usage. Le fil garde son allure (colonne `pace` de
+`synapse_conversation`, ajoutée par une migration de l'application), et un fil neuf reprend la
+dernière choisie par la personne à cet endroit, sinon la première déclarée. Quand les allures
+n'envoient pas toutes les données au même endroit, le menu dit pour chacune si elle reste en
+Europe. Le soin d'une réponse qui ne passe pas par la fenêtre, lui, se déclare par l'usage de
+l'appel : son rôle, ses allers-retours (`purposes.<usage>.rounds`) et son plafond.
+
 ### Les fonctions qui se coupent
 
 La recherche sur internet et les pistes pour commencer peuvent se couper. Pour chacune, l'admin

@@ -105,6 +105,18 @@ final class SettingsFaultsTest extends TestCase
         self::assertStringNotContainsString('« sorting »', $faults);
     }
 
+    public function testAPaceMustNameARoleThatAModelHoldsAndAShortKey(): void
+    {
+        $config = self::config();
+        unset($config['roles']['light']);
+        $config['paces'] = ['rapide' => ['label' => 'Rapide', 'role' => 'light'], str_repeat('x', 33) => ['label' => 'Longue', 'role' => 'strong']];
+
+        $faults = implode("\n", self::faultsOf($config));
+
+        self::assertStringContainsString('L\'allure « rapide » demande le rôle « light », qu\'aucun modèle ne tient.', $faults);
+        self::assertStringContainsString('compte plus de 32 octets', $faults);
+    }
+
     public function testARegionNobodySaidIsNotEurope(): void
     {
         $config = self::config();

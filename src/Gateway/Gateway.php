@@ -216,7 +216,7 @@ final readonly class Gateway
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose) ?? throw NoSettings::forRole($purpose->role(), $purpose);
-        $routes = $settings->routesFor($purpose, $this->clock->now());
+        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace);
 
         try {
             $this->ceilings->check($settings, $purpose);
@@ -227,7 +227,7 @@ final readonly class Gateway
         }
 
         if ([] === $routes) {
-            throw NoSettings::noRouteLeft($purpose->role(), $purpose, $settings->zoneFor($purpose));
+            throw NoSettings::noRouteLeft((null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
         $attempts = [];
@@ -263,7 +263,9 @@ final readonly class Gateway
 
     private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): OpenCall
     {
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true));
+        $pace = null === $context->pace ? null : $settings->pace($context->pace);
+
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $pace?->role);
     }
 
     private static function reasonOf(\Throwable $failure): string
@@ -458,7 +460,7 @@ final readonly class Gateway
         return new CallRecord(
             id: $id,
             purpose: (string) $call->purpose->value,
-            role: $call->purpose->role(),
+            role: $call->role ?? $call->purpose->role(),
             model: $route->model,
             region: $route->region,
             startedAt: $call->startedAt,

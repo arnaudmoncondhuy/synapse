@@ -145,6 +145,23 @@ final readonly class Chat
         return $renamed;
     }
 
+    /**
+     * Le fil répond désormais à cette allure, ou à celle de son usage quand elle est nulle.
+     */
+    public function pace(Conversation $conversation, ?string $pace): Conversation
+    {
+        $current = $this->current($conversation);
+
+        if ($current->pace === $pace) {
+            return $current;
+        }
+
+        $paced = $current->pacing($pace);
+        $this->conversations->update($paced);
+
+        return $paced;
+    }
+
     public function trash(Conversation $conversation): Conversation
     {
         $trashed = $this->current($conversation)->trashed($this->clock->now());
@@ -389,7 +406,7 @@ final readonly class Chat
             array_unshift($positions, -1);
         }
 
-        $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id);
+        $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id, $conversation->pace);
         $decided = null === $paused;
         $written = '';
         $watched = null;

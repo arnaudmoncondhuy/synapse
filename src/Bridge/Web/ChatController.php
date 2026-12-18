@@ -151,6 +151,12 @@ final readonly class ChatController
             throw new NotFoundHttpException();
         }
 
+        $pace = $this->screen->declaredPace($request->request->getString('pace'));
+
+        if (null !== $pace) {
+            $conversation = $this->chat->pace($conversation, $pace);
+        }
+
         $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
         $live = $this->chat->say($conversation, $said, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
 

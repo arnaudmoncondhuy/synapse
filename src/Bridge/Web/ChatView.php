@@ -25,6 +25,7 @@ final readonly class ChatView
      * @param list<ChatOpening>       $openings      les pistes d'une discussion qui n'a pas commencé
      * @param \DateTimeImmutable|null $now           l'heure de la page, qui range les fils par période
      * @param list<string>            $abilities     ce que l'assistant peut faire ici, dit à la personne
+     * @param list<PaceChoice>        $paces         les allures à choisir, ou rien quand il n'y a pas à choisir
      */
     public function __construct(
         public ?string $subject,
@@ -38,6 +39,7 @@ final readonly class ChatView
         public array $openings = [],
         public ?\DateTimeImmutable $now = null,
         public array $abilities = [],
+        public array $paces = [],
     ) {
     }
 

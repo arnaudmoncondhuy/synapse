@@ -28,6 +28,7 @@ final readonly class Settings
      * @param array<string, int>                        $ownRounds   par valeur d'usage, quand il a ses propres allers-retours
      * @param array<string, Money>                      $ownAnswers  par valeur d'usage, quand il a son propre plafond par réponse
      * @param array<string, FeatureMode>                $features    par valeur de fonction, quand elle n'est pas toujours activée
+     * @param array<string, Pace>                       $paces       par clé, dans l'ordre déclaré : la première est celle d'un fil neuf
      */
     private function __construct(
         public array $document,
@@ -44,6 +45,7 @@ final readonly class Settings
         private array $ownRounds = [],
         private array $ownAnswers = [],
         private array $features = [],
+        private array $paces = [],
     ) {
     }
 
@@ -62,6 +64,7 @@ final readonly class Settings
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>},
          *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float}>,
          *     features?: array<string, string>,
+         *     paces?: array<string, array{label: string, role: string}>,
          * } $document
          */
         $reference = Currency::from($document['currency']);
@@ -119,7 +122,29 @@ final readonly class Settings
                 array_map(static fn (string $mode): FeatureMode => FeatureMode::from($mode), $document['features'] ?? []),
                 static fn (FeatureMode $mode): bool => FeatureMode::On !== $mode,
             ),
+            self::pacesOf($document['paces'] ?? []),
         );
+    }
+
+    /**
+     * @param array<string, array{label: string, role: string}> $paces
+     *
+     * @return array<string, Pace>
+     */
+    private static function pacesOf(array $paces): array
+    {
+        $kept = [];
+
+        foreach ($paces as $key => $pace) {
+            $key = (string) $key;
+            $role = Role::tryFrom($pace['role']);
+
+            if ('' !== $key && '' !== $pace['label'] && null !== $role) {
+                $kept[$key] = new Pace($key, $pace['label'], $role);
+            }
+        }
+
+        return $kept;
     }
 
     /**
@@ -170,16 +195,18 @@ final readonly class Settings
     /**
      * Les modèles qu'un appel de cet usage peut essayer ce jour-là, dans l'ordre : le sien ou celui
      * de son rôle, puis ses replis, sans ceux que le fournisseur a retirés ni ceux qui sortent de
-     * la zone de l'usage.
+     * la zone de l'usage. Une allure déclarée prend le modèle de son rôle à la place ; une allure
+     * inconnue est sans effet.
      *
      * @return list<ModelRoute>
      */
-    public function routesFor(Purpose $purpose, \DateTimeImmutable $day): array
+    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null): array
     {
         $zone = $this->zoneFor($purpose);
+        $chosen = null === $pace ? null : $this->pace($pace);
 
         return array_values(array_filter(
-            $this->chainOf($purpose),
+            null === $chosen ? $this->chainOf($purpose) : $this->routes[$chosen->role->value] ?? [],
             static fn (ModelRoute $route): bool => !$route->isRetiredAt($day) && $zone->allows($route->region),
         ));
     }
@@ -262,5 +289,20 @@ final readonly class Settings
     public function ceilingFor(Purpose $purpose): ?Money
     {
         return $this->perPurpose[(string) $purpose->value] ?? null;
+    }
+
+    /**
+     * Les allures que la personne peut choisir, dans l'ordre déclaré.
+     *
+     * @return list<Pace>
+     */
+    public function paces(): array
+    {
+        return array_values($this->paces);
+    }
+
+    public function pace(string $key): ?Pace
+    {
+        return $this->paces[$key] ?? null;
     }
 }

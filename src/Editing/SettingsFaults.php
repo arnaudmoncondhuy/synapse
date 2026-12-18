@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
+use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\Purpose;
 
 /**
@@ -48,6 +49,19 @@ final class SettingsFaults
 
             if (!isset($roles[$role]) && null === self::ownModel($own, $case)) {
                 $faults[] = \sprintf('L\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $case->value, $role);
+            }
+        }
+
+        /** @var array<string, array{label: string, role: string}> $paces */
+        $paces = $document['paces'] ?? [];
+
+        foreach ($paces as $key => $pace) {
+            if (\strlen((string) $key) > Pace::KEY_LENGTH) {
+                $faults[] = \sprintf('La clé de l\'allure « %s » compte plus de %d octets.', $key, Pace::KEY_LENGTH);
+            }
+
+            if (!isset($roles[$pace['role']])) {
+                $faults[] = \sprintf('L\'allure « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $key, $pace['role']);
             }
         }
 

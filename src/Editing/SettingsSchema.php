@@ -44,6 +44,7 @@ final class SettingsSchema
         $families = array_map(static fn (Family $family): string => $family->value, Family::cases());
         $zones = array_map(static fn (DataZone $zone): string => $zone->value, DataZone::cases());
         $modes = array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases());
+        $roleNames = array_map(static fn (Role $role): string => $role->value, Role::cases());
 
         $builder = new TreeBuilder('settings');
         $root = $builder->getRootNode()->children();
@@ -157,6 +158,19 @@ final class SettingsSchema
                         ->enumNode('thinking')->info('Combien le modèle réfléchit pour cet usage. Nul : comme son rôle, ou, avec model, le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
                         ->integerNode('rounds')->info('Les allers-retours d\'outils d\'une réponse de cet usage. Nul : le réglage commun.')->min(1)->defaultNull()->end()
                         ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->defaultNull()->end()
+                    ->end()
+                ->end()
+            ->end();
+
+        $root
+            ->arrayNode('paces')
+                ->info('Les allures que chaque personne choisit pour un fil, dans l\'ordre où elles se proposent ; la première sert un fil neuf. Chacune nomme un rôle, jamais un modèle, et remplace pour ce fil le rôle de l\'usage ; la zone des données de l\'usage reste la même. Moins de deux allures : rien à choisir.')
+                ->useAttributeAsKey('key')
+                ->normalizeKeys(false)
+                ->arrayPrototype()
+                    ->children()
+                        ->scalarNode('label')->info('Ce que la personne lit : « Rapide », « Précise ».')->isRequired()->cannotBeEmpty()->end()
+                        ->enumNode('role')->info('Le rôle dont le modèle répond à cette allure.')->values($roleNames)->isRequired()->end()
                     ->end()
                 ->end()
             ->end();

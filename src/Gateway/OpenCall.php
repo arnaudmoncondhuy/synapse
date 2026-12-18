@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Exchange;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Role;
 
 /**
  * Un appel parti et pas encore écrit au journal.
@@ -24,6 +25,7 @@ final readonly class OpenCall
         public \DateTimeImmutable $startedAt,
         public int $startedNs,
         public TraceDraft $draft = new TraceDraft(),
+        public ?Role $role = null,
     ) {
     }
 }

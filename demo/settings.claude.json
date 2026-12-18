@@ -63,5 +63,15 @@
     },
     "ceilings": {
         "daily": 0.5
+    },
+    "paces": {
+        "rapide": {
+            "label": "Rapide",
+            "role": "light"
+        },
+        "precise": {
+            "label": "Précise",
+            "role": "strong"
+        }
     }
 }

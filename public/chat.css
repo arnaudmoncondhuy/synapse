@@ -318,3 +318,20 @@
         border-left: 0;
     }
 }
+
+/* Le choix de l'allure se tient comme les commandes voisines : sans cadre, il s'éclaire au survol. */
+.app-field.synapse-pace :is(select):not(:focus) {
+    border-color: transparent;
+    background-color: transparent;
+    box-shadow: none;
+    color: var(--app-ink-soft);
+}
+
+.app-field.synapse-pace :is(select) {
+    font-size: var(--app-text-sm);
+}
+
+.app-field.synapse-pace :is(select):not(:focus):hover {
+    background-color: var(--app-hover);
+    color: var(--app-ink);
+}

@@ -268,6 +268,7 @@ final readonly class DoctrineConversations implements Conversations
             'doing' => $conversation->doing,
             'doing_since' => $conversation->doingSince,
             'paused' => $conversation->paused,
+            'pace' => $conversation->pace,
         ];
     }
 
@@ -282,7 +283,7 @@ final readonly class DoctrineConversations implements Conversations
     private function select(): \Doctrine\DBAL\Query\QueryBuilder
     {
         return $this->connection->createQueryBuilder()
-            ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused')
+            ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused', 'pace')
             ->from(self::TABLE);
     }
 
@@ -311,6 +312,7 @@ final readonly class DoctrineConversations implements Conversations
             null === $row['doing'] ? null : (string) $row['doing'],
             $date($row['doing_since']),
             $paused,
+            null === $row['pace'] ? null : (string) $row['pace'],
         );
     }
 

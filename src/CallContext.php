@@ -22,12 +22,15 @@ final readonly class CallContext
      * @param string|null $conversation le fil de discussion auquel l'appel répond : de quoi
      *                                  permettre à un outil d'y relire une pièce jointe ; il ne
      *                                  s'écrit pas au journal
+     * @param string|null $pace         l'allure choisie pour le fil : le modèle de son rôle répond à
+     *                                  la place de celui de l'usage
      */
     public function __construct(
         public ?string $account = null,
         public ?string $subject = null,
         public ?string $run = null,
         public ?string $conversation = null,
+        public ?string $pace = null,
     ) {
         foreach (['account' => $account, 'subject' => $subject, 'run' => $run, 'conversation' => $conversation] as $field => $value) {
             if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
@@ -43,6 +46,6 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run, $this->conversation);
+        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace);
     }
 }
