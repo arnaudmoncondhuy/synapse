@@ -282,6 +282,13 @@ public function __invoke(string $id): OutsideText
 }
 ```
 
+Une réponse qui a lu un tel texte — ou qui peut chercher sur internet — ne change plus rien sans
+l'accord de la personne : tout outil qui n'est pas déclaré en lecture seule
+(`effectHints: new ToolEffectHints(readOnlyHint: true)`) attend son accord, comme un geste. Un
+outil qui ne fait que lire se déclare donc ainsi, pour ne pas demander d'accord inutile. Les
+outils du paquet qui écrivent sans rien changer de ce que l'application garde — le signalement de
+ce qui manque, l'image créée — restent permis (`Agent\LeavesNoTrace`).
+
 Un tour exécute au plus 10 outils, et une réponse propose au plus 10 gestes : le modèle apprend
 dans la réponse de chaque appel en trop qu'il n'a pas été fait.
 

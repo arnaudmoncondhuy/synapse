@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
+use ArnaudMoncondhuy\Synapse\Agent\LeavesNoTrace;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
@@ -27,7 +28,7 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
  */
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('generate_image', 'Crée une image (illustration, schéma, dessin, scène, photo réaliste) et la montre à la personne. À appeler quand elle demande de dessiner, illustrer ou montrer quelque chose en image. `prompt` : une description visuelle précise (sujet, décor, style, couleurs, cadrage). N\'y mets jamais le nom d\'une personne ni une information personnelle : seulement ce qui se voit. Une image par appel.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: true))]
-final readonly class GenerateImageTool
+final readonly class GenerateImageTool implements LeavesNoTrace
 {
     public function __construct(
         private Gateway $gateway,

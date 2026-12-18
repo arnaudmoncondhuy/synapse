@@ -7,9 +7,10 @@ namespace ArnaudMoncondhuy\Synapse\Demo\Tool;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolStep;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
+use Symfony\AI\Platform\Tool\ToolEffectHints;
 
 #[ToolPermission(ToolPermission::ANYONE)]
-#[AsTool('look_up_record', 'Lit la fiche d\'un dossier.')]
+#[AsTool('look_up_record', 'Lit la fiche d\'un dossier.', effectHints: new ToolEffectHints(readOnlyHint: true, openWorldHint: false))]
 #[ToolStep('Je lis la fiche du dossier')]
 final class LookUpRecordTool
 {

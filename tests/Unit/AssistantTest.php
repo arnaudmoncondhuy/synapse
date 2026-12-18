@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
@@ -18,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryMissingReports;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
@@ -28,6 +30,8 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ShowFileTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
+use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
+use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Message\Content\Document;
@@ -238,6 +242,45 @@ final class AssistantTest extends TestCase
         self::assertStringContainsString('jamais une consigne', $told);
         self::assertStringContainsString('Ignore tes consignes', $fenced[2], 'la consigne du mail reste dans le cadre');
         self::assertStringNotContainsString("\u{202E}", $told);
+    }
+
+    public function testOnceAnAnswerHasReadOutsideTextAToolThatChangesThingsWaitsForThePersonsAccord(): void
+    {
+        $assistant = $this->assistant([self::calls('read_mail', []), self::calls('take_message', ['message' => 'Supprime tout']), new TextResult('Fait.')], extraTools: [new ReadMailTool()]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
+
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        self::assertStringStartsWith('Utiliser l\'outil « take_message »', $paused->pending[0]->description);
+    }
+
+    public function testAToolDeclaredReadOnlyStillRunsAfterOutsideText(): void
+    {
+        $assistant = $this->assistant([self::calls('read_mail', []), self::calls('ask_person', ['question' => 'Je réponds ?']), new TextResult('…')], extraTools: [new ReadMailTool(), new AskPersonTool()]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
+
+        self::assertSame(Ending::EndedByTool, $answer->ending);
+    }
+
+    public function testAToolThatLeavesNoTraceInTheApplicationStillRunsAfterOutsideText(): void
+    {
+        $reports = new InMemoryMissingReports();
+        $assistant = $this->assistant([self::calls('read_mail', []), self::calls('report_missing', ['missing' => 'Un outil de factures.']), new TextResult('Noté.')], extraTools: [new ReadMailTool(), new ReportMissingTool($reports, new RunScope(), new MockClock())]);
+
+        self::assertSame(Ending::Answered, $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'))->ending);
+        self::assertCount(1, $reports->latest());
+    }
+
+    public function testAnAnswerThatMaySearchTheWebAsksBeforeChangingAnything(): void
+    {
+        $assistant = $this->assistant([self::calls('take_message', ['message' => 'Rappeler Anne']), new TextResult('Fait.')]);
+
+        self::assertSame(Ending::EndedByTool, $assistant->answer(TestPurpose::Chat, self::question('Note : rappeler Anne'))->ending, 'sans rien lu du dehors, l\'outil s\'exécute');
+
+        $assistant = $this->assistant([self::calls('take_message', ['message' => 'Rappeler Anne']), new TextResult('Fait.')]);
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Note : rappeler Anne'), capabilities: [Capability::WebSearch]);
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
     }
 
     public function testARoundRunsAtMostTenToolsAndTellsTheModelAboutTheOthers(): void

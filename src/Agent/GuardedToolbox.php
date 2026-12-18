@@ -34,7 +34,11 @@ final class GuardedToolbox implements ToolboxInterface
 
     public const string TOO_MANY_GESTURES = 'Pas proposé : une réponse propose au plus '.self::GESTURES_PER_ANSWER.' gestes à la personne. Dis-lui ce qui reste à faire, elle le redemandera.';
 
+    public const string OUTSIDE_GESTURE = 'Utiliser l\'outil « %s » (%s). La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.';
+
     private int $gestures = 0;
+
+    private bool $outside = false;
 
     /** @var list<PendingGesture> */
     private array $pending = [];
@@ -91,12 +95,14 @@ final class GuardedToolbox implements ToolboxInterface
             throw ToolNotFoundException::notFoundForToolCall($toolCall);
         }
 
-        if (is_subclass_of($class, Gesture::class) && !isset($this->approved[$toolCall->getId()])) {
+        $gesture = is_subclass_of($class, Gesture::class);
+
+        if (($gesture || ($this->outside && !$this->readOnly($toolCall) && !is_subclass_of($class, LeavesNoTrace::class))) && !isset($this->approved[$toolCall->getId()])) {
             if (++$this->gestures > self::GESTURES_PER_ANSWER) {
                 return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
             }
 
-            $this->pending[] = new PendingGesture($toolCall, $class::describe($toolCall->getArguments()));
+            $this->pending[] = new PendingGesture($toolCall, $gesture ? $class::describe($toolCall->getArguments()) : \sprintf(self::OUTSIDE_GESTURE, $toolCall->getName(), self::argumentsOf($toolCall)));
 
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);
         }
@@ -106,6 +112,7 @@ final class GuardedToolbox implements ToolboxInterface
 
         if ($result->getResult() instanceof OutsideText) {
             $result = new ToolResult($toolCall, $result->getResult()->told(), $result->getSources());
+            $this->outside = true;
         }
 
         if ($result->getResult() instanceof ToolFiles) {
@@ -118,6 +125,15 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         return $result;
+    }
+
+    /**
+     * La réponse a lu un texte venu du dehors : un outil qui n'est pas en lecture seule attend
+     * désormais l'accord de la personne, comme un geste.
+     */
+    public function readOutside(): void
+    {
+        $this->outside = true;
     }
 
     /**
@@ -189,10 +205,26 @@ final class GuardedToolbox implements ToolboxInterface
         return null;
     }
 
+    private function readOnly(ToolCall $toolCall): bool
+    {
+        foreach ($this->getTools() as $tool) {
+            if ($tool->getName() === $toolCall->getName()) {
+                return $tool->isReadOnly();
+            }
+        }
+
+        return false;
+    }
+
     private static function describeCall(ToolCall $toolCall): string
+    {
+        return $toolCall->getName().'('.self::argumentsOf($toolCall).')';
+    }
+
+    private static function argumentsOf(ToolCall $toolCall): string
     {
         $arguments = json_encode($toolCall->getArguments(), \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
 
-        return $toolCall->getName().'('.(false === $arguments ? '…' : $arguments).')';
+        return false === $arguments ? '…' : $arguments;
     }
 }

@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -26,6 +27,7 @@ use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResultConverter;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Text as TextPart;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -242,6 +244,31 @@ final readonly class Assistant
     }
 
     /**
+     * Vrai quand la réponse a déjà lu un texte venu du dehors — par un outil, depuis qu'elle a
+     * commencé — ou qu'elle peut chercher sur internet.
+     */
+    private static function readOutside(Answer $request): bool
+    {
+        if (\in_array(Capability::WebSearch, $request->capabilities, true)) {
+            return true;
+        }
+
+        foreach (\array_slice($request->messages->getMessages(), \count($request->asked->getMessages())) as $message) {
+            if (!$message instanceof ToolCallMessage) {
+                continue;
+            }
+
+            foreach ($message->getContent() as $part) {
+                if ($part instanceof TextPart && Fence::marks($part->getText())) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
      *
      * @throws NoSettings
@@ -250,6 +277,10 @@ final readonly class Assistant
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools, $this->features, $request->context->account);
+
+        if (self::readOutside($request)) {
+            $toolbox->readOutside();
+        }
         $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $request->capabilities, $settings->answerCeilingFor($request->purpose), $live);
         // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
         // décomptent de ceux qui lui sont permis.
