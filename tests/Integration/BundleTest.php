@@ -432,6 +432,27 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('- `essai` : Quand on essaie.', $instructions->text());
     }
 
+    public function testTheGuidesBecomeAClaudeSkillWhoseSummaryLinksEachGuide(): void
+    {
+        $this->kernel = new SynapseTestKernel(['common_tools' => ['read_guide'], 'guides' => \dirname(__DIR__).'/Fixture/guides', 'mcp_instructions' => 'Ce serveur ouvre les notes.']);
+        $this->kernel->boot();
+        $target = sys_get_temp_dir().'/synapse-test/skill-'.bin2hex(random_bytes(4)).'.zip';
+
+        $refused = $this->command('synapse:guides:skill');
+        $refused->execute(['name' => 'Mes Notes', 'description' => 'Méthodes.']);
+        $written = $this->command('synapse:guides:skill');
+        $written->execute(['name' => 'notes', 'description' => 'Méthodes pour les notes : à suivre dès qu\'une demande passe par les outils.', '--output' => $target]);
+
+        self::assertSame(1, $refused->getStatusCode());
+        $written->assertCommandIsSuccessful();
+        $archive = new \ZipArchive();
+        self::assertTrue($archive->open($target));
+        self::assertSame("---\nname: notes\ndescription: \"Méthodes pour les notes : à suivre dès qu'une demande passe par les outils.\"\n---\n\nCe serveur ouvre les notes.\n\nAvant d'agir, ouvrir la fiche qui correspond à la demande et suivre ses étapes :\n\n- [essai](guides/essai.md) — Quand on essaie.\n", $archive->getFromName('notes/SKILL.md'));
+        self::assertStringContainsString('Une fiche pour les tests.', (string) $archive->getFromName('notes/guides/essai.md'));
+        $archive->close();
+        unlink($target);
+    }
+
     public function testACommonToolAskedForWithoutWhatItNeedsStopsTheApplication(): void
     {
         foreach ([

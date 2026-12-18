@@ -572,6 +572,12 @@ mcp.server.basile.builder.instructed:
     arguments: ['@.inner']
 ```
 
+Les mêmes fiches deviennent une compétence pour claude.ai, à téléverser dans ses réglages :
+
+```sh
+bin/console synapse:guides:skill basile "Méthodes pour travailler dans Basile avec les outils de son connecteur." -o var/basile-skill.zip
+```
+
 ## Brancher un connecteur
 
 Un connecteur comme celui de claude.ai n'a besoin que de l'adresse du serveur MCP : il s'inscrit
@@ -690,6 +696,7 @@ posent leur titre, leur petite feuille de style et leur contenu.
 |---|---|
 | `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
+| `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 

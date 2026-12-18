@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
@@ -585,6 +586,13 @@ final class SynapseBundle extends AbstractBundle
             $services->set('synapse.tool.read_guide', ReadGuideTool::class)
                 ->args([service('synapse.guides')])
                 ->tag(self::TOOL_TAG);
+            $services->set('synapse.command.guide_skill', GuideSkillCommand::class)
+                ->args([
+                    inline_service(\Closure::class)->factory([\Closure::class, 'fromCallable'])->args([[service('synapse.guides'), 'index']]),
+                    inline_service(\Closure::class)->factory([\Closure::class, 'fromCallable'])->args([[service('synapse.guides'), 'read']]),
+                    $config['mcp_instructions'],
+                ])
+                ->tag('console.command');
         }
 
         if (isset($offered['find_free_slots'])) {
