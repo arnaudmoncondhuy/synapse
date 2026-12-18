@@ -414,6 +414,7 @@ final readonly class AdminScreen
             /** @var list<string> $required */
             $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
             $permission = $this->toolPermissions[$tool->getName()] ?? self::permissionOf($class);
+            $permission = ToolPermission::ANYONE === $permission ? null : $permission;
             $rows = [];
             $alerts = [];
 

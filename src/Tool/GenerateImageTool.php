@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\ToolPermission;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
@@ -24,6 +25,7 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
  * Dessine une image par la porte unique, avec l'usage que l'application réserve aux images, et la
  * range là où l'application les montre.
  */
+#[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('generate_image', 'Crée une image (illustration, schéma, dessin, scène, photo réaliste) et la montre à la personne. À appeler quand elle demande de dessiner, illustrer ou montrer quelque chose en image. `prompt` : une description visuelle précise (sujet, décor, style, couleurs, cadrage). N\'y mets jamais le nom d\'une personne ni une information personnelle : seulement ce qui se voit. Une image par appel.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: true))]
 final readonly class GenerateImageTool
 {

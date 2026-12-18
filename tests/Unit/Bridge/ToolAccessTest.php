@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\UndeclaredTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Server\Capability\Registry;
@@ -39,6 +40,14 @@ final class ToolAccessTest extends TestCase
     public function testAPermissionThatCannotBeCheckedIsNotAssumed(): void
     {
         self::assertFalse(new PermissionToolAccess()->allows('read_salaries', SecretTool::class));
+    }
+
+    public function testAToolThatSaysNothingIsClosedAndOneOpenToAnyoneIsOpen(): void
+    {
+        $access = new PermissionToolAccess(self::granting(['ROLE_ADMIN']));
+
+        self::assertFalse($access->allows('undeclared', UndeclaredTool::class), 'un oubli ne passe pas pour une ouverture');
+        self::assertTrue($access->allows('look_up', LookUpTool::class));
     }
 
     public function testAPackageToolGetsItsPermissionFromTheConfiguration(): void

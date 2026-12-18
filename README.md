@@ -205,7 +205,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 ## Les outils
 
 Un outil de l'application est une classe marquée `#[AsTool]` de Symfony AI : le paquet la trouve
-seul. Il peut demander un droit, et dire qu'il change quelque chose ou qu'il clôt la réponse :
+seul. Il dit qui peut s'en servir — un droit, ou `#[ToolPermission(ToolPermission::ANYONE)]` s'il
+est ouvert à tous ; un outil qui ne dit rien empêche l'application de démarrer, tant qu'elle laisse
+au paquet le soin des droits. Il peut aussi dire qu'il change quelque chose ou qu'il clôt la
+réponse :
 
 ```php
 #[AsTool('delete_note', 'Supprime une note.')]

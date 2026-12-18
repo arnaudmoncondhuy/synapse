@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Demo\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolStep;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 
+#[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('close_record', 'Classe un dossier terminé.')]
 #[ToolStep('Je classe le dossier')]
 final class CloseRecordTool implements Gesture

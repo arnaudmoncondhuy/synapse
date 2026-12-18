@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutPermissionPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnplacedToolsPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
@@ -307,6 +308,10 @@ final class SynapseBundle extends AbstractBundle
         $builder->setParameter('synapse.traces', $tracing);
         $builder->setParameter(RefuseUnplacedToolsPass::PARAMETER, $config['tool_places']);
 
+        if ('synapse.tool_access.permission' === $config['tool_access']) {
+            $builder->setParameter(RefuseToolsWithoutPermissionPass::PARAMETER, $config['tool_permissions']);
+        }
+
         $services->set('synapse.call_traces.doctrine', DoctrineCallTraces::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(CallTraces::class, $config['traces']['store']);
@@ -393,6 +398,7 @@ final class SynapseBundle extends AbstractBundle
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
         $container->addCompilerPass(new RefuseUnplacedToolsPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
+        $container->addCompilerPass(new RefuseToolsWithoutPermissionPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new RefuseToolsWithoutBackendPass([
             'synapse.tool.find_free_slots' => [BusyTimes::class],
             'synapse.tool.generate_image' => [ImageStore::class],

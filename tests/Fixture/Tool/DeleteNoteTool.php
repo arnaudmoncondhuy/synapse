@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\ToolPermission;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Platform\Tool\ToolEffectHints;
 
+#[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('delete_note', 'Supprime une note.', effectHints: new ToolEffectHints(destructiveHint: true))]
 final class DeleteNoteTool implements Gesture
 {

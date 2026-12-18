@@ -12,8 +12,10 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
  * Les droits d'un outil, d'après l'attribut {@see ToolPermission} de sa classe ou la configuration,
  * accordés par la sécurité de Symfony.
  *
- * Un outil sans attribut est ouvert. Un outil qui en déclare un est fermé quand l'application n'a
- * pas de sécurité pour l'accorder : un droit qu'on ne sait pas vérifier ne se suppose pas.
+ * Un outil ouvert à tous déclare {@see ToolPermission::ANYONE}. Un outil qui ne déclare rien est
+ * fermé — l'application refuse d'ailleurs de démarrer avec lui —, et un droit est refusé quand
+ * l'application n'a pas de sécurité pour l'accorder : un droit qu'on ne sait pas vérifier ne se
+ * suppose pas.
  */
 final class PermissionToolAccess implements ToolAccess
 {
@@ -34,11 +36,11 @@ final class PermissionToolAccess implements ToolAccess
     {
         $attribute = $this->byName[$tool] ?? $this->permissionOf($class);
 
-        if (null === $attribute) {
+        if (ToolPermission::ANYONE === $attribute) {
             return true;
         }
 
-        return null !== $this->authorization && $this->authorization->isGranted($attribute, $tool);
+        return null !== $attribute && null !== $this->authorization && $this->authorization->isGranted($attribute, $tool);
     }
 
     private function permissionOf(string $class): ?string

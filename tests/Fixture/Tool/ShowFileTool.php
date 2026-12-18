@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\ToolFiles;
+use ArnaudMoncondhuy\Synapse\ToolPermission;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Platform\Message\Content\Document;
 
+#[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('show_file', 'Montre le devis.')]
 final class ShowFileTool
 {

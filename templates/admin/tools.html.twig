@@ -40,7 +40,7 @@
                     </div>
                     <dl class="app-dl">
                         <dt>Son effet</dt><dd>{{ tool.tone ? tool.effect : 'l\'outil ne dit pas s\'il lit, écrit ou détruit' }}{% if tool.confirmed %}, et la personne confirme chaque geste avant qu'il parte{% endif %}</dd>
-                        <dt>Droit demandé</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% else %}aucun : tout compte qui parle au modèle peut s'en servir{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
+                        <dt>Droit demandé</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% else %}aucun : ouvert à toute personne qui parle à l'assistant{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
                         <dt>Code</dt><dd><code>{{ tool.class }}</code></dd>
                     </dl>
                     {% if tool.parameters is not empty %}
