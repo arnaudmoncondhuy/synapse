@@ -30,6 +30,9 @@ final readonly class CallContext
      *                                  pour le comparer au banc d'essai
      * @param bool        $rehearsal    la réponse se répète : aucun outil qui laisse une trace ne
      *                                  s'exécute, il reste en attente d'accord
+     * @param bool        $background   la réponse travaille seule, pour un réveil : elle a les
+     *                                  droits de la personne en lecture seule, et ne voit aucun
+     *                                  outil qui écrit
      */
     public function __construct(
         public ?string $account = null,
@@ -40,6 +43,7 @@ final readonly class CallContext
         public bool $quick = false,
         public ?string $model = null,
         public bool $rehearsal = false,
+        public bool $background = false,
     ) {
         foreach (['account' => $account, 'subject' => $subject, 'run' => $run, 'conversation' => $conversation] as $field => $value) {
             if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
@@ -55,7 +59,7 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal);
+        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background);
     }
 
     /**
@@ -63,6 +67,6 @@ final readonly class CallContext
      */
     public function quickly(): self
     {
-        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal);
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal, $this->background);
     }
 }

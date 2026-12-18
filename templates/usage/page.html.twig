@@ -5,6 +5,7 @@
     Attendus :
       synapse_layout  le gabarit de l'application que la page étend
       memory          vrai quand l'application offre la mémoire de l'assistant
+      wakes           vrai quand l'application a des réveils
       periods         les périodes proposées, par leur valeur ; period, celle qui est montrée
       since, until    le premier et le dernier jour de la période
       spent, calls    sa dépense et son nombre d'appels
@@ -23,6 +24,7 @@
             <p class="app-muted">Ce que vos demandes à l'assistant ont coûté, du {{ since }} au {{ until }}. Vous ne voyez que vos propres appels ; ceux des autres ne comptent que dans le total.</p>
             <p><a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a> : ce que vous pouvez couper pour vous seul.</p>
             {% if memory %}<p><a href="{{ path('synapse_chat_memory') }}">Ce que l'assistant retient</a> : les notes qu'il relit à chaque réponse.</p>{% endif %}
+            {% if wakes %}<p><a href="{{ path('synapse_chat_initiatives') }}">Ce que l'assistant a fait de lui-même</a> : chaque passage de ses réveils.</p>{% endif %}
         </div>
 
         <form method="get" data-controller="autosubmit">

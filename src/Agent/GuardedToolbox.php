@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Agent;
 
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\LendsRights;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -75,9 +76,25 @@ final class GuardedToolbox implements ToolboxInterface
         return array_values(array_map(ContextArguments::hidden(...), array_filter(
             $this->inner->getTools(),
             fn (Tool $tool): bool => (null === $this->only || \in_array($tool->getName(), $this->only, true))
-                && $this->access->allows($tool->getName(), $tool->getReference()->getClass())
+                && $this->allows($tool)
                 && $this->featureAllows($tool->getReference()->getClass()),
         )));
+    }
+
+    /**
+     * Les droits de la personne connectée ; pour un réveil, ceux qu'elle prête, et seulement aux
+     * outils qui lisent.
+     */
+    private function allows(Tool $tool): bool
+    {
+        if (true !== $this->context?->background) {
+            return $this->access->allows($tool->getName(), $tool->getReference()->getClass());
+        }
+
+        return $tool->isReadOnly()
+            && null !== $this->context->account
+            && $this->access instanceof LendsRights
+            && $this->access->allowsFor($this->context->account, $tool->getName(), $tool->getReference()->getClass());
     }
 
     private function featureAllows(string $class): bool

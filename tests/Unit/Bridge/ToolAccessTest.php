@@ -35,8 +35,12 @@ use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
+use Symfony\Component\Security\Core\Authorization\AccessDecisionManager;
+use Symfony\Component\Security\Core\Authorization\AuthorizationChecker;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
+use Symfony\Component\Security\Core\Authorization\Voter\RoleVoter;
 use Symfony\Component\Security\Core\User\InMemoryUser;
+use Symfony\Component\Security\Core\User\InMemoryUserProvider;
 
 final class ToolAccessTest extends TestCase
 {
@@ -48,6 +52,18 @@ final class ToolAccessTest extends TestCase
         self::assertTrue($refused->allows('look_up', LookUpTool::class));
         self::assertTrue($access->allows('read_salaries', SecretTool::class));
         self::assertFalse($refused->allows('read_salaries', SecretTool::class));
+    }
+
+    public function testAWakeBorrowsTheRightsOfThePersonItWorksForAndNoneOfAnUnknownAccount(): void
+    {
+        $users = new InMemoryUserProvider(['compta@essai' => ['password' => '', 'roles' => ['ROLE_ACCOUNTING']], 'anne@essai' => ['password' => '', 'roles' => ['ROLE_USER']]]);
+        $access = new PermissionToolAccess(new AuthorizationChecker(new TokenStorage(), new AccessDecisionManager([new RoleVoter()])), [], $users);
+
+        self::assertTrue($access->allowsFor('compta@essai', 'read_salaries', SecretTool::class));
+        self::assertFalse($access->allowsFor('anne@essai', 'read_salaries', SecretTool::class));
+        self::assertFalse($access->allowsFor('inconnu@essai', 'read_salaries', SecretTool::class));
+        self::assertTrue($access->allowsFor('inconnu@essai', 'look_up', LookUpTool::class), 'un outil ouvert à tous le reste');
+        self::assertFalse(new PermissionToolAccess(self::granting(['ROLE_ACCOUNTING']))->allowsFor('compta@essai', 'read_salaries', SecretTool::class), 'sans fournisseur de comptes, aucun droit ne se prête');
     }
 
     public function testAPermissionThatCannotBeCheckedIsNotAssumed(): void

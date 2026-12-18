@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\McpCalls;
@@ -26,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatOpenings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
@@ -182,6 +184,7 @@ final class SynapseTestKernel extends Kernel
             $container->services()->set(TestChatSetup::class)->public();
             $container->services()->set(TestFiles::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
+            $container->services()->set(TestWake::class)->autoconfigure()->public();
             $container->services()->set(ChatOpenings::class, TestChatOpenings::class);
         }
 
@@ -200,6 +203,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.settings_store', SettingsStore::class)->public();
         $services->alias('test.editor', SettingsEditor::class)->public();
         $services->alias('test.assistant', Assistant::class)->public();
+        $services->alias('test.features', Features::class)->public();
         $services->alias('test.toolbox', 'synapse.toolbox')->public();
         $services->alias('test.tool_places', ToolPlaces::class)->public();
         $services->alias('test.mcp_calls', McpCalls::class)->public();

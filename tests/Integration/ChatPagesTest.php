@@ -25,12 +25,15 @@ use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\VoicePurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManager;
@@ -529,6 +532,25 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('POST', $forget, ['_token' => $token]);
         $this->browser->followRedirect();
         self::assertStringContainsString('Rien n\'est retenu', $this->content());
+    }
+
+    public function testAPersonReadsWhatTheAssistantDidOnItsOwnForHerAndNeverForAnother(): void
+    {
+        $wake = new CommandTester(new Application($this->kernel)->find('synapse:wake'));
+        $wake->execute(['--force' => true]);
+
+        $wake->assertCommandIsSuccessful();
+        self::assertStringContainsString('2 passage(s).', $wake->getDisplay());
+        self::assertSame(['anne' => 'Bonjour', 'bruno' => 'Bonjour'], $this->service(TestWake::class, TestWake::class)->delivered);
+
+        $this->browser->request('GET', '/assistant/reveils');
+        self::assertSame(['Bonjour'], $this->browser->getCrawler()->filter('.app-list-item p:first-child')->each(static fn ($said): string => trim($said->text())));
+        self::assertSame('A écrit', trim($this->browser->getCrawler()->filter('.app-list-item .app-badge')->text()));
+
+        $this->service(TestChatSetup::class, TestChatSetup::class)->account = 'paul';
+        $this->browser->request('GET', '/assistant/reveils');
+        self::assertCount(0, $this->browser->getCrawler()->filter('.app-list-item'), 'Paul ne voit pas les passages d\'Anne');
+        self::assertStringContainsString('Rien encore', $this->content());
     }
 
     public function testHandsFreeIsOfferedOnlyWithTheVoiceAndListensForTheWordTheApplicationChose(): void

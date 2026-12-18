@@ -556,6 +556,26 @@ coupée ne part jamais au modèle, même quand l'application la demande : la por
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
 
+### Les réveils
+
+Un réveil fait regarder l'assistant de lui-même, au nom d'une personne, aux moments que
+l'application choisit. Elle déclare un service qui implémente `Wake` (il se range seul) : pour qui
+il travaille, quand c'est son heure d'après son dernier passage, sa consigne, ce qu'il regarde ce
+coup-ci, et où va ce qu'il dit (une notification, un message). `synapse:wake`, lancé chaque
+quelques minutes, fait passer ceux dont c'est l'heure.
+
+Un réveil travaille avec les droits que la personne lui prête, **en lecture seule** : il ne voit
+que les outils qui se déclarent `readOnlyHint`, et seulement ceux qu'elle a le droit d'utiliser.
+`PermissionToolAccess` retrouve son compte par le fournisseur de comptes de l'application (le
+compte d'un réveil est alors l'identifiant que ce fournisseur connaît) ; un `ToolAccess` de
+l'application qui n'implémente pas `LendsRights` laisse les réveils sans outil.
+
+L'assistant ne parle que si quelque chose le mérite : sinon il répond « [rien] » et sa raison.
+Chaque passage s'inscrit au journal des initiatives (table `synapse_initiative`, à créer par une
+migration), qu'il ait écrit, se soit tu, n'ait rien eu à regarder, ou ait été arrêté par un
+plafond. La personne relit les siens sur `/assistant/reveils`, et peut couper les réveils pour
+elle seule (fonction « Les réveils », offerte dès qu'un réveil existe).
+
 ## Les consignes du serveur MCP
 
 Un agent lit à la connexion ce que le serveur dit de lui-même. L'application écrit son texte sous
@@ -733,6 +753,7 @@ posent leur titre, leur petite feuille de style et leur contenu.
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Présente quand `symfony/yaml` est installé. |
+| `synapse:wake` | Fait passer les réveils dont c'est l'heure (`--reveil` pour un seul, `--force` sans attendre son heure) ; à lancer à intervalle régulier par le planificateur du serveur. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre
 depuis la page des versions : l'historique garde les deux.

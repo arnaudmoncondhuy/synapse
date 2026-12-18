@@ -10,16 +10,19 @@ use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
+use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFeatureChoices;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
@@ -43,11 +46,13 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutPermissionPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
@@ -112,6 +117,8 @@ final class SynapseBundle extends AbstractBundle
 {
     public const string TOOL_TAG = 'synapse.tool';
 
+    public const string WAKE_TAG = 'synapse.wake';
+
     /** Le service de Vertex AI servi depuis la région de chaque modèle. */
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
@@ -168,6 +175,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('feature_choices')
                     ->info('Le service où se rangent les interrupteurs des personnes, pour les fonctions laissées à leur choix. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.feature_choices.doctrine')
+                ->end()
+                ->scalarNode('initiatives')
+                    ->info('Le service où s\'inscrit chaque passage d\'un réveil (Initiatives). Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.initiatives.doctrine')
                 ->end()
                 ->scalarNode('mcp_calls')
                     ->info('Le service où s\'inscrivent les appels reçus par le serveur MCP. Par défaut, la table du paquet.')
@@ -364,7 +375,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -509,6 +520,17 @@ final class SynapseBundle extends AbstractBundle
                 ->tag('console.command');
         }
 
+        $services->set('synapse.initiatives.doctrine', DoctrineInitiatives::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(Initiatives::class, $config['initiatives']);
+
+        $services->set(Waker::class)
+            ->args([service(Assistant::class), service(Initiatives::class), $clock, tagged_iterator(self::WAKE_TAG), service(Features::class), service('logger')->nullOnInvalid()]);
+
+        $services->set('synapse.command.wake', WakeCommand::class)
+            ->args([service(Waker::class)])
+            ->tag('console.command');
+
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class)])
             ->tag('console.command');
@@ -524,6 +546,8 @@ final class SynapseBundle extends AbstractBundle
             'synapse.tool.find_free_slots' => [BusyTimes::class],
             'synapse.tool.generate_image' => [ImageStore::class],
         ]), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
+        $container->addCompilerPass(new OfferWakesPass(self::WAKE_TAG));
+        $container->registerForAutoconfiguration(Wake::class)->addTag(self::WAKE_TAG);
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
             $definition->addTag(self::TOOL_TAG);
         });
@@ -560,7 +584,7 @@ final class SynapseBundle extends AbstractBundle
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
         $services->set('synapse.tool_access.permission', PermissionToolAccess::class)
-            ->args([service('security.authorization_checker')->nullOnInvalid(), $config['tool_permissions']]);
+            ->args([service('security.authorization_checker')->nullOnInvalid(), $config['tool_permissions'], service('security.user_providers')->nullOnInvalid()]);
         $services->alias(ToolAccess::class, $config['tool_access']);
         $services->set(ToolPlaces::class)->args([$config['tool_places']]);
 
@@ -866,6 +890,17 @@ final class SynapseBundle extends AbstractBundle
             ])
             ->tag('controller.service_arguments');
 
+        $services->set(InitiativesController::class)
+            ->public()
+            ->args([
+                service(Initiatives::class),
+                service(Features::class),
+                service(ChatSetup::class),
+                service('twig'),
+                $chat['layout'],
+            ])
+            ->tag('controller.service_arguments');
+
         $services->set(UsageController::class)
             ->public()
             ->args([
@@ -875,6 +910,7 @@ final class SynapseBundle extends AbstractBundle
                 service('twig'),
                 $chat['layout'],
                 $memory,
+                service(Features::class),
             ])
             ->tag('controller.service_arguments');
     }

@@ -238,6 +238,16 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Un modèle comparé au banc est seul essayé, sans repli, et jamais hors de la zone de l'usage. | `PaceSettingsTest::testAModelNamedByTheBenchIsTriedAloneAndOnlyInsideTheZoneOfThePurpose` |
 | 18/12/2026 | Un cas mal écrit arrête le banc avant tout appel, plutôt que de passer pour réussi. | `BundleTest::testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall` |
 
+## Les réveils
+
+| Date | Règle | Test |
+|---|---|---|
+| 18/12/2026 | Un réveil travaille avec les droits que la personne prête, en lecture seule : il ne voit que les outils qui lisent et qu'elle peut utiliser ; sans compte ni droits prêtés, aucun. | `AssistantTest::testAWakeSeesOnlyTheToolsThatReadAndCannotRunAnotherOne`, `AssistantTest::testAWakeWithoutAnAccountHasNoTool`, `ToolAccessTest::testAWakeBorrowsTheRightsOfThePersonItWorksForAndNoneOfAnUnknownAccount` |
+| 18/12/2026 | Un réveil n'écrit à la personne que si quelque chose le mérite ; sinon il se tait et dit pourquoi. Chaque passage s'inscrit au journal, même sans appel au modèle. | `WakerTest::testAWakeWritesToThePersonOnlyWhenSomethingDeservesItAndSaysWhyItKeptSilent`, `WakerTest::testAWakeWithNothingToLookAtCallsNoModelAndIsStillJournaled` |
+| 18/12/2026 | Un réveil ne passe pour une personne qu'à son heure, et jamais quand elle l'a coupé. | `WakerTest::testAWakePassesForEachPersonOnlyWhenItIsItsTimeUnlessForced`, `WakerTest::testAWakeSwitchedOffByThePersonNeverPassesForHer` |
+| 18/12/2026 | Un passage qui échoue ou qu'un plafond arrête s'inscrit comme tel, sans arrêter ceux des autres personnes ; ce qui n'a pas été remis ne passe pas pour dit. | `WakerTest::testADeliveryThatFailsIsJournaledWithoutStoppingTheOtherPersons`, `WakerTest::testAWakeStoppedByACeilingIsJournaledAsBraked` |
+| 18/12/2026 | La personne relit ce que l'assistant a fait de lui-même pour elle, et jamais pour une autre. | `ChatPagesTest::testAPersonReadsWhatTheAssistantDidOnItsOwnForHerAndNeverForAnother` |
+
 ## Les tables
 
 | Date | Règle | Test |

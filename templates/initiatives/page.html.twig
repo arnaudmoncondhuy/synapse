@@ -1,0 +1,43 @@
+{#
+    Ce que l'assistant a fait de lui-même pour la personne.
+
+    Attendus :
+      synapse_layout  le gabarit de l'application que la page étend
+      enabled         vrai quand les réveils sont allumés pour elle
+      initiatives     ses passages, les plus récents d'abord : wake, at, outcome, tone, said, reason
+#}
+{% extends synapse_layout %}
+
+{% block title %}Ce que l'assistant a fait de lui-même{% endblock %}
+
+{% block body %}
+    <div class="app-stack">
+        <div>
+            <h1>Ce que l'assistant a fait de lui-même</h1>
+            <p class="app-muted">Aux moments prévus, l'assistant regarde pour vous, avec vos droits et sans rien changer. Chaque passage est ici : ce qu'il vous a écrit, ou pourquoi il s'est tu.</p>
+        </div>
+
+        {% if not enabled %}<p class="app-alert" data-tone="info">Les réveils sont coupés : l'assistant ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
+
+        {% if initiatives is empty %}
+            <div class="app-empty">
+                <p class="app-empty-title">Rien encore</p>
+                <p>Le premier passage d'un réveil s'inscrira ici, qu'il vous écrive ou non.</p>
+            </div>
+        {% else %}
+            <div class="app-card">
+                <ul class="app-list">
+                    {% for initiative in initiatives %}
+                        <li class="app-list-item">
+                            <div>
+                                {% if initiative.said %}<p>{{ initiative.said }}</p>{% elseif initiative.reason %}<p>{{ initiative.reason|capitalize }}</p>{% endif %}
+                                <p class="app-list-meta">{{ initiative.wake|capitalize }} · {{ initiative.at|date('d/m/Y à H:i') }}</p>
+                            </div>
+                            <span class="app-badge"{% if initiative.tone %} data-tone="{{ initiative.tone }}"{% endif %}>{{ initiative.outcome }}</span>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

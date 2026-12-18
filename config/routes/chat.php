@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
@@ -41,6 +42,10 @@ return static function (RoutingConfigurator $routes): void {
         ->controller([MemoryController::class, 'forget'])
         ->methods(['POST'])
         ->requirements(['id' => '[0-9a-f-]{36}']);
+
+    $routes->add('synapse_chat_initiatives', '/reveils')
+        ->controller(InitiativesController::class)
+        ->methods(['GET']);
 
     $routes->add('synapse_chat_thread', '/fil')
         ->controller([ChatController::class, 'thread'])

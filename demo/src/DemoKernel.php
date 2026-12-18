@@ -108,6 +108,7 @@ final class DemoKernel extends Kernel
         $services->set(DemoController::class)->public()->tag('controller.service_arguments');
         $services->set(LookUpRecordTool::class);
         $services->set(CloseRecordTool::class);
+        $services->set(DemoWake::class);
         $services->set('demo.platform', Platform::class)->factory([DemoModel::class, 'create']);
 
         if (null !== $key) {

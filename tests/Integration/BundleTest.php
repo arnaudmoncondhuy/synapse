@@ -21,6 +21,8 @@ use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\MissingReports;
@@ -482,6 +484,21 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('la réponse dit « bonjour »', $bench->getDisplay());
         self::assertStringContainsString('| celui de l\'usage | 1 sur 2 |', (string) file_get_contents($folder.'/rapport.md'));
         $only->assertCommandIsSuccessful();
+    }
+
+    public function testAnApplicationWithoutWakesNeitherOffersThemNorPassesAny(): void
+    {
+        $this->boot();
+
+        self::assertNotContains(Feature::Wakes, $this->service('test.features', Features::class)->offered());
+        $wake = $this->command('synapse:wake');
+        $wake->execute([]);
+        $wake->assertCommandIsSuccessful();
+        self::assertStringContainsString('0 passage(s).', $wake->getDisplay());
+        $named = $this->command('synapse:wake');
+        $named->execute(['--reveil' => 'matin']);
+        self::assertSame(1, $named->getStatusCode());
+        self::assertStringContainsString('Aucun réveil ne s\'appelle « matin »', $named->getDisplay());
     }
 
     public function testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall(): void

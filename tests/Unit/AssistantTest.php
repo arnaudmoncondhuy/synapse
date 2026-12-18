@@ -303,6 +303,28 @@ final class AssistantTest extends TestCase
         self::assertCount(1, $reports->latest());
     }
 
+    public function testAWakeSeesOnlyTheToolsThatReadAndCannotRunAnotherOne(): void
+    {
+        $assistant = $this->assistant([self::calls('delete_note', ['id' => 42]), new TextResult('Je ne peux pas.')], extraTools: [new AskPersonTool()]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Regarde'), new CallContext(account: 'anne', background: true));
+
+        self::assertStringContainsString('ask_person', self::sent($this->client->getCalls()[0]));
+        self::assertStringNotContainsString('look_up', self::sent($this->client->getCalls()[0]), 'un outil qui ne se dit pas en lecture seule n\'est pas montré');
+        self::assertStringNotContainsString('delete_note', self::sent($this->client->getCalls()[0]));
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertSame('Je ne peux pas.', $answer->text());
+    }
+
+    public function testAWakeWithoutAnAccountHasNoTool(): void
+    {
+        $assistant = $this->assistant([new TextResult('Rien.')], extraTools: [new AskPersonTool()]);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Regarde'), new CallContext(background: true));
+
+        self::assertStringNotContainsString('ask_person', self::sent($this->client->getCalls()[0]));
+    }
+
     public function testInARehearsalNoToolThatLeavesATraceRunsEvenOneThatLeavesNoneInTheApplication(): void
     {
         $reports = new InMemoryMissingReports();

@@ -10,6 +10,8 @@ use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Features;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -38,6 +40,7 @@ final readonly class UsageController
         private Environment $twig,
         private string $layout,
         private bool $memory = false,
+        private ?Features $features = null,
     ) {
     }
 
@@ -77,6 +80,7 @@ final readonly class UsageController
         return new Response($this->twig->render('@Synapse/usage/page.html.twig', [
             'synapse_layout' => $this->layout,
             'memory' => $this->memory,
+            'wakes' => \in_array(Feature::Wakes, $this->features?->offered() ?? [], true),
             'periods' => self::PERIODS,
             'period' => $period,
             'since' => $since->format('d/m/Y'),

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table du journal des initiatives : chaque passage d'un réveil. Le paquet y écrit par la
+    connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\Initiative" table="synapse_initiative" read-only="true">
+        <indexes>
+            <index name="synapse_initiative_account_at" columns="account,at"/>
+            <index name="synapse_initiative_wake_account_at" columns="wake,account,at"/>
+        </indexes>
+        <id name="id" type="guid" column="id"/>
+        <field name="wake" type="string" column="wake" length="64"/>
+        <field name="account" type="string" column="account" length="190"/>
+        <field name="at" type="datetime_immutable" column="at"/>
+        <field name="outcome" type="string" column="outcome" length="16"/>
+        <field name="said" type="text" column="said" nullable="true"/>
+        <field name="reason" type="string" column="reason" length="500" nullable="true"/>
+        <field name="run" type="string" column="run" length="190" nullable="true"/>
+    </entity>
+</doctrine-mapping>

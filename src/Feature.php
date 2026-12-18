@@ -22,6 +22,9 @@ enum Feature: string
     /** L'assistant relit les notes retenues, et propose d'en retenir de nouvelles. */
     case Memory = 'memory';
 
+    /** L'assistant regarde de lui-même aux moments prévus, et écrit quand quelque chose mérite d'être dit. */
+    case Wakes = 'wakes';
+
     public function label(): string
     {
         return match ($this) {
@@ -29,6 +32,7 @@ enum Feature: string
             self::Openings => 'Pistes pour commencer',
             self::Voice => 'La voix',
             self::Memory => 'La mémoire',
+            self::Wakes => 'Les réveils',
         };
     }
 
@@ -39,6 +43,7 @@ enum Feature: string
             self::Openings => 'Une discussion pas encore commencée propose quelques questions à poser.',
             self::Voice => 'Dicter son message au micro, et entendre une phrase de la réponse, lue à voix haute.',
             self::Memory => 'L\'assistant relit ce qui a été retenu, et propose de retenir ce qui servira encore ; rien ne se retient sans votre accord.',
+            self::Wakes => 'L\'assistant regarde de lui-même, aux moments prévus, et vous écrit quand quelque chose mérite d\'être dit ; il ne fait alors que lire.',
         };
     }
 
@@ -50,7 +55,7 @@ enum Feature: string
         return match ($this) {
             self::WebSearch => Capability::WebSearch,
             self::Voice => Capability::SpeechOutput,
-            self::Openings, self::Memory => null,
+            self::Openings, self::Memory, self::Wakes => null,
         };
     }
 }
