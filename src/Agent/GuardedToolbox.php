@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -15,7 +16,8 @@ use Symfony\AI\Platform\Tool\Tool;
 /**
  * Les outils d'une réponse, tels que la personne a le droit de s'en servir.
  *
- * Un outil interdit, ou que la réponse ne permet pas, n'est pas montré au modèle, et il est refusé
+ * Un outil interdit, que la réponse ne permet pas, ou dont la fonction est coupée pour la personne,
+ * n'est pas montré au modèle, et il est refusé
  * s'il est demandé quand même, comme un outil qui n'existe pas : la réponse continue. Un geste ne
  * s'exécute pas : il attend l'accord de la personne, et une réponse n'en propose qu'un nombre borné.
  * Chaque appel fait est relevé, pour qu'une réponse arrêtée dise exactement ce qui a été fait.
@@ -50,12 +52,15 @@ final class GuardedToolbox implements ToolboxInterface
     private array $files = [];
 
     /**
-     * @param list<string>|null $only les seuls outils permis à cette réponse ; nul, tous
+     * @param list<string>|null $only    les seuls outils permis à cette réponse ; nul, tous
+     * @param string|null       $account la personne de la réponse, pour les fonctions qu'elle a coupées
      */
     public function __construct(
         private readonly ToolboxInterface $inner,
         private readonly ToolAccess $access,
         private readonly ?array $only = null,
+        private readonly ?Features $features = null,
+        private readonly ?string $account = null,
     ) {
     }
 
@@ -64,8 +69,18 @@ final class GuardedToolbox implements ToolboxInterface
         return array_values(array_filter(
             $this->inner->getTools(),
             fn (Tool $tool): bool => (null === $this->only || \in_array($tool->getName(), $this->only, true))
-                && $this->access->allows($tool->getName(), $tool->getReference()->getClass()),
+                && $this->access->allows($tool->getName(), $tool->getReference()->getClass())
+                && $this->featureAllows($tool->getReference()->getClass()),
         ));
+    }
+
+    private function featureAllows(string $class): bool
+    {
+        if (!is_subclass_of($class, NeedsFeature::class)) {
+            return true;
+        }
+
+        return null !== $this->features && $this->features->enabled($class::feature(), $this->account);
     }
 
     public function execute(ToolCall $toolCall): ToolResult

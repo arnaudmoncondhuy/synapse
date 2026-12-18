@@ -169,6 +169,11 @@ avec ce qu'elle remplace.
 | 18/12/2026 | La réponse à un message dicté ouvre par une phrase écrite pour être dite (`<voix>`) : seule elle se lit, elle ne s'affiche pas, et elle ne reste pas dans le fil que le modèle relit. | `VoiceTest::testTheSpokenSentenceIsToldApartAndNeverStaysInTheThread` |
 | 18/12/2026 | Sans usage qui parle, ou la voix coupée pour la personne, la fenêtre n'a pas de micro et ne lit rien. | `ChatPagesTest::testWithoutAPurposeThatSpeaksTheWindowHasNoMicrophoneAndReadsNothingAloud` |
 | 18/12/2026 | Les mains libres viennent avec la voix, et le mot d'éveil est choisi par l'application (`chat.wake_word`), pas par chaque personne ; sans mot, la fenêtre réécoute après chaque réponse lue, et seule la phrase qui suit le mot part au modèle. *À revoir par Arnaud.* | `ChatPagesTest::testHandsFreeIsOfferedOnlyWithTheVoiceAndListensForTheWordTheApplicationChose` |
+| 18/12/2026 | **Rien ne se retient sans l'accord de la personne** : l'outil `remember` est un geste ; refusé, rien ne s'écrit et le refus reste dans le fil. Chaque réponse relit les notes et les prend pour acquises. | `MemoryTest::testANoteIsKeptOnlyWithThePersonsAccordAndEveryAnswerReadsItAgain`, `MemoryTest::testARefusedNoteIsNotKeptAndTheRefusalStaysInTheThread` |
+| 18/12/2026 | Une note vaut pour la personne (tous ses fils) ou pour le sujet du fil (tout fil ouvert sur ce sujet, quelle que soit la personne) ; il n'y a pas de note pour tout l'espace. *À revoir par Arnaud.* | `MemoryTest::testANoteForASubjectIsReadInEveryThreadOnThatSubjectAndOnlyThere` |
+| 18/12/2026 | Une personne ne voit et n'efface que ses notes et celles qu'elle a retenues pour un sujet ; oublier efface pour de bon, sans corbeille. *À revoir par Arnaud.* | `MemoryTest::testAPersonForgetsHerNotesAndThoseSheKeptForASubjectButNoOtherOne`, `ChatPagesTest::testAPersonSeesWritesAndForgetsHerNotesButNeverThoseOfAnother` |
+| 18/12/2026 | Un outil qui appartient à une fonction coupée (`NeedsFeature`) n'est ni montré au modèle ni exécuté ; la mémoire coupée, rien n'est relu ni proposé. | `MemoryTest::testWhenMemoryIsOffTheAssistantNeitherReadsNorProposesNotes` |
+| 18/12/2026 | Une note se range sans ses secrets et coupée à 2 000 caractères. | `MemoryTest::testANoteIsKeptWithoutItsSecretsAndCutToItsLength` |
 
 ## Les pages de suivi
 

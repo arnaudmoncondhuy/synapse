@@ -37,6 +37,7 @@ final readonly class UsageController
         private ClockInterface $clock,
         private Environment $twig,
         private string $layout,
+        private bool $memory = false,
     ) {
     }
 
@@ -75,6 +76,7 @@ final readonly class UsageController
 
         return new Response($this->twig->render('@Synapse/usage/page.html.twig', [
             'synapse_layout' => $this->layout,
+            'memory' => $this->memory,
             'periods' => self::PERIODS,
             'period' => $period,
             'since' => $since->format('d/m/Y'),

@@ -19,12 +19,16 @@ enum Feature: string
     /** La personne dicte son message, et entend la réponse. */
     case Voice = 'voice';
 
+    /** L'assistant relit les notes retenues, et propose d'en retenir de nouvelles. */
+    case Memory = 'memory';
+
     public function label(): string
     {
         return match ($this) {
             self::WebSearch => 'Recherche sur internet',
             self::Openings => 'Pistes pour commencer',
             self::Voice => 'La voix',
+            self::Memory => 'La mémoire',
         };
     }
 
@@ -34,6 +38,7 @@ enum Feature: string
             self::WebSearch => 'L\'assistant peut chercher sur internet pour répondre, là où l\'application le lui permet.',
             self::Openings => 'Une discussion pas encore commencée propose quelques questions à poser.',
             self::Voice => 'Dicter son message au micro, et entendre une phrase de la réponse, lue à voix haute.',
+            self::Memory => 'L\'assistant relit ce qui a été retenu, et propose de retenir ce qui servira encore ; rien ne se retient sans votre accord.',
         };
     }
 
@@ -45,7 +50,7 @@ enum Feature: string
         return match ($this) {
             self::WebSearch => Capability::WebSearch,
             self::Voice => Capability::SpeechOutput,
-            self::Openings => null,
+            self::Openings, self::Memory => null,
         };
     }
 }

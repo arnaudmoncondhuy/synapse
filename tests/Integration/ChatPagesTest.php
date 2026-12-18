@@ -475,6 +475,33 @@ final class ChatPagesTest extends TestCase
         self::assertSame(404, $this->statusCode());
     }
 
+    public function testAPersonSeesWritesAndForgetsHerNotesButNeverThoseOfAnother(): void
+    {
+        $this->browser->request('GET', '/assistant/memoire');
+        self::assertSame(404, $this->statusCode(), 'sans la mémoire offerte, la page n\'existe pas');
+
+        $this->kernel->shutdown();
+        $this->boot(['common_tools' => ['remember']]);
+
+        $this->browser->request('GET', '/assistant/memoire');
+        $token = (string) $this->browser->getCrawler()->filter('input[name="_token"]')->first()->attr('value');
+        $this->browser->request('POST', '/assistant/memoire/notes', ['_token' => $token, 'text' => '  Préfère le tutoiement.  ']);
+        $this->browser->followRedirect();
+        self::assertSame(['Préfère le tutoiement.'], $this->browser->getCrawler()->filter('.app-list-item p:first-child')->each(static fn ($note): string => trim($note->text())));
+        $forget = (string) $this->browser->getCrawler()->filter('.app-list-item form')->attr('action');
+
+        $this->service(TestChatSetup::class, TestChatSetup::class)->account = 'paul';
+        $this->browser->request('POST', $forget, ['_token' => $token]);
+        self::assertSame(404, $this->statusCode(), 'Paul n\'efface pas la note d\'Anne');
+        $this->browser->request('GET', '/assistant/memoire');
+        self::assertCount(0, $this->browser->getCrawler()->filter('.app-list-item'), 'ni ne la voit');
+
+        $this->service(TestChatSetup::class, TestChatSetup::class)->account = 'anne';
+        $this->browser->request('POST', $forget, ['_token' => $token]);
+        $this->browser->followRedirect();
+        self::assertStringContainsString('Rien n\'est retenu', $this->content());
+    }
+
     public function testHandsFreeIsOfferedOnlyWithTheVoiceAndListensForTheWordTheApplicationChose(): void
     {
         $this->kernel->shutdown();

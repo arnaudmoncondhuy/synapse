@@ -16,6 +16,10 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Memories;
+use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -46,6 +50,10 @@ final readonly class Chat
 {
     public const string RECALLING = 'Je relis le début de la conversation';
 
+    public const string MEMORY_HEADING = 'Ce qui a été retenu, et que tu dois prendre pour acquis :';
+
+    public const string MEMORY_CONTRARY = 'Si la personne dit maintenant le contraire d\'une note, c\'est elle qui a raison : dis-le, et propose de retenir la nouvelle version. Ne propose pas de retenir ce qui est déjà noté.';
+
     public const string SUMMARY_HEADING = 'Résumé du début de la conversation, que tu ne vois plus :';
 
     public const string UNSEEN_FILES = 'Pièces jointes du début de la conversation, que tu ne vois plus et que l\'outil read_attachment peut te remettre si la question en a besoin :';
@@ -73,6 +81,8 @@ final readonly class Chat
         private ClockInterface $clock,
         private string $purposes,
         private ?Summarizer $summarizer = null,
+        private ?Memories $memories = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -394,6 +404,7 @@ final readonly class Chat
 
         $system = trim(implode("\n\n", array_filter([
             trim($instructions),
+            $this->remembered($conversation),
             null === $conversation->summary ? '' : self::SUMMARY_HEADING."\n".$conversation->summary,
             $dropped ? self::FORGOTTEN : '',
             [] === $unseen ? '' : self::UNSEEN_FILES.' '.implode(', ', array_map(static fn (string $name): string => '« '.$name.' »', $unseen)).'.',
@@ -452,6 +463,38 @@ final readonly class Chat
         }
 
         return $answer;
+    }
+
+    /**
+     * Les notes que la réponse relit, sous leur portée ; rien quand la mémoire est coupée.
+     */
+    private function remembered(Conversation $conversation): string
+    {
+        if (null === $this->memories || null === $this->features || !$this->features->enabled(Feature::Memory, $conversation->account)) {
+            return '';
+        }
+
+        $lines = [];
+
+        foreach ($this->memories->recall($conversation->account, $conversation->subject) as $memory) {
+            $lines[$memory->scope->value][] = '- '.str_replace("\n", ' ', $memory->text);
+        }
+
+        if ([] === $lines) {
+            return '';
+        }
+
+        $blocks = [self::MEMORY_HEADING];
+
+        foreach ([MemoryScope::Person->value => 'Pour la personne :', MemoryScope::Subject->value => 'Pour le sujet de ce fil :'] as $scope => $title) {
+            if (isset($lines[$scope])) {
+                $blocks[] = $title."\n".implode("\n", $lines[$scope]);
+            }
+        }
+
+        $blocks[] = self::MEMORY_CONTRARY;
+
+        return implode("\n\n", $blocks);
     }
 
     /**

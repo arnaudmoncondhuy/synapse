@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -72,6 +73,7 @@ final readonly class Assistant
         private CallLog $log,
         private RunScope $scope,
         private ?LoggerInterface $logger = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -172,7 +174,7 @@ final readonly class Assistant
 
         $original = self::withoutToolExchanges($messages);
         $system = $original->getSystemMessage()?->getContent();
-        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $tools)->getTools());
+        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $tools, $this->features, $context->account)->getTools());
 
         if (\in_array(Capability::WebSearch, $capabilities, true)) {
             $abilities[] = '- la recherche sur internet';
@@ -211,7 +213,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools, $this->features, $paused->context->account);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -247,7 +249,7 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools, $this->features, $request->context->account);
         $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $request->capabilities, $settings->answerCeilingFor($request->purpose), $live);
         // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
         // décomptent de ceux qui lui sont permis.

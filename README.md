@@ -469,9 +469,34 @@ majuscules et une lettre de travers (deux au-delà de six lettres), et plusieurs
 séparent par des virgules (`'Synapse, Synaps'`).
 L'écoute reste celle du navigateur : rien de ce qui est entendu avant le mot ne quitte la page.
 
+### La mémoire
+
+Une application qui offre l'outil `remember` donne une mémoire à son assistant :
+
+```yaml
+synapse:
+    common_tools: [remember]
+```
+
+L'assistant propose de retenir une note quand une chose servira encore — une préférence, une
+contrainte, un fait durable. C'est un geste : la note ne s'écrit qu'une fois la personne
+d'accord, et un refus reste dans le fil, pour que l'assistant ne la propose pas de nouveau. Une
+note vaut **pour la personne**, dans tous ses fils, ou **pour le sujet du fil**, que toute
+personne ouverte sur ce sujet relit. Chaque réponse relit les notes de la personne et celles du
+sujet (cinquante au plus, les plus récentes d'abord), et les prend pour acquises ; si la personne
+dit le contraire, c'est elle qui a raison, et l'assistant propose la nouvelle version. Une note
+compte 2 000 caractères au plus, et se range sans ses secrets.
+
+La personne voit ses notes sur `/assistant/memoire` (lien depuis sa page de consommation) : celles
+qui valent pour elle, et celles qu'elle a retenues pour un sujet. Elle en écrit à la main, et en
+efface ; une note ne se modifie pas, elle se réécrit. Personne ne voit ni n'efface les notes d'un
+autre. La mémoire est une fonction qui se coupe (`features.memory`) : coupée, l'assistant ne
+relit rien et ne propose rien. Les notes se rangent dans la table `synapse_memory`, créée par une
+migration de l'application (ou un autre service, par `synapse.memories`).
+
 ### Les fonctions qui se coupent
 
-La recherche sur internet, les pistes pour commencer et la voix peuvent se couper. Pour chacune, l'admin
+La recherche sur internet, les pistes pour commencer, la voix et la mémoire peuvent se couper. Pour chacune, l'admin
 choisit, dans l'onglet « Réglages » des pages de suivi : **désactivée**, **toujours activée** ou
 **au choix de chaque personne**. Le choix se range dans le document de réglages, sous `features` :
 
