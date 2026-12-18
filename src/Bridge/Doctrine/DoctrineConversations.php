@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Types\Types;
 
 /**
@@ -72,6 +73,42 @@ final readonly class DoctrineConversations implements Conversations
             $query->andWhere('subject IS NULL');
         } else {
             $query->andWhere('subject = :subject')->setParameter('subject', $subject);
+        }
+
+        return array_values(array_map($this->conversation(...), $query->fetchAllAssociative()));
+    }
+
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array
+    {
+        $query = $this->select()->where('trashed_at IS NULL')->orderBy('last_active_at', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults($limit)->setFirstResult($offset);
+
+        if (null === $account) {
+            $query->andWhere('account IS NULL');
+        } else {
+            $query->andWhere('account = :account')->setParameter('account', $account);
+        }
+
+        if (null === $subject) {
+            $query->andWhere('subject IS NULL');
+        } else {
+            $query->andWhere('subject = :subject')->setParameter('subject', $subject);
+        }
+
+        $words = mb_strtolower(trim($words));
+
+        if ('' !== $words) {
+            // Le contenu se range en JSON, où une lettre accentuée s'écrit « \u00e9 » : les mots
+            // se cherchent sous les deux écritures.
+            $escaped = substr((string) json_encode($words, \JSON_PRESERVE_ZERO_FRACTION), 1, -1);
+            $content = \sprintf('LOWER(CAST(m.content AS %s))', $this->connection->getDatabasePlatform() instanceof AbstractMySQLPlatform ? 'CHAR' : 'TEXT');
+            $inMessages = $this->connection->createQueryBuilder()
+                ->select('1')
+                ->from(self::MESSAGES, 'm')
+                ->where('m.conversation = '.self::TABLE.'.id')
+                ->andWhere(\sprintf("(%1\$s LIKE :plain ESCAPE '!' OR %1\$s LIKE :escaped ESCAPE '!')", $content));
+            $query->andWhere(\sprintf("(LOWER(title) LIKE :plain ESCAPE '!' OR EXISTS (%s))", $inMessages->getSQL()))
+                ->setParameter('plain', '%'.self::likeless($words).'%')
+                ->setParameter('escaped', '%'.self::likeless($escaped).'%');
         }
 
         return array_values(array_map($this->conversation(...), $query->fetchAllAssociative()));
@@ -232,6 +269,14 @@ final readonly class DoctrineConversations implements Conversations
             'doing_since' => $conversation->doingSince,
             'paused' => $conversation->paused,
         ];
+    }
+
+    /**
+     * Les mots tels quels dans un motif LIKE : ses jokers et son échappement ne jouent plus.
+     */
+    private static function likeless(string $words): string
+    {
+        return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $words);
     }
 
     private function select(): \Doctrine\DBAL\Query\QueryBuilder

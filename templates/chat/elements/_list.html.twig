@@ -25,5 +25,8 @@
                 </a>
             {% endfor %}
         </div>
+        {% if chat.more %}
+            <a class="app-btn" data-variant="ghost" data-size="sm" href="{{ path('synapse_chat_threads', chat.subject is null ? {} : {subject: chat.subject}) }}">Voir plus de conversations</a>
+        {% endif %}
     {% endif %}
 </nav>

@@ -358,6 +358,10 @@ La page `/assistant/consommation` (`synapse_chat_usage`) montre à chaque person
 ont coûté, jour par jour et par usage, et sa part de la dépense de toute l'application ; elle ne
 voit que ses propres appels. Une application sans comptes n'a pas cette page.
 
+La liste à côté de la discussion montre les dix fils les plus récents ; au-delà, un lien mène à
+`/assistant/conversations` (`synapse_chat_threads`), qui les montre tous, page par page, cherche
+dans leur nom et dans ce qui s'y est dit, et en met plusieurs à la corbeille d'un coup.
+
 La saisie prend les images et les PDF par le trombone, par un collage dans le champ (une capture
 d'écran) ou par un dépôt sur la fenêtre ; chaque fichier se retire par sa croix. Ce qui est écrit et
 pas encore envoyé se garde dans le navigateur, par conversation, et un message refusé revient dans

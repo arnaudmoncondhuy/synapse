@@ -9,9 +9,11 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
@@ -101,6 +103,67 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('GET', '/assistant/', ['subject' => 'projet:1']);
         self::assertStringContainsString('Fil du projet', $this->content());
         self::assertStringNotContainsString('Fil général', $this->content());
+    }
+
+    public function testTheListBesideTheChatShowsTheTenLatestThreadsThenLinksToAllOfThem(): void
+    {
+        for ($i = 1; $i <= 11; ++$i) {
+            $this->thread('anne', 'Fil '.$i);
+        }
+
+        $this->browser->request('GET', '/assistant/');
+        $list = $this->browser->getCrawler()->filter('.synapse-chat-side');
+
+        self::assertCount(10, $list->filter('.app-nav-item'));
+        self::assertStringContainsString('Voir plus de conversations', $list->text());
+        self::assertSame('/assistant/conversations', $list->selectLink('Voir plus de conversations')->attr('href'));
+
+        $this->browser->request('GET', '/assistant/conversations');
+        self::assertCount(11, $this->browser->getCrawler()->filter('tbody tr'), 'la page de tous les fils les montre tous');
+    }
+
+    public function testAllThreadsCanBeSearchedByTheirNameAndByWhatWasSaidInThem(): void
+    {
+        $this->thread('anne', 'Devis Martin');
+        $said = $this->thread('anne', 'Sans rapport');
+        $this->service('test.conversations', Conversations::class)->replaceFrom($said->id, 0, [
+            new ConversationMessage('m1', $said->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Le câble est débranché']]], new \DateTimeImmutable()),
+        ]);
+        $this->thread('anne', 'Autre chose');
+        $this->thread('paul', 'Devis de Paul');
+
+        $this->browser->request('GET', '/assistant/conversations', ['q' => 'devis']);
+        self::assertSame(['Devis Martin'], $this->titlesListed(), 'par le nom, sans la casse, et seulement les siens');
+
+        $this->browser->request('GET', '/assistant/conversations', ['q' => 'DÉBRANCHÉ']);
+        self::assertSame(['Sans rapport'], $this->titlesListed(), 'par ce qui s\'y est dit, accents compris');
+
+        $this->browser->request('GET', '/assistant/conversations', ['q' => '100%']);
+        self::assertSame([], $this->titlesListed(), 'un joker tapé se cherche tel quel');
+    }
+
+    public function testSeveralThreadsGoToTheTrashAtOnceButOnlyThePersonsOwnAndWithTheFormToken(): void
+    {
+        $first = $this->thread('anne', 'Premier');
+        $second = $this->thread('anne', 'Second');
+        $kept = $this->thread('anne', 'Gardé');
+        $paul = $this->thread('paul', 'De Paul');
+
+        $this->browser->request('POST', '/assistant/conversations/corbeille', ['_token' => 'faux', 'ids' => [$first->id]]);
+        self::assertSame(404, $this->statusCode(), 'sans le jeton du formulaire, rien ne part');
+
+        $this->browser->request('POST', '/assistant/conversations/corbeille', ['_token' => $this->token(), 'ids' => [$first->id, $second->id, $paul->id], 'q' => 'e']);
+        self::assertSame(303, $this->statusCode());
+        self::assertSame('/assistant/conversations?q=e&supprimees=2', $this->browser->getInternalResponse()->getHeader('Location'), 'retour à la même recherche, avec le compte');
+
+        self::assertNotNull($this->chat()->find($first->id, 'anne')?->trashedAt);
+        self::assertNotNull($this->chat()->find($second->id, 'anne')?->trashedAt);
+        self::assertNull($this->chat()->find($kept->id, 'anne')?->trashedAt);
+        self::assertNull($this->chat()->find($paul->id, 'paul')?->trashedAt, 'le fil d\'un autre ne bouge pas');
+
+        $this->browser->request('GET', '/assistant/conversations', ['supprimees' => 2]);
+        self::assertStringContainsString('2 conversations mises à la corbeille.', $this->content());
+        self::assertSame(['Gardé'], $this->titlesListed());
     }
 
     public function testASubjectThePersonCannotTalkAboutIsNotFound(): void
@@ -248,6 +311,14 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('GET', '/assistant/');
 
         return (string) $this->browser->getCrawler()->filter('input[name="_token"]')->first()->attr('value');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function titlesListed(): array
+    {
+        return $this->browser->getCrawler()->filter('tbody tr td:nth-child(2) a')->each(static fn ($link): string => trim($link->text()));
     }
 
     private function statusCode(): int

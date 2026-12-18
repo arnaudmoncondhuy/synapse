@@ -179,6 +179,48 @@ final readonly class ChatController
         return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
     }
 
+    /**
+     * Tous les fils de la personne sur ce sujet, page par page, avec une recherche dans leur titre
+     * et leurs messages.
+     */
+    public function threads(Request $request): Response
+    {
+        $subject = self::subjectOf($request->query->getString('subject'));
+        $words = trim($request->query->getString('q'));
+        $page = max(1, $request->query->getInt('page', 1));
+        $found = $this->screen->threads($subject, $words, $page) ?? throw new NotFoundHttpException();
+
+        return new Response($this->twig->render('@Synapse/threads/page.html.twig', [
+            'synapse_layout' => $this->layout,
+            'subject' => $subject,
+            'words' => $words,
+            'page' => $page,
+            'conversations' => $found['conversations'],
+            'more' => $found['more'],
+            'trashed' => $request->query->has('supprimees') ? $request->query->getInt('supprimees') : null,
+        ]));
+    }
+
+    /**
+     * Met à la corbeille les fils cochés, puis revient à la liste, à la même recherche.
+     */
+    public function trashMany(Request $request): Response
+    {
+        if (!$this->tokenValid($request)) {
+            throw new NotFoundHttpException();
+        }
+
+        $ids = array_values(array_filter($request->request->all('ids'), static fn (mixed $id): bool => \is_string($id)));
+        $subject = self::subjectOf($request->request->getString('subject'));
+        $trashed = $this->screen->trashMany($ids);
+
+        return new RedirectResponse($this->urls->generate('synapse_chat_threads', array_filter([
+            'subject' => $subject,
+            'q' => trim($request->request->getString('q')),
+            'supprimees' => $trashed,
+        ], static fn (string|int|null $value): bool => null !== $value && '' !== $value)), Response::HTTP_SEE_OTHER);
+    }
+
     public function rename(Request $request, string $id): Response
     {
         $conversation = $this->written($request, $id);

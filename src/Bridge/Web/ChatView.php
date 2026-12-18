@@ -18,6 +18,7 @@ final readonly class ChatView
      * @param list<Conversation>   $conversations les fils du compte sur ce sujet, le plus récent d'abord
      * @param list<Bubble>         $bubbles
      * @param list<PendingGesture> $pending       les gestes qui attendent l'accord de la personne
+     * @param bool                 $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
      */
     public function __construct(
         public ?string $subject,
@@ -25,6 +26,7 @@ final readonly class ChatView
         public array $conversations,
         public array $bubbles,
         public array $pending,
+        public bool $more = false,
     ) {
     }
 

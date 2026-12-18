@@ -1,7 +1,7 @@
 /*
- * Les pages de suivi de l'IA. Elles s'écrivent avec les composants du design system ; cette
- * feuille ne garde que ce qu'ils ne donnent pas : le texte en chasse fixe des réglages et des
- * traces, les rangées d'outils, et quelques serrages.
+ * Les pages de suivi de l'IA, et la liste de tous les fils d'une personne. Elles s'écrivent avec
+ * les composants du design system ; cette feuille ne garde que ce qu'ils ne donnent pas : le
+ * texte en chasse fixe des réglages et des traces, les rangées d'outils, et quelques serrages.
  */
 .synapse-code,
 .app-field textarea.synapse-code {

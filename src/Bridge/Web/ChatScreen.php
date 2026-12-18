@@ -20,7 +20,11 @@ use ArnaudMoncondhuy\Synapse\MessageRole;
  */
 final readonly class ChatScreen
 {
-    public const int LISTED = 50;
+    /** Les fils montrés à côté de la discussion ; les suivants sont sur la page de tous les fils. */
+    public const int LISTED = 10;
+
+    /** Les fils d'une page de la liste de tous les fils. */
+    public const int PER_PAGE = 50;
 
     public function __construct(
         private Chat $chat,
@@ -41,7 +45,9 @@ final readonly class ChatScreen
             return null;
         }
 
-        $conversations = $this->chat->latest($this->setup->account(), $subject, self::LISTED);
+        $conversations = $this->chat->latest($this->setup->account(), $subject, self::LISTED + 1);
+        $more = \count($conversations) > self::LISTED;
+        $conversations = \array_slice($conversations, 0, self::LISTED);
         $shown = match (true) {
             $fresh => null,
             null !== $conversation => $this->find($conversation, $subject),
@@ -54,7 +60,49 @@ final readonly class ChatScreen
             $conversations,
             null === $shown ? [] : $this->bubbles($shown),
             null === $shown || null === $shown->paused ? [] : PausedAnswer::pending($shown->paused),
+            $more,
         );
+    }
+
+    /**
+     * Une page de tous les fils de la personne sur ce sujet, ceux qui contiennent ces mots si elle
+     * en a donné.
+     *
+     * @return array{conversations: list<Conversation>, more: bool}|null nul quand la personne ne
+     *                                                                   peut pas parler de ce sujet
+     */
+    public function threads(?string $subject, string $words, int $page): ?array
+    {
+        if (!$this->setup->allows($subject)) {
+            return null;
+        }
+
+        $found = $this->chat->search($this->setup->account(), $subject, $words, self::PER_PAGE + 1, (max(1, $page) - 1) * self::PER_PAGE);
+
+        return ['conversations' => \array_slice($found, 0, self::PER_PAGE), 'more' => \count($found) > self::PER_PAGE];
+    }
+
+    /**
+     * Met à la corbeille ceux de ces fils qui sont à la personne ; les autres sont ignorés.
+     *
+     * @param list<string> $ids
+     *
+     * @return int le nombre de fils mis à la corbeille
+     */
+    public function trashMany(array $ids): int
+    {
+        $trashed = 0;
+
+        foreach (array_unique($ids) as $id) {
+            $conversation = $this->owned($id);
+
+            if (null !== $conversation && null === $conversation->trashedAt) {
+                $this->chat->trash($conversation);
+                ++$trashed;
+            }
+        }
+
+        return $trashed;
     }
 
     /**

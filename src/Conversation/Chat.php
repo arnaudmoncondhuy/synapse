@@ -94,6 +94,17 @@ final readonly class Chat
     }
 
     /**
+     * Les fils de ce compte sur ce sujet dont le titre ou un message contient ces mots ; sans
+     * mots, tous, le plus récemment actif d'abord.
+     *
+     * @return list<Conversation>
+     */
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array
+    {
+        return $this->conversations->search($account, $subject, $words, $limit, $offset);
+    }
+
+    /**
      * @param bool $files avec le contenu des pièces jointes ; sans lui, elles ne gardent que leur nom et leur type
      *
      * @return list<ConversationMessage>

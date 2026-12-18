@@ -29,6 +29,16 @@ interface Conversations
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array;
 
     /**
+     * Les fils d'un compte sur un sujet dont le titre ou un message contient ces mots, du plus
+     * récemment actif au plus ancien, hors corbeille. Sans mots, tous ses fils sur ce sujet.
+     *
+     * @param string|null $subject la fiche dont ils parlent ; nul, ceux qui ne parlent d'aucune
+     *
+     * @return list<Conversation>
+     */
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array;
+
+    /**
      * Les messages du fil, dans l'ordre, à partir d'une place.
      *
      * @param bool $files avec le contenu des pièces jointes ; sans lui, une pièce jointe ne garde

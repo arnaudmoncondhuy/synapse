@@ -31,6 +31,14 @@ return static function (RoutingConfigurator $routes): void {
         ->controller([ChatController::class, 'list'])
         ->methods(['GET']);
 
+    $routes->add('synapse_chat_threads', '/conversations')
+        ->controller([ChatController::class, 'threads'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_chat_trash_many', '/conversations/corbeille')
+        ->controller([ChatController::class, 'trashMany'])
+        ->methods(['POST']);
+
     $routes->add('synapse_chat_send', '/messages')
         ->controller([ChatController::class, 'send'])
         ->methods(['POST']);

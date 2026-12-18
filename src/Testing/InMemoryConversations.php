@@ -46,6 +46,19 @@ final class InMemoryConversations implements Conversations
         return \array_slice($found, 0, $limit);
     }
 
+    public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0): array
+    {
+        $words = mb_strtolower(trim($words));
+        $found = array_filter(
+            $this->latest($account, $subject, \PHP_INT_MAX),
+            fn (Conversation $conversation): bool => '' === $words
+                || str_contains(mb_strtolower($conversation->title), $words)
+                || [] !== array_filter($this->messages[$conversation->id] ?? [], static fn (ConversationMessage $message): bool => str_contains(mb_strtolower((string) json_encode($message->content, \JSON_UNESCAPED_UNICODE)), $words)),
+        );
+
+        return \array_slice(array_values($found), $offset, $limit);
+    }
+
     public function messages(string $conversation, int $from = 0, bool $files = true): array
     {
         $messages = array_filter($this->messages[$conversation] ?? [], static fn (ConversationMessage $message): bool => $message->position >= $from);
