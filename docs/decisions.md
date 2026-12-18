@@ -152,6 +152,7 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Une trace masque les secrets et ne garde d'un fichier que sa taille. | `TraceTest::testATraceMasksSecretsAndKeepsOnlyTheSizeOfAFile` |
 | 18/12/2026 | L'échange brut ne relève jamais les en-têtes HTTP, où sont les clés. | `TraceTest::testTheRawExchangeComesFromATracedHttpClientWithoutItsHeadersNorTheBytesOfItsFiles` |
 | 18/12/2026 | Une trace s'efface d'elle-même après le nombre de jours que l'application garde (7 par défaut). | `TraceTest::testATraceIsErasedOnceItIsOlderThanTheDaysItIsKept` |
+| 18/12/2026 | Toutes les traces s'effacent d'un bouton, après confirmation, et le journal des appels reste. | `AdminPagesTest::testErasingTheTracesKeepsTheCallLogAndAsksForTheFormToken` |
 | 18/12/2026 | Une trace qui ne peut pas s'écrire n'arrête jamais l'appel. | `TraceTest::testATraceThatCannotBeWrittenNeverStopsTheCall` |
 | 18/12/2026 | La page de trace d'un appel suit le droit des pages de suivi (`ROLE_ADMIN` par défaut). | `AdminPagesTest::testThePagesStayClosedUntilTheApplicationGrantsTheRoleItNamed` |
 

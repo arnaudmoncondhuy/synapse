@@ -50,7 +50,21 @@
         {% endfor %}
         {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls') }}">Tout ôter</a>{% endif %}
         <span class="app-muted">{{ total }} appel{{ total > 1 ? 's' : '' }}{% if pages > 1 %} · page {{ page }} sur {{ pages }}{% endif %}</span>
+        {% if tracing %}
+            <form class="synapse-toolbar-end" method="post" action="{{ path('synapse_admin_erase_traces') }}"
+                  data-controller="confirm" data-action="submit->confirm#ask"
+                  data-confirm-question-value="Effacer les traces de tous les appels ? Le journal reste, mais la consigne, les messages et les réponses de chaque appel ne se reliront plus.">
+                <input type="hidden" name="_token" value="{{ synapse_token }}">
+                <button class="app-btn" type="submit" data-variant="subtle" data-tone="danger" data-size="sm">Effacer les traces</button>
+            </form>
+        {% endif %}
     </div>
+
+    {% if erased is not null %}
+        <div class="app-alert" data-tone="success" role="status">
+            <p>{{ erased == 0 ? 'Il n\'y avait aucune trace à effacer.' : (erased == 1 ? 'Une trace effacée' : erased ~ ' traces effacées') ~ (erased > 0 ? ' : le journal des appels reste.' : '') }}</p>
+        </div>
+    {% endif %}
 
     {% if calls is empty %}
         <div class="app-empty">

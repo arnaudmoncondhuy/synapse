@@ -89,8 +89,20 @@ final readonly class AdminController
         $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), model: $model, account: $account);
 
         return $this->render('calls', 'calls', $this->screen->calls($query, $request->query->getInt('page', 1)) + [
+            'erased' => $request->query->has('effacees') ? $request->query->getInt('effacees') : null,
             'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? ''],
         ]);
+    }
+
+    /**
+     * Efface toutes les traces : le journal des appels reste, sans la consigne ni les messages.
+     */
+    public function eraseTraces(Request $request): Response
+    {
+        $this->guard();
+        $this->checkToken($request);
+
+        return new RedirectResponse($this->urls->generate('synapse_admin_calls', ['effacees' => $this->screen->eraseTraces()]), Response::HTTP_SEE_OTHER);
     }
 
     public function call(Request $request, string $id): Response

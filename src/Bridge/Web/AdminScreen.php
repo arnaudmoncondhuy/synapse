@@ -180,6 +180,7 @@ final readonly class AdminScreen
             'purposes' => array_map(static fn (Purpose $purpose): string => (string) $purpose->value, $this->purposes::cases()),
             'models' => $this->modelNames(),
             'outcomes' => array_map(static fn (array $outcome): string => $outcome[0], self::OUTCOMES),
+            'tracing' => $this->tracing,
         ];
     }
 
@@ -784,6 +785,16 @@ final readonly class AdminScreen
     /**
      * @return array<string, mixed>
      */
+    /**
+     * Efface toutes les traces écrites jusqu'ici.
+     *
+     * @return int combien ont été effacées
+     */
+    public function eraseTraces(): int
+    {
+        return $this->traces?->purge($this->clock->now()->modify('+1 second')) ?? 0;
+    }
+
     /**
      * Où chaque outil est proposé, quand l'application place ses outils : un tableau des outils
      * par endroit, ou nul.

@@ -22,6 +22,10 @@ return static function (RoutingConfigurator $routes): void {
         ->controller([AdminController::class, 'calls'])
         ->methods(['GET']);
 
+    $routes->add('synapse_admin_erase_traces', '/appels/traces/effacer')
+        ->controller([AdminController::class, 'eraseTraces'])
+        ->methods(['POST']);
+
     $routes->add('synapse_admin_call', '/appels/{id}')
         ->controller([AdminController::class, 'call'])
         ->methods(['GET'])

@@ -52,6 +52,11 @@ pre.synapse-code {
     align-items: flex-start;
 }
 
+/* Ce qui agit sur toute la liste se range au bout de la rangée. */
+.synapse-toolbar-end {
+    margin-inline-start: auto;
+}
+
 /* Un formulaire posé dans un menu déroulant garde sa marge intérieure. */
 .synapse-menu-form {
     padding: var(--app-space-sm);

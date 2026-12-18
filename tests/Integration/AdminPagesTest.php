@@ -170,6 +170,24 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Tu ranges des fiches.', $this->content());
     }
 
+    public function testErasingTheTracesKeepsTheCallLogAndAsksForTheFormToken(): void
+    {
+        $this->boot();
+        $this->gateway()->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Où est la fiche 12 ?')));
+        $call = $this->log()->search(new CallQuery(), 1, 0)[0];
+
+        $this->browser->request('POST', '/ia/appels/traces/effacer', ['_token' => 'faux']);
+        self::assertNotNull($this->service('test.call_traces', CallTraces::class)->get($call->id), 'sans le bon jeton, rien ne s\'efface');
+
+        $this->browser->request('POST', '/ia/appels/traces/effacer', ['_token' => $this->token()]);
+        self::assertSame(303, $this->statusCode());
+        $this->browser->followRedirect();
+
+        self::assertStringContainsString('Une trace effacée : le journal des appels reste.', $this->content());
+        self::assertNull($this->service('test.call_traces', CallTraces::class)->get($call->id));
+        self::assertCount(1, $this->log()->search(new CallQuery(), 10, 0), 'le journal garde l\'appel');
+    }
+
     public function testATraceShowsWhatEachToolReturnedForThisCallAndNotAnEarlierOneOfTheSameName(): void
     {
         $this->boot();
