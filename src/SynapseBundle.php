@@ -32,6 +32,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnplacedToolsPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
@@ -145,6 +146,12 @@ final class SynapseBundle extends AbstractBundle
                     ->useAttributeAsKey('tool')
                     ->normalizeKeys(false)
                     ->scalarPrototype()->cannotBeEmpty()->end()
+                ->end()
+                ->arrayNode('tool_places')
+                    ->info('Les endroits où chaque outil est proposé, par son nom : « assistant_projet », « mcp »… Vide par défaut : chaque outil est proposé partout. Placé, un outil qui n\'est nulle part, ou un nom qui n\'est celui d\'aucun outil, empêche l\'application de démarrer.')
+                    ->useAttributeAsKey('tool')
+                    ->normalizeKeys(false)
+                    ->arrayPrototype()->scalarPrototype()->cannotBeEmpty()->end()->end()
                 ->end()
                 ->booleanNode('mcp_server')
                     ->info('Si le serveur MCP de l\'application reçoit les outils de l\'assistant, avec les mêmes droits. Faux par défaut : une application qui sert déjà ses outils par MCP ne les verrait pas en double.')
@@ -269,7 +276,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -292,6 +299,7 @@ final class SynapseBundle extends AbstractBundle
 
         $tracing = $config['traces']['enabled'] ?? (bool) $builder->getParameter('kernel.debug');
         $builder->setParameter('synapse.traces', $tracing);
+        $builder->setParameter(RefuseUnplacedToolsPass::PARAMETER, $config['tool_places']);
 
         $services->set('synapse.call_traces.doctrine', DoctrineCallTraces::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -378,6 +386,7 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
+        $container->addCompilerPass(new RefuseUnplacedToolsPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new RefuseToolsWithoutBackendPass([
             'synapse.tool.find_free_slots' => [BusyTimes::class],
             'synapse.tool.generate_image' => [ImageStore::class],
@@ -413,13 +422,14 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, missing_reports: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, conversations: string, summary_purpose: ?string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
         $services->set('synapse.tool_access.permission', PermissionToolAccess::class)
             ->args([service('security.authorization_checker')->nullOnInvalid(), $config['tool_permissions']]);
         $services->alias(ToolAccess::class, $config['tool_access']);
+        $services->set(ToolPlaces::class)->args([$config['tool_places']]);
 
         $services->set('synapse.missing_reports.doctrine', DoctrineMissingReports::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -520,7 +530,7 @@ final class SynapseBundle extends AbstractBundle
             }
 
             $services->set('synapse.mcp.loader', ToolboxMcpLoader::class)
-                ->args([service('synapse.toolbox'), service(ToolAccess::class)])
+                ->args([service('synapse.toolbox'), service(ToolAccess::class), service(ToolPlaces::class)])
                 ->tag('mcp.loader');
         }
     }

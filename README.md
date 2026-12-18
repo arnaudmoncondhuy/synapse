@@ -244,6 +244,17 @@ Certains demandent en plus leur appui, sans quoi l'application ne démarre pas :
 dossier des fiches (`guides`), `generate_image` l'usage qui dessine (`image_purpose`, de rôle
 `image`) et un service `ImageStore`, `find_free_slots` un service `BusyTimes` (heures ouvrées sous
 `working_hours`). `tool_permissions` donne le droit qu'un outil du paquet demande.
+
+Une application qui a plusieurs endroits — l'assistant d'un projet, la lecture des mails, le
+serveur MCP — place chaque outil sous `tool_places`, et rend `ToolPlaces::in('endroit')` depuis
+`ChatSetup::tools()`. Un outil placé nulle part, ou un nom qui n'est celui d'aucun outil, empêche
+l'application de démarrer ; l'endroit `mcp` est celui du serveur MCP.
+
+```yaml
+    tool_places:
+      search_people: [assistant_projet, assistant_espace, mcp]
+      report_missing: [assistant_projet]
+```
 Le nombre d'allers-retours (`rounds`) et le plafond par réponse (`ceilings.answer`) sont des
 réglages en base.
 

@@ -43,6 +43,8 @@ interface ChatSetup
     public function capabilities(Conversation $conversation): array;
 
     /**
+     * Une application qui place ses outils rend ici {@see ToolPlaces::in()} de l'endroit du fil.
+     *
      * @return list<string>|null les noms des outils permis dans ce fil, ou nul pour tous ceux que la personne a le droit d'utiliser
      */
     public function tools(Conversation $conversation): ?array;

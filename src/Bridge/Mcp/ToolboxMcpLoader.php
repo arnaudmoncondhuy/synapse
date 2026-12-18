@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Schema\Tool as ExposedTool;
 use Mcp\Schema\ToolAnnotations;
 use Mcp\Server\Capability\Registry\Loader\ExplicitElementLoader;
@@ -19,7 +20,8 @@ use Symfony\AI\Platform\Tool\Tool;
  * Les outils de l'assistant, servis aussi au serveur MCP de l'application : une seule définition
  * pour les deux portes, et les mêmes droits.
  *
- * Seuls les outils que la personne de la requête peut utiliser sont servis, et son droit se vérifie
+ * Seuls les outils placés à l'endroit « mcp », quand l'application place ses outils, et que la
+ * personne de la requête peut utiliser sont servis, et son droit se vérifie
  * encore à chaque appel. Un outil qui clôt une
  * réponse n'a pas de sens hors d'une réponse, et n'est pas servi. Un geste est annoncé comme tel,
  * pour que l'application cliente demande l'accord de la personne avant de l'appeler.
@@ -29,6 +31,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
     public function __construct(
         private ToolboxInterface $tools,
         private ToolAccess $access,
+        private ToolPlaces $places = new ToolPlaces(),
     ) {
     }
 
@@ -39,7 +42,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         foreach ($this->tools->getTools() as $tool) {
             $class = $tool->getReference()->getClass();
 
-            if (is_subclass_of($class, EndsAnswer::class) || !$this->access->allows($tool->getName(), $class)) {
+            if (is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class)) {
                 continue;
             }
 

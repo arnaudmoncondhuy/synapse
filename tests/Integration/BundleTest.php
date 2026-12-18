@@ -32,6 +32,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\ORM\Tools\SchemaValidator;
@@ -438,6 +439,39 @@ final class BundleTest extends TestCase
                 self::assertStringContainsString($expected, $refusal->getMessage());
             }
         }
+    }
+
+    public function testEveryToolIsPlacedSomewhereAndEveryPlacedNameIsATool(): void
+    {
+        foreach ([
+            [['common_tools' => ['report_missing'], 'tool_places' => ['look_up' => ['assistant']]], 'L\'outil report_missing n\'est placé nulle part'],
+            [['tool_places' => ['look_up' => ['assistant'], 'lookup' => ['assistant']]], '« lookup » est placé, mais aucun outil ne porte ce nom'],
+        ] as [$synapse, $expected]) {
+            $this->kernel = new SynapseTestKernel($synapse);
+
+            try {
+                $this->kernel->boot();
+                self::fail('L\'application ne doit pas démarrer.');
+            } catch (InvalidConfigurationException $refusal) {
+                self::assertStringContainsString($expected, $refusal->getMessage());
+            }
+        }
+
+        $this->kernel = new SynapseTestKernel(['common_tools' => ['report_missing'], 'tool_places' => ['look_up' => ['assistant', 'mcp'], 'report_missing' => ['assistant']]]);
+        $this->kernel->boot();
+        $places = $this->service('test.tool_places', ToolPlaces::class);
+
+        self::assertSame(['look_up', 'report_missing'], $places->in('assistant'));
+        self::assertSame(['look_up'], $places->in(ToolPlaces::MCP));
+        self::assertSame([], $places->in('lecture_mails'), 'un endroit sans outil n\'en propose aucun');
+    }
+
+    public function testWithoutPlacementEveryToolIsOfferedEverywhere(): void
+    {
+        $this->kernel = new SynapseTestKernel();
+        $this->kernel->boot();
+
+        self::assertNull($this->service('test.tool_places', ToolPlaces::class)->in('assistant'));
     }
 
     public function testThePurposeThatDrawsMustAskForTheImageRole(): void

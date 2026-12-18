@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Psr\Clock\ClockInterface;
 use Psr\Log\NullLogger;
@@ -169,6 +170,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.editor', SettingsEditor::class)->public();
         $services->alias('test.assistant', Assistant::class)->public();
         $services->alias('test.toolbox', 'synapse.toolbox')->public();
+        $services->alias('test.tool_places', ToolPlaces::class)->public();
         $services->alias('test.missing_reports', MissingReports::class)->public();
         $services->alias('test.chat', Chat::class)->public();
         $services->alias('test.conversations', Conversations::class)->public();

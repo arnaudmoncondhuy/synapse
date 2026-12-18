@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Server\Capability\Registry;
 use Mcp\Server\Capability\Registry\ReferenceHandler;
 use Mcp\Server\Exception\ToolCallException;
@@ -61,6 +62,16 @@ final class ToolAccessTest extends TestCase
 
         self::assertSame(['delete_note', 'look_up'], array_keys($offered), 'ni l\'outil interdit, ni celui qui clôt une réponse');
         self::assertTrue($offered['delete_note'], 'le geste est annoncé comme tel');
+    }
+
+    public function testWhenTheApplicationPlacesItsToolsTheMcpServerOffersOnlyThosePlacedThere(): void
+    {
+        $registry = new Registry();
+        $places = new ToolPlaces(['look_up' => ['assistant'], 'delete_note' => ['assistant', ToolPlaces::MCP]]);
+
+        new ToolboxMcpLoader(new Toolbox([new LookUpTool(), new DeleteNoteTool()]), new PermissionToolAccess(self::granting([])), $places)->load($registry);
+
+        self::assertSame(['delete_note'], array_keys($registry->getTools()->references));
     }
 
     public function testAnMcpCallChecksTheRightAgainWhenItIsMade(): void
