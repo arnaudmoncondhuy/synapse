@@ -425,10 +425,11 @@ final class ChatPagesTest extends TestCase
     {
         $paces = ['rapide' => ['label' => 'Rapide', 'role' => 'light'], 'precise' => ['label' => 'Précise', 'role' => 'strong']];
         $this->service('test.editor', SettingsEditor::class)->save(['paces' => $paces] + SynapseTestKernel::settings(), 'compte-7');
-        $offered = fn (): array => $this->browser->getCrawler()->filter('select[name="pace"] option')->each(static fn ($option): string => trim($option->text()).(null === $option->attr('selected') ? '' : ' *'));
+        $offered = fn (): array => $this->browser->getCrawler()->filter('.synapse-pace .app-menu-item')->each(static fn ($item): string => implode(' · ', $item->filter('span')->each(static fn ($part): string => trim($part->text()))).(null === $item->filter('input[name="pace"]')->attr('checked') ? '' : ' *'));
 
         $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
         self::assertSame(['Rapide *', 'Précise'], $offered(), 'un fil neuf part sur la première allure, sans dire où vont les données quand toutes vont au même endroit');
+        self::assertSame('Rapide', trim($this->browser->getCrawler()->filter('.synapse-pace summary')->text()), 'le déclencheur dit l\'allure du fil');
 
         $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Salut', 'pace' => 'precise']);
         self::assertSame(200, $this->statusCode());
@@ -450,7 +451,7 @@ final class ChatPagesTest extends TestCase
 
         $this->service('test.editor', SettingsEditor::class)->save(['paces' => ['rapide' => $paces['rapide']]] + SynapseTestKernel::settings(), 'compte-7');
         $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
-        self::assertCount(0, $this->browser->getCrawler()->filter('select[name="pace"]'), 'une seule allure : rien à choisir');
+        self::assertCount(0, $this->browser->getCrawler()->filter('input[name="pace"]'), 'une seule allure : rien à choisir');
     }
 
     public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void

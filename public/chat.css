@@ -319,22 +319,28 @@
     }
 }
 
-/* Le choix de l'allure est une commande secondaire de la barre : un petit texte et son chevron,
-   sans cadre ni fond, qui fonce au survol. Sa zone de toucher garde la hauteur des boutons
-   voisins. */
-.app-chat-composer .synapse-pace.app-field[data-size] select {
-    width: auto;
-    padding-inline: var(--app-space-xs) var(--app-space-lg);
-    font-size: var(--app-text-sm);
+/* Le choix de l'allure : un petit déclencheur discret dans la barre, et un menu dont l'entrée
+   choisie porte une coche. Le bouton radio caché garde le clavier : les flèches passent d'une
+   allure à l'autre, et l'entrée qui a le focus le montre. */
+.synapse-pace > summary {
+    gap: var(--app-space-2xs);
     color: var(--app-ink-muted);
+    font-size: var(--app-text-sm);
 }
 
-.app-chat-composer .synapse-pace.app-field[data-size] select:not(:focus) {
-    border-color: transparent;
-    background-color: transparent;
-    box-shadow: none;
+.synapse-pace .app-menu-item .synapse-icon {
+    margin-left: auto;
+    visibility: hidden;
 }
 
-.app-chat-composer .synapse-pace.app-field[data-size] select:hover {
-    color: var(--app-ink);
+.synapse-pace .app-menu-item:has(input:checked) .synapse-icon {
+    visibility: visible;
+}
+
+.synapse-pace .app-menu-item:has(input:checked) {
+    font-weight: var(--app-weight-medium);
+}
+
+.synapse-pace .app-menu-item:has(input:focus-visible) {
+    box-shadow: var(--app-shadow-focus);
 }

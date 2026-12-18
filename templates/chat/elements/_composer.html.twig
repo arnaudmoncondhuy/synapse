@@ -7,8 +7,9 @@
     texte : leur étiquette accessible porte le sens, et l'infobulle le rend à qui survole. Sous le
     cadre, une ligne rappelle que la réponse d'un assistant se vérifie.
 
-    Quand les réglages déclarent plusieurs allures, un menu à côté du trombone choisit celle du
-    fil ; il dit aussi où vont les données, si toutes les allures ne les gardent pas au même endroit.
+    Quand les réglages déclarent plusieurs allures, un menu à côté du trombone, ouvert vers le
+    haut, choisit celle du fil : des boutons radio, que le formulaire envoie avec le message ; il
+    dit aussi où vont les données, si toutes les allures ne les gardent pas au même endroit.
 
     Entrée envoie, Maj + Entrée passe à la ligne. Une capture collée dans le champ, ou un fichier
     déposé sur la fenêtre, se joint comme par le trombone. Ce qui est écrit et pas encore envoyé
@@ -54,13 +55,24 @@
                    data-synapse-chat-target="files" data-action="change->synapse-chat#choose">
             {% if chat.paces is not empty %}
                 {% set european = chat.paces|filter(pace => pace.europe)|length %}
-                <div class="app-field synapse-pace" data-size="sm">
-                    <select name="pace" aria-label="Allure de la réponse">
+                {% set chosen = chat.paces|filter(pace => pace.chosen)|first %}
+                <details class="app-menu synapse-pace" data-controller="menu" data-drop="up" data-align="start">
+                    <summary class="app-btn" data-variant="ghost" data-size="sm" aria-label="Allure de la réponse : {{ chosen.label }}" data-tooltip="Allure de la réponse">
+                        <span data-synapse-chat-target="paceLabel">{{ chosen.label }}</span>
+                        {{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'chevron-down'}, with_context = false) }}
+                    </summary>
+                    <div class="app-menu-panel" role="radiogroup" aria-label="Allure de la réponse">
                         {% for pace in chat.paces %}
-                            <option value="{{ pace.key }}"{% if pace.chosen %} selected{% endif %}>{{ pace.label }}{% if european > 0 and european < chat.paces|length %}{{ pace.europe ? ' · en Europe' : ' · hors d’Europe' }}{% endif %}</option>
+                            <label class="app-menu-item">
+                                <input class="app-sr-only" type="radio" name="pace" value="{{ pace.key }}"{% if pace.chosen %} checked{% endif %}
+                                       data-label="{{ pace.label }}" data-action="change->synapse-chat#pace">
+                                <span>{{ pace.label }}</span>
+                                {% if european > 0 and european < chat.paces|length %}<span class="app-muted">{{ pace.europe ? 'en Europe' : 'hors d’Europe' }}</span>{% endif %}
+                                {{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'check'}, with_context = false) }}
+                            </label>
                         {% endfor %}
-                    </select>
-                </div>
+                    </div>
+                </details>
             {% endif %}
         </div>
         <button type="button" class="app-btn" data-icon aria-label="Arrêter la réponse" data-tooltip="Arrêter la réponse"

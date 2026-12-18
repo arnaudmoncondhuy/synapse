@@ -62,7 +62,7 @@ export default class extends Controller {
         'body', 'log', 'blank', 'step', 'stepLabel', 'stepTime', 'error', 'errorText', 'retry', 'stopButton',
         'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
         'form', 'input', 'files', 'chosen', 'chosenTemplate', 'chosenImageTemplate', 'fileTemplate', 'imageTemplate', 'sendButton', 'conversationField',
-        'title', 'list', 'drawer', 'panel',
+        'title', 'list', 'drawer', 'panel', 'paceLabel',
     ];
 
     static values = {
@@ -294,6 +294,21 @@ export default class extends Controller {
             await fetch(this.stopUrlValue.replace(PLACEHOLDER, this.conversationValue), { method: 'POST', body });
         } catch {
             this.stopButtonTarget.disabled = false;
+        }
+    }
+
+    // L'allure choisie se lit sur le déclencheur, et le menu se referme.
+    pace(event) {
+        const input = event.currentTarget;
+        const menu = input.closest('details');
+
+        this.paceLabelTargets.forEach((label) => {
+            label.textContent = input.dataset.label;
+        });
+
+        if (menu) {
+            menu.querySelector('summary')?.setAttribute('aria-label', `Allure de la réponse : ${input.dataset.label}`);
+            menu.open = false;
         }
     }
 
