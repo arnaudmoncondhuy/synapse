@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReport;
@@ -99,6 +100,7 @@ final readonly class AdminScreen
         private array $toolPermissions = [],
         private ?McpCalls $mcpCalls = null,
         private ToolPlaces $places = new ToolPlaces(),
+        private ?Features $features = null,
     ) {
     }
 
@@ -642,7 +644,7 @@ final readonly class AdminScreen
                 'label' => $feature->label(),
                 'description' => $feature->description(),
                 'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
-            ], Feature::cases()),
+            ], $this->features?->offered() ?? Feature::cases()),
             'modes' => array_combine(
                 array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases()),
                 array_map(static fn (FeatureMode $mode): string => $mode->label(), FeatureMode::cases()),

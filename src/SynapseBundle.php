@@ -375,7 +375,14 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.feature_choices.doctrine', DoctrineFeatureChoices::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(FeatureChoices::class, $config['feature_choices']);
-        $services->set(Features::class)->args([service(SettingsStore::class), service(FeatureChoices::class)]);
+        $services->set(Features::class)->args([service(SettingsStore::class), service(FeatureChoices::class), array_values(array_filter(
+            Feature::cases(),
+            static fn (Feature $feature): bool => match ($feature) {
+                Feature::Voice => null !== $config['speech_purpose'],
+                Feature::Memory => \in_array(RememberTool::NAME, $config['common_tools'], true),
+                default => true,
+            },
+        ))]);
 
         $services->set(SettingsEditor::class)
             ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional]);
@@ -723,6 +730,7 @@ final class SynapseBundle extends AbstractBundle
                 $toolPermissions,
                 service(McpCalls::class),
                 service(ToolPlaces::class),
+                service(Features::class),
             ]);
         $services->set(AdminController::class)
             ->public()

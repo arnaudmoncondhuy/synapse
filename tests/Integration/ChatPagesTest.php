@@ -430,6 +430,14 @@ final class ChatPagesTest extends TestCase
         self::assertStringContainsString('Rien à régler ici', $this->content());
     }
 
+    public function testOnlyAFeatureTheApplicationOffersIsSetOnScreen(): void
+    {
+        $this->service('test.editor', SettingsEditor::class)->save(['features' => ['openings' => 'choice', 'voice' => 'choice', 'memory' => 'choice']] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('GET', '/assistant/fonctions');
+        self::assertSame(['Pistes pour commencer'], $this->browser->getCrawler()->filter('.app-check[data-variant="switch"]')->each(static fn ($switch): string => trim($switch->text())), 'ni la voix ni la mémoire : l\'application ne les offre pas');
+    }
+
     public function testEachThreadKeepsThePaceItsPersonChoseAndHerNextThreadStartsWithIt(): void
     {
         $paces = ['rapide' => ['label' => 'Rapide', 'role' => 'light'], 'precise' => ['label' => 'Précise', 'role' => 'strong']];

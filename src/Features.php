@@ -13,10 +13,24 @@ namespace ArnaudMoncondhuy\Synapse;
  */
 final readonly class Features
 {
+    /**
+     * @param list<Feature>|null $offered les fonctions que l'application offre ; nul, toutes
+     */
     public function __construct(
         private SettingsStore $settings,
         private FeatureChoices $choices,
+        private ?array $offered = null,
     ) {
+    }
+
+    /**
+     * Les fonctions que l'application offre : seules elles se règlent à l'écran.
+     *
+     * @return list<Feature>
+     */
+    public function offered(): array
+    {
+        return $this->offered ?? Feature::cases();
     }
 
     public function modeOf(Feature $feature): FeatureMode
@@ -42,7 +56,7 @@ final readonly class Features
     {
         $choosable = [];
 
-        foreach (Feature::cases() as $feature) {
+        foreach ($this->offered() as $feature) {
             if (FeatureMode::Choice === $this->modeOf($feature)) {
                 $choosable[] = ['feature' => $feature, 'enabled' => $this->choices->choiceOf($account, $feature) ?? true];
             }
