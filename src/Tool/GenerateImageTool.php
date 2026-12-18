@@ -18,12 +18,13 @@ use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Tool\ToolEffectHints;
 
 /**
  * Dessine une image par la porte unique, avec l'usage que l'application réserve aux images, et la
  * range là où l'application les montre.
  */
-#[AsTool('generate_image', 'Crée une image (illustration, schéma, dessin, scène, photo réaliste) et la montre à la personne. À appeler quand elle demande de dessiner, illustrer ou montrer quelque chose en image. `prompt` : une description visuelle précise (sujet, décor, style, couleurs, cadrage). N\'y mets jamais le nom d\'une personne ni une information personnelle : seulement ce qui se voit. Une image par appel.')]
+#[AsTool('generate_image', 'Crée une image (illustration, schéma, dessin, scène, photo réaliste) et la montre à la personne. À appeler quand elle demande de dessiner, illustrer ou montrer quelque chose en image. `prompt` : une description visuelle précise (sujet, décor, style, couleurs, cadrage). N\'y mets jamais le nom d\'une personne ni une information personnelle : seulement ce qui se voit. Une image par appel.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: true))]
 final readonly class GenerateImageTool
 {
     public function __construct(

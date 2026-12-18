@@ -10,12 +10,13 @@ use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use Psr\Clock\ClockInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
+use Symfony\AI\Platform\Tool\ToolEffectHints;
 use Symfony\Component\Uid\Uuid;
 
 /**
  * Note ce qui a manqué au modèle pour aider. Le texte s'écrit sans ses secrets, et coupé.
  */
-#[AsTool('report_missing', 'Signale ce qui t\'a manqué pour aider la personne : un outil, une donnée ou un geste que tu n\'as pas. Dis en une ou deux phrases ce qui manquait et à quoi cela aurait servi, sans recopier de donnée personnelle. Le signalement est relu pour améliorer l\'application ; il ne règle rien tout de suite, et ne remplace pas ta réponse.')]
+#[AsTool('report_missing', 'Signale ce qui t\'a manqué pour aider la personne : un outil, une donnée ou un geste que tu n\'as pas. Dis en une ou deux phrases ce qui manquait et à quoi cela aurait servi, sans recopier de donnée personnelle. Le signalement est relu pour améliorer l\'application ; il ne règle rien tout de suite, et ne remplace pas ta réponse.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: false))]
 final readonly class ReportMissingTool
 {
     public function __construct(

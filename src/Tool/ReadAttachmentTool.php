@@ -13,12 +13,13 @@ use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Tool\ToolEffectHints;
 
 /**
  * Remet sous les yeux du modèle une pièce jointe de la conversation en cours, que le début du fil,
  * résumé ou oublié, ne lui montre plus. Il ne cherche que dans ce fil-là.
  */
-#[AsTool('read_attachment', 'Relit une pièce jointe que la personne a envoyée plus tôt dans cette conversation et que tu ne vois plus. Donne son nom exact, tel que la conversation le cite. Ne t\'en sers que si la question en a besoin.')]
+#[AsTool('read_attachment', 'Relit une pièce jointe que la personne a envoyée plus tôt dans cette conversation et que tu ne vois plus. Donne son nom exact, tel que la conversation le cite. Ne t\'en sers que si la question en a besoin.', effectHints: new ToolEffectHints(readOnlyHint: true, openWorldHint: false))]
 #[ToolStep('Je relis une pièce jointe')]
 final readonly class ReadAttachmentTool
 {

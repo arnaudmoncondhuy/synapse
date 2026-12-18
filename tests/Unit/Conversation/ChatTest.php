@@ -16,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\HistoryBudget;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
+use ArnaudMoncondhuy\Synapse\Conversation\RetiredPurpose;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
@@ -93,6 +94,24 @@ final class ChatTest extends TestCase
         self::assertCount(1, $messages);
         self::assertSame(MessageRole::User, $messages[0]->role);
         self::assertNull($this->conversations->find($thread->id)?->doing, 'l\'étape en cours s\'efface même quand la réponse échoue');
+    }
+
+    public function testAThreadWhosePurposeWasRenamedTakesThePurposeTheApplicationGivesItToday(): void
+    {
+        $chat = $this->chat([new TextResult('Bonjour.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $this->conversations->update($thread->serving('ancien-nom'));
+
+        try {
+            self::drain($chat->say($thread, 'Bonjour'));
+            self::fail('Sans usage donné, un fil à l\'usage retiré ne sait pas qui répond.');
+        } catch (RetiredPurpose $retired) {
+            self::assertStringContainsString('ancien-nom', $retired->getMessage());
+        }
+
+        self::drain($chat->say($thread, 'Bonjour', purpose: TestPurpose::Chat));
+        self::assertSame('chat', $this->conversations->find($thread->id)?->purpose, 'le fil garde son usage d\'aujourd\'hui');
+        self::assertCount(2, $chat->messages($thread), 'le message refusé ne s\'est pas gardé : la question, puis la réponse');
     }
 
     public function testWhatToolsDidIsKeptEvenWhenTheAnswerFailsAfterThem(): void

@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
+use Symfony\AI\Platform\Tool\ToolEffectHints;
 
 /**
  * Ouvre une fiche de méthode : comment mener une demande courante, quels outils prendre et dans
  * quel ordre.
  */
-#[AsTool('read_guide', 'Ouvre une fiche de méthode, qui dit comment mener une demande courante : quels outils prendre, dans quel ordre, et ce qu\'il ne faut pas faire. Avec un nom vide, rend la liste des fiches et quand ouvrir chacune. À ouvrir au début d\'une demande qui correspond à une fiche, avant d\'agir.')]
+#[AsTool('read_guide', 'Ouvre une fiche de méthode, qui dit comment mener une demande courante : quels outils prendre, dans quel ordre, et ce qu\'il ne faut pas faire. Avec un nom vide, rend la liste des fiches et quand ouvrir chacune. À ouvrir au début d\'une demande qui correspond à une fiche, avant d\'agir.', effectHints: new ToolEffectHints(readOnlyHint: true, openWorldHint: false))]
 final readonly class ReadGuideTool
 {
     public function __construct(

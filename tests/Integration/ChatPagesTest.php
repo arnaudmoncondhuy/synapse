@@ -130,7 +130,7 @@ final class ChatPagesTest extends TestCase
         self::assertCount(1, $item);
         self::assertSame('rouge.png', $item->filter('img')->attr('alt'), 'la vignette se nomme par le nom du fichier');
         $url = (string) $item->filter('img')->attr('src');
-        self::assertSame($url, $item->filter('a')->attr('href'), 'la miniature ouvre l\'image');
+        self::assertSame($item->filter('a')->attr('href').'?vignette=1', $url, 'la miniature demande la petite copie et ouvre l\'image');
 
         $this->browser->request('GET', $url);
         self::assertSame(200, $this->statusCode());

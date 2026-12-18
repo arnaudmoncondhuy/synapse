@@ -385,6 +385,8 @@ export default class extends Controller {
 
     show(open, focus = true) {
         this.panelTarget.hidden = !open;
+        // Sur un grand écran, la page se range à côté du panneau ouvert plutôt que dessous.
+        document.documentElement.toggleAttribute('data-synapse-panel', open);
         sessionStorage.setItem(this.panelKey(), open ? 'open' : 'closed');
         window.dispatchEvent(new CustomEvent('synapse:panel', { detail: { panel: this.panelTarget.id, open } }));
 

@@ -6,11 +6,12 @@
       name   le nom du fichier ; vide dans le modèle que la page remplit
       url    l'adresse du fichier ; facultative, vide dans le modèle que la page remplit
       image  vrai pour une image ; facultatif
+      thumb  l'adresse de sa petite copie, pour la vignette ; facultative, l'image elle-même sinon
 #}
 {% if image|default(false) %}
 <li class="synapse-tile">
     <a class="synapse-tile-link" data-slot="link"{% if url|default %} href="{{ url }}" target="_blank" rel="noopener"{% endif %}>
-        <img class="synapse-tile-image" data-slot="thumb" alt="{{ name|default('') }}"{% if url|default %} src="{{ url }}" loading="lazy"{% endif %}>
+        <img class="synapse-tile-image" data-slot="thumb" alt="{{ name|default('') }}"{% if url|default %} src="{{ thumb|default(url) }}" loading="lazy"{% endif %}>
     </a>
 </li>
 {% else %}

@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
@@ -377,6 +378,25 @@ final class GatewayTest extends TestCase
         self::assertSame(['critical'], $logger->levels);
     }
 
+    public function testAModelThatCannotSearchTheWebAnswersWithoutSearchingAndTheLogSaysSo(): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+            }
+        };
+        $this->client = new MockModelClient(static fn () => self::answer('Sans chercher', null));
+        $gateway = $this->build($this->platform($this->client), $this->log, null, [], $logger, 'openai-test');
+
+        self::assertSame('Sans chercher', $gateway->ask(TestPurpose::Research, 'Cherche', capabilities: [Capability::WebSearch])->getContent());
+        self::assertArrayNotHasKey('server_tools', $this->client->getCalls()[0]['options'] ?? []);
+        self::assertStringContainsString('ne sait pas chercher sur internet', implode("\n", $logger->messages));
+    }
+
     /**
      * @param array<string, float> $perPurpose
      */
@@ -395,7 +415,7 @@ final class GatewayTest extends TestCase
     /**
      * @param array<string, float> $perPurpose
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test'): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -407,12 +427,13 @@ final class GatewayTest extends TestCase
             'roles' => [
                 'light' => ['model' => 'gemini-test', 'thinking' => 'low'],
                 'standard' => ['model' => 'gemini-eu-test'],
-                'strong' => ['model' => 'claude-test', 'thinking' => 'high'],
+                'strong' => ['model' => $strong, 'thinking' => 'high'],
             ],
             'models' => [
                 'gemini-test' => ['platform' => 'mock', 'family' => 'gemini', 'region' => 'global', 'prices' => [$usd('2026-01-01', 1.0, 10.0), $usd('2027-06-01', 2.0, 20.0)]],
                 'gemini-eu-test' => ['platform' => 'mock', 'family' => 'gemini', 'region' => 'eu', 'prices' => [['since' => '2026-01-01', 'currency' => 'EUR', 'input' => 2.0, 'output' => 4.0]]],
                 'claude-test' => ['platform' => 'mock', 'family' => 'claude', 'prices' => [$usd('2026-01-01', 3.0, 15.0)]],
+                'openai-test' => ['platform' => 'mock', 'family' => 'openai', 'prices' => [$usd('2026-01-01', 1.0, 4.0)]],
             ],
             'ceilings' => ['daily' => $daily, 'purposes' => $perPurpose],
         ])));

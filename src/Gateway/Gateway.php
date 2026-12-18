@@ -279,6 +279,13 @@ final readonly class Gateway
     {
         $route = $call->route;
 
+        // La recherche sur internet aide une réponse sans la conditionner : un modèle qui ne sait
+        // pas chercher répond sans, et le journal de l'application le dit.
+        if (\in_array(Capability::WebSearch, $capabilities, true) && !FamilyDialect::supports($route->family, Capability::WebSearch)) {
+            $capabilities = array_values(array_filter($capabilities, static fn (Capability $capability): bool => Capability::WebSearch !== $capability));
+            $this->logger->warning('Le modèle {model} ne sait pas chercher sur internet : l\'usage {purpose} reçoit une réponse sans recherche.', ['model' => $route->model, 'purpose' => $call->purpose->value]);
+        }
+
         try {
             $settings = array_replace_recursive(
                 isset($options['max_tokens']) ? [] : FamilyDialect::defaultOptions($route->family),

@@ -17,7 +17,7 @@
             <p class="app-chat-meta"><span class="app-chat-author">Assistant</span></p>
         {% endif %}
         <ul class="app-chat-files" data-slot="files"{% if files|default([]) is empty %} hidden{% endif %}>
-            {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), image: file.image}, with_context = false) }}{% endfor -%}
+            {%- for file in files|default([]) %}{{ include('@Synapse/chat/elements/_file.html.twig', {name: file.name, url: path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place}), thumb: file.image ? path('synapse_chat_file', {id: file.conversation, message: file.message, place: file.place, vignette: 1}) : null, image: file.image}, with_context = false) }}{% endfor -%}
         </ul>
         <div class="app-chat-bubble{% if mine %} synapse-plain{% endif %}" data-slot="text">{{ html|default('')|raw }}</div>
     </div>

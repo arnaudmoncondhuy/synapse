@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
+use ArnaudMoncondhuy\Synapse\ImageThumbnail;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
@@ -103,14 +104,16 @@ final readonly class ChatController
 
     /**
      * Le fichier joint à un message, pour le montrer ou l'ouvrir. Un format que la fenêtre
-     * n'accepte pas ne s'ouvre pas dans la page : il se télécharge.
+     * n'accepte pas ne s'ouvre pas dans la page : il se télécharge. Avec « vignette », une image
+     * vient en petite copie.
      */
-    public function file(string $id, string $message, int $place): Response
+    public function file(Request $request, string $id, string $message, int $place): Response
     {
         $attachment = $this->screen->attachment($id, $message, $place) ?? throw new NotFoundHttpException();
         $shown = \array_key_exists($attachment->format, self::ACCEPTED);
-        $response = new Response($attachment->bytes, Response::HTTP_OK, [
-            'Content-Type' => $shown ? $attachment->format : 'application/octet-stream',
+        $thumbnail = $shown && $attachment->image() && $request->query->getBoolean('vignette') ? ImageThumbnail::of($attachment->bytes) : null;
+        $response = new Response($thumbnail['bytes'] ?? $attachment->bytes, Response::HTTP_OK, [
+            'Content-Type' => $thumbnail['format'] ?? ($shown ? $attachment->format : 'application/octet-stream'),
             'Content-Security-Policy' => 'sandbox; default-src \'none\'; img-src \'self\'; style-src \'unsafe-inline\'',
             'X-Content-Type-Options' => 'nosniff',
         ]);
@@ -147,7 +150,7 @@ final readonly class ChatController
         }
 
         $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
-        $live = $this->chat->say($conversation, $said, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation));
+        $live = $this->chat->say($conversation, $said, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
 
         return $this->live($live, $conversation);
     }
@@ -173,7 +176,7 @@ final readonly class ChatController
             return self::refused(self::NOTHING_WAITING, Response::HTTP_CONFLICT);
         }
 
-        return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation)), $conversation);
+        return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
     }
 
     public function rename(Request $request, string $id): Response

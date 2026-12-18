@@ -48,6 +48,14 @@ final readonly class Conversation
         return new self($this->id, $this->account, $this->subject, $this->purpose, $title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
     }
 
+    /**
+     * Le fil sert désormais cet usage : celui que l'application lui donne aujourd'hui.
+     */
+    public function serving(string $purpose): self
+    {
+        return new self($this->id, $this->account, $this->subject, $purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);
+    }
+
     public function activeAt(\DateTimeImmutable $at): self
     {
         return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $at, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused);

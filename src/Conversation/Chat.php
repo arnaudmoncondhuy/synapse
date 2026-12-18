@@ -142,15 +142,19 @@ final readonly class Chat
      * @param string            $instructions la consigne de l'application pour cette réponse
      * @param list<Capability>  $capabilities
      * @param list<string>|null $tools
+     * @param Purpose|null      $purpose      l'usage que l'application donne aujourd'hui à ce fil ; il remplace celui qu'il gardait
      *
      * @return \Generator<int, Step|Text, mixed, Answer>
      *
      * @throws NoSettings
      * @throws UncleanableImage
+     * @throws RetiredPurpose   quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
      */
-    public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null): \Generator
+    public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): \Generator
     {
-        $conversation = $this->current($conversation);
+        $conversation = $this->serve($this->current($conversation), $purpose);
+        // Un fil qui ne sait plus qui répond ne garde pas le message qu'il ne pourra pas servir.
+        $this->purposeOf($conversation);
 
         if (null !== $conversation->paused) {
             $conversation = $this->refuseWaiting($conversation);
@@ -188,10 +192,11 @@ final readonly class Chat
      * @return \Generator<int, Step|Text, mixed, Answer>
      *
      * @throws \LogicException quand le fil n'attend aucun accord, ou qu'un geste reste sans décision
+     * @throws RetiredPurpose  quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
      */
-    public function decide(Conversation $conversation, array $decisions, string $instructions = ''): \Generator
+    public function decide(Conversation $conversation, array $decisions, string $instructions = '', ?Purpose $purpose = null): \Generator
     {
-        $conversation = $this->current($conversation);
+        $conversation = $this->serve($this->current($conversation), $purpose);
         $paused = $conversation->paused ?? throw new \LogicException('Ce fil n\'attend l\'accord de personne.');
         $from = PausedAnswer::from($paused);
         $purpose = $this->purposeOf($conversation);
@@ -410,6 +415,18 @@ final readonly class Chat
 
     private function purposeOf(Conversation $conversation): Purpose
     {
-        return ($this->purposes)::from($conversation->purpose);
+        return ($this->purposes)::tryFrom($conversation->purpose) ?? throw new RetiredPurpose($conversation);
+    }
+
+    private function serve(Conversation $conversation, ?Purpose $purpose): Conversation
+    {
+        if (null === $purpose || (string) $purpose->value === $conversation->purpose) {
+            return $conversation;
+        }
+
+        $conversation = $conversation->serving((string) $purpose->value);
+        $this->conversations->update($conversation);
+
+        return $conversation;
     }
 }

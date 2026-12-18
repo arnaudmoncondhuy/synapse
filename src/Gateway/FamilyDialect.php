@@ -142,6 +142,20 @@ final class FamilyDialect
     }
 
     /**
+     * Si le fournisseur de cette famille sait faire cela lui-même.
+     */
+    public static function supports(Family $family, Capability $capability): bool
+    {
+        try {
+            self::capabilityOptions($family, '', [$capability]);
+
+            return true;
+        } catch (UnsupportedCapability) {
+            return false;
+        }
+    }
+
+    /**
      * Combien de recherches sur internet le fournisseur a faites pendant l'appel.
      *
      * Claude les donne dans son relevé ; Gemini les nomme dans sa réponse, une par requête lancée.
