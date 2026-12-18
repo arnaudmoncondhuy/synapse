@@ -14,7 +14,17 @@ import { Marked } from '../vendor/marked.js';
  * serveur et les gestes qui attendent, `error` la phrase à montrer. Pendant l'arrivée, le texte se
  * met en forme ici ; une fois fini, c'est la mise en forme du serveur qui reste, la même qu'au
  * rechargement.
+ *
+ * Pendant l'arrivée, l'envoi cède la place à l'arrêt : le serveur arrête la réponse à son prochain
+ * pas et la clôt comme les autres. Une réponse qui se fait sans cette page — rouverte en cours de
+ * route — se suit en relisant le fil jusqu'à ce qu'elle soit finie. Quand la réponse manque alors
+ * que le message a été gardé, l'erreur propose de la refaire. À la fin de chaque réponse, la fenêtre
+ * annonce `synapse:answered` (`conversation`, `ending`, `made`), pour la page qui voudrait se
+ * remettre à jour après ce que l'assistant a fait.
  */
+
+const FOLLOW_EVERY = 2000;
+const TIME_AFTER = 3;
 
 const SAFE_LINK = /^(https?:|mailto:|\/(?!\/)|#)/i;
 const PLACEHOLDER = '00000000-0000-0000-0000-000000000000';
@@ -49,7 +59,7 @@ const markdown = new Marked({
 
 export default class extends Controller {
     static targets = [
-        'body', 'log', 'blank', 'step', 'stepLabel', 'error', 'errorText',
+        'body', 'log', 'blank', 'step', 'stepLabel', 'stepTime', 'error', 'errorText', 'retry', 'stopButton',
         'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
         'form', 'input', 'files', 'chosen', 'chosenTemplate', 'chosenImageTemplate', 'fileTemplate', 'imageTemplate', 'sendButton', 'conversationField',
         'title', 'list', 'drawer', 'panel',
@@ -61,6 +71,8 @@ export default class extends Controller {
         threadUrl: String,
         listUrl: String,
         decideUrl: String,
+        stopUrl: String,
+        retryUrl: String,
         token: String,
         offline: String,
     };
@@ -82,9 +94,13 @@ export default class extends Controller {
 
         this.restoreDraft();
         this.scrollDown();
+        this.followIfAnswering();
     }
 
     disconnect() {
+        this.unfollow();
+        this.stopClock();
+
         if (this.asked) {
             window.removeEventListener('synapse:toggle-panel', this.asked);
         }
@@ -220,6 +236,126 @@ export default class extends Controller {
 
     refresh() {
         this.sendButtonTarget.disabled = this.busy || (this.inputTarget.value.trim() === '' && this.pending.length === 0);
+
+        if (this.hasStopButtonTarget) {
+            this.sendButtonTarget.hidden = this.busy;
+            this.stopButtonTarget.hidden = !this.busy;
+            this.stopButtonTarget.disabled = false;
+        }
+    }
+
+    async stop() {
+        if (!this.busy || this.conversationValue === '') {
+            return;
+        }
+
+        this.stopButtonTarget.disabled = true;
+        const body = new FormData();
+        body.append('_token', this.tokenValue);
+
+        try {
+            await fetch(this.stopUrlValue.replace(PLACEHOLDER, this.conversationValue), { method: 'POST', body });
+        } catch {
+            this.stopButtonTarget.disabled = false;
+        }
+    }
+
+    retry() {
+        if (this.busy || this.conversationValue === '') {
+            return;
+        }
+
+        const body = new FormData();
+        body.append('_token', this.tokenValue);
+        this.stream(fetch(this.retryUrlValue.replace(PLACEHOLDER, this.conversationValue), { method: 'POST', body, headers: { Accept: 'text/event-stream' } }));
+    }
+
+    /*
+     * Une réponse se fait sans cette page : le fil se relit jusqu'à ce que l'étape disparaisse,
+     * puis il remplace celui qui est montré.
+     */
+    followIfAnswering() {
+        if (this.busy || !this.hasStepTarget || this.stepTarget.hidden || this.conversationValue === '') {
+            return;
+        }
+
+        this.setBusy(true);
+        this.startClock();
+        const query = new URLSearchParams({ conversation: this.conversationValue });
+
+        if (this.subjectValue !== '') {
+            query.set('subject', this.subjectValue);
+        }
+
+        const followed = this.conversationValue;
+        this.following = window.setInterval(async () => {
+            try {
+                const response = await fetch(`${this.threadUrlValue}?${query}`, { headers: { Accept: 'text/html' } });
+
+                if (!response.ok || followed !== this.conversationValue) {
+                    return;
+                }
+
+                const html = await response.text();
+                const step = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-synapse-chat-target="step"]');
+
+                if (step && !step.hidden) {
+                    this.stepLabelTarget.textContent = step.querySelector('[data-synapse-chat-target="stepLabel"]')?.textContent ?? '';
+                    return;
+                }
+
+                this.unfollow();
+                this.bodyTarget.innerHTML = html;
+                this.fillBack();
+                this.setBusy(false);
+                this.scrollDown();
+                this.announce({ ending: 'followed', made: 0 });
+            } catch {
+                // Le fil se relira au prochain tour.
+            }
+        }, FOLLOW_EVERY);
+    }
+
+    unfollow() {
+        if (this.following) {
+            window.clearInterval(this.following);
+            this.following = null;
+            this.stopClock();
+        }
+    }
+
+    startClock() {
+        this.stopClock();
+
+        if (!this.hasStepTimeTarget) {
+            return;
+        }
+
+        const started = Date.now();
+        this.stepTimeTarget.hidden = true;
+        this.clock = window.setInterval(() => {
+            const seconds = Math.round((Date.now() - started) / 1000);
+
+            if (seconds >= TIME_AFTER) {
+                this.stepTimeTarget.textContent = this.stepTimeTarget.dataset.format.replace('%s', String(seconds));
+                this.stepTimeTarget.hidden = false;
+            }
+        }, 1000);
+    }
+
+    stopClock() {
+        if (this.clock) {
+            window.clearInterval(this.clock);
+            this.clock = null;
+        }
+
+        if (this.hasStepTimeTarget) {
+            this.stepTimeTarget.hidden = true;
+        }
+    }
+
+    announce(detail) {
+        window.dispatchEvent(new CustomEvent('synapse:answered', { detail: { conversation: this.conversationValue, ...detail } }));
     }
 
     send(event) {
@@ -334,10 +470,12 @@ export default class extends Controller {
     async open(event) {
         event.preventDefault();
 
-        if (this.busy) {
+        if (this.busy && !this.following) {
             return;
         }
 
+        this.unfollow();
+        this.setBusy(false);
         const link = event.currentTarget;
         const conversation = link.dataset.conversation ?? '';
         const query = new URLSearchParams();
@@ -377,6 +515,7 @@ export default class extends Controller {
         this.restoreDraft();
         this.scrollDown();
         this.inputTarget.focus();
+        this.followIfAnswering();
     }
 
     toggle() {
@@ -404,6 +543,7 @@ export default class extends Controller {
 
     async stream(request, refused = null) {
         this.setBusy(true);
+        this.startClock();
         this.errorTarget.hidden = true;
 
         if (this.hasBlankTarget) {
@@ -454,6 +594,7 @@ export default class extends Controller {
         } catch {
             this.fail(this.offlineValue);
         } finally {
+            this.stopClock();
             if (state.bubble && state.bubble.querySelector('[data-slot="text"]').innerHTML.trim() === '') {
                 state.bubble.remove();
             }
@@ -517,10 +658,12 @@ export default class extends Controller {
                 if (event.data.title) {
                     this.retitle(event.data.title);
                 }
+
+                this.announce({ ending: event.data.ending, made: event.data.made ?? 0 });
                 break;
             case 'error':
                 state.finished = true;
-                this.fail(event.data.message);
+                this.fail(event.data.message, true);
                 break;
             default:
                 break;
@@ -634,9 +777,14 @@ export default class extends Controller {
         }
     }
 
-    fail(message) {
+    fail(message, retriable = false) {
         this.errorTextTarget.textContent = message;
         this.errorTarget.hidden = false;
+
+        if (this.hasRetryTarget) {
+            this.retryTarget.hidden = !retriable;
+        }
+
         this.keepLast(this.errorTarget);
         this.scrollDown();
     }

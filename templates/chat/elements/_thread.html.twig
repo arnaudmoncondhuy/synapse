@@ -18,7 +18,7 @@
         {{ include('@Synapse/chat/elements/_gesture.html.twig', {id: gesture.id, description: gesture.description}, with_context = false) }}
     {% endfor %}
     {{ include('@Synapse/chat/elements/_step.html.twig', {label: chat.doing}, with_context = false) }}
-    {{ include('@Synapse/chat/elements/_error.html.twig', with_context = false) }}
+    {{ include('@Synapse/chat/elements/_error.html.twig', {unanswered: chat.unanswered}, with_context = false) }}
 
     <template data-synapse-chat-target="mineTemplate">{{ include('@Synapse/chat/elements/_bubble.html.twig', {role: 'user'}, with_context = false) }}</template>
     <template data-synapse-chat-target="theirsTemplate">{{ include('@Synapse/chat/elements/_bubble.html.twig', {role: 'assistant'}, with_context = false) }}</template>

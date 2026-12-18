@@ -1,6 +1,13 @@
 {#
-    La phrase qui dit pourquoi la réponse n'a pas pu se faire. Cachée tant qu'il n'y en a pas.
+    La phrase qui dit pourquoi la réponse n'a pas pu se faire, et de quoi la refaire quand le
+    message de la personne, lui, a été gardé. Cachée tant qu'il n'y en a pas.
+
+    Attendus :
+      unanswered  la réponse au dernier message a manqué avant que la page ne soit servie
 #}
-<div class="app-alert" data-tone="danger" role="alert" data-synapse-chat-target="error" hidden>
-    <p data-synapse-chat-target="errorText"></p>
+<div class="app-alert" data-tone="danger" role="alert" data-synapse-chat-target="error"{% if not unanswered|default(false) %} hidden{% endif %}>
+    <p data-synapse-chat-target="errorText">{% if unanswered|default(false) %}La réponse à votre dernier message n'est pas arrivée.{% endif %}</p>
+    <button type="button" class="app-btn" data-size="sm" data-synapse-chat-target="retry" data-action="synapse-chat#retry"{% if not unanswered|default(false) %} hidden{% endif %}>
+        {{- include('@Synapse/chat/elements/_icon.html.twig', {name: 'rotate-ccw'}, with_context = false) }} Réessayer
+    </button>
 </div>

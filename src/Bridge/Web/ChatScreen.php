@@ -61,6 +61,8 @@ final readonly class ChatScreen
             null === $shown ? [] : $this->bubbles($shown),
             null === $shown || null === $shown->paused ? [] : PausedAnswer::pending($shown->paused),
             $more,
+            null !== $shown && $this->chat->answeringNow($shown),
+            null !== $shown && $this->retriable($shown),
         );
     }
 
@@ -103,6 +105,22 @@ final readonly class ChatScreen
         }
 
         return $trashed;
+    }
+
+    /**
+     * Le dernier message du fil est celui de la personne, et aucune réponse ne se fait ni n'attend :
+     * la réponse a manqué, elle peut se refaire.
+     */
+    public function retriable(Conversation $conversation): bool
+    {
+        if (null !== $conversation->paused || $this->chat->answeringNow($conversation)) {
+            return false;
+        }
+
+        $messages = $this->chat->messages($conversation, false);
+        $last = $messages[\count($messages) - 1] ?? null;
+
+        return null !== $last && MessageRole::User === $last->role;
     }
 
     /**

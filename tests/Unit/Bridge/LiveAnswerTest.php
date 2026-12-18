@@ -38,7 +38,7 @@ final class LiveAnswerTest extends TestCase
             "event: step\ndata: {\"label\":\"Je regarde la fiche\",\"tool\":\"look_up\"}\n\n"
             ."event: text\ndata: {\"text\":\"Voici \"}\n\n"
             ."event: text\ndata: {\"text\":\"Paul.\"}\n\n"
-            ."event: done\ndata: {\"ending\":\"answered\",\"text\":\"Voici Paul.\",\"pending\":[],\"conversation\":\"fil-1\"}\n\n",
+            ."event: done\ndata: {\"ending\":\"answered\",\"text\":\"Voici Paul.\",\"pending\":[],\"made\":0,\"conversation\":\"fil-1\"}\n\n",
             $sent,
         );
     }

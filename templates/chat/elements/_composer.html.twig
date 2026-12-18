@@ -2,7 +2,8 @@
     Là où la personne écrit, et ce qu'elle joint à son message.
 
     La zone de saisie du design system : un seul cadre, qui s'allume quand on y écrit. Au-dessus du
-    champ, les fichiers choisis ; dessous, à gauche ce qu'on ajoute au message, à droite l'envoi. Les commandes ne portent pas de
+    champ, les fichiers choisis ; dessous, à gauche ce qu'on ajoute au message, à droite l'envoi — ou, pendant que
+    la réponse arrive, de quoi l'arrêter. Les commandes ne portent pas de
     texte : leur étiquette accessible porte le sens, et l'infobulle le rend à qui survole.
 
     Entrée envoie, Maj + Entrée passe à la ligne. Une capture collée dans le champ, ou un fichier
@@ -46,6 +47,8 @@
         <input class="app-sr-only" type="file" multiple tabindex="-1" aria-hidden="true"
                accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"
                data-synapse-chat-target="files" data-action="change->synapse-chat#choose">
+        <button type="button" class="app-btn" data-icon aria-label="Arrêter la réponse" data-tooltip="Arrêter la réponse"
+                data-synapse-chat-target="stopButton" data-action="synapse-chat#stop" hidden>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'square'}, with_context = false) }}</button>
         <button type="submit" class="app-btn" data-tone="accent" data-icon aria-label="Envoyer" data-tooltip="Envoyer (Entrée) — Maj + Entrée pour aller à la ligne"
                 data-synapse-chat-target="sendButton" disabled>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'send'}, with_context = false) }}</button>
     </div>

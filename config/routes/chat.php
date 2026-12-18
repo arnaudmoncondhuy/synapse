@@ -48,6 +48,16 @@ return static function (RoutingConfigurator $routes): void {
         ->methods(['POST'])
         ->requirements(['id' => '[0-9a-f-]{36}']);
 
+    $routes->add('synapse_chat_stop', '/{id}/arret')
+        ->controller([ChatController::class, 'stop'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
+    $routes->add('synapse_chat_retry', '/{id}/relance')
+        ->controller([ChatController::class, 'retry'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
     $routes->add('synapse_chat_rename', '/{id}/nom')
         ->controller([ChatController::class, 'rename'])
         ->methods(['POST'])

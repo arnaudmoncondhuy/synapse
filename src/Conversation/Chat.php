@@ -26,6 +26,7 @@ use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
 use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Message\UserMessage;
+use Symfony\AI\Platform\Result\TextResult;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -48,6 +49,18 @@ final readonly class Chat
     public const string SUMMARY_HEADING = 'Résumé du début de la conversation, que tu ne vois plus :';
 
     public const string UNSEEN_FILES = 'Pièces jointes du début de la conversation, que tu ne vois plus et que l\'outil read_attachment peut te remettre si la question en a besoin :';
+
+    /** Ce que le fil dit faire entre la demande d'arrêt et l'arrêt lui-même. */
+    public const string STOPPING = 'J\'arrête la réponse';
+
+    /** La fin d'une réponse arrêtée, telle qu'elle reste dans le fil. */
+    public const string STOPPED = 'Réponse arrêtée à la demande de la personne.';
+
+    /** Une réponse qui n'a rien dit depuis ce temps n'est plus en cours : son processus a disparu. */
+    public const int GONE_AFTER = 600;
+
+    /** Le temps, en secondes, entre deux regards sur une demande d'arrêt pendant que le texte arrive. */
+    private const float STOP_WATCH = 0.5;
 
     public const string FORGOTTEN = 'Le début de cette conversation, trop long, ne t\'est plus montré. Si la personne y fait allusion, dis-lui que tu ne le vois plus et demande-lui de le redire.';
 
@@ -146,6 +159,79 @@ final readonly class Chat
     public function remove(Conversation $conversation): void
     {
         $this->conversations->remove($conversation->id);
+    }
+
+    /**
+     * Une réponse est en train de se faire dans ce fil, ailleurs que dans cette requête peut-être.
+     */
+    public function answeringNow(Conversation $conversation): bool
+    {
+        return null !== $conversation->doing
+            && null !== $conversation->doingSince
+            && $this->clock->now()->getTimestamp() - $conversation->doingSince->getTimestamp() < self::GONE_AFTER;
+    }
+
+    /**
+     * Demande l'arrêt de la réponse en cours dans ce fil. Elle s'arrête à son prochain pas, garde ce
+     * qu'elle a fait et le texte déjà écrit.
+     *
+     * @return bool faux quand aucune réponse n'était en cours
+     */
+    public function stop(Conversation $conversation): bool
+    {
+        $conversation = $this->current($conversation);
+
+        if (!$this->answeringNow($conversation)) {
+            return false;
+        }
+
+        $this->conversations->update($conversation->doing(self::STOPPING, $conversation->doingSince));
+
+        return true;
+    }
+
+    /**
+     * Refait la réponse au dernier message de la personne : ce qui le suivait s'efface.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     *
+     * @throws \LogicException quand le fil n'a pas de message de la personne, qu'il attend un accord ou qu'une réponse s'y fait déjà
+     * @throws RetiredPurpose  quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
+     */
+    public function retry(Conversation $conversation, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): \Generator
+    {
+        $conversation = $this->serve($this->current($conversation), $purpose);
+
+        if (null !== $conversation->paused || $this->answeringNow($conversation)) {
+            throw new \LogicException('Ce fil a une réponse en cours ou en attente : il n\'y a rien à refaire.');
+        }
+
+        $asked = null;
+
+        foreach ($this->conversations->messages($conversation->id, 0, false) as $message) {
+            if (MessageRole::User === $message->role) {
+                $asked = $message;
+            }
+        }
+
+        if (null === $asked) {
+            throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
+        }
+
+        $purpose = $this->purposeOf($conversation);
+        $this->conversations->replaceFrom($conversation->id, $asked->position + 1, []);
+        $conversation = $conversation->activeAt($this->clock->now());
+        $this->conversations->update($conversation);
+
+        $assistant = $this->assistant;
+        $start = static function (MessageBag $messages, CallContext $context) use ($assistant, $purpose, $capabilities, $tools): \Generator {
+            return $assistant->answerLive($purpose, $messages, $context, $capabilities, $tools);
+        };
+
+        return yield from $this->answering($conversation, $asked->position + 1, $instructions, $start);
     }
 
     /**
@@ -257,6 +343,8 @@ final readonly class Chat
 
         $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id);
         $decided = null === $paused;
+        $written = '';
+        $watched = null;
 
         try {
             $live = $start(new MessageBag(...$messages), $context, $positions);
@@ -265,13 +353,20 @@ final readonly class Chat
                 if ($event instanceof Checkpoint) {
                     $this->keep($conversation, $history, $event->messages, $from);
                     $decided = true;
+                    $written = '';
 
                     continue;
+                }
+
+                if ($this->stopAsked($conversation, $event instanceof Step, $watched)) {
+                    return $this->stopped($conversation, $from, $written, new MessageBag(...$messages), $context);
                 }
 
                 if ($event instanceof Step) {
                     $conversation = $conversation->doing($event->label, $this->clock->now());
                     $this->conversations->update($conversation);
+                } elseif ($event instanceof Text) {
+                    $written .= $event->text;
                 }
 
                 yield $event;
@@ -291,6 +386,41 @@ final readonly class Chat
         }
 
         return $answer;
+    }
+
+    /**
+     * La personne a-t-elle demandé l'arrêt ? Le fil se relit à chaque étape, et au plus deux fois
+     * par seconde pendant que le texte arrive.
+     *
+     * @param-out float $watched
+     */
+    private function stopAsked(Conversation $conversation, bool $step, ?float &$watched): bool
+    {
+        $now = (float) $this->clock->now()->format('U.u');
+
+        if (!$step && null !== $watched && $now - $watched < self::STOP_WATCH) {
+            return false;
+        }
+
+        $watched = $now;
+
+        return self::STOPPING === $this->conversations->find($conversation->id)?->doing;
+    }
+
+    /**
+     * Clôt la réponse arrêtée : le texte déjà écrit reste, suivi de la phrase qui dit l'arrêt.
+     */
+    private function stopped(Conversation $conversation, int $from, string $written, MessageBag $asked, CallContext $context): Answer
+    {
+        $kept = $this->conversations->messages($conversation->id, $from, false);
+        $position = [] === $kept ? $from : $kept[\count($kept) - 1]->position + 1;
+        $text = trim(trim($written)."\n\n_".self::STOPPED.'_');
+        $message = Message::ofAssistant($text);
+        $row = $this->row($conversation, $position, $message);
+        \assert(null !== $row);
+        $this->conversations->replaceFrom($conversation->id, $position, [$row]);
+
+        return new Answer(Ending::Stopped, new TextResult($text), new MessageBag($message), $asked, $this->purposeOf($conversation), $context);
     }
 
     /**

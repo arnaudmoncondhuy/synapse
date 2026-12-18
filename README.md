@@ -310,6 +310,14 @@ acceptés ou refusés repartent par `$chat->decide($thread, [$idDuGeste => true]
 même façon. Un outil peut dire ce qu'il fait pendant qu'il travaille : `#[ToolStep('Je regarde
 l\'agenda')]`.
 
+`$chat->stop($thread)` demande l'arrêt de la réponse en cours, depuis une autre requête : elle
+s'arrête à son prochain pas, garde ce qui était fait et le texte déjà écrit, et finit par
+`Ending::Stopped`. `$chat->retry($thread)` refait la réponse au dernier message de la personne.
+La fenêtre de discussion s'en sert pour ses boutons « Arrêter » et « Réessayer », suit une réponse
+qui se fait pendant qu'on rouvre la page, et annonce `synapse:answered` sur `window` à la fin de
+chaque réponse (`conversation`, `ending`, `made` : le nombre d'appels d'outils faits), pour la page
+qui veut se remettre à jour.
+
 Deux enveloppes se posent sur le client HTTP **propre à la plateforme** (pas sur celui de toute
 l'application) : `StalledCallRelauncher` relance un appel resté muet, `PulsingHttpClient` fait battre
 le service `Pulse`, que `LiveAnswer::of(..., pulse: $pulse)` transforme en signe de vie pour le

@@ -19,6 +19,8 @@ final readonly class ChatView
      * @param list<Bubble>         $bubbles
      * @param list<PendingGesture> $pending       les gestes qui attendent l'accord de la personne
      * @param bool                 $more          d'autres fils que ceux de la liste attendent sur la page de tous les fils
+     * @param bool                 $answering     une réponse se fait dans ce fil, ailleurs que sur cette page
+     * @param bool                 $unanswered    la réponse au dernier message de la personne a manqué
      */
     public function __construct(
         public ?string $subject,
@@ -27,6 +29,8 @@ final readonly class ChatView
         public array $bubbles,
         public array $pending,
         public bool $more = false,
+        public bool $answering = false,
+        public bool $unanswered = false,
     ) {
     }
 
@@ -35,7 +39,7 @@ final readonly class ChatView
      */
     public function doing(): ?string
     {
-        return $this->conversation?->doing;
+        return $this->answering ? $this->conversation?->doing : null;
     }
 
     public function title(): string

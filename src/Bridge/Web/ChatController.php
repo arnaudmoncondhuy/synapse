@@ -54,6 +54,8 @@ final readonly class ChatController
 
     public const string NOTHING_WAITING = 'Rien n\'attend plus votre accord dans cette conversation : rechargez la page.';
 
+    public const string NOTHING_TO_RETRY = 'Il n\'y a rien à refaire dans cette conversation : rechargez la page.';
+
     /** Les formats qu'un fichier joint peut avoir, et ce qu'il devient pour le modèle. */
     private const array ACCEPTED = [
         'image/jpeg' => Image::class,
@@ -177,6 +179,39 @@ final readonly class ChatController
         }
 
         return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
+    }
+
+    /**
+     * Demande l'arrêt de la réponse en cours ; elle s'arrête à son prochain pas, dans la requête
+     * qui la donne.
+     */
+    public function stop(Request $request, string $id): Response
+    {
+        if (!$this->tokenValid($request)) {
+            return self::refused(self::EXPIRED, Response::HTTP_FORBIDDEN);
+        }
+
+        $conversation = $this->screen->owned($id) ?? throw new NotFoundHttpException();
+
+        return new Response(null, $this->chat->stop($conversation) ? Response::HTTP_ACCEPTED : Response::HTTP_NO_CONTENT);
+    }
+
+    /**
+     * Refait la réponse au dernier message de la personne, en direct.
+     */
+    public function retry(Request $request, string $id): Response
+    {
+        if (!$this->tokenValid($request)) {
+            return self::refused(self::EXPIRED, Response::HTTP_FORBIDDEN);
+        }
+
+        $conversation = $this->screen->owned($id) ?? throw new NotFoundHttpException();
+
+        if (!$this->screen->retriable($conversation)) {
+            return self::refused(self::NOTHING_TO_RETRY, Response::HTTP_CONFLICT);
+        }
+
+        return $this->live($this->chat->retry($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
     }
 
     /**

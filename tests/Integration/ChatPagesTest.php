@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -288,6 +289,61 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('POST', '/assistant/'.$thread->id.'/corbeille', ['_token' => $this->token(), 'back' => '//ailleurs.example']);
         self::assertTrue($this->browser->getResponse()->isRedirect('/assistant/'), 'une adresse d\'un autre site n\'est pas suivie');
         self::assertNotNull($this->chat()->find($thread->id, 'anne')?->trashedAt);
+    }
+
+    public function testAnAnswerThatNeverCameCanBeRetriedFromThePageOnceItsMessageWasKept(): void
+    {
+        $thread = $this->thread('anne', 'Sans réponse');
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Salut']]], new \DateTimeImmutable()),
+        ]);
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertCount(1, $this->browser->getCrawler()->filter('[data-synapse-chat-target="error"]:not([hidden]) [data-synapse-chat-target="retry"]:not([hidden])'), 'la réponse manquée se propose à refaire');
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/relance', ['_token' => $this->token()]);
+        self::assertStringContainsString("event: text\ndata: {\"text\":\"Bonjour\"}", $this->content());
+        self::assertCount(2, $this->chat()->messages($thread));
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/relance', ['_token' => $this->token()]);
+        self::assertSame(409, $this->statusCode(), 'une réponse arrivée ne se refait pas');
+        self::assertSame(ChatController::NOTHING_TO_RETRY, $this->refusal());
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('[data-synapse-chat-target="error"]:not([hidden])'));
+    }
+
+    public function testAStopIsTakenOnlyWhileAnAnswerIsRunningAndOnlyInThePersonsOwnThread(): void
+    {
+        $thread = $this->thread('anne', 'En cours');
+        $paul = $this->thread('paul', 'De Paul');
+
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/arret', ['_token' => $this->token()]);
+        self::assertSame(204, $this->statusCode(), 'rien ne se fait : rien à arrêter');
+
+        $this->service('test.conversations', Conversations::class)->update($thread->doing(Step::THINKING, new \DateTimeImmutable()));
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/arret', ['_token' => $this->token()]);
+        self::assertSame(202, $this->statusCode());
+        self::assertSame(Chat::STOPPING, $this->chat()->find($thread->id, 'anne')?->doing);
+
+        $this->browser->request('POST', '/assistant/'.$paul->id.'/arret', ['_token' => $this->token()]);
+        self::assertSame(404, $this->statusCode());
+        $this->browser->request('POST', '/assistant/'.$thread->id.'/arret', ['_token' => 'faux']);
+        self::assertSame(403, $this->statusCode());
+    }
+
+    public function testAThreadStillBeingAnsweredShowsItsStepAndOneLongGoneDoesNot(): void
+    {
+        $thread = $this->thread('anne', 'En cours');
+        $conversations = $this->service('test.conversations', Conversations::class);
+
+        $conversations->update($thread->doing('Je regarde la fiche', new \DateTimeImmutable()));
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertSame('Je regarde la fiche', trim($this->browser->getCrawler()->filter('[data-synapse-chat-target="step"]:not([hidden]) [data-synapse-chat-target="stepLabel"]')->text()));
+
+        $conversations->update($thread->doing('Je regarde la fiche', new \DateTimeImmutable('-1 hour')));
+        $this->browser->request('GET', '/assistant/', ['conversation' => $thread->id]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('[data-synapse-chat-target="step"]:not([hidden])'), 'son processus a disparu : la page ne l\'attend pas');
     }
 
     private function thread(string $account, string $title, ?string $subject = null): Conversation

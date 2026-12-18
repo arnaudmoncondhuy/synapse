@@ -71,6 +71,8 @@ final class ChatTest extends TestCase
     /** @var list<ResultInterface|\Throwable> */
     private array $script = [];
 
+    private MockClock $clock;
+
     protected function setUp(): void
     {
         $this->conversations = new InMemoryConversations();
@@ -342,6 +344,101 @@ final class ChatTest extends TestCase
         self::assertSame('C\'est un point rouge.', $live->getReturn()->text());
     }
 
+    public function testAStoppedAnswerKeepsWhatToolsDidAndTheTextAlreadyWrittenThenSaysItWasStopped(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici la fiche de Paul, avec son adresse.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $live = $chat->say($thread, 'Montre-moi Paul');
+        $texts = [];
+
+        foreach ($live as $event) {
+            if ($event instanceof Text) {
+                $texts[] = $event->text;
+                self::assertTrue($chat->stop($thread), 'la réponse est en cours : l\'arrêt est pris');
+                $this->clock->sleep(1);
+            }
+        }
+
+        $answer = $live->getReturn();
+        $messages = $chat->messages($thread);
+
+        self::assertSame(Ending::Stopped, $answer->ending);
+        self::assertSame(['Voici '], $texts, 'le texte s\'arrête au premier regard sur la demande');
+        self::assertSame([MessageRole::User, MessageRole::Assistant, MessageRole::Tool, MessageRole::Assistant], array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $messages));
+        self::assertSame('Voici'."\n\n_".Chat::STOPPED.'_', MessageCodec::readable($messages[3]->role, $messages[3]->content));
+        self::assertSame($answer->text(), MessageCodec::readable($messages[3]->role, $messages[3]->content));
+        self::assertNull($this->conversations->find($thread->id)?->doing, 'le fil ne dit plus rien faire');
+        self::assertFalse($chat->stop($thread), 'une fois arrêtée, il n\'y a plus rien à arrêter');
+    }
+
+    public function testAStopAskedBeforeAnyTextLeavesOnlyTheSentenceThatSaysSo(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $live = $chat->say($thread, 'Montre-moi Paul');
+
+        foreach ($live as $event) {
+            if ($event instanceof Step && Step::THINKING === $event->label) {
+                $chat->stop($thread);
+            }
+        }
+
+        self::assertSame(Ending::Stopped, $live->getReturn()->ending);
+        self::assertSame([], $this->lookUp->asked, 'aucun outil ne part après la demande d\'arrêt');
+        self::assertSame('_'.Chat::STOPPED.'_', $live->getReturn()->text());
+    }
+
+    public function testAThreadWhoseAnswerHasNotMovedForTenMinutesIsNoLongerAnswering(): void
+    {
+        $chat = $this->chat([]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $this->conversations->update($thread->doing(Step::THINKING, $this->clock->now()));
+
+        self::assertTrue($chat->answeringNow($this->conversations->find($thread->id) ?? $thread));
+        $this->clock->sleep(Chat::GONE_AFTER);
+        self::assertFalse($chat->answeringNow($this->conversations->find($thread->id) ?? $thread), 'son processus a disparu sans effacer l\'étape');
+        self::assertFalse($chat->stop($thread));
+    }
+
+    public function testRetryRedoesTheAnswerToTheLastMessageAndForgetsWhatFollowedIt(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new \RuntimeException('panne'), new TextResult('Voici Paul.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        try {
+            self::drain($chat->say($thread, 'Montre-moi Paul'));
+            self::fail('La panne doit remonter.');
+        } catch (\RuntimeException) {
+        }
+
+        $before = $chat->messages($thread);
+        self::assertCount(3, $before, 'la question, l\'appel et son résultat');
+        $answer = self::drain($chat->retry($thread));
+        $after = $chat->messages($thread);
+
+        self::assertSame('Voici Paul.', $answer->text());
+        self::assertSame([MessageRole::User, MessageRole::Assistant], array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $after));
+        self::assertStringNotContainsString('Fiche de Paul', self::sent($this->client->getCalls()[2]), 'ce qui suivait la question ne repart pas');
+    }
+
+    public function testRetryIsRefusedWhileAGestureWaitsOrWhenNothingWasAsked(): void
+    {
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42])]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        foreach ([static fn () => null, static fn () => self::drain($chat->say($thread, 'Supprime la note 42'))] as $before) {
+            $before();
+
+            try {
+                self::drain($chat->retry($thread));
+                self::fail('Rien à refaire.');
+            } catch (\LogicException) {
+            }
+        }
+
+        self::assertNotNull($this->conversations->find($thread->id)?->paused, 'le geste attend toujours');
+    }
+
     /**
      * @param list<ResultInterface|\Throwable> $script
      */
@@ -366,7 +463,7 @@ final class ChatTest extends TestCase
             'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
         ])));
 
-        $clock = new MockClock('2026-12-17 10:00:00');
+        $clock = $this->clock = new MockClock('2026-12-17 10:00:00');
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
         $scope = new RunScope();
         $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);

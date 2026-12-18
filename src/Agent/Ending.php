@@ -23,4 +23,7 @@ enum Ending: string
 
     /** La dépense permise à la réponse est atteinte ; un dernier tour, sans outil, a dit où l'on en est. */
     case CostLimit = 'cost_limit';
+
+    /** La personne a demandé l'arrêt ; ce qui était fait et le texte déjà écrit sont gardés. */
+    case Stopped = 'stopped';
 }

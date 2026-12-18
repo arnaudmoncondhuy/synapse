@@ -21,7 +21,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * Quatre événements, chacun avec ses données en JSON : `step` (`label`, `tool`) pendant que
  * l'assistant travaille, `text` (`text`) pour chaque morceau de la réponse, `done` à la fin
  * (`ending`, `text`, `pending` : les gestes qui attendent l'accord, avec leur `id` et leur
- * `description`, plus ce que l'application ajoute), et `error` (`message`, une phrase à montrer
+ * `description`, `made` : le nombre d'appels d'outils faits, plus ce que l'application ajoute), et `error` (`message`, une phrase à montrer
  * telle quelle) quand la réponse n'a pas pu se faire.
  *
  * Une personne qui ferme la page n'arrête pas la réponse : elle va jusqu'au bout et se garde, pour
@@ -65,6 +65,7 @@ final class LiveAnswer
                     'ending' => $answer->ending->value,
                     'text' => $answer->text(),
                     'pending' => array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], $answer->pending),
+                    'made' => \count($answer->made),
                 ] + (null === $done ? [] : $done($answer)));
             } catch (\Throwable $failure) {
                 if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings && !$failure instanceof UncleanableImage) {
