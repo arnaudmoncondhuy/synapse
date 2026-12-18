@@ -319,19 +319,22 @@
     }
 }
 
-/* Le choix de l'allure se tient comme les commandes voisines : sans cadre, il s'éclaire au survol. */
-.app-field.synapse-pace :is(select):not(:focus) {
+/* Le choix de l'allure est une commande secondaire de la barre : un petit texte et son chevron,
+   sans cadre ni fond, qui fonce au survol. Sa zone de toucher garde la hauteur des boutons
+   voisins. */
+.app-chat-composer .synapse-pace.app-field[data-size] select {
+    width: auto;
+    padding-inline: var(--app-space-xs) var(--app-space-lg);
+    font-size: var(--app-text-sm);
+    color: var(--app-ink-muted);
+}
+
+.app-chat-composer .synapse-pace.app-field[data-size] select:not(:focus) {
     border-color: transparent;
     background-color: transparent;
     box-shadow: none;
-    color: var(--app-ink-soft);
 }
 
-.app-field.synapse-pace :is(select) {
-    font-size: var(--app-text-sm);
-}
-
-.app-field.synapse-pace :is(select):not(:focus):hover {
-    background-color: var(--app-hover);
+.app-chat-composer .synapse-pace.app-field[data-size] select:hover {
     color: var(--app-ink);
 }
