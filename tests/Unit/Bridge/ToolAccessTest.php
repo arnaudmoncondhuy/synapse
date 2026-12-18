@@ -8,13 +8,18 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\McpToolHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\FeatureChoice;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\RecallTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\UndeclaredTool;
@@ -240,7 +245,7 @@ final class ToolAccessTest extends TestCase
         $clock = new MockClock('2026-12-18 10:00:00');
         $tokens = new TokenStorage();
         $settings = new InMemorySettingsStore();
-        $settings->add(new SettingsVersion('v1', $clock->now(), 'test', null, SettingsSchema::normalize(['currency' => 'USD', 'roles' => ['light' => ['model' => 'm']], 'models' => ['m' => ['platform' => 'mock', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]]]], 'ceilings' => ['mcp_per_minute' => 2]])));
+        $settings->add(new SettingsVersion('v1', $clock->now(), 'test', null, self::document(['ceilings' => ['mcp_per_minute' => 2]])));
         $registry = new Registry();
         new ToolboxMcpLoader(new Toolbox([new LookUpTool()]), new PermissionToolAccess(), calls: $calls, clock: $clock, tokens: $tokens, settings: $settings)->load($registry);
         $handler = new ReferenceHandler();
@@ -262,5 +267,39 @@ final class ToolAccessTest extends TestCase
 
         self::assertSame([null, null, McpToolHandler::TOO_FAST, null, null], $told);
         self::assertSame(McpCall::REFUSED, $calls->kept[2]->outcome, 'le refus s\'inscrit, sans compter dans le frein');
+    }
+
+    public function testAnMcpToolOfAFeatureSwitchedOffForThePersonIsRefusedToHer(): void
+    {
+        $clock = new MockClock('2026-12-18 10:00:00');
+        $tokens = new TokenStorage();
+        $settings = new InMemorySettingsStore();
+        $settings->add(new SettingsVersion('v1', $clock->now(), 'test', null, self::document(['features' => ['memory' => 'choice']])));
+        $choices = new InMemoryFeatureChoices();
+        $choices->choose(new FeatureChoice('anne', Feature::Memory, false, $clock->now()));
+        $registry = new Registry();
+        new ToolboxMcpLoader(new Toolbox([new RecallTool()]), new PermissionToolAccess(), clock: $clock, tokens: $tokens, features: new Features($settings, $choices))->load($registry);
+        $handler = new ReferenceHandler();
+        $session = ['_session' => new Session(new InMemorySessionStore())];
+        $call = static function (string $account) use ($tokens, $handler, $registry, $session): mixed {
+            $tokens->setToken(new UsernamePasswordToken(new InMemoryUser($account, null), 'mcp'));
+            try {
+                return $handler->handle($registry->getTool('recall'), $session);
+            } catch (\Throwable $failure) {
+                return $failure instanceof ToolCallException ? $failure->getMessage() : $failure::class;
+            }
+        };
+
+        self::assertSame([McpToolHandler::SWITCHED_OFF, 'Notes relues'], [$call('anne'), $call('paul')]);
+    }
+
+    /**
+     * @param array<string, mixed> $extra
+     *
+     * @return array<string, mixed>
+     */
+    private static function document(array $extra): array
+    {
+        return SettingsSchema::normalize(['currency' => 'USD', 'roles' => ['light' => ['model' => 'm']], 'models' => ['m' => ['platform' => 'mock', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]]]]] + $extra);
     }
 }

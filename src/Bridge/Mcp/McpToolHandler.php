@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
 use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
+use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -38,6 +40,8 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 {
     public const string REFUSED = 'Vous n\'avez pas le droit d\'utiliser cet outil.';
 
+    public const string SWITCHED_OFF = 'Cette fonction est coupée pour cette personne : l\'outil ne s\'emploie pas.';
+
     public const string TOO_FAST = 'Trop d\'appels en une minute pour cette personne : attendez un peu avant de recommencer.';
 
     public function __construct(
@@ -51,6 +55,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ?LoggerInterface $logger = null,
         private ?ExecutionReference $reference = null,
         private ?SettingsStore $settings = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -64,6 +69,12 @@ final readonly class McpToolHandler implements ToolHandlerInterface
                 $outcome = McpCall::REFUSED;
 
                 throw new ToolCallException(self::REFUSED);
+            }
+
+            if (is_subclass_of($this->class, NeedsFeature::class) && !(null !== $this->features && $this->features->enabled($this->class::feature(), $this->account()))) {
+                $outcome = McpCall::REFUSED;
+
+                throw new ToolCallException(self::SWITCHED_OFF);
             }
 
             if ($this->tooFast()) {

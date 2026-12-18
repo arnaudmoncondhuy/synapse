@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
@@ -44,6 +45,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         private ?TokenStorageInterface $tokens = null,
         private ?LoggerInterface $logger = null,
         private ?SettingsStore $settings = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -66,7 +68,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
                     $tool->getDescription(),
                     self::annotations($tool, is_subclass_of($class, Gesture::class)),
                 ),
-                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings),
+                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings, $this->features),
             ];
         }
 

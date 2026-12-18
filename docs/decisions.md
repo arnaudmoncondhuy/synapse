@@ -184,6 +184,7 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Seule une fonction que l'application offre se règle à l'écran (interrupteurs de la personne, carte « Les fonctions ») : la voix demande un usage qui parle, la mémoire l'outil `remember`. | `ChatPagesTest::testOnlyAFeatureTheApplicationOffersIsSetOnScreen` |
 | 18/12/2026 | Un outil qui appartient à une fonction coupée (`NeedsFeature`) n'est ni montré au modèle ni exécuté ; la mémoire coupée, rien n'est relu ni proposé. | `MemoryTest::testWhenMemoryIsOffTheAssistantNeitherReadsNorProposesNotes` |
 | 18/12/2026 | Une note se range sans ses secrets et coupée à 2 000 caractères. | `MemoryTest::testANoteIsKeptWithoutItsSecretsAndCutToItsLength` |
+| 18/12/2026 | Un outil d'une fonction coupée pour la personne est refusé aussi par MCP, au moment de l'appel : la liste des outils MCP est la même pour tous, le refus se fait donc à l'appel. | `ToolAccessTest::testAnMcpToolOfAFeatureSwitchedOffForThePersonIsRefusedToHer` |
 
 ## Les pages de suivi
 
