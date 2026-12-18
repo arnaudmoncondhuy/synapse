@@ -8,7 +8,11 @@ if [ ! -f var/demo.sqlite ]; then
     php bin/console doctrine:schema:create --quiet
     php bin/console synapse:settings:import settings.json
     if [ -n "${ANTHROPIC_API_KEY:-}" ] || grep -qs '^ANTHROPIC_API_KEY=.' .env.local; then
-        php bin/console synapse:settings:import settings.claude.json
+        if grep -qs '^GOOGLE_APPLICATION_CREDENTIALS=.' .env.local && grep -qs '^VERTEX_AI_PROJECT_ID=.' .env.local; then
+            php bin/console synapse:settings:import settings.complete.json
+        else
+            php bin/console synapse:settings:import settings.claude.json
+        fi
     fi
 else
     php bin/console doctrine:schema:update --force --quiet

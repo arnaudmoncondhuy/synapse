@@ -314,7 +314,7 @@ final readonly class Gateway
 
             \assert($platform instanceof PlatformInterface);
 
-            $prepared = $this->prepared($input, $route->family);
+            $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
             $final = array_replace_recursive($settings, $options);
             $this->tracer?->begin($call->draft, $prepared, $final);
 
@@ -330,8 +330,9 @@ final readonly class Gateway
      * Une conversation part avec sa consigne suivie des protections : une consigne réécrite sans
      * elles, ou une conversation sans consigne, les reçoit quand même. Chaque image y part sans ses
      * informations cachées. Un fichier que la famille ne prend pas dans la réponse d'un outil y est
-     * remplacé par une phrase qui le dit. Une autre entrée (un texte à lire à voix haute, à transformer en
-     * empreinte) n'a pas de consigne, et part telle quelle.
+     * remplacé par une phrase qui le dit. Un texte à lire à voix haute part seul, sans consigne ni
+     * protections : un modèle qui parle n'en suit aucune, et le fournisseur les refuse. Une autre
+     * entrée (un texte à transformer en empreinte) n'a pas de consigne, et part telle quelle.
      *
      * @param array<mixed>|string|object $input
      *
@@ -339,10 +340,14 @@ final readonly class Gateway
      *
      * @throws UncleanableImage
      */
-    private function prepared(array|string|object $input, Family $family): array|string|object
+    private function prepared(array|string|object $input, Family $family, bool $speaks): array|string|object
     {
         if (!$input instanceof MessageBag) {
             return $input;
+        }
+
+        if ($speaks) {
+            return $input->withoutSystemMessage();
         }
 
         $content = $input->getSystemMessage()?->getContent();

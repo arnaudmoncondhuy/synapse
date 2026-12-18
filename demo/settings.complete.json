@@ -1,0 +1,134 @@
+{
+    "zones": {
+        "default": "any"
+    },
+    "roles": {
+        "voice": {
+            "model": "gemini-voix"
+        },
+        "light": {
+            "model": "claude-haiku",
+            "fallbacks": [
+                "gemini-flash"
+            ]
+        },
+        "standard": {
+            "model": "claude-haiku",
+            "thinking": "low"
+        },
+        "strong": {
+            "model": "claude-sonnet",
+            "thinking": "high"
+        }
+    },
+    "models": {
+        "demo-voice": {
+            "platform": "demo.platform",
+            "family": "gemini",
+            "voice": "Sulafat",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.5,
+                    "output": 10.0
+                }
+            ]
+        },
+        "claude-haiku": {
+            "model": "claude-haiku-5-5",
+            "platform": "demo.anthropic",
+            "family": "claude",
+            "region": "global",
+            "prices": [
+                {
+                    "since": "2026-11-01",
+                    "currency": "USD",
+                    "input": 0.1,
+                    "output": 0.5,
+                    "cache_read": 0.01,
+                    "cache_write": 0.125,
+                    "search": 10.0
+                }
+            ]
+        },
+        "claude-sonnet": {
+            "model": "claude-sonnet-5-5",
+            "platform": "demo.anthropic",
+            "family": "claude",
+            "region": "global",
+            "prices": [
+                {
+                    "since": "2026-11-01",
+                    "currency": "USD",
+                    "input": 2.0,
+                    "output": 10.0,
+                    "cache_read": 0.1,
+                    "cache_write": 2.5,
+                    "search": 10.0
+                }
+            ]
+        },
+        "demo-model": {
+            "platform": "demo.platform",
+            "family": "claude",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 1.0,
+                    "output": 5.0,
+                    "search": 10.0
+                }
+            ]
+        },
+        "gemini-voix": {
+            "model": "gemini-3.8-flash-tts",
+            "platform": "synapse.platform.vertexai",
+            "family": "gemini",
+            "region": "global",
+            "voice": "Sulafat",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.5,
+                    "output": 10.0
+                }
+            ]
+        },
+        "gemini-flash": {
+            "model": "gemini-3.7-flash",
+            "platform": "synapse.platform.vertexai",
+            "family": "gemini",
+            "region": "global",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 1.5,
+                    "output": 7.5,
+                    "search": 14.0
+                }
+            ]
+        }
+    },
+    "ceilings": {
+        "daily": 1.0
+    },
+    "paces": {
+        "equilibree": {
+            "label": "Équilibrée",
+            "role": "standard",
+            "quick": "light"
+        },
+        "rapide": {
+            "label": "Rapide",
+            "role": "light"
+        },
+        "precise": {
+            "label": "Précise",
+            "role": "strong"
+        }
+    }
+}

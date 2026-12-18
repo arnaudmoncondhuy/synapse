@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Speakable;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
@@ -87,6 +88,29 @@ final class VoiceTest extends TestCase
         self::assertSame(Role::Voice, $log->records()[0]->role);
         self::assertNull(new Speaker($gateway, SpeakingPurpose::Voice)->say('**  **'), 'rien à dire : aucun appel');
         self::assertCount(1, $client->getCalls());
+    }
+
+    public function testATextReadAloudLeavesAloneWithoutInstructionNorSafeguardsWhichAModelThatSpeaksRefuses(): void
+    {
+        $client = new MockModelClient(static fn (): BinaryResult => new BinaryResult(str_repeat("\0\0", 100), 'audio/L16;codec=pcm;rate=16000'));
+        $platform = new Platform([new Provider('mock', [$client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+        $store = new InMemorySettingsStore();
+        $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+            'zones' => ['default' => 'any'],
+            'roles' => ['voice' => ['model' => 'tts']],
+            'models' => ['tts' => ['platform' => 'mock', 'family' => 'gemini', 'voice' => 'Sulafat', 'prices' => $price]],
+        ])));
+        $log = new InMemoryCallLog();
+        $clock = new MockClock('2026-12-18 10:00:00');
+        $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($log, $clock), $log, $clock);
+
+        new Speaker($gateway, SpeakingPurpose::Voice)->say('Bonjour à tous.');
+
+        $payload = (string) json_encode($client->getCalls()[0]['payload'], \JSON_UNESCAPED_UNICODE);
+        self::assertStringContainsString('Bonjour à tous.', $payload);
+        self::assertStringNotContainsString(mb_substr(Safeguards::BLOCK, 0, 40), $payload);
+        self::assertStringNotContainsString('system', $payload);
     }
 }
 

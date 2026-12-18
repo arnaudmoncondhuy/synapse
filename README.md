@@ -431,7 +431,11 @@ Seules les images et les PDF se joignent. La démonstration, sur un faux modèle
 `demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090>. Une ligne `ANTHROPIC_API_KEY=…` dans
 `demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
-et l'échange brut des appels se lit dans leur trace.
+et l'échange brut des appels se lit dans leur trace. Deux lignes de plus,
+`GOOGLE_APPLICATION_CREDENTIALS=` (le chemin du fichier d'un compte de service) et
+`VERTEX_AI_PROJECT_ID=`, y branchent Vertex AI : la voix lit à voix haute (`gemini-3.8-flash-tts`),
+et Gemini relaie Haiku quand il manque (`demo/settings.complete.json`,
+sous un plafond de 1 USD par jour). Ces appels sont payants.
 
 ### L'allure d'un fil
 

@@ -39,6 +39,7 @@ final class DemoKernel extends Kernel
     public function __construct()
     {
         parent::__construct('dev', true);
+        self::vertexProject($this->getProjectDir());
     }
 
     /**
@@ -80,11 +81,17 @@ final class DemoKernel extends Kernel
             'orm' => ['use_schema_editor_api' => true],
         ]);
 
-        $key = self::anthropicKey($this->getProjectDir());
+        $key = self::local($this->getProjectDir(), 'ANTHROPIC_API_KEY');
+        $vertex = self::vertexProject($this->getProjectDir());
+        $platforms = ['demo.platform'];
+
+        if (null !== $key) {
+            $platforms[] = 'demo.anthropic';
+        }
 
         $container->extension('synapse', [
             'purposes' => DemoPurpose::class,
-            'platforms' => null === $key ? ['demo.platform'] : ['demo.platform', 'demo.anthropic'],
+            'platforms' => $platforms,
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig', 'wake_word' => 'Synapse, Synaps'],
             'speech_purpose' => DemoPurpose::Voice->value,
@@ -99,7 +106,7 @@ final class DemoKernel extends Kernel
                 'remember' => ['dossier', 'espace'],
             ],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],
-        ]);
+        ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]));
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set(DemoSetup::class)->autowire();
@@ -120,14 +127,14 @@ final class DemoKernel extends Kernel
     }
 
     /**
-     * La clé d'API de Claude : celle de l'environnement, sinon celle de `.env.local`.
+     * Une valeur de l'environnement, sinon celle de `.env.local`.
      */
-    private static function anthropicKey(string $projectDir): ?string
+    private static function local(string $projectDir, string $name): ?string
     {
-        $key = getenv('ANTHROPIC_API_KEY');
+        $value = getenv($name);
 
-        if (\is_string($key) && '' !== $key) {
-            return $key;
+        if (\is_string($value) && '' !== $value) {
+            return $value;
         }
 
         $file = $projectDir.'/.env.local';
@@ -137,12 +144,30 @@ final class DemoKernel extends Kernel
         }
 
         foreach ((array) file($file, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) as $line) {
-            if (preg_match('/^ANTHROPIC_API_KEY=["\']?([^"\'\s]+)/', (string) $line, $found)) {
+            if (preg_match('/^'.preg_quote($name, '/').'=["\']?([^"\'\s]+)/', (string) $line, $found)) {
                 return $found[1];
             }
         }
 
         return null;
+    }
+
+    /**
+     * Le projet Google de Vertex AI, quand un compte de service lisible le sert : son fichier est
+     * alors donné à la bibliothèque de Google, qui le lit dans l'environnement.
+     */
+    private static function vertexProject(string $projectDir): ?string
+    {
+        $credentials = self::local($projectDir, 'GOOGLE_APPLICATION_CREDENTIALS');
+        $project = self::local($projectDir, 'VERTEX_AI_PROJECT_ID');
+
+        if (null === $credentials || null === $project || !is_readable($credentials)) {
+            return null;
+        }
+
+        putenv('GOOGLE_APPLICATION_CREDENTIALS='.$credentials);
+
+        return $project;
     }
 
     private function configureRoutes(RoutingConfigurator $routes): void
