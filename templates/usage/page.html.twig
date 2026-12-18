@@ -1,0 +1,96 @@
+{#
+    Ce que la personne a consommé : sa dépense sur la période, jour par jour et par usage, et sa
+    part de celle de toute l'application.
+
+    Attendus :
+      synapse_layout  le gabarit de l'application que la page étend
+      periods         les périodes proposées, par leur valeur ; period, celle qui est montrée
+      since, until    le premier et le dernier jour de la période
+      spent, calls    sa dépense et son nombre d'appels
+      total, share    la dépense de toute l'application, et sa part en pour cent (nulle sans dépense)
+      steps           un pas par jour : label, tick, percent, shown
+      purposes        sa dépense par usage : name, calls, spent, percent
+#}
+{% extends synapse_layout %}
+
+{% block title %}Ma consommation{% endblock %}
+
+{% block body %}
+    <div class="app-stack">
+        <div>
+            <h1>Ma consommation</h1>
+            <p class="app-muted">Ce que vos demandes à l'assistant ont coûté, du {{ since }} au {{ until }}. Vous ne voyez que vos propres appels ; ceux des autres ne comptent que dans le total.</p>
+        </div>
+
+        <form method="get" data-controller="autosubmit">
+            <div class="app-segmented" role="radiogroup" aria-label="Période">
+                {% for value, label in periods %}
+                    <label>
+                        <input type="radio" name="periode" value="{{ value }}"{% if value == period %} checked{% endif %} data-action="change->autosubmit#submit">
+                        <span>{{ label }}</span>
+                    </label>
+                {% endfor %}
+            </div>
+            <noscript><button class="app-btn" data-variant="subtle" type="submit">Voir</button></noscript>
+        </form>
+
+        <div class="app-grid" data-cols="3">
+            <div class="app-stat">
+                <p class="app-stat-label">Votre dépense</p>
+                <p class="app-stat-value app-tabular-nums">{{ spent }}</p>
+            </div>
+            <div class="app-stat">
+                <p class="app-stat-label">Vos appels</p>
+                <p class="app-stat-value app-tabular-nums">{{ calls|number_format(0, ',', ' ') }}</p>
+            </div>
+            <div class="app-stat">
+                <p class="app-stat-label">Votre part</p>
+                <p class="app-stat-value app-tabular-nums">{{ share is null ? '—' : share ~ ' %' }}</p>
+                <p class="app-stat-hint">de {{ total }} pour toute l'application</p>
+            </div>
+        </div>
+
+        {% if calls == 0 %}
+            <div class="app-empty">
+                <p class="app-empty-title">Aucune demande sur cette période</p>
+                <p class="app-muted">Rien n'a été dépensé pour vous du {{ since }} au {{ until }}.</p>
+            </div>
+        {% else %}
+            <section class="app-card">
+                <h2 class="app-card-title">Jour par jour</h2>
+                <figure class="app-chart">
+                    <div class="app-chart-plot">
+                        <ol class="app-chart-bars">
+                            {% for step in steps %}
+                                <li class="app-chart-bar" style="--app-chart-value: {{ step.percent }}%">
+                                    <span class="app-chart-label{{ step.tick ? '' : ' app-sr-only' }}">{{ step.label }}</span>
+                                    <span class="app-chart-value">{{ step.shown }}</span>
+                                </li>
+                            {% endfor %}
+                        </ol>
+                    </div>
+                    <figcaption class="app-sr-only">Votre dépense jour par jour, du {{ since }} au {{ until }}.</figcaption>
+                </figure>
+            </section>
+
+            <section class="app-card">
+                <h2 class="app-card-title">Par usage</h2>
+                <div class="app-table-wrap">
+                    <table class="app-table" data-stack>
+                        <thead><tr><th scope="col">Usage</th><th scope="col"><span class="app-sr-only">Part de votre dépense</span></th><th scope="col" data-numeric>Appels</th><th scope="col" data-numeric>Dépense</th></tr></thead>
+                        <tbody>
+                            {% for purpose in purposes %}
+                                <tr>
+                                    <td data-slot="title">{{ purpose.name }}</td>
+                                    <td data-slot="detail"><div class="app-progress" style="--app-progress: {{ purpose.percent }}%" role="presentation"></div></td>
+                                    <td class="app-tabular-nums" data-numeric>{{ purpose.calls }} {{ purpose.calls > 1 ? 'appels' : 'appel' }}</td>
+                                    <td class="app-tabular-nums" data-slot="aside" data-numeric>{{ purpose.spent }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        {% endif %}
+    </div>
+{% endblock %}

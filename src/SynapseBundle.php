@@ -29,6 +29,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
@@ -596,6 +597,17 @@ final class SynapseBundle extends AbstractBundle
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set(UsageController::class)
+            ->public()
+            ->args([
+                service(CallLog::class),
+                service(ChatSetup::class),
+                service(UseApplicationClockPass::CLOCK),
+                service('twig'),
+                $chat['layout'],
+            ])
+            ->tag('controller.service_arguments');
     }
 
     /**

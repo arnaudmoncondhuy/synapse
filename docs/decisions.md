@@ -122,6 +122,7 @@ avec ce qu'elle remplace.
 | Date | Règle | Test |
 |---|---|---|
 | 17/12/2026 | Synapse livre la fenêtre de discussion en éléments — une bulle, l'étape en cours, la carte d'un geste, la saisie, la liste des fils, le haut d'un fil — et en assemblages tout prêts (page entière, onglet d'une page, panneau contre le bord droit) faits seulement de ces éléments. Une application prend un assemblage, ou compose le sien avec les éléments. (Décision d'Arnaud.) | `ChatElementsTest::testAnAssemblyOnlyPlacesElements`, `ChatElementsTest::testEveryElementIsPlacedByAnAssembly` |
+| 18/12/2026 | Chaque personne voit ce que ses propres demandes ont coûté, et sa part de la dépense de toute l'application ; les appels des autres ne comptent que dans ce total. | `ChatPagesTest::testAPersonSeesHerOwnSpendingAndOnlyHerShareOfEveryonesTotal` |
 | 17/12/2026 | La fenêtre ne cite que des alias du design system : aucune couleur ni taille écrite en dur. | `ChatElementsTest::testTheChatStylesheetCitesOnlyDesignSystemAliases` |
 | 17/12/2026 | Rien de ce que dit une réponse ne s'exécute ni ne se charge dans la page : le HTML s'affiche en toutes lettres, un lien qui lancerait du code perd son adresse, une image se lit par son texte. | `ChatElementsTest::testNothingAnAnswerSaysRunsOrLoadsInThePage` |
 | 17/12/2026 | Tout ce qui s'affiche vient des gabarits : le comportement remplit les modèles des éléments et n'écrit aucune balise de son cru. | `ChatElementsTest::testTheScriptWritesNoMarkupOfItsOwn` |

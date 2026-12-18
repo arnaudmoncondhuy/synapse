@@ -17,6 +17,7 @@
     <nav class="app-nav" data-orientation="vertical" aria-label="Pages">
         <a class="app-nav-item" href="{{ path('demo_home') }}"{% if app.request.attributes.get('_route') == 'demo_home' %} aria-current="page"{% endif %}><span class="app-nav-label">Accueil</span></a>
         <a class="app-nav-item" href="{{ path('synapse_chat') }}"{% if app.request.attributes.get('_route') == 'synapse_chat' %} aria-current="page"{% endif %}><span class="app-nav-label">Page entière</span></a>
+        <a class="app-nav-item" href="{{ path('synapse_chat_usage') }}"{% if app.request.attributes.get('_route') == 'synapse_chat_usage' %} aria-current="page"{% endif %}><span class="app-nav-label">Ma consommation</span></a>
         <a class="app-nav-item" href="{{ path('demo_record') }}"{% if app.request.attributes.get('_route') == 'demo_record' %} aria-current="page"{% endif %}><span class="app-nav-label">Onglet d'une fiche</span></a>
         <a class="app-nav-item" href="{{ path('synapse_admin') }}"{% if app.request.attributes.get('_route') starts with 'synapse_admin' %} aria-current="page"{% endif %}><span class="app-nav-label">Suivi de l'IA</span></a>
     </nav>

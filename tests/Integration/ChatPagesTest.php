@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
@@ -17,6 +22,7 @@ use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\Uid\Uuid;
 
 final class ChatPagesTest extends TestCase
 {
@@ -39,6 +45,30 @@ final class ChatPagesTest extends TestCase
     protected function tearDown(): void
     {
         $this->kernel->shutdown();
+    }
+
+    public function testAPersonSeesHerOwnSpendingAndOnlyHerShareOfEveryonesTotal(): void
+    {
+        $log = $this->service('test.call_log', CallLog::class);
+        foreach ([['anne', 'chat', 30_000], ['anne', 'research', 10_000], ['paul', 'chat', 60_000]] as [$account, $purpose, $micros]) {
+            $log->record(new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, 'claude-test', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, null));
+        }
+
+        $this->browser->request('GET', '/assistant/consommation', ['periode' => '7j']);
+
+        self::assertSame(200, $this->statusCode());
+        $stats = $this->browser->getCrawler()->filter('.app-stat-value')->each(static fn ($value): string => trim($value->text()));
+        self::assertSame(['0,040 USD', '2', '40 %'], $stats, 'sa dépense, ses appels, sa part des 0,10 USD de tous');
+        self::assertStringContainsString('de 0,10 USD pour toute l\'application', $this->content());
+        self::assertSame(['chat', 'research'], $this->browser->getCrawler()->filter('tbody td[data-slot="title"]')->each(static fn ($cell): string => $cell->text()), 'seulement ses usages à elle');
+    }
+
+    public function testAnApplicationWithoutAccountsHasNoSpendingPage(): void
+    {
+        $this->service(TestChatSetup::class, TestChatSetup::class)->account = null;
+        $this->browser->request('GET', '/assistant/consommation');
+
+        self::assertSame(404, $this->statusCode());
     }
 
     public function testAPersonSeesOnlyHerOwnThreads(): void

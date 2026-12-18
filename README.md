@@ -324,6 +324,10 @@ un sujet ne se montre que là.
 
 Les trois prennent `note`, une ligne discrète sous la saisie (« L'assistant peut se tromper… »).
 
+La page `/assistant/consommation` (`synapse_chat_usage`) montre à chaque personne ce que ses demandes
+ont coûté, jour par jour et par usage, et sa part de la dépense de toute l'application ; elle ne
+voit que ses propres appels. Une application sans comptes n'a pas cette page.
+
 La saisie prend les images et les PDF par le trombone, par un collage dans le champ (une capture
 d'écran) ou par un dépôt sur la fenêtre ; chaque fichier se retire par sa croix. Ce qui est écrit et
 pas encore envoyé se garde dans le navigateur, par conversation, et un message refusé revient dans

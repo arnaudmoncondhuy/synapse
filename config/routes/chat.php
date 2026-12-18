@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
 /*
@@ -16,6 +17,10 @@ use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 return static function (RoutingConfigurator $routes): void {
     $routes->add('synapse_chat', '/')
         ->controller([ChatController::class, 'page'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_chat_usage', '/consommation')
+        ->controller(UsageController::class)
         ->methods(['GET']);
 
     $routes->add('synapse_chat_thread', '/fil')
