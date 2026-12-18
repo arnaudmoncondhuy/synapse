@@ -1,17 +1,60 @@
 {% extends 'base.html.twig' %}
 
-{% block title %}Démo Synapse{% endblock %}
+{% block title %}{{ workshop }} — démonstration de Synapse{% endblock %}
+
+{#
+    La vitrine de la démonstration : chaque possibilité de Synapse, ce qu'elle fait en une
+    phrase, et l'endroit où l'essayer, avec une phrase à dire quand il y en a une.
+#}
+{% set features = [
+    {title: 'Discuter, en direct', text: 'La réponse s\'écrit mot à mot, se met en forme, se copie et s\'arrête d\'un bouton. Chaque fil se renomme, s\'exporte en Markdown ou part à la corbeille.', href: path('synapse_chat'), link: 'Ouvrir la page entière', say: 'Quelles réparations attendent quelque chose de moi ?'},
+    {title: 'Sur la fiche d\'une réparation', text: 'Un onglet « Assistant » qui ne parle que de cette réparation, avec ses propres fils.', href: path('demo_repair', {reference: 'R-2026-031'}), link: 'Ouvrir la réparation R-2026-031', say: 'Résume cette réparation en trois lignes.'},
+    {title: 'Le panneau de côté', text: 'Le même assistant, contre le bord droit de n\'importe quelle page, ouvert par le bouton « Assistant » de la barre du haut.', href: path('demo_repairs'), link: 'Voir la liste des réparations'},
+    {title: 'Les outils de l\'application', text: 'L\'assistant lit les fiches et parcourt l\'atelier ; chaque outil dit ce qu\'il fait pendant qu\'il travaille, et la réponse garde le bilan des outils appelés.', href: path('synapse_chat'), link: 'Essayer', say: 'Lis la fiche R-2026-032.'},
+    {title: 'Un geste, avec votre accord', text: 'Classer une réparation change quelque chose : l\'assistant le propose, et rien ne se fait sans « Accepter ».', href: path('demo_repair', {reference: 'R-2026-032'}), link: 'Ouvrir la réparation R-2026-032', say: 'Classe cette réparation, elle est terminée.'},
+    {title: 'Les créneaux libres', text: 'L\'assistant lit l\'agenda de l\'atelier et propose des heures où rien n\'est pris, dans les heures ouvrées.', href: path('synapse_chat'), link: 'Essayer', say: 'Trouve-moi un créneau d\'une heure et demie cette semaine, le matin.'},
+    {title: 'Une aide spécialisée', text: 'L\'assistant confie le devis à son aide « devis », qui lit la fiche avec ses seuls outils et rend un tableau.', href: path('synapse_chat'), link: 'Essayer', say: 'Prépare le devis de la réparation R-2026-033.'},
+    {title: 'La recherche sur internet', text: 'Quand il cherche, les pages trouvées se replient sous la réponse ; seules les adresses sûres sont montrées, et rien de privé ne part dans la recherche.', href: path('synapse_chat'), link: 'Essayer', say: 'Cherche le prix d\'un joint de hublot pour un lave-linge Bosch Serie 6.'},
+    {title: 'La voix et les mains libres', text: 'Le micro dicte le message ; la réponse commence par une phrase lue à voix haute. Le casque met la fenêtre en mains libres, et le mot « Synapse » la réveille.', href: path('synapse_chat'), link: 'Ouvrir la page entière'},
+    {title: 'Pièces jointes et fichiers cités', text: 'Une photo ou un PDF se joint par le trombone ou par un collage ; le menu à côté propose les fiches de l\'atelier, jointes sans être copiées.', href: path('synapse_chat'), link: 'Essayer', say: 'Joignez la fiche R-2026-034, puis : qu\'est-ce qui est prévu ?'},
+    {title: 'L\'allure', text: 'Équilibrée, rapide ou précise : la personne choisit pour chaque fil le modèle qui lui répond, sans connaître son nom.', href: path('synapse_chat'), link: 'Ouvrir la page entière'},
+    {title: 'La mémoire', text: 'L\'assistant retient ce que la personne lui demande de retenir ; elle relit, écrit et oublie ses notes elle-même.', href: path('synapse_chat_memory'), link: 'Ouvrir la mémoire', say: 'Retiens que je ne travaille pas le mercredi.'},
+    {title: 'Les réveils', text: 'Chaque matin, l\'assistant regarde l\'atelier de lui-même et n\'écrit que si quelque chose attend ; chaque passage, même muet, se relit.', href: path('synapse_chat_initiatives'), link: 'Voir les réveils'},
+    {title: 'Les fonctions au choix', text: 'Pour chaque fonction, l\'administrateur choisit : coupée, toujours là, ou au choix de chacun — qui la coupe alors pour lui seul.', href: path('synapse_chat_features'), link: 'Régler mes fonctions'},
+    {title: 'Consommation et plafonds', text: 'Chacun voit ce que ses réponses coûtent ; un plafond par jour et par réponse arrête la dépense avant l\'appel.', href: path('synapse_chat_usage'), link: 'Voir ma consommation'},
+    {title: 'Le suivi de l\'IA', text: 'Tous les appels, leur coût, leurs traces, les outils, les modèles et leurs réglages versionnés, pour l\'administrateur.', href: path('synapse_admin'), link: 'Ouvrir le suivi'},
+] %}
 
 {% block body %}
-    <h1>La fenêtre de discussion</h1>
-    <p>Trois formes, faites des mêmes éléments :</p>
-    <ul>
-        <li><a href="{{ path('synapse_chat') }}">la page entière</a>, la liste des conversations à côté du fil ;</li>
-        <li><a href="{{ path('demo_record') }}">l'onglet d'une fiche</a>, qui prend la largeur qu'on lui donne ;</li>
-        <li>le panneau contre le bord droit, ouvert par le bouton « Assistant » de la barre du haut.</li>
-    </ul>
-    <p>Le modèle est faux : il répond mot à mot, sans rien coûter. Essayez « Où en est le dossier D-2026-014 ? », puis « Classe le dossier D-2026-014 ».</p>
+    <div class="app-stack">
+        <div>
+            <h1>{{ workshop }}</h1>
+            <p>Un réparateur d'électroménager du pays de Bray, inventé pour montrer tout ce que <strong>Synapse</strong> apporte à une application Symfony : un assistant qui connaît l'application, agit avec accord, parle, se souvient, et dont chaque appel se compte et se suit.</p>
+            <p class="app-muted">Les réparations et les clients sont fictifs. Avec une clé, les réponses viennent de Claude et la voix de Gemini ; sans clé, un faux modèle répond sans rien coûter.</p>
+        </div>
 
-    {% set panel_chat = synapse_chat('espace') %}
-    {% if panel_chat %}{{ include('@Synapse/chat/_panel.html.twig', {chat: panel_chat, toggle: false, note: 'L\'assistant peut se tromper : vérifiez ce qui compte.'}, with_context = false) }}{% endif %}
+        <div class="app-grid">
+            {% for feature in features %}
+                <article class="app-card">
+                    <h2 class="app-card-title">{{ feature.title }}</h2>
+                    <p>{{ feature.text }}</p>
+                    {% if feature.say is defined %}<p class="app-card-meta">À dire : « {{ feature.say }} »</p>{% endif %}
+                    <div class="app-card-footer"><a href="{{ feature.href }}">{{ feature.link }}</a></div>
+                </article>
+            {% endfor %}
+        </div>
+
+        <div>
+            <h2 class="app-section-title">Hors de l'écran</h2>
+            <ul>
+                <li><strong>Serveur MCP</strong> : une application qui l'ouvre laisse claude.ai ou un autre client utiliser ses outils, sous les droits de la personne, après une connexion OAuth.</li>
+                <li><strong>API pour téléphone</strong> : <code>/api/assistant</code> donne les fils et les réponses en JSON, ligne par ligne.</li>
+                <li><strong>Banc d'essai</strong> : <code>bin/console synapse:bench bench.yaml</code> joue des cas sans rien toucher et dit ce que chaque modèle a manqué.</li>
+                <li><strong>Garde-fous</strong> : la réflexion du modèle, les noms d'outils et les liens inventés ne s'affichent jamais ; les secrets des textes venus du dehors sont masqués.</li>
+            </ul>
+        </div>
+    </div>
+
+    {% set panel_chat = synapse_chat('atelier') %}
+    {% if panel_chat %}{{ include('@Synapse/chat/_panel.html.twig', {chat: panel_chat, toggle: false}, with_context = false) }}{% endif %}
 {% endblock %}

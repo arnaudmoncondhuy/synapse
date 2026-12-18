@@ -351,6 +351,17 @@ final class AssistantTest extends TestCase
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
     }
 
+    public function testAHelperOnlyReadsAndWhatItWouldChangeComesBackUndoneSoTheLeaderDelegatesWithoutAskingEvenWhenItMaySearchTheWeb(): void
+    {
+        $assistant = $this->leading([self::calls('delegate', ['helper' => 'lecteur', 'task' => 'Lis la fiche de Paul.']), self::calls('look_up', ['name' => 'Paul']), new TextResult('L\'aide n\'a rien pu lire.')]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Où en est Paul ?'), capabilities: [Capability::WebSearch]);
+
+        self::assertSame(Ending::Answered, $answer->ending, 'confier une sous-tâche ne demande pas d\'accord');
+        self::assertSame([], $this->lookUp->asked, 'un outil qui ne se dit pas en lecture seule n\'est pas lancé par l\'aide');
+        self::assertStringContainsString('L\'aide voulait aussi faire ceci', self::sent($this->client->getCalls()[2]));
+    }
+
     public function testAnUnknownHelperIsNamedBackWithTheHelpersThatExist(): void
     {
         $assistant = $this->leading([self::calls('delegate', ['helper' => 'traducteur', 'task' => 'Traduis.']), new TextResult('Je ne peux pas.')]);

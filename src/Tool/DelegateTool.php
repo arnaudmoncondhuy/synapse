@@ -20,11 +20,13 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * Confie une sous-tâche à un aide et rend sa réponse. L'aide répond sous son propre usage, avec
- * ses seuls outils, au nom de la même personne ; il ne confie rien à son tour. Sa réponse revient
- * comme un texte du dehors : après elle, rien ne change sans l'accord de la personne.
+ * ses seuls outils, au nom de la même personne ; il ne confie rien à son tour, et ne fait que
+ * lire : un outil qui ne se déclare pas en lecture seule reste en attente, et revient dans sa
+ * réponse comme un souhait qui n'a pas été fait. Sa réponse revient comme un texte du dehors :
+ * après elle, rien ne change sans l'accord de la personne.
  */
 #[ToolPermission(ToolPermission::ANYONE)]
-#[AsTool(self::NAME, 'Confie une sous-tâche à un aide spécialisé et rends sa réponse. helper est le nom d\'un des aides de la liste ; task dit tout ce qu\'il lui faut, car il ne voit pas la conversation. Plusieurs aides peuvent être appelés dans le même tour, puis tu rassembles leurs réponses.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false))]
+#[AsTool(self::NAME, 'Confie une sous-tâche à un aide spécialisé et rends sa réponse. helper est le nom d\'un des aides de la liste ; task dit tout ce qu\'il lui faut, car il ne voit pas la conversation. Plusieurs aides peuvent être appelés dans le même tour, puis tu rassembles leurs réponses.', effectHints: new ToolEffectHints(readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false))]
 final readonly class DelegateTool
 {
     public const string NAME = 'delegate';
@@ -66,7 +68,7 @@ final readonly class DelegateTool
         }
 
         $parent = $this->scope->context() ?? new CallContext();
-        $context = new CallContext($parent->account, $parent->subject, Uuid::v7()->toRfc4122(), $parent->conversation, rehearsal: $parent->rehearsal, background: $parent->background);
+        $context = new CallContext($parent->account, $parent->subject, Uuid::v7()->toRfc4122(), $parent->conversation, rehearsal: true, background: $parent->background);
         $messages = '' === trim($chosen->instructions())
             ? new MessageBag(Message::ofUser($task))
             : new MessageBag(Message::forSystem($chosen->instructions()), Message::ofUser($task));

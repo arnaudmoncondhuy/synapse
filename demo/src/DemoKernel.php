@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
 use ArnaudMoncondhuy\DesignSystem\DesignSystemBundle;
+use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\CloseRecordTool;
+use ArnaudMoncondhuy\Synapse\Demo\Tool\ListRecordsTool;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\LookUpRecordTool;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
@@ -95,15 +97,19 @@ final class DemoKernel extends Kernel
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig', 'wake_word' => 'Synapse, Synaps'],
             'speech_purpose' => DemoPurpose::Voice->value,
-            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing'],
+            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate'],
+            'working_hours' => ['timezone' => 'Europe/Paris', 'days' => [1, 2, 3, 4, 5, 6], 'from' => '08:00', 'to' => '18:00'],
             'referenced_files' => DemoFiles::class,
             'tool_places' => [
                 'close_record' => ['dossier'],
-                'look_up_record' => ['dossier', 'espace'],
-                'ask_person' => ['dossier', 'espace'],
-                'read_attachment' => ['dossier', 'espace'],
-                'report_missing' => ['dossier', 'espace'],
-                'remember' => ['dossier', 'espace'],
+                'look_up_record' => ['dossier', 'atelier'],
+                'list_records' => ['atelier'],
+                'find_free_slots' => ['atelier'],
+                'delegate' => ['atelier'],
+                'ask_person' => ['dossier', 'atelier'],
+                'read_attachment' => ['dossier', 'atelier'],
+                'report_missing' => ['dossier', 'atelier'],
+                'remember' => ['dossier', 'atelier'],
             ],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],
         ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]));
@@ -115,6 +121,10 @@ final class DemoKernel extends Kernel
         $services->set(DemoController::class)->public()->tag('controller.service_arguments');
         $services->set(LookUpRecordTool::class);
         $services->set(CloseRecordTool::class);
+        $services->set(ListRecordsTool::class);
+        $services->set(QuoteHelper::class);
+        $services->set(DemoBusyTimes::class);
+        $services->alias(BusyTimes::class, DemoBusyTimes::class);
         $services->set(DemoWake::class);
         $services->set('demo.platform', Platform::class)->factory([DemoModel::class, 'create']);
 
@@ -177,6 +187,7 @@ final class DemoKernel extends Kernel
         $routes->import('@SynapseBundle/config/routes/api.php')->prefix('/api/assistant');
         $routes->import('@DesignSystemBundle/config/routes.php')->prefix('/styleguide');
         $routes->add('demo_home', '/')->controller([DemoController::class, 'home']);
-        $routes->add('demo_record', '/fiche')->controller([DemoController::class, 'record']);
+        $routes->add('demo_repairs', '/reparations')->controller([DemoController::class, 'repairs']);
+        $routes->add('demo_repair', '/reparations/{reference}')->controller([DemoController::class, 'repair'])->requirements(['reference' => 'R-\d{4}-\d{3}']);
     }
 }

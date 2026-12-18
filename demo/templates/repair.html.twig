@@ -1,0 +1,33 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}{{ reference }} — {{ repair.appareil }}{% endblock %}
+
+{% block body %}
+    <div class="app-stack">
+        <div>
+            <nav aria-label="Fil d'Ariane">
+                <ol class="app-breadcrumb">
+                    <li><a href="{{ path('demo_repairs') }}">Réparations</a></li>
+                    <li><span aria-current="page">{{ reference }}</span></li>
+                </ol>
+            </nav>
+            <h1>{{ repair.appareil }}</h1>
+        </div>
+
+        <dl class="app-dl">
+            <dt>Référence</dt><dd>{{ reference }}</dd>
+            <dt>Client</dt><dd>{{ repair.client }}, {{ repair.ville }}</dd>
+            <dt>Ouverte le</dt><dd class="app-tabular-nums">{{ repair.ouvert }}</dd>
+            <dt>État</dt><dd><span class="app-badge" data-variant="dot" data-tone="{{ repair.ton }}">{{ repair.etat }}</span></dd>
+        </dl>
+
+        <div>
+            <h2 class="app-section-title">Assistant de la réparation</h2>
+            {% set record_chat = synapse_chat('dossier:' ~ reference) %}
+            {% if record_chat %}{{ include('@Synapse/chat/_embedded.html.twig', {chat: record_chat}, with_context = false) }}{% endif %}
+        </div>
+    </div>
+
+    {% set panel_chat = synapse_chat('atelier') %}
+    {% if panel_chat %}{{ include('@Synapse/chat/_panel.html.twig', {chat: panel_chat, toggle: false}, with_context = false) }}{% endif %}
+{% endblock %}

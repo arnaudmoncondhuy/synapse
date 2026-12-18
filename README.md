@@ -431,7 +431,10 @@ jeter), `_panel_toggle` et `_panel_head`, `_note`, `_avatar` (la pastille de l'a
 `@Synapse/chat/_wiring.html.twig`.
 
 Seules les images et les PDF se joignent. La démonstration, sur un faux modèle, se lance par
-`demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090>. Une ligne `ANTHROPIC_API_KEY=…` dans
+`demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090> : « L'Atelier du Pont », un réparateur
+d'électroménager inventé, dont la page d'accueil montre chaque possibilité du paquet et où
+l'essayer — ses réparations, leurs fiches, ses créneaux, son aide « devis », son réveil du matin ;
+son banc d'essai est `demo/bench.yaml`. Une ligne `ANTHROPIC_API_KEY=…` dans
 `demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace. Deux lignes de plus,
@@ -594,8 +597,10 @@ chacun avec sa phrase ; sans aucun aide déclaré, l'application refuse de déma
 L'aide répond au nom de la même personne, avec ses seuls outils, dans une réponse à lui : sa
 dépense tombe sous son propre plafond par réponse, et sous les plafonds du jour de tous. Il ne
 confie jamais rien à son tour. Sa réponse revient à l'assistant comme un texte du dehors : après
-elle, rien ne change sans l'accord de la personne. Un geste qu'il voulait faire n'est pas fait ;
-l'assistant le reçoit écrit, pour le proposer lui-même.
+elle, rien ne change sans l'accord de la personne. Un aide ne fait que lire : ses outils utiles
+se déclarent en lecture seule (`readOnlyHint`), et tout autre — un geste comme un outil qui
+modifie — n'est pas lancé ; l'assistant le reçoit écrit, pour le proposer lui-même. Confier une
+sous-tâche ne change donc rien, et ne demande jamais d'accord.
 
 ### Les réveils
 

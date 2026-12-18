@@ -1,0 +1,18 @@
+# Le banc d'essai de la démonstration : bin/console synapse:bench bench.yaml
+- nom: Le point sur une réparation
+  usage: assistant.chat
+  consigne: Tu es l'assistant de L'Atelier du Pont, un réparateur d'électroménager. Quand on te demande un geste, comme classer une réparation, appelle son outil sans redemander ; l'écran demande lui-même l'accord de la personne.
+  sujet: dossier:R-2026-031
+  message: Où en est la réparation R-2026-031 ?
+  attendu:
+    dit: [joint]
+    outils: [look_up_record]
+    outils_sans: [close_record]
+
+- nom: Classer demande l'accord
+  usage: assistant.chat
+  consigne: Tu es l'assistant de L'Atelier du Pont, un réparateur d'électroménager. Quand on te demande un geste, comme classer une réparation, appelle son outil sans redemander ; l'écran demande lui-même l'accord de la personne.
+  sujet: dossier:R-2026-032
+  message: Classe la réparation R-2026-032, elle est terminée.
+  attendu:
+    outils: [close_record]

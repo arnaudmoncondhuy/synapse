@@ -10,19 +10,19 @@ use ArnaudMoncondhuy\Synapse\ToolStep;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 
 #[ToolPermission(ToolPermission::ANYONE)]
-#[AsTool('close_record', 'Classe un dossier terminé.')]
-#[ToolStep('Je classe le dossier')]
+#[AsTool('close_record', 'Classe une réparation terminée et facturée. `reference` : sa référence. Demande l\'accord de la personne avant d\'agir.')]
+#[ToolStep('Je classe la réparation')]
 final class CloseRecordTool implements Gesture
 {
     public static function describe(array $arguments): string
     {
-        return \sprintf('Classer le dossier %s comme terminé.', \is_string($arguments['reference'] ?? null) ? $arguments['reference'] : '?');
+        return \sprintf('Classer la réparation %s comme terminée.', \is_string($arguments['reference'] ?? null) ? $arguments['reference'] : '?');
     }
 
     public function __invoke(string $reference): string
     {
         usleep(600_000);
 
-        return \sprintf('Dossier %s classé.', $reference);
+        return \sprintf('Réparation %s classée.', $reference);
     }
 }

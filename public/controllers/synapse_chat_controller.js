@@ -1009,10 +1009,10 @@ export default class extends Controller {
 
     /*
      * Le bout du fil sous les yeux : le fil défile lui-même dans un panneau ou une fenêtre posée,
-     * c'est la page qui défile en page entière.
+     * c'est la page qui défile en page entière. Un fil encore vide se lit depuis son haut.
      */
     scrollDown() {
-        if (!this.hasLogTarget) {
+        if (!this.hasLogTarget || this.hasBlankTarget) {
             return;
         }
 

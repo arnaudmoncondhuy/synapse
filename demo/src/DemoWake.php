@@ -9,8 +9,9 @@ use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Wake;
 
 /**
- * Le réveil du matin de la démo : chaque jour dès sept heures, l'assistant regarde les dossiers
- * ouverts, et écrit quand l'un d'eux attend. Ce qu'il dit se lit sur la page de ses réveils.
+ * Le réveil du matin de l'atelier : chaque jour dès sept heures, l'assistant regarde les
+ * réparations en cours, et écrit quand l'une d'elles attend. Ce qu'il dit se lit sur la page de
+ * ses réveils.
  */
 final class DemoWake implements Wake
 {
@@ -38,12 +39,18 @@ final class DemoWake implements Wake
 
     public function instructions(): string
     {
-        return 'Tu suis les dossiers de dépannage de la personne. Ce qui mérite d\'être dit : un dossier qui attend une action d\'elle, ou une échéance proche.';
+        return 'Tu suis les réparations de '.Workshop::NAME.'. Ce qui mérite d\'être dit : une réparation qui attend une action du réparateur (une pose à planifier, une facture à envoyer, un devis à relancer), ou un rendez-vous proche.';
     }
 
     public function brief(string $account, \DateTimeImmutable $now): string
     {
-        return \sprintf("Nous sommes le %s.\nDossiers ouverts :\n- 14 : panne d'imprimante chez Mme Martin, ouvert le 2 décembre ; la pièce est arrivée le 9, le rendez-vous de pose n'est pas pris.", $now->format('d/m/Y'));
+        $lines = [];
+
+        foreach (Workshop::REPAIRS as $reference => $repair) {
+            $lines[] = \sprintf('- %s : %s, %s — %s. %s', $reference, $repair['appareil'], $repair['client'], $repair['etat'], str_replace("\n", ' ', $repair['fiche']));
+        }
+
+        return \sprintf("Nous sommes le %s.\nRéparations en cours :\n%s", $now->format('d/m/Y'), implode("\n", $lines));
     }
 
     public function deliver(string $account, string $text, Initiative $initiative): void

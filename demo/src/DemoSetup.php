@@ -13,8 +13,9 @@ use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 
 /**
- * Une seule personne, qui peut parler de tout ; les outils des dossiers ne servent que sur une fiche.
- * Une discussion qui commence propose trois pistes.
+ * Le réparateur de l'atelier, seul compte de la démonstration. Sur la fiche d'une réparation,
+ * l'assistant en parle et peut la classer ; ailleurs, il parcourt l'atelier, cherche des
+ * créneaux et confie les devis à son aide. Il peut chercher sur internet partout.
  */
 final readonly class DemoSetup implements ChatSetup, ChatOpenings
 {
@@ -25,16 +26,21 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
 
     public function openings(?string $subject): array
     {
-        return null === $subject
-            ? [new ChatOpening('Ce que tu sais faire', 'Que peux-tu faire pour moi ici ?'), new ChatOpening('Lire un dossier', 'Lis la fiche du dossier 12 et résume-la.'), new ChatOpening('Classer un dossier', 'Classe le dossier 12, il est terminé.')]
-            : [new ChatOpening('Résumer cette fiche', 'Résume cette fiche en trois lignes.'), new ChatOpening('Classer ce dossier', 'Classe ce dossier, il est terminé.')];
+        return !self::onRepair($subject)
+            ? [
+                new ChatOpening('Le point du jour', 'Quelles réparations attendent quelque chose de moi ?'),
+                new ChatOpening('Un créneau', 'Trouve-moi un créneau d\'une heure et demie cette semaine pour poser le joint chez Mme Martin, le matin.'),
+                new ChatOpening('Un devis', 'Prépare le devis de la réparation R-2026-033.'),
+                new ChatOpening('Une pièce', 'Cherche sur internet le prix d\'un joint de hublot pour un lave-linge Bosch Serie 6.'),
+            ]
+            : [new ChatOpening('Résumer', 'Résume cette réparation en trois lignes.'), new ChatOpening('Classer', 'Classe cette réparation, elle est terminée.')];
     }
 
     public function abilities(?string $subject): array
     {
-        return null === $subject
-            ? ['Lire et résumer la fiche d\'un dossier', 'Signaler ce qui lui manque pour vous aider']
-            : ['Lire et résumer ce dossier', 'Le classer, avec votre accord'];
+        return !self::onRepair($subject)
+            ? ['Parcourir les réparations en cours et lire leurs fiches', 'Trouver un créneau libre dans l\'agenda de l\'atelier', 'Faire préparer un devis par son aide', 'Chercher une pièce ou une notice sur internet, sources à l\'appui', 'Retenir vos préférences pour la suite']
+            : ['Lire et résumer cette réparation', 'La classer, avec votre accord', 'Chercher une pièce sur internet'];
     }
 
     public function account(): string
@@ -54,7 +60,10 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
 
     public function instructions(Conversation $conversation): string
     {
-        return 'Tu aides la personne à suivre ses dossiers.';
+        $subject = $conversation->subject ?? '';
+        $here = self::onRepair($subject) ? \sprintf(' La conversation porte sur la réparation %s.', substr($subject, 8)) : '';
+
+        return 'Tu es l\'assistant de '.Workshop::NAME.', un réparateur d\'électroménager du pays de Bray. Tu aides le réparateur à suivre ses réparations, ses rendez-vous et ses devis. Réponds court et concret, en français. Quand on te demande un geste, comme classer une réparation, appelle son outil sans redemander : l\'écran demande lui-même l\'accord de la personne.'.$here;
     }
 
     public function capabilities(Conversation $conversation): array
@@ -64,6 +73,11 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
 
     public function tools(Conversation $conversation): ?array
     {
-        return $this->places->in(null !== $conversation->subject && str_starts_with($conversation->subject, 'dossier:') ? 'dossier' : 'espace');
+        return $this->places->in(self::onRepair($conversation->subject) ? 'dossier' : 'atelier');
+    }
+
+    private static function onRepair(?string $subject): bool
+    {
+        return null !== $subject && str_starts_with($subject, 'dossier:');
     }
 }

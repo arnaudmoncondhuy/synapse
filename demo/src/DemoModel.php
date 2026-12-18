@@ -22,8 +22,8 @@ use Symfony\AI\Platform\TokenUsage\TokenUsage;
 /**
  * Un faux modèle, qui répond mot à mot et sans rien coûter.
  *
- * Il suit un petit scénario : un message qui parle d'un dossier le fait lire la fiche, et un
- * message qui demande de le classer lui fait proposer le geste ; tout autre message reçoit une
+ * Il suit un petit scénario : un message qui parle d'une réparation la lui fait lire, et un
+ * message qui demande de la classer lui fait proposer le geste ; tout autre message reçoit une
  * réponse qui montre la mise en forme.
  */
 final class DemoModel
@@ -35,16 +35,16 @@ final class DemoModel
         - du `code en ligne` et un [lien](https://symfony.com) ;
         - un tableau :
 
-        | Dossier | État |
+        | Réparation | État |
         | --- | --- |
-        | D-2026-014 | Réparé |
-        | D-2026-015 | En attente |
+        | R-2026-031 | Pièce attendue |
+        | R-2026-032 | Réparé, à facturer |
 
         ```php
         echo 'Bonjour';
         ```
 
-        Demandez-moi par exemple « Où en est le dossier D-2026-014 ? », ou « Classe le dossier D-2026-014 ».
+        Demandez-moi par exemple « Où en est la réparation R-2026-031 ? », ou « Classe la réparation R-2026-032 ».
         MD;
 
     public static function create(): Platform
@@ -112,6 +112,15 @@ final class DemoModel
         return $pcm;
     }
 
+    private static function summary(string $reference): string
+    {
+        $repair = Workshop::repair($reference);
+
+        return null === $repair
+            ? \sprintf('Je ne trouve pas la réparation **%s**.', $reference)
+            : \sprintf("La réparation **%s** concerne un %s chez %s (%s).\n\n- ouverte le %s ;\n- état : %s.\n\nDites-moi si je dois la classer.", $reference, mb_strtolower($repair['appareil']), $repair['client'], $repair['ville'], $repair['ouvert'], mb_strtolower($repair['etat']));
+    }
+
     /**
      * @param array<mixed> $payload
      */
@@ -134,15 +143,15 @@ final class DemoModel
         }
 
         $after = implode("\n", $since);
-        preg_match('/d-\d{4}-\d{3}/', $said, $found);
-        $reference = strtoupper($found[0] ?? 'D-2026-014');
+        preg_match('/r-\d{4}-\d{3}/', $said, $found);
+        $reference = strtoupper($found[0] ?? 'R-2026-031');
 
         return match (true) {
-            str_contains($after, 'classé') => \sprintf('C\'est fait : le dossier **%s** est classé. Il n\'apparaîtra plus dans les dossiers ouverts.', $reference),
-            str_contains($after, 'close_record') => \sprintf('Entendu, je laisse le dossier **%s** ouvert.', $reference),
+            str_contains($after, 'classée') => \sprintf('C\'est fait : la réparation **%s** est classée. Elle n\'apparaîtra plus dans les réparations en cours.', $reference),
+            str_contains($after, 'close_record') => \sprintf('Entendu, je laisse la réparation **%s** ouverte.', $reference),
             str_contains($said, 'class') || str_contains($said, 'ferme') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'close_record', ['reference' => $reference]),
-            str_contains($after, 'panne') => \sprintf("Le dossier **%s** concerne une panne d'imprimante chez Mme Martin.\n\n- ouvert le 2 décembre ;\n- réparé le 9 décembre.\n\nIl peut être classé : dites-le-moi si vous le voulez.", $reference),
-            str_contains($said, 'dossier') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'look_up_record', ['reference' => $reference]),
+            str_contains($after, 'Client :') => self::summary($reference),
+            str_contains($said, 'r-20') || str_contains($said, 'réparation') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'look_up_record', ['reference' => $reference]),
             default => self::SHOWCASE,
         };
     }
