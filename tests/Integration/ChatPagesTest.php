@@ -24,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\VoicePurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
@@ -42,7 +43,15 @@ final class ChatPagesTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->kernel = new SynapseTestKernel(withChat: true);
+        $this->boot();
+    }
+
+    /**
+     * @param array<string, mixed> $synapse
+     */
+    private function boot(array $synapse = []): void
+    {
+        $this->kernel = new SynapseTestKernel($synapse, withChat: true);
         $this->kernel->boot();
 
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);
@@ -464,6 +473,18 @@ final class ChatPagesTest extends TestCase
 
         $this->browser->request('POST', '/assistant/voix', ['_token' => $this->token(), 'text' => 'Bonjour']);
         self::assertSame(404, $this->statusCode());
+    }
+
+    public function testHandsFreeIsOfferedOnlyWithTheVoiceAndListensForTheWordTheApplicationChose(): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['purposes' => VoicePurpose::class, 'speech_purpose' => 'speech', 'chat' => ['wake_word' => 'Synapse']]);
+
+        $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
+        $crawler = $this->browser->getCrawler();
+        self::assertCount(1, $crawler->filter('[data-synapse-chat-target="micButton"]'));
+        self::assertSame('Synapse', $crawler->filter('[data-synapse-chat-target="handsFreeButton"]')->attr('data-wake-word'));
+        self::assertStringContainsString('dites « Synapse »', (string) $crawler->filter('[data-synapse-chat-target="handsFreeButton"]')->attr('aria-label'));
     }
 
     public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void

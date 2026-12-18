@@ -168,6 +168,7 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Rien de ce qui ne se prononce pas n'est lu : emphase, puce, titre, code et adresse sont retirés avant la lecture, coupée à 400 caractères. | `VoiceTest::testNothingThatCannotBeSpokenIsReadAloud`, `VoiceTest::testASpeakerReadsAloudWithTheVoiceOfItsModelAndIsCountedUnderItsPurpose` |
 | 18/12/2026 | La réponse à un message dicté ouvre par une phrase écrite pour être dite (`<voix>`) : seule elle se lit, elle ne s'affiche pas, et elle ne reste pas dans le fil que le modèle relit. | `VoiceTest::testTheSpokenSentenceIsToldApartAndNeverStaysInTheThread` |
 | 18/12/2026 | Sans usage qui parle, ou la voix coupée pour la personne, la fenêtre n'a pas de micro et ne lit rien. | `ChatPagesTest::testWithoutAPurposeThatSpeaksTheWindowHasNoMicrophoneAndReadsNothingAloud` |
+| 18/12/2026 | Les mains libres viennent avec la voix, et le mot d'éveil est choisi par l'application (`chat.wake_word`), pas par chaque personne ; sans mot, la fenêtre réécoute après chaque réponse lue, et seule la phrase qui suit le mot part au modèle. *À revoir par Arnaud.* | `ChatPagesTest::testHandsFreeIsOfferedOnlyWithTheVoiceAndListensForTheWordTheApplicationChose` |
 
 ## Les pages de suivi
 

@@ -200,6 +200,10 @@ final class SynapseBundle extends AbstractBundle
                             ->defaultValue('base.html.twig')
                             ->cannotBeEmpty()
                         ->end()
+                        ->scalarNode('wake_word')
+                            ->info('Le mot qui réveille l\'assistant en mains libres, d\'ordinaire son nom ; plusieurs graphies se séparent par une virgule. Nul : en mains libres, tout ce qui est dit part.')
+                            ->defaultNull()
+                        ->end()
                     ->end()
                 ->end()
                 ->arrayNode('traces')
@@ -294,7 +298,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, feature_choices: string, mcp_calls: string, conversations: string, summary_purpose: ?string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string, wake_word: ?string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -587,8 +591,8 @@ final class SynapseBundle extends AbstractBundle
     /**
      * La fenêtre de discussion, quand l'application a dit qui parle et de quoi.
      *
-     * @param array{setup: ?string, layout: string} $chat
-     * @param string|null                           $adminRole le rôle qui ouvre les pages de suivi
+     * @param array{setup: ?string, layout: string, wake_word: ?string} $chat
+     * @param string|null                                               $adminRole le rôle qui ouvre les pages de suivi
      */
     private function loadChat(array $chat, ?string $adminRole, ServicesConfigurator $services): void
     {
@@ -610,7 +614,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(ChatSetup::class, $chat['setup']);
         $services->set(Markdown::class);
         $services->set(ChatScreen::class)
-            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid()]);
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid(), $chat['wake_word']]);
         $services->set(ChatExtension::class)
             ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');

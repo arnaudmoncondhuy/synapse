@@ -27,6 +27,7 @@ final readonly class ChatView
      * @param list<string>            $abilities     ce que l'assistant peut faire ici, dit à la personne
      * @param list<PaceChoice>        $paces         les allures à choisir, ou rien quand il n'y a pas à choisir
      * @param bool                    $voice         la personne peut dicter, et entendre la réponse
+     * @param string|null             $wakeWord      le mot qui réveille l'assistant en mains libres
      */
     public function __construct(
         public ?string $subject,
@@ -42,6 +43,7 @@ final readonly class ChatView
         public array $abilities = [],
         public array $paces = [],
         public bool $voice = false,
+        public ?string $wakeWord = null,
     ) {
     }
 

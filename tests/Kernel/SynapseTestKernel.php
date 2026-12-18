@@ -116,10 +116,12 @@ final class SynapseTestKernel extends Kernel
                 'light' => ['model' => 'scripted-light', 'thinking' => 'low'],
                 'standard' => ['model' => 'scripted-light'],
                 'strong' => ['model' => 'scripted-strong', 'thinking' => 'high'],
+                'voice' => ['model' => 'scripted-voice'],
             ],
             'models' => [
                 'scripted-light' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
                 'scripted-strong' => ['platform' => 'test.platform', 'family' => 'claude', 'prices' => [$price]],
+                'scripted-voice' => ['platform' => 'test.platform', 'family' => 'gemini', 'voice' => 'Sulafat', 'prices' => [$price]],
             ],
             'ceilings' => ['daily' => 1.5],
         ];
@@ -157,7 +159,7 @@ final class SynapseTestKernel extends Kernel
                 'router' => ['utf8' => true],
             ]);
             $container->extension('twig', ['default_path' => __DIR__.'/../Fixture/templates']);
-            $synapse['chat'] = ['setup' => TestChatSetup::class, 'layout' => 'base.html.twig'];
+            $synapse['chat'] = ['setup' => TestChatSetup::class, 'layout' => 'base.html.twig', ...(\is_array($this->synapse['chat'] ?? null) ? $this->synapse['chat'] : [])];
             $container->services()->set(TestChatSetup::class)->public();
             $container->services()->set(DeleteNoteTool::class)->autoconfigure();
             $container->services()->set(ChatOpenings::class, TestChatOpenings::class);

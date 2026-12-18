@@ -1,5 +1,6 @@
 import { Controller } from '@hotwired/stimulus';
 import { Marked } from '../vendor/marked.js';
+import { afterTheWord } from '../wake_word.js';
 
 /*
  * La fenêtre de discussion : envoyer, lire la réponse en direct, décider d'un geste, changer de
@@ -72,7 +73,7 @@ export default class extends Controller {
         'body', 'log', 'blank', 'step', 'stepLabel', 'stepTime', 'error', 'errorText', 'retry', 'stopButton',
         'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
         'form', 'input', 'files', 'chosen', 'chosenTemplate', 'chosenImageTemplate', 'fileTemplate', 'imageTemplate', 'sendButton', 'conversationField',
-        'title', 'list', 'drawer', 'panel', 'paceLabel', 'micButton', 'spokenField',
+        'title', 'list', 'drawer', 'panel', 'paceLabel', 'micButton', 'spokenField', 'handsFreeButton',
     ];
 
     static values = {
@@ -108,6 +109,10 @@ export default class extends Controller {
 
         if (this.hasMicButtonTarget && Recognition) {
             this.micButtonTarget.hidden = false;
+        }
+
+        if (this.hasHandsFreeButtonTarget && Recognition) {
+            this.handsFreeButtonTarget.hidden = false;
         }
     }
 
@@ -453,6 +458,9 @@ export default class extends Controller {
             if (heard !== '' && this.hasSpokenFieldTarget) {
                 this.spokenFieldTarget.value = '1';
                 this.formTarget.requestSubmit();
+            } else if (this.free) {
+                // Un silence met fin aux mains libres : le micro ne reste pas ouvert pour rien.
+                this.handsFree();
             }
         };
         listening.onerror = () => {
@@ -465,6 +473,63 @@ export default class extends Controller {
         listening.start();
     }
 
+    // Les mains libres : le micro se rouvre après chaque réponse. Avec un mot de réveil, l'écoute
+    // reste ouverte, et seule une phrase qui le porte part ; sans lui, une dictée par réponse.
+    handsFree() {
+        this.free = !this.free;
+        this.handsFreeButtonTarget.setAttribute('aria-pressed', this.free ? 'true' : 'false');
+
+        if (this.free) {
+            this.listenAgain();
+        } else {
+            this.listening?.abort();
+        }
+    }
+
+    listenAgain() {
+        if (!this.free || this.busy || this.listening || this.speaking) {
+            return;
+        }
+
+        if ((this.handsFreeButtonTarget.dataset.wakeWord ?? '').trim() === '') {
+            this.dictate();
+
+            return;
+        }
+
+        this.watch(this.handsFreeButtonTarget.dataset.wakeWord);
+    }
+
+    // La veille : l'écoute continue, et ce qui suit le mot de réveil est la question.
+    watch(word) {
+        const watching = new Recognition();
+
+        watching.lang = document.documentElement.lang || 'fr-FR';
+        watching.continuous = true;
+        watching.onresult = (event) => {
+            for (let i = event.resultIndex; i < event.results.length; i += 1) {
+                const asked = event.results[i].isFinal ? afterTheWord(event.results[i][0].transcript, word) : null;
+
+                if (asked) {
+                    this.inputTarget.value = asked;
+                    this.typed();
+                    this.spokenFieldTarget.value = '1';
+                    watching.abort();
+                    this.formTarget.requestSubmit();
+
+                    return;
+                }
+            }
+        };
+        watching.onend = () => {
+            this.listening = null;
+            window.setTimeout(() => this.listenAgain(), 300);
+        };
+
+        this.listening = watching;
+        watching.start();
+    }
+
     // La phrase courte d'une réponse à un message dicté, lue à voix haute.
     async speak(text) {
         if (!this.hasMicButtonTarget) {
@@ -474,19 +539,30 @@ export default class extends Controller {
         const body = new FormData();
         body.append('_token', this.formTarget.querySelector('[name="_token"]').value);
         body.append('text', text);
+        const done = () => {
+            this.speaking = false;
+            this.listenAgain();
+        };
+
+        this.speaking = true;
 
         try {
             const response = await fetch(this.micButtonTarget.dataset.speechUrl, { method: 'POST', body });
 
             if (!response.ok) {
+                done();
+
                 return;
             }
 
             this.silence();
             this.voice = new Audio(URL.createObjectURL(await response.blob()));
+            this.voice.addEventListener('ended', done);
             await this.voice.play();
         } catch {
             // Une lecture qui échoue laisse la réponse écrite, qui suffit.
+            this.voice = null;
+            done();
         }
     }
 
@@ -517,6 +593,7 @@ export default class extends Controller {
         }
 
         this.silence();
+        this.listening?.abort();
 
         const bubble = this.bubble(this.mineTemplateTarget);
         bubble.querySelector('[data-slot="text"]').textContent = text;
@@ -964,6 +1041,10 @@ export default class extends Controller {
         this.busy = busy;
         this.refresh();
         this.element.toggleAttribute('aria-busy', busy);
+
+        if (!busy) {
+            window.setTimeout(() => this.listenAgain(), 0);
+        }
     }
 
     /*

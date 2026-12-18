@@ -12,8 +12,10 @@
     dit aussi où vont les données, si toutes les allures ne les gardent pas au même endroit.
 
     Là où la personne a la voix, un micro dicte le message, qui part seul à la fin de la dictée ;
-    la réponse à un message dicté lit sa phrase courte à voix haute. Le micro ne se montre que si
-    le navigateur sait écouter.
+    la réponse à un message dicté lit sa phrase courte à voix haute. Le bouton « mains libres »
+    rouvre le micro après chaque réponse lue, jusqu'à un silence ; avec un mot de réveil, seule une
+    phrase qui le porte part. Le micro et les mains libres ne se montrent que si le navigateur sait
+    écouter.
 
     Entrée envoie, Maj + Entrée passe à la ligne. Une capture collée dans le champ, ou un fichier
     déposé sur la fenêtre, se joint comme par le trombone. Ce qui est écrit et pas encore envoyé
@@ -84,6 +86,9 @@
         </div>
         <div class="app-row">
             {% if chat.voice %}
+                <button type="button" class="app-btn synapse-mic" data-variant="ghost" data-icon aria-pressed="false"
+                        aria-label="Mains libres{{ chat.wakeWord ? ' : dites « ' ~ (chat.wakeWord|split(',')|first|trim) ~ ' » puis votre question' : '' }}" data-tooltip="Mains libres"
+                        data-synapse-chat-target="handsFreeButton" data-wake-word="{{ chat.wakeWord }}" data-action="synapse-chat#handsFree" hidden>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'headphones'}, with_context = false) }}</button>
                 <button type="button" class="app-btn synapse-mic" data-variant="ghost" data-icon aria-label="Dicter le message" aria-pressed="false" data-tooltip="Dicter le message"
                         data-synapse-chat-target="micButton" data-speech-url="{{ path('synapse_chat_speech') }}" data-action="synapse-chat#dictate" hidden>{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'mic'}, with_context = false) }}</button>
             {% endif %}

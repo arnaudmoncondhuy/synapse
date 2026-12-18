@@ -44,6 +44,7 @@ final readonly class ChatScreen
         private ?Features $features = null,
         private ?SettingsStore $settings = null,
         private ?Speaker $speaker = null,
+        private ?string $wakeWord = null,
     ) {
     }
 
@@ -82,6 +83,7 @@ final readonly class ChatScreen
             null === $shown ? $this->openings?->abilities($subject) ?? [] : [],
             $this->paceChoices($subject, null === $shown ? $this->lastPace($conversations) : $shown->pace),
             null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account()),
+            $this->wakeWord,
         );
     }
 

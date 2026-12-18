@@ -454,6 +454,21 @@ haute ; elle ne reste pas dans le fil. Avant d'être lue, la phrase perd ce qui 
 porte des modèles : elle se compte sous son usage et tombe sous ses plafonds. La voix est une
 fonction qui se coupe (`features.voice`).
 
+Un casque, à côté du micro, met la fenêtre en **mains libres** : après chaque réponse lue, elle
+écoute de nouveau, et un silence arrête le mode. L'application peut choisir un mot d'éveil :
+
+```yaml
+synapse:
+    chat:
+        wake_word: 'Synapse'
+```
+
+La fenêtre écoute alors en continu sans rien envoyer, jusqu'à entendre ce mot ; seule la phrase
+qui le suit part au modèle. Le mot est un seul mot ; la reconnaissance passe sur les accents, les
+majuscules et une lettre de travers (deux au-delà de six lettres), et plusieurs graphies se
+séparent par des virgules (`'Synapse, Synaps'`).
+L'écoute reste celle du navigateur : rien de ce qui est entendu avant le mot ne quitte la page.
+
 ### Les fonctions qui se coupent
 
 La recherche sur internet, les pistes pour commencer et la voix peuvent se couper. Pour chacune, l'admin
