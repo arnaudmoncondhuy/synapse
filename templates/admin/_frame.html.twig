@@ -2,11 +2,16 @@
     Le cadre des pages de suivi de l'IA : leur titre, leurs onglets, et la page elle-même.
 
     Attendus :
-      synapse_layout  le gabarit de l'application que les pages étendent
-      synapse_tab     l'onglet de la page : overview, calls, spending, tools, settings (le choix des modèles), catalog, limits ou features
+      synapse_layout  le gabarit de l'application que les pages étendent ; sans lui, celui de `synapse.admin.layout`
+      synapse_tab     l'onglet de la page : overview, calls, spending, tools, settings (le choix des modèles), catalog,
+                      limits ou features, ou la route d'un onglet de l'application ; sans lui, l'onglet de
+                      l'application dont la route est celle de la page
       synapse_token   le jeton que les formulaires portent
+
+    Une page de l'application l'étend pour se poser sous un de ses onglets (`synapse.admin.tabs`) et
+    remplit le bloc `synapse_admin`.
 #}
-{% extends synapse_layout %}
+{% extends synapse_layout ?? synapse_admin_layout() %}
 
 {% block title %}Suivi de l'IA{% endblock %}
 
@@ -24,7 +29,11 @@
 
         <nav class="app-tabs synapse-tabs" aria-label="Pages du suivi">
             {% for tab, entry in {overview: ['synapse_admin', 'Aperçu'], calls: ['synapse_admin_calls', 'Appels'], spending: ['synapse_admin_spending', 'Dépenses'], tools: ['synapse_admin_tools', 'Actions'], settings: ['synapse_admin_settings', 'Modèles'], catalog: ['synapse_admin_catalog', 'Catalogue'], limits: ['synapse_admin_limits', 'Limites'], features: ['synapse_admin_features', 'Fonctions']} %}
-                <a class="app-tabs-item" href="{{ path(entry[0]) }}"{% if tab == synapse_tab %} aria-current="page"{% endif %}>{{ entry[1] }}</a>
+                <a class="app-tabs-item" href="{{ path(entry[0]) }}"{% if tab == (synapse_tab ?? null) %} aria-current="page"{% endif %}>{{ entry[1] }}</a>
+            {% endfor %}
+            {% set current = synapse_tab ?? (app.request ? app.request.attributes.get('_route') : null) %}
+            {% for entry in synapse_admin_tabs() %}
+                <a class="app-tabs-item" href="{{ path(entry.route) }}"{% if entry.route == current %} aria-current="page"{% endif %}>{{ entry.label }}</a>
             {% endfor %}
         </nav>
 

@@ -30,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\PurposeNames;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -115,6 +116,7 @@ final readonly class AdminScreen
         private ?McpCalls $mcpCalls = null,
         private ToolPlaces $places = new ToolPlaces(),
         private ?Features $features = null,
+        private PurposeNames $names = new PurposeNames(),
     ) {
     }
 
@@ -638,14 +640,6 @@ final readonly class AdminScreen
     }
 
     /**
-     * Un usage tel qu'il se lit : « learning · atelier » pour « learning.atelier ».
-     */
-    public static function purposeLabel(string $purpose): string
-    {
-        return str_replace('.', ' · ', $purpose);
-    }
-
-    /**
      * @return list<string>
      */
     private function modelNames(): array
@@ -1106,7 +1100,7 @@ final readonly class AdminScreen
         $document = $this->store->current()->document ?? [];
         /** @var array<string, array<string, mixed>> $models */
         $models = $document['models'] ?? [];
-        $references = self::references($document);
+        $references = $this->references($document);
         $platforms = [];
         $rows = [];
 
@@ -1281,7 +1275,7 @@ final readonly class AdminScreen
             return [$document, []];
         }
 
-        $by = self::references($document)[$alias] ?? [];
+        $by = $this->references($document)[$alias] ?? [];
 
         if ([] !== $by) {
             return [$document, $by];
@@ -1300,7 +1294,7 @@ final readonly class AdminScreen
      *
      * @return array<string, list<string>>
      */
-    private static function references(array $document): array
+    private function references(array $document): array
     {
         $by = [];
         $note = static function (mixed $entry, string $where) use (&$by): void {
@@ -1320,7 +1314,7 @@ final readonly class AdminScreen
         }
 
         foreach (\is_array($document['purposes'] ?? null) ? $document['purposes'] : [] as $purpose => $entry) {
-            $note($entry, 'activité '.self::purposeLabel((string) $purpose));
+            $note($entry, 'activité '.$this->names->name((string) $purpose));
         }
 
         return $by;

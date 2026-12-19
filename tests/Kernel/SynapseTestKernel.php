@@ -149,6 +149,7 @@ final class SynapseTestKernel extends Kernel
             $routes->import(\dirname(__DIR__, 2).'/config/routes/chat.php')->prefix('/assistant');
             $routes->import(\dirname(__DIR__, 2).'/config/routes/admin.php')->prefix('/ia');
             $routes->import(\dirname(__DIR__, 2).'/config/routes/api.php')->prefix('/api/assistant');
+            $routes->add('app_prompts', '/consignes')->controller(PromptsPage::class);
         }
 
         if ($this->withOauth) {
@@ -219,6 +220,7 @@ final class SynapseTestKernel extends Kernel
         if ($this->withChat) {
             $services->alias('test.twig', 'twig')->public();
             $services->alias('test.request_stack', 'request_stack')->public();
+            $services->set(PromptsPage::class)->public()->args([service('twig')]);
         }
 
         if (true === ($this->synapse['mcp_server'] ?? false)) {

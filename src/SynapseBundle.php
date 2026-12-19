@@ -42,6 +42,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
 use ArnaudMoncondhuy\Synapse\Bridge\Routing\RouterLinkCheck;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
@@ -333,6 +334,15 @@ final class SynapseBundle extends AbstractBundle
                             ->info('Le droit qu\'il faut pour ouvrir les pages, accordé par la sécurité de Symfony. Nul : l\'application garde elle-même leurs adresses.')
                             ->defaultValue('ROLE_ADMIN')
                         ->end()
+                        ->arrayNode('tabs')
+                            ->info('Les onglets que l\'application ajoute après ceux du paquet, chacun vers une de ses pages : son nom lu à l\'écran et sa route, sans paramètres.')
+                            ->arrayPrototype()
+                                ->children()
+                                    ->scalarNode('label')->isRequired()->cannotBeEmpty()->end()
+                                    ->scalarNode('route')->isRequired()->cannotBeEmpty()->end()
+                                ->end()
+                            ->end()
+                        ->end()
                     ->end()
                 ->end()
                 ->arrayNode('working_hours')
@@ -389,7 +399,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -468,6 +478,8 @@ final class SynapseBundle extends AbstractBundle
             },
         ))]);
 
+        $services->set(PurposeNames::class)->args([$config['purposes']]);
+
         $services->set(SettingsEditor::class)
             ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional]);
 
@@ -517,7 +529,7 @@ final class SynapseBundle extends AbstractBundle
             ->tag('console.command');
 
         $services->set('synapse.command.report', ReportCommand::class)
-            ->args([service(CallLog::class), service(SettingsStore::class), $clock])
+            ->args([service(CallLog::class), service(SettingsStore::class), $clock, service(PurposeNames::class)])
             ->tag('console.command');
 
         $services->set(Bench::class)
@@ -947,6 +959,7 @@ final class SynapseBundle extends AbstractBundle
                 $chat['layout'],
                 $memory,
                 service(Features::class),
+                service(PurposeNames::class),
             ])
             ->tag('controller.service_arguments');
     }
@@ -954,8 +967,8 @@ final class SynapseBundle extends AbstractBundle
     /**
      * Les pages de suivi, quand l'application a de quoi les rendre.
      *
-     * @param array{layout: string, role: ?string} $admin
-     * @param array<string, string>                $toolPermissions
+     * @param array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>} $admin
+     * @param array<string, string>                                                                 $toolPermissions
      */
     private function loadAdmin(array $admin, string $purposes, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -963,6 +976,9 @@ final class SynapseBundle extends AbstractBundle
             return;
         }
 
+        $services->set(AdminExtension::class)
+            ->args([service(PurposeNames::class), $admin['layout'], $admin['tabs']])
+            ->tag('twig.extension');
         $services->set(AdminScreen::class)
             ->args([
                 service(CallLog::class),
@@ -979,6 +995,7 @@ final class SynapseBundle extends AbstractBundle
                 service(McpCalls::class),
                 service(ToolPlaces::class),
                 service(Features::class),
+                service(PurposeNames::class),
             ]);
         $services->set(AdminController::class)
             ->public()

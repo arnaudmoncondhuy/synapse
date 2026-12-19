@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
@@ -136,6 +137,60 @@ final class AdminPagesTest extends TestCase
         self::assertCount(1, $summary);
         self::assertSame('Look up', $summary->filter('strong')->text(), 'sans nom donné, le nom technique rendu lisible passe devant');
         self::assertSame('look_up', $summary->filter('code')->text());
+    }
+
+    public function testAPurposeTheApplicationNamesIsShownByItsNameWithItsValueBesideAndAnUndeclaredOneAsBefore(): void
+    {
+        $this->boot(synapse: ['purposes' => LabelledTestPurpose::class]);
+        $call = $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+        $this->record('ancienne.lecture', 'scripted-light', Outcome::Answered, 1000);
+
+        $this->browser->request('GET', '/ia/');
+        $row = $this->browser->getCrawler()->filter('table tbody tr')->reduce(static fn ($tr): bool => str_contains($tr->text(), 'Répondre dans la discussion'));
+        self::assertCount(1, $row, 'la vue d\'ensemble nomme l\'activité');
+        self::assertSame('chat', $row->filter('code')->text(), 'la valeur reste à côté, en gris');
+        self::assertStringContainsString('ancienne · lecture', $this->content(), 'une activité que l\'application ne déclare plus garde sa valeur');
+
+        $this->browser->request('GET', '/ia/appels');
+        self::assertSame('Trier une note', $this->browser->getCrawler()->filter('#synapse-calls-purpose option[value="sorting"]')->text(), 'le choix de l\'activité la nomme');
+        self::assertCount(1, $this->browser->getCrawler()->filter('span[title="chat"]:contains("Répondre dans la discussion")'), 'une ligne du journal la nomme, la valeur en infobulle');
+
+        $this->browser->request('GET', '/ia/appels/'.$call->id);
+        self::assertStringContainsString('Répondre dans la discussion <code class="app-muted">chat</code>', $this->content());
+
+        $this->browser->request('GET', '/ia/depenses', ['usage' => 'chat']);
+        self::assertStringContainsString('Activité : Répondre dans la discussion', $this->browser->getCrawler()->filter('.synapse-chip')->text());
+
+        $this->browser->request('GET', '/ia/reglages');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[aria-label="Modèle de l\'activité Chercher en profondeur"]'), 'les réglages par activité la nomment');
+    }
+
+    public function testWithoutANameGivenByTheApplicationAPurposeIsShownByItsValueAsBefore(): void
+    {
+        $this->boot();
+        $this->record('learning.atelier', 'scripted-light', Outcome::Answered, 1000);
+
+        $this->browser->request('GET', '/ia/');
+        $row = $this->browser->getCrawler()->filter('table tbody tr')->reduce(static fn ($tr): bool => str_contains($tr->text(), 'chat'));
+        self::assertSame('chat', $row->filter('td[data-slot="title"]')->text());
+        self::assertCount(0, $row->filter('code'), 'sans nom donné, la valeur n\'est pas répétée');
+        self::assertStringContainsString('learning · atelier', $this->content());
+    }
+
+    public function testTheApplicationAddsItsOwnTabsAfterThoseOfThePackageAndItsOwnPageMarksItsTabAsCurrent(): void
+    {
+        $this->boot(['role' => null, 'tabs' => [['label' => 'Consignes', 'route' => 'app_prompts']]]);
+
+        $this->browser->request('GET', '/ia/');
+        $tabs = $this->browser->getCrawler()->filter('.synapse-tabs a');
+        self::assertSame('Consignes', $tabs->last()->text(), 'l\'onglet de l\'application vient après ceux du paquet');
+        self::assertSame('/consignes', $tabs->last()->attr('href'));
+        self::assertSame('Aperçu', $this->browser->getCrawler()->filter('.synapse-tabs a[aria-current="page"]')->text());
+
+        $this->browser->request('GET', '/consignes');
+        self::assertSame(200, $this->statusCode());
+        self::assertSame('Consignes', $this->browser->getCrawler()->filter('.synapse-tabs a[aria-current="page"]')->text(), 'sa page, posée dans le cadre, marque son onglet sans rien dire');
+        self::assertStringContainsString('Les consignes de l\'application.', $this->content());
     }
 
     public function testTheCallLogFiltersByPurposeAndOutcomeAndShowsEveryCallOfTheSameAnswer(): void

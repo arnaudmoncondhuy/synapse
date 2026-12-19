@@ -1,0 +1,5 @@
+{#
+    Le nom d'un usage tel qu'il se lit : celui que l'application lui donne, sa valeur en gris à côté ;
+    sans nom donné, sa valeur seule.
+#}
+{% macro name(value) %}{{ value|synapse_purpose }}{% if value is synapse_labelled_purpose %} <code class="app-muted">{{ value }}</code>{% endif %}{% endmacro %}

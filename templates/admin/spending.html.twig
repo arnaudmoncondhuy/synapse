@@ -74,7 +74,7 @@
                         <label class="app-field-label" for="synapse-spending-purpose">Activité</label>
                         <select id="synapse-spending-purpose" name="usage">
                             <option value="">Tous</option>
-                            {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|replace({'.': ' · '}) }}</option>{% endfor %}
+                            {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|synapse_purpose }}</option>{% endfor %}
                         </select>
                     </div>
                     <div class="app-field">
@@ -91,7 +91,7 @@
         <div class="app-row">
             <span class="app-muted">Seulement :</span>
             {% for key, label in narrowing %}
-                <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_spending', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ key == 'usage' ? filter[key]|replace({'.': ' · '}) : filter[key] }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
+                <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_spending', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ key == 'usage' ? filter[key]|synapse_purpose : filter[key] }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
             {% endfor %}
             <a href="{{ path('synapse_admin_spending', kept|filter((value, name) => name not in ['modele', 'usage', 'compte'])) }}">Tout ôter</a>
         </div>
@@ -184,9 +184,10 @@
                             <tbody>
                                 {% for row in breakdown.rows %}
                                     {% set narrowed = breakdown.narrows and row.filter != '' ? {(breakdown.narrows): row.filter} : {} %}
-                                    {% set name = breakdown.narrows == 'usage' or breakdown.narrows is null ? row.key|replace({'.': ' · '}) : row.key %}
+                                    {% set name = breakdown.narrows == 'usage' ? row.key|synapse_purpose : (breakdown.narrows is null ? row.key|replace({'.': ' · '}) : row.key) %}
+                                    {% set technical = breakdown.narrows == 'usage' and row.key is synapse_labelled_purpose %}
                                     <tr>
-                                        <td data-slot="title">{% if narrowed is not empty %}<a href="{{ path('synapse_admin_spending', kept|merge(narrowed)) }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td>
+                                        <td data-slot="title">{% if narrowed is not empty %}<a href="{{ path('synapse_admin_spending', kept|merge(narrowed)) }}">{{ name }}</a>{% else %}{{ name }}{% endif %}{% if technical %} <code class="app-muted">{{ row.key }}</code>{% endif %}</td>
                                         <td class="synapse-share" data-slot="detail"><div class="app-progress" style="--app-progress: {{ row.percent }}%" role="presentation"></div></td>
                                         <td class="synapse-nowrap" data-numeric>{{ row.calls }} {{ row.calls > 1 ? 'appels' : 'appel' }}{% if row.failed %}, {{ row.failed }} n'ont pas abouti{% endif %}</td>
                                         <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ row.spent }}</td>
@@ -201,7 +202,7 @@
 
         {% set alone = breakdowns|filter(breakdown => breakdown.rows|length == 1) %}
         {% if alone is not empty %}
-            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à une personne.' : breakdown.alone ~ ' sur la période : ' ~ breakdown.rows[0].key|replace({'.': ' · '}) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
+            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à une personne.' : breakdown.alone ~ ' sur la période : ' ~ (breakdown.narrows == 'usage' ? breakdown.rows[0].key|synapse_purpose : breakdown.rows[0].key|replace({'.': ' · '})) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
         {% endif %}
 
         {% if failures is not empty %}

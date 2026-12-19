@@ -84,6 +84,30 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    }
    ```
 
+   Pour que les écrans nomment chaque usage avec des mots de tous les jours, l'énumération
+   implémente `\ArnaudMoncondhuy\Synapse\LabelledPurpose` à la place de `Purpose`, et donne
+   `label()` à chacun :
+
+   ```php
+   enum AiPurpose: string implements \ArnaudMoncondhuy\Synapse\LabelledPurpose
+   {
+       // … les cas et role() comme ci-dessus
+
+       public function label(): string
+       {
+           return match ($this) {
+               self::Sorting => 'Trier une note',
+               self::Chat => 'Répondre dans la discussion',
+           };
+       }
+   }
+   ```
+
+   Les pages de suivi, la page de consommation de chaque personne et `synapse:report` montrent
+   alors « Trier une note », la valeur (`sorting`) restant en gris à côté ou en infobulle. C'est
+   facultatif : sans `label()`, la valeur s'affiche seule, et un usage du journal que
+   l'application ne déclare plus garde toujours sa valeur.
+
 2. Dire, dans `config/packages/synapse.yaml`, ce qui tient au code. Vertex AI est servi par le
    paquet, depuis la région que les réglages de chaque modèle disent, avec le compte de service de
    l'application (`GOOGLE_APPLICATION_CREDENTIALS`) ; il demande `symfony/ai-vertex-ai-platform` et
@@ -796,6 +820,28 @@ synapse_admin:
 
 Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body` : les pages y
 posent leur titre, leur petite feuille de style et leur contenu.
+
+**Les onglets de l'application.** Une application ajoute ses propres pages au suivi, en onglets
+placés après ceux du paquet, chacun nommé et menant à une de ses routes, sans paramètres :
+
+```yaml
+synapse:
+    admin:
+        tabs:
+            - { label: Consignes, route: app_prompts }
+```
+
+Sa page se pose dans le même cadre en étendant `@Synapse/admin/_frame.html.twig` et en remplissant
+le bloc `synapse_admin` (`synapse_heading` et `synapse_intro` sont là aussi) ; elle prend le gabarit
+de `synapse.admin.layout` sans rien passer. Son onglet est marqué comme courant dès que la route de
+la page est la sienne ; une page qui répond sous une autre route le dit en passant `synapse_tab`
+avec la route de l'onglet. La page reste à garder par l'application : l'onglet n'ouvre aucun droit.
+
+```twig
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_admin %}…{% endblock %}
+```
 
 ## Les commandes
 

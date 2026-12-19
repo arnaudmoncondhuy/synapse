@@ -24,7 +24,7 @@
                         <label class="app-field-label" for="synapse-calls-purpose">Activité</label>
                         <select id="synapse-calls-purpose" name="usage">
                             <option value="">Tous</option>
-                            {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|replace({'.': ' · '}) }}</option>{% endfor %}
+                            {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|synapse_purpose }}</option>{% endfor %}
                         </select>
                     </div>
                     <div class="app-field">
@@ -54,7 +54,7 @@
             </div>
         </details>
         {% for key, label in narrowing %}
-            {% set shown = key == 'usage' ? filter[key]|replace({'.': ' · '}) : (key == 'issue' ? outcomes[filter[key]] : (key == 'jour' ? filter[key]|date('d/m/Y') : filter[key])) %}
+            {% set shown = key == 'usage' ? filter[key]|synapse_purpose : (key == 'issue' ? outcomes[filter[key]] : (key == 'jour' ? filter[key]|date('d/m/Y') : filter[key])) %}
             <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_calls', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ shown }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
         {% endfor %}
         {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls', by_run ? {vue: 'reponses'} : {}) }}">Tout ôter</a>{% endif %}
@@ -99,7 +99,7 @@
                         {% for run in runs %}
                             <tr>
                                 <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: run.first}) }}" title="{{ run.at }}">{% if run.day != today %}<span class="app-muted">{{ run.day }}</span> {% endif %}{{ run.time }}</a></td>
-                                <td data-slot="detail">{{ run.purpose|replace({'.': ' · '}) }}{% if run.account %} <span class="app-muted synapse-nowrap">· {{ run.account }}</span>{% endif %}{% if run.subject %} <span class="app-muted synapse-nowrap">· {{ run.subject }}</span>{% endif %}</td>
+                                <td data-slot="detail"><span{% if run.purpose is synapse_labelled_purpose %} title="{{ run.purpose }}"{% endif %}>{{ run.purpose|synapse_purpose }}</span>{% if run.account %} <span class="app-muted synapse-nowrap">· {{ run.account }}</span>{% endif %}{% if run.subject %} <span class="app-muted synapse-nowrap">· {{ run.subject }}</span>{% endif %}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.calls }} appel{{ run.calls > 1 ? 's' : '' }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.duration }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ run.spent }}</td>
@@ -134,7 +134,7 @@
                         {% for call in calls %}
                             <tr>
                                 <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: call.id}) }}" title="{{ call.at }}">{% if call.day != today %}<span class="app-muted">{{ call.day }}</span> {% endif %}{{ call.time }}</a></td>
-                                <td data-slot="detail">{{ call.purpose|replace({'.': ' · '}) }} <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
+                                <td data-slot="detail"><span{% if call.purpose is synapse_labelled_purpose %} title="{{ call.purpose }}"{% endif %}>{{ call.purpose|synapse_purpose }}</span> <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.duration }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ call.spent }}</td>

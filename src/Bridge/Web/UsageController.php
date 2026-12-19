@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\PurposeNames;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -41,6 +42,7 @@ final readonly class UsageController
         private string $layout,
         private bool $memory = false,
         private ?Features $features = null,
+        private PurposeNames $names = new PurposeNames(),
     ) {
     }
 
@@ -90,8 +92,8 @@ final readonly class UsageController
             'total' => DailyReport::money(DailyReport::total(array_map(static fn (CallGroup $group) => $group->spent, $everyone))),
             'share' => 0 === $total ? null : (int) round(100 * $spent / $total),
             'steps' => $steps,
-            'purposes' => array_map(static fn (CallGroup $group): array => [
-                'name' => AdminScreen::purposeLabel($group->key),
+            'purposes' => array_map(fn (CallGroup $group): array => [
+                'name' => $this->names->name($group->key),
                 'calls' => $group->calls,
                 'spent' => DailyReport::money([$group->spent]),
                 'percent' => 0 === $spent ? 0 : round(100 * $group->spent->micros / $spent, 1),

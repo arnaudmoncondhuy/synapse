@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\PurposeNames;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -28,6 +29,7 @@ final class ReportCommand extends Command
         private readonly CallLog $log,
         private readonly SettingsStore $store,
         private readonly ClockInterface $clock,
+        private readonly PurposeNames $names = new PurposeNames(),
     ) {
         parent::__construct();
     }
@@ -65,7 +67,8 @@ final class ReportCommand extends Command
                 $failures = [] === $row['reasons'] ? '0' : implode(', ', array_map(static fn (string $reason, int $count): string => $count.' '.$reason, array_keys($row['reasons']), $row['reasons']));
                 [$usual, $longest] = DailyReport::durations($row['durations']);
                 $durations = null === $usual ? '—' : DailyReport::seconds($usual).' / '.DailyReport::seconds($longest);
-                $table->addRow([$day, $row['purpose'], $row['model'].' ('.($row['region'] ?? '—').')', $row['calls'], $failures, $durations, DailyReport::money($row['spent'])]);
+                $label = $this->names->label($row['purpose']);
+                $table->addRow([$day, null === $label ? $row['purpose'] : $label.' ('.$row['purpose'].')', $row['model'].' ('.($row['region'] ?? '—').')', $row['calls'], $failures, $durations, DailyReport::money($row['spent'])]);
             }
 
             $ceiling = null === $daily ? '' : ' / plafond '.DailyReport::money([$daily]);

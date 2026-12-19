@@ -34,6 +34,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
@@ -253,6 +254,18 @@ final class BundleTest extends TestCase
         self::assertMatchesRegularExpression('/chat\s+\|\s+scripted-light \(global\)\s+\|\s+2\s+\|\s+0\s+\|\s+[0-9,]+ s \/ [0-9,]+ s\s+\|/u', $display);
         self::assertStringContainsString('total du jour', $display);
         self::assertStringContainsString('plafond 1,50 USD', $display);
+    }
+
+    public function testTheReportNamesAPurposeTheApplicationNamesWithItsValueBeside(): void
+    {
+        $this->boot(new SynapseTestKernel(['purposes' => LabelledTestPurpose::class]));
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        $this->gateway()->ask(LabelledTestPurpose::Chat, 'Bonjour');
+
+        $report = $this->command('synapse:report');
+        $report->execute([]);
+
+        self::assertStringContainsString('Répondre dans la discussion (chat)', $report->getDisplay());
     }
 
     public function testVertexServedByThePackageIsARegionalPlatformTheSettingsMayName(): void

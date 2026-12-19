@@ -8,7 +8,7 @@
     {% if failing is not empty %}
         <div class="app-alert" data-tone="danger" role="alert">
             {% for purpose in failing %}
-                <p><strong>{{ purpose.value|replace({'.': ' · '}) }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">Voir pourquoi</a></p>
+                <p><strong>{{ purpose.value|synapse_purpose }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">Voir pourquoi</a></p>
             {% endfor %}
         </div>
     {% endif %}
@@ -60,7 +60,7 @@
                 <tbody>
                     {% for purpose in purposes %}
                         <tr>
-                            <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: purpose.value}) }}">{{ purpose.value|replace({'.': ' · '}) }}</a></td>
+                            <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: purpose.value}) }}">{{ purpose.value|synapse_purpose }}</a>{% if purpose.value is synapse_labelled_purpose %} <code class="app-muted">{{ purpose.value }}</code>{% endif %}</td>
                             <td data-slot="detail">
                                 {% if purpose.model %}{{ purpose.model_id }}{% if purpose.model != purpose.model_id %} <span class="app-muted">(« {{ purpose.model }} » dans les réglages)</span>{% endif %}{% if purpose.region %} <span class="app-muted">· {{ purpose.region == 'global' ? 'monde entier' : purpose.region }}</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
                                 <br><span class="app-muted">{{ purpose.role }} · effort de réflexion : {{ purpose.thinking ?? 'au choix du modèle' }}{% if purpose.zone %} · {{ purpose.zone == 'Europe' ? 'données gardées en Europe' : 'données traitées n\'importe où dans le monde' }}{% endif %}</span>
@@ -95,7 +95,7 @@
                     <li class="app-list-item">
                         <div>
                             <p class="app-list-title">{{ report.text }}</p>
-                            <p class="app-list-meta">{{ report.at }}{% if report.purpose %} · {{ report.purpose }}{% endif %}</p>
+                            <p class="app-list-meta">{{ report.at }}{% if report.purpose %} · {{ report.purpose|synapse_purpose }}{% endif %}</p>
                         </div>
                     </li>
                 {% endfor %}

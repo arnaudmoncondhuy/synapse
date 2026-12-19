@@ -1,4 +1,5 @@
 {% extends '@Synapse/admin/_frame.html.twig' %}
+{% import '@Synapse/admin/_purpose.html.twig' as usage %}
 
 {% macro models(groups, chosen) %}
     {% for maker, entries in groups %}
@@ -97,23 +98,23 @@
                             {% set chosen = posted ? (posted.purposes[purpose.value].model ?? '') : purpose.model %}
                             {% set level = posted ? (posted.purposes[purpose.value].thinking ?? '') : purpose.thinking %}
                             <tr>
-                                <td data-label="Activité">{{ purpose.value|replace({'.': ' · '}) }}</td>
+                                <td data-label="Activité">{{ usage.name(purpose.value) }}</td>
                                 <td data-label="Type">{{ purpose.role }}</td>
                                 <td data-label="Modèle">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de l'activité {{ purpose.value }}">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de l'activité {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {{ _self.models(model_groups[purpose.kind], chosen) }}
                                     </select></div>
                                 </td>
                                 <td data-label="Modèle de secours">
                                     {% set backup = posted ? (posted.purposes[purpose.value].fallback ?? '') : purpose.fallback %}
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de l'activité {{ purpose.value }}">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de l'activité {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {{ _self.models(model_groups[purpose.kind], backup) }}
                                     </select></div>
                                 </td>
                                 <td data-label="Effort de réflexion">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de l'activité {{ purpose.value }}">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de l'activité {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
