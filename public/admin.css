@@ -85,3 +85,120 @@ pre.synapse-code {
 .synapse-chip:hover {
     text-decoration: none;
 }
+
+/* Un champ qui reçoit un chiffre ou un choix court n'a pas besoin de toute la largeur. */
+.synapse-short {
+    max-width: 20rem;
+}
+
+/* Un champ dont l'unité s'écrit dans le champ, à son bout, en gris. Le nombre de caractères de
+   l'unité (--synapse-unit-chars) réserve la place du texte, pour qu'il ne passe pas dessous. */
+.synapse-unit {
+    position: relative;
+    display: block;
+}
+
+.synapse-unit > input {
+    padding-inline-end: calc(var(--app-space-md) * 2 + var(--synapse-unit-chars, 3) * 0.6em);
+}
+
+.synapse-unit-label {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: var(--app-space-md);
+    display: flex;
+    align-items: center;
+    color: var(--app-ink-muted);
+    pointer-events: none;
+}
+
+/* Ce qu'un modèle sait faire : une rangée d'icônes, chacune avec son nom au survol. */
+.synapse-abilities {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-sm);
+    color: var(--app-ink-muted);
+}
+
+.synapse-abilities .synapse-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+.synapse-catalog td[data-numeric],
+.synapse-catalog-hint {
+    white-space: nowrap;
+}
+
+.synapse-catalog .synapse-abilities {
+    flex-wrap: nowrap;
+}
+
+.synapse-abilities-filter {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: var(--app-space-sm);
+}
+
+.synapse-abilities-filter .app-field-label {
+    flex-basis: 100%;
+}
+
+.synapse-pill {
+    gap: var(--app-space-sm);
+    padding: var(--app-space-sm) var(--app-space-md);
+    cursor: pointer;
+}
+
+.synapse-pill .synapse-icon {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
+.synapse-tool-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--app-space-2, 0.5rem) var(--app-space-4, 1rem);
+    align-items: start;
+}
+
+.synapse-tool-name {
+    display: grid;
+    gap: 0.25rem;
+}
+
+@media (max-width: 40rem) {
+    .synapse-tool-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.synapse-catalog-row[data-retiring] > td {
+    background: var(--app-warning-soft);
+}
+
+.synapse-catalog-row[data-retiring][data-active] > td {
+    background: color-mix(in srgb, var(--app-warning) 14%, var(--app-warning-soft));
+}
+
+.synapse-catalog-row[data-retiring][data-active] > td:first-child {
+    box-shadow: inset 4px 0 0 var(--app-warning);
+}
+
+.synapse-catalog-row[data-retiring="past"] > td {
+    background: var(--app-danger-soft);
+}
+
+.synapse-catalog-row[data-retiring="past"][data-active] > td {
+    background: color-mix(in srgb, var(--app-danger) 12%, var(--app-danger-soft));
+}
+
+.synapse-catalog-row[data-retiring="past"][data-active] > td:first-child {
+    box-shadow: inset 4px 0 0 var(--app-danger);
+}
+
+.synapse-catalog-hint {
+    cursor: help;
+}

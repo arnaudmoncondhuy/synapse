@@ -20,7 +20,7 @@
             <h1 class="app-card-title">Autoriser « {{ client }} » ?</h1>
             <p class="app-card-meta">Connecté comme {{ account }}</p>
         </div>
-        <p>Ce connecteur pourra employer les outils de {{ application }} en votre nom, avec vos droits : lire ce que vous pouvez lire, et faire ce que vous pouvez faire.</p>
+        <p>Ce connecteur pourra employer les actions de {{ application }} en votre nom, avec vos droits : lire ce que vous pouvez lire, et faire ce que vous pouvez faire.</p>
         <p class="app-muted">N'autorisez que si c'est vous qui venez de brancher ce connecteur.</p>
         <form method="post" action="{{ action }}" data-turbo="false">
             <input type="hidden" name="_csrf_token" value="{{ token }}">

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 
+use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\McpToolHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureChoice;
@@ -307,6 +309,49 @@ final class ToolAccessTest extends TestCase
         };
 
         self::assertSame([McpToolHandler::SWITCHED_OFF, 'Notes relues'], [$call('anne'), $call('paul')]);
+    }
+
+    public function testAToolTheAdminSwitchedOffIsNeitherShownToTheAssistantNorOfferedNorRunByMcp(): void
+    {
+        $settings = new InMemorySettingsStore();
+        $settings->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, self::document(['tools' => ['look_up' => 'off']])));
+        $features = new Features($settings, new InMemoryFeatureChoices());
+        $toolbox = new Toolbox([new LookUpTool(), new DeleteNoteTool()]);
+        $shown = static fn (?Features $features): array => array_map(static fn ($tool): string => $tool->getName(), new GuardedToolbox($toolbox, new PermissionToolAccess(), null, $features, new CallContext('anne'))->getTools());
+
+        self::assertNotContains('look_up', $shown($features), 'l\'assistant ne voit pas une action coupée');
+        self::assertContains('delete_note', $shown($features), 'les autres restent proposées');
+        self::assertContains('look_up', $shown(new Features(new InMemorySettingsStore(), new InMemoryFeatureChoices())), 'sans réglage, rien n\'est coupé');
+
+        $registry = new Registry();
+        new ToolboxMcpLoader($toolbox, new PermissionToolAccess(), features: $features)->load($registry);
+        self::assertNull($this->registered($registry, 'look_up'), 'le serveur MCP ne l\'offre pas');
+        self::assertNotNull($this->registered($registry, 'delete_note'));
+    }
+
+    public function testAnMcpToolSwitchedOffAfterTheListWasLoadedIsStillRefused(): void
+    {
+        $settings = new InMemorySettingsStore();
+        $settings->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, self::document([])));
+        $registry = new Registry();
+        new ToolboxMcpLoader(new Toolbox([new LookUpTool()]), new PermissionToolAccess(), tokens: new TokenStorage(), features: new Features($settings, new InMemoryFeatureChoices()))->load($registry);
+        $settings->add(new SettingsVersion('v2', new \DateTimeImmutable(), 'test', null, self::document(['tools' => ['look_up' => 'off']])));
+
+        try {
+            new ReferenceHandler()->handle($registry->getTool('look_up'), ['name' => 'Anne', '_session' => new Session(new InMemorySessionStore())]);
+            self::fail('l\'appel aurait dû être refusé');
+        } catch (ToolCallException $refusal) {
+            self::assertSame(McpToolHandler::SWITCHED_OFF, $refusal->getMessage());
+        }
+    }
+
+    private function registered(Registry $registry, string $name): ?object
+    {
+        try {
+            return $registry->getTool($name);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

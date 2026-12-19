@@ -5,16 +5,24 @@
 {% block synapse_admin %}
     {{ include('@Synapse/admin/_faults.html.twig', {faults: faults, warnings: warnings}, with_context = false) }}
 
+    {% if failing is not empty %}
+        <div class="app-alert" data-tone="danger" role="alert">
+            {% for purpose in failing %}
+                <p><strong>{{ purpose.value|replace({'.': ' · '}) }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">Voir pourquoi</a></p>
+            {% endfor %}
+        </div>
+    {% endif %}
+
     <div class="app-grid" data-cols="4">
         <div class="app-stat">
             <p class="app-stat-label">Dépense du jour</p>
             <p class="app-stat-value app-tabular-nums">{{ today.spent }}</p>
             {% if today.percent is not null %}
                 <div class="app-progress" data-tone="{{ today.percent >= 90 ? 'danger' : (today.percent >= 70 ? 'warning' : 'accent') }}" style="--app-progress: {{ today.percent }}%"
-                     role="progressbar" aria-label="Part du plafond du jour" aria-valuenow="{{ today.percent }}" aria-valuemin="0" aria-valuemax="100"></div>
-                <p class="app-stat-hint"><span class="app-tabular-nums">{{ today.percent }} %</span> du plafond de {{ today.ceiling }}</p>
+                     role="progressbar" aria-label="Part de la limite du jour" aria-valuenow="{{ today.percent }}" aria-valuemin="0" aria-valuemax="100"></div>
+                <p class="app-stat-hint"><span class="app-tabular-nums">{{ today.percent }} %</span> de la limite de {{ today.ceiling }}</p>
             {% else %}
-                <p class="app-stat-hint">aucun plafond par jour</p>
+                <p class="app-stat-hint">aucune limite par jour</p>
             {% endif %}
         </div>
         <div class="app-stat">
@@ -23,9 +31,9 @@
             <p class="app-stat-hint">{% if today.calls %}<a href="{{ path('synapse_admin_calls', {jour: 'now'|date('Y-m-d')}) }}">les voir</a>{% else %}aucun pour l'instant{% endif %}</p>
         </div>
         <div class="app-stat"{% if today.failed > 0 %} data-tone="danger"{% endif %}>
-            <p class="app-stat-label">Sans réponse aujourd'hui</p>
+            <p class="app-stat-label">N'ont pas abouti aujourd'hui</p>
             <p class="app-stat-value app-tabular-nums">{{ today.failed }}</p>
-            <p class="app-stat-hint">{% if today.failed %}<a href="{{ path('synapse_admin_calls', {jour: 'now'|date('Y-m-d'), issue: 'failed'}) }}">voir les échecs</a>{% else %}tous ont eu leur réponse{% endif %}</p>
+            <p class="app-stat-hint">{% if today.failed %}<a href="{{ path('synapse_admin_calls', {jour: 'now'|date('Y-m-d'), issue: 'failed'}) }}">voir les échecs</a>{% else %}tous ont abouti{% endif %}</p>
         </div>
         <div class="app-stat">
             <p class="app-stat-label">Dépense sur 7 jours</p>
@@ -36,14 +44,14 @@
 
     <section class="app-card">
         <div>
-            <h2 class="app-card-title">Les usages</h2>
-            <p class="app-card-meta">Le modèle qui sert chaque usage, avant tout repli, et ce qu'il a coûté ces sept jours.</p>
+            <h2 class="app-card-title">Les activités</h2>
+            <p class="app-card-meta">Le modèle qui sert chaque activité, avant tout modèle de secours, et ce qu'elle a coûté ces sept jours.</p>
         </div>
         <div class="app-table-wrap">
             <table class="app-table" data-stack>
                 <thead>
                     <tr>
-                        <th scope="col">Usage</th>
+                        <th scope="col">Activité</th>
                         <th scope="col">Modèle</th>
                         <th scope="col" data-numeric>Appels</th>
                         <th scope="col" data-numeric>Dépense</th>
@@ -54,17 +62,17 @@
                         <tr>
                             <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: purpose.value}) }}">{{ purpose.value|replace({'.': ' · '}) }}</a></td>
                             <td data-slot="detail">
-                                {% if purpose.model %}{{ purpose.model }}{% if purpose.region %} <span class="app-muted">· {{ purpose.region }}</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
-                                <br><span class="app-muted">rôle {{ purpose.role }} · réflexion {{ purpose.thinking ?? 'laissée au modèle' }}{% if purpose.zone %} · {{ purpose.zone == 'Europe' ? 'données gardées en Europe' : 'données sans contrainte de lieu' }}{% endif %}</span>
+                                {% if purpose.model %}{{ purpose.model_id }}{% if purpose.model != purpose.model_id %} <span class="app-muted">(« {{ purpose.model }} » dans les réglages)</span>{% endif %}{% if purpose.region %} <span class="app-muted">· {{ purpose.region == 'global' ? 'monde entier' : purpose.region }}</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
+                                <br><span class="app-muted">{{ purpose.role }} · effort de réflexion : {{ purpose.thinking ?? 'au choix du modèle' }}{% if purpose.zone %} · {{ purpose.zone == 'Europe' ? 'données gardées en Europe' : 'données traitées n\'importe où dans le monde' }}{% endif %}</span>
                             </td>
-                            <td class="synapse-nowrap" data-numeric>{{ purpose.calls }} {{ purpose.calls > 1 ? 'appels' : 'appel' }}{% if purpose.failed %}, <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">{{ purpose.failed }} sans réponse</a>{% endif %}</td>
+                            <td class="synapse-nowrap" data-numeric>{{ purpose.calls }} {{ purpose.calls > 1 ? 'appels' : 'appel' }}{% if purpose.failed %}, <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">{{ purpose.failed }} n'ont pas abouti</a>{% endif %}{% if purpose.failing %} <span class="app-badge" data-tone="danger">en panne</span>{% endif %}</td>
                             <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ purpose.spent }}</td>
                         </tr>
                     {% endfor %}
                     {% for other in others %}
                         <tr>
                             <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: other.value}) }}">{{ other.value|replace({'.': ' · '}) }}</a></td>
-                            <td data-slot="detail"><span class="app-muted">un usage que l'application ne déclare plus</span></td>
+                            <td data-slot="detail"><span class="app-muted">une activité que l'application ne déclare plus</span></td>
                             <td class="synapse-nowrap" data-numeric>{{ other.calls }} {{ other.calls > 1 ? 'appels' : 'appel' }}</td>
                             <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ other.spent }}</td>
                         </tr>
@@ -76,8 +84,8 @@
 
     <section class="app-card">
         <div>
-            <h2 class="app-card-title">Ce qui a manqué au modèle</h2>
-            <p class="app-card-meta">Ce qu'il a signalé ne pas pouvoir faire, faute d'outil ou de donnée.</p>
+            <h2 class="app-card-title">Ce que l'assistant n'a pas pu faire</h2>
+            <p class="app-card-meta">Ce que l'assistant a signalé ne pas pouvoir faire, faute d'action ou de donnée.</p>
         </div>
         {% if missing is empty %}
             <p class="app-muted">Rien n'a été signalé.</p>

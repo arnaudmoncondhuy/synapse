@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\CallQuery;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -35,6 +37,13 @@ final readonly class AdminController
 {
     public const string TOKEN = 'synapse_admin';
 
+    /** Les trois pages de réglages : pour chacune, sa route et son onglet. */
+    private const array SECTIONS = [
+        'models' => ['synapse_admin_settings', 'settings'],
+        'limits' => ['synapse_admin_limits', 'limits'],
+        'features' => ['synapse_admin_features', 'features'],
+    ];
+
     public const string EXPIRED = 'La page a expiré. Rechargez-la, puis recommencez.';
 
     public const string NOT_JSON = 'Le document n\'est pas un JSON lisible : il y manque sans doute une virgule, un guillemet ou une accolade.';
@@ -46,7 +55,7 @@ final readonly class AdminController
     public const string SAVED = 'Les réglages sont enregistrés : ils servent dès le prochain appel.';
 
     /** Ce que la trace d'un appel donne à lire, une rubrique à la fois. */
-    public const array TRACE_VIEWS = ['consigne' => 'Consigne', 'messages' => 'Messages', 'outils' => 'Outils', 'reponse' => 'Réponse', 'brut' => 'Échange brut'];
+    public const array TRACE_VIEWS = ['consigne' => 'Instructions', 'messages' => 'Messages', 'outils' => 'Actions', 'reponse' => 'Réponse', 'brut' => 'Échange brut'];
 
     /** L'auteur d'une version enregistrée sans compte connecté. */
     public const string ANONYMOUS = 'écran';
@@ -175,18 +184,105 @@ final readonly class AdminController
         return $this->render('tools', 'tools', ['tools' => $this->screen->tools(), 'mcp_calls' => $this->screen->mcpCalls(), 'placements' => $this->screen->placements()]);
     }
 
-    public function settings(Request $request): Response
+    public function settings(Request $request, string $section = 'models'): Response
     {
         $this->guard();
+        $section = \array_key_exists($section, self::SECTIONS) ? $section : 'models';
+        $tab = self::SECTIONS[$section][1];
 
         if (!$request->isMethod('POST')) {
-            return $this->render('settings', 'settings', $this->screen->settingsView());
+            return $this->render('settings', $tab, $this->screen->settingsView() + ['section' => $section]);
         }
 
         $this->checkToken($request);
         $form = $request->request->all();
 
-        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView() + ['form' => $form, 'rejected' => $faults]);
+        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView() + ['form' => $form, 'rejected' => $faults, 'section' => $section], $tab, self::SECTIONS[$section][0]);
+    }
+
+    public function catalog(Request $request): Response
+    {
+        $this->guard();
+
+        return $this->render('catalog', 'catalog', $this->screen->catalogView(self::catalogFilters($request->query->all())));
+    }
+
+    public function catalogToggle(Request $request): Response
+    {
+        $this->guard();
+        $this->checkToken($request);
+        $form = $request->request->all();
+        $filters = self::catalogFilters($form);
+        $id = \is_string($form['id'] ?? null) ? $form['id'] : '';
+        $enable = '1' === ($form['enable'] ?? '');
+        [$document, $usedBy] = $this->screen->toggleModel($id, $enable);
+
+        if ('json' === $request->getPreferredFormat()) {
+            return $this->toggleAnswer($document, $usedBy, $id);
+        }
+
+        if ([] !== $usedBy) {
+            return $this->render('catalog', 'catalog', $this->screen->catalogView($filters) + ['refused' => ['model' => $id, 'by' => $usedBy]], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $this->save($document, null, 'catalog', fn (array $faults): array => $this->screen->catalogView($filters) + ['rejected' => $faults], 'catalog', 'synapse_admin_catalog', $filters);
+    }
+
+    /**
+     * La réponse à l'interrupteur du catalogue qui s'envoie sans recharger la page : l'état
+     * enregistré et la version en vigueur, ou la raison du refus.
+     *
+     * @param array<string, mixed> $document
+     * @param list<string>         $usedBy
+     */
+    private function toggleAnswer(array $document, array $usedBy, string $id): JsonResponse
+    {
+        if ([] !== $usedBy) {
+            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Modèles ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        try {
+            $this->editor->save($document, $this->author(), null);
+        } catch (SettingsRejected $rejected) {
+            return new JsonResponse(['message' => 'Les réglages sont refusés : '.implode(' ; ', $rejected->faults)], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $version = $this->screen->currentVersion();
+        $active = false;
+
+        foreach ((array) ($document['models'] ?? []) as $name => $model) {
+            $active = $active || $id === (\is_array($model) && \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name);
+        }
+
+        return new JsonResponse([
+            'active' => $active,
+            'version' => null === $version ? null : \sprintf('En vigueur : la version du %s, par %s.', $version['saved_at'], $version['author']),
+        ]);
+    }
+
+    /**
+     * Ce que le catalogue retient de la demande : la recherche, les filtres et le tri.
+     *
+     * @param array<array-key, mixed> $input
+     *
+     * @return array<string, string|list<string>>
+     */
+    private static function catalogFilters(array $input): array
+    {
+        $filters = [];
+        $abilities = array_values(array_filter((array) ($input['sait'] ?? []), static fn (mixed $each): bool => \is_string($each) && \array_key_exists($each, KnownModel::ABILITIES)));
+
+        if ([] !== $abilities) {
+            $filters['sait'] = array_values(array_unique($abilities));
+        }
+
+        foreach (['q', 'fournisseur', 'type', 'etat', 'tri', 'sens'] as $key) {
+            if (\is_string($input[$key] ?? null) && '' !== trim($input[$key])) {
+                $filters[$key] = mb_substr(trim($input[$key]), 0, 100);
+            }
+        }
+
+        return $filters;
     }
 
     public function document(Request $request): Response
@@ -233,15 +329,18 @@ final readonly class AdminController
             return $this->render('version', 'settings', [
                 'version' => AdminScreen::versionRow($version, $this->screen->isCurrent($version) ? $version : null),
                 'json' => AdminScreen::json($version->document),
+                'changes' => AdminScreen::changes($this->screen->currentDocument() ?? [], $version->document),
             ]);
         }
 
         $this->checkToken($request);
         $note = \sprintf('Retour aux réglages du %s.', $version->savedAt->format('d/m/Y à H:i'));
+        $changes = AdminScreen::changes($this->screen->currentDocument() ?? [], $version->document);
 
         return $this->save($version->document, $note, 'version', static fn (array $faults): array => [
             'version' => AdminScreen::versionRow($version, null),
             'json' => AdminScreen::json($version->document),
+            'changes' => $changes,
             'rejected' => $faults,
         ]);
     }
@@ -268,7 +367,7 @@ final readonly class AdminController
             $results[] = ['model' => $model, 'reason' => $reason, 'duration' => number_format((hrtime(true) - $started) / 1e9, 1, ',', ' ').' s'];
         }
 
-        return $this->render('settings', 'settings', $this->screen->settingsView() + ['probes' => $results]);
+        return $this->render('catalog', 'catalog', $this->screen->catalogView([]) + ['probes' => $results]);
     }
 
     private function guard(): void
@@ -296,16 +395,17 @@ final readonly class AdminController
     /**
      * @param array<string, mixed>                         $document
      * @param \Closure(list<string>): array<string, mixed> $again    ce que la page remontre quand les réglages sont refusés
+     * @param array<string, string|list<string>>           $query    ce que l'adresse de retour garde de la demande
      */
-    private function save(array $document, ?string $note, string $page, \Closure $again): Response
+    private function save(array $document, ?string $note, string $page, \Closure $again, string $tab = 'settings', string $route = 'synapse_admin_settings', array $query = []): Response
     {
         try {
             $this->editor->save($document, $this->author(), $note);
         } catch (SettingsRejected $rejected) {
-            return $this->render($page, 'settings', $again($rejected->faults), Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->render($page, $tab, $again($rejected->faults), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return new RedirectResponse($this->urls->generate('synapse_admin_settings', ['enregistre' => 1]));
+        return new RedirectResponse($this->urls->generate($route, ['enregistre' => 1] + $query));
     }
 
     private function author(): string

@@ -36,6 +36,13 @@ final class FeaturesTest extends TestCase
         self::assertSame([], $alwaysOn->choosable('anne'));
     }
 
+    public function testTheWordsAPersonReadsNameWakesInitiativesAndSpeakOfALimitNotACeiling(): void
+    {
+        self::assertSame('Les initiatives de l\'assistant', Feature::Wakes->label());
+        self::assertSame('Arrêté par une limite de dépense', \ArnaudMoncondhuy\Synapse\InitiativeOutcome::Braked->label());
+        self::assertStringNotContainsString('réveil', mb_strtolower(Feature::Wakes->label()));
+    }
+
     public function testSettingsSavedBeforeFeaturesExistedKeepEveryFeatureOn(): void
     {
         $before = SettingsSchema::normalize(['roles' => [], 'models' => []]);
@@ -58,6 +65,25 @@ final class FeaturesTest extends TestCase
         self::assertSame([], $features->allowed([Capability::WebSearch], 'anne'));
         self::assertSame([Capability::WebSearch], $features->allowed([Capability::WebSearch], 'paul'));
         self::assertSame([Capability::WebSearch], $features->allowed([Capability::WebSearch], null), 'un appel au nom de personne garde ce que l\'application demande');
+    }
+
+    public function testAToolIsOfferedUnlessTheAdminSwitchedItOffAndNamingNoToolSwitchesNothingOff(): void
+    {
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize(['roles' => [], 'models' => [], 'tools' => ['generate_image' => 'off', 'remember' => 'on']])));
+        $features = new Features($store, new InMemoryFeatureChoices());
+
+        self::assertFalse($features->toolOn('generate_image'));
+        self::assertTrue($features->toolOn('remember'));
+        self::assertTrue($features->toolOn('find_free_slots'), 'une action que les réglages ne nomment pas est proposée');
+        self::assertTrue(new Features(new InMemorySettingsStore(), new InMemoryFeatureChoices())->toolOn('generate_image'), 'sans réglages, rien n\'est coupé');
+    }
+
+    public function testAToolSettingOtherThanOnOrOffIsRefused(): void
+    {
+        $this->expectException(\Throwable::class);
+
+        SettingsSchema::normalize(['roles' => [], 'models' => [], 'tools' => ['generate_image' => 'choice']]);
     }
 
     /**

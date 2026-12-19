@@ -498,7 +498,7 @@ final class BundleTest extends TestCase
         $named = $this->command('synapse:wake');
         $named->execute(['--reveil' => 'matin']);
         self::assertSame(1, $named->getStatusCode());
-        self::assertStringContainsString('Aucun réveil ne s\'appelle « matin »', $named->getDisplay());
+        self::assertStringContainsString('Aucune initiative ne s\'appelle « matin »', $named->getDisplay());
     }
 
     public function testTheDelegateToolNeedsAHelperAndListsTheHelpersOfTheApplication(): void

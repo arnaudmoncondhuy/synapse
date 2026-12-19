@@ -100,6 +100,23 @@ final readonly class Chat
     }
 
     /**
+     * La personne a vu la dernière réponse du fil.
+     */
+    public function markRead(Conversation $conversation): Conversation
+    {
+        $current = $this->current($conversation);
+
+        if (!$current->hasUnread()) {
+            return $current;
+        }
+
+        $read = $current->read();
+        $this->conversations->update($read);
+
+        return $read;
+    }
+
+    /**
      * Le fil, s'il appartient à ce compte.
      */
     public function find(string $id, ?string $account): ?Conversation
@@ -456,7 +473,7 @@ final readonly class Chat
             $answer = $live->getReturn();
             $this->keep($conversation, $history, $answer->messages, $from);
             $this->markRun($conversation, $from, $answer->run(), $answer->sources);
-            $conversation = $conversation->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $from) : null);
+            $conversation = $conversation->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $from) : null)->unread($this->clock->now());
         } catch (\Throwable $failure) {
             if (!$decided) {
                 $conversation = $conversation->paused($paused);

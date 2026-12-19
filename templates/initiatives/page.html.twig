@@ -17,12 +17,12 @@
             <p class="app-muted">Aux moments prévus, l'assistant regarde pour vous, avec vos droits et sans rien changer. Chaque passage est ici : ce qu'il vous a écrit, ou pourquoi il s'est tu.</p>
         </div>
 
-        {% if not enabled %}<p class="app-alert" data-tone="info">Les réveils sont coupés : l'assistant ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
+        {% if not enabled %}<p class="app-alert" data-tone="info">Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
 
         {% if initiatives is empty %}
             <div class="app-empty">
                 <p class="app-empty-title">Rien encore</p>
-                <p>Le premier passage d'un réveil s'inscrira ici, qu'il vous écrive ou non.</p>
+                <p>Le premier passage d'une initiative s'inscrira ici, qu'il vous écrive ou non.</p>
             </div>
         {% else %}
             <div class="app-card">

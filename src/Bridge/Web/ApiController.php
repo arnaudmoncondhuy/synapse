@@ -78,7 +78,7 @@ final readonly class ApiController
                 'minimum' => self::MINIMUM,
                 'subject' => $view->subject,
                 'voice' => $view->voice,
-                'wakeWord' => $view->wakeWord,
+                'voiceConversation' => $view->voiceConversation,
                 'paces' => array_map(static fn (PaceChoice $pace): array => ['key' => $pace->key, 'label' => $pace->label, 'chosen' => $pace->chosen, 'europe' => $pace->europe], $view->paces),
                 'openings' => array_map(static fn (\ArnaudMoncondhuy\Synapse\ChatOpening $opening): array => ['label' => $opening->label, 'message' => $opening->message], $view->openings),
                 'abilities' => $view->abilities,
@@ -264,7 +264,7 @@ final readonly class ApiController
             try {
                 $sound = $this->speaker->say(self::string($this->body($request), 'text'), new CallContext($account));
             } catch (CeilingReached) {
-                throw new Refused(Response::HTTP_TOO_MANY_REQUESTS, 'La lecture à voix haute a atteint son plafond de dépense.');
+                throw new Refused(Response::HTTP_TOO_MANY_REQUESTS, 'La lecture à voix haute a atteint sa limite de dépense.');
             } catch (Refused $refused) {
                 throw $refused;
             } catch (\Throwable $failure) {

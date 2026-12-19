@@ -25,5 +25,6 @@
         <field name="doingSince" type="datetime_immutable" column="doing_since" nullable="true"/>
         <field name="paused" type="json" column="paused" nullable="true"/>
         <field name="pace" type="string" column="pace" length="32" nullable="true"/>
+        <field name="unreadSince" type="datetime_immutable" column="unread_since" nullable="true"/>
     </entity>
 </doctrine-mapping>

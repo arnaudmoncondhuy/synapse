@@ -250,6 +250,27 @@
     min-height: 0;
 }
 
+/* Un fil tient sur une ligne, coupée au bout de la place, sans date ni gras. */
+.synapse-list .app-nav-item {
+    font-weight: 400;
+}
+
+.synapse-unread-dot {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-left: var(--app-space-xs);
+    border-radius: 50%;
+    background: var(--app-accent);
+    vertical-align: middle;
+}
+
+.synapse-list-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* Derrière son bouton, la liste s'ouvre par-dessus le fil, sans le pousser. */
 .synapse-list-drawer {
     position: relative;

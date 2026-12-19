@@ -4,7 +4,7 @@
 
 {% block synapse_admin %}
     {% set kept = filter|filter(value => value != '') %}
-    {% set narrowing = {usage: 'Usage', modele: 'Modèle', compte: 'Compte', issue: 'Issue', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
+    {% set narrowing = {usage: 'Activité', modele: 'Modèle', compte: 'Personne', issue: 'Résultat', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
 
     <div class="synapse-toolbar">
         <form method="get" action="{{ path('synapse_admin_calls') }}" data-controller="autosubmit">
@@ -21,7 +21,7 @@
                 <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_calls') }}">
                     {% if by_run %}<input type="hidden" name="vue" value="reponses">{% endif %}
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-calls-purpose">Usage</label>
+                        <label class="app-field-label" for="synapse-calls-purpose">Activité</label>
                         <select id="synapse-calls-purpose" name="usage">
                             <option value="">Tous</option>
                             {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|replace({'.': ' · '}) }}</option>{% endfor %}
@@ -35,14 +35,14 @@
                         </select>
                     </div>
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-calls-outcome">Issue</label>
+                        <label class="app-field-label" for="synapse-calls-outcome">Résultat</label>
                         <select id="synapse-calls-outcome" name="issue">
                             <option value="">Toutes</option>
                             {% for value, label in outcomes %}<option value="{{ value }}"{% if value == filter.issue %} selected{% endif %}>{{ label }}</option>{% endfor %}
                         </select>
                     </div>
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-calls-account">Compte</label>
+                        <label class="app-field-label" for="synapse-calls-account">Personne</label>
                         <input id="synapse-calls-account" name="compte" value="{{ filter.compte }}" placeholder="Tous">
                     </div>
                     <div class="app-field">
@@ -62,16 +62,16 @@
         {% if tracing %}
             <form class="synapse-toolbar-end" method="post" action="{{ path('synapse_admin_erase_traces') }}"
                   data-controller="confirm" data-action="submit->confirm#ask"
-                  data-confirm-question-value="Effacer les traces de tous les appels ? Le journal reste, mais la consigne, les messages et les réponses de chaque appel ne se reliront plus.">
+                  data-confirm-question-value="Effacer le contenu de tous les échanges ? Le journal des appels reste, mais les instructions, les messages et les réponses de chaque appel ne se reliront plus.">
                 <input type="hidden" name="_token" value="{{ synapse_token }}">
-                <button class="app-btn" type="submit" data-variant="subtle" data-tone="danger" data-size="sm">Effacer les traces</button>
+                <button class="app-btn" type="submit" data-variant="subtle" data-tone="danger" data-size="sm">Effacer le contenu des échanges</button>
             </form>
         {% endif %}
     </div>
 
     {% if erased is not null %}
         <div class="app-alert" data-tone="success" role="status">
-            <p>{{ erased == 0 ? 'Il n\'y avait aucune trace à effacer.' : (erased == 1 ? 'Une trace effacée' : erased ~ ' traces effacées') ~ (erased > 0 ? ' : le journal des appels reste.' : '') }}</p>
+            <p>{{ erased == 0 ? 'Il n\'y avait aucun contenu à effacer.' : (erased == 1 ? 'Un échange effacé' : erased ~ ' échanges effacés') ~ (erased > 0 ? ' : le journal des appels reste.' : '') }}</p>
         </div>
     {% endif %}
 
@@ -88,11 +88,11 @@
                     <thead>
                         <tr>
                             <th scope="col">Quand</th>
-                            <th scope="col">Usage et compte</th>
+                            <th scope="col">Activité et personne</th>
                             <th scope="col" data-numeric>Appels</th>
                             <th scope="col" data-numeric>Durée</th>
                             <th scope="col" data-numeric>Coût</th>
-                            <th scope="col"><span class="app-sr-only">Issue</span></th>
+                            <th scope="col"><span class="app-sr-only">Résultat</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -103,7 +103,7 @@
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.calls }} appel{{ run.calls > 1 ? 's' : '' }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.duration }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ run.spent }}</td>
-                                <td>{% if run.failed %}<span class="app-badge" data-tone="{{ run.answered ? 'warning' : 'danger' }}">{{ run.answered ? run.failed ~ ' échec' ~ (run.failed > 1 ? 's' : '') ~ ' en route' : 'sans réponse' }}</span>{% endif %}</td>
+                                <td>{% if run.failed %}<span class="app-badge" data-tone="{{ run.answered ? 'warning' : 'danger' }}">{{ run.answered ? run.failed ~ ' échec' ~ (run.failed > 1 ? 's' : '') ~ ' en route' : 'n\'a pas abouti' }}</span>{% endif %}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -123,11 +123,11 @@
                     <thead>
                         <tr>
                             <th scope="col">Quand</th>
-                            <th scope="col">Usage et modèle</th>
+                            <th scope="col">Activité et modèle</th>
                             <th scope="col" data-numeric>Durée</th>
-                            <th scope="col" class="synapse-nowrap" data-numeric>Tokens <abbr title="lus, puis écrits">lus → écrits</abbr></th>
+                            <th scope="col" class="synapse-nowrap" data-numeric>Texte <abbr title="envoyé au modèle, puis reçu de lui, en tokens (morceaux de mots)">envoyé → reçu</abbr></th>
                             <th scope="col" data-numeric>Coût</th>
-                            <th scope="col"><span class="app-sr-only">Issue</span></th>
+                            <th scope="col"><span class="app-sr-only">Résultat</span></th>
                         </tr>
                     </thead>
                     <tbody>

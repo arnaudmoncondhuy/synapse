@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
+use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\LeavesNoTrace;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\MissingReport;
@@ -20,8 +21,13 @@ use Symfony\Component\Uid\Uuid;
  */
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('report_missing', 'Signale ce qui t\'a manqué pour aider la personne : un outil, une donnée ou un geste que tu n\'as pas. Dis en une ou deux phrases ce qui manquait et à quoi cela aurait servi, sans recopier de donnée personnelle. Le signalement est relu pour améliorer l\'application ; il ne règle rien tout de suite, et ne remplace pas ta réponse.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, openWorldHint: false))]
-final readonly class ReportMissingTool implements LeavesNoTrace
+final readonly class ReportMissingTool implements LeavesNoTrace, Labeled
 {
+    public static function label(): string
+    {
+        return 'Signaler ce qui manque';
+    }
+
     public function __construct(
         private MissingReports $reports,
         private RunScope $scope,

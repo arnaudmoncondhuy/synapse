@@ -1,0 +1,103 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Editing;
+
+/**
+ * Un modèle que le paquet sait décrire : son nom chez le fournisseur, de quoi il sert, et ses prix
+ * par million de tokens, datés comme ceux des réglages.
+ */
+final readonly class KnownModel
+{
+    public const string TEXT = 'text';
+
+    public const string IMAGE = 'image';
+
+    public const string VOICE = 'voice';
+
+    /** Ce qu'un modèle peut savoir faire, pour chaque marque, son nom lisible. */
+    public const array ABILITIES = [
+        'image' => 'lit les images',
+        'pdf' => 'lit les PDF',
+        'audio' => 'écoute l\'audio',
+        'video' => 'regarde la vidéo',
+        'tools' => 'utilise les actions',
+        'thinking' => 'réfléchit',
+        'structured' => 'répond en forme imposée',
+    ];
+
+    /**
+     * Le dessin de chaque compétence, par son nom dans les icônes du paquet.
+     */
+    public const array ABILITY_ICONS = [
+        'image' => 'eye',
+        'pdf' => 'file-text',
+        'audio' => 'audio-lines',
+        'video' => 'video',
+        'tools' => 'wrench',
+        'thinking' => 'brain',
+        'structured' => 'braces',
+    ];
+
+    /**
+     * @param non-empty-string                                                                      $id        le nom du modèle, tel que le fournisseur le connaît
+     * @param 'anthropic'|'google'                                                                  $maker     qui l'a fait
+     * @param 'claude'|'gemini'                                                                     $family    la famille de ses réglages
+     * @param self::TEXT|self::IMAGE|self::VOICE                                                    $kind      ce qu'il produit
+     * @param non-empty-list<array{since: string, input: float, output: float, cache_read?: float}> $prices    en USD par million de tokens
+     * @param ?string                                                                               $note      ce qu'un prix ne dit pas
+     * @param list<string>                                                                          $abilities les clés de ABILITIES que le modèle sait faire ; vide : on ne sait pas
+     * @param ?int                                                                                  $context   le nombre de tokens qu'on peut lui envoyer d'un coup, quand on le sait
+     * @param ?string                                                                               $retires   le jour (AAAA-MM-JJ) où le fournisseur le retire, quand il l'a annoncé
+     */
+    public function __construct(
+        public string $id,
+        public string $label,
+        public string $maker,
+        public string $family,
+        public string $kind,
+        public array $prices,
+        public ?string $note = null,
+        public array $abilities = [],
+        public ?int $context = null,
+        public ?string $retires = null,
+    ) {
+    }
+
+    /**
+     * @return array<string, string> ce que le modèle sait faire : la clé de la compétence et son nom lisible
+     */
+    public function abilityLabels(): array
+    {
+        $labels = [];
+
+        foreach ($this->abilities as $ability) {
+            $labels[$ability] = self::ABILITIES[$ability] ?? $ability;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * L'entrée des réglages pour ce modèle servi par la plateforme donnée.
+     *
+     * @return array<string, mixed>
+     */
+    public function entry(string $platform): array
+    {
+        $entry = ['model' => $this->id, 'platform' => $platform, 'family' => $this->family, 'region' => 'global'];
+
+        if (self::VOICE === $this->kind) {
+            $entry['voice'] = 'Sulafat';
+        }
+
+        if (null !== $this->retires) {
+            $entry['retires'] = $this->retires;
+        }
+
+        $entry['prices'] = array_map(static fn (array $price): array => ['currency' => 'USD'] + $price, $this->prices);
+
+        return $entry;
+    }
+}

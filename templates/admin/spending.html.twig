@@ -9,7 +9,7 @@
 
 {% block synapse_admin %}
     {% set kept = filter|filter(value => value != '') %}
-    {% set narrowing = {modele: 'Modèle', usage: 'Usage', compte: 'Compte'}|filter((label, key) => filter[key] != '') %}
+    {% set narrowing = {modele: 'Modèle', usage: 'Activité', compte: 'Personne'}|filter((label, key) => filter[key] != '') %}
     {% set quick = periods|filter(period => period.value not in ['mois', 'dates']) %}
     {% set other = filter.periode in ['mois', 'dates'] %}
 
@@ -71,14 +71,14 @@
                         </select>
                     </div>
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-spending-purpose">Usage</label>
+                        <label class="app-field-label" for="synapse-spending-purpose">Activité</label>
                         <select id="synapse-spending-purpose" name="usage">
                             <option value="">Tous</option>
                             {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|replace({'.': ' · '}) }}</option>{% endfor %}
                         </select>
                     </div>
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-spending-account">Compte</label>
+                        <label class="app-field-label" for="synapse-spending-account">Personne</label>
                         <input id="synapse-spending-account" name="compte" value="{{ filter.compte }}" placeholder="Tous">
                     </div>
                     <button class="app-btn" type="submit">Filtrer</button>
@@ -108,12 +108,12 @@
         <div class="app-stat">
             <p class="app-stat-label">Appels</p>
             <p class="app-stat-value app-tabular-nums">{{ calls }}</p>
-            <p class="app-stat-hint">{% if failed %}<a href="{{ path('synapse_admin_calls', {issue: 'failed', usage: filter.usage}|filter(value => value != '')) }}">dont {{ failed }} sans réponse</a>{% else %}tous ont eu leur réponse{% endif %}</p>
+            <p class="app-stat-hint">{% if failed %}<a href="{{ path('synapse_admin_calls', {issue: 'failed', usage: filter.usage}|filter(value => value != '')) }}">dont {{ failed }} n'ont pas abouti</a>{% else %}tous ont abouti{% endif %}</p>
         </div>
         <div class="app-stat">
             <p class="app-stat-label">Un appel coûte</p>
             <p class="app-stat-value app-tabular-nums">{{ per_call ?? '—' }}</p>
-            <p class="app-stat-hint">en moyenne{% if cached %}, dont {{ cached }} % de l'envoi relu dans le cache, à prix réduit{% endif %}</p>
+            <p class="app-stat-hint">en moyenne{% if cached %}, dont {{ cached }} % du texte envoyé déjà gardé en mémoire par le modèle, à prix réduit{% endif %}</p>
         </div>
         {% if monthly %}
             <div class="app-stat">
@@ -134,7 +134,7 @@
         <div class="synapse-toolbar" data-spread>
             <div>
                 <h2 class="app-card-title">Dans le temps</h2>
-                <p class="app-card-meta">{{ hourly ? 'Heure par heure' : 'Jour par jour' }}.{% if line %} La ligne marque le plafond du jour, {{ ceiling }} ; un jour qui l'atteint passe en rouge.{% endif %}</p>
+                <p class="app-card-meta">{{ hourly ? 'Heure par heure' : 'Jour par jour' }}.{% if line %} La ligne marque la limite du jour, {{ ceiling }} ; un jour qui l'atteint passe en rouge.{% endif %}</p>
             </div>
             <form method="get" action="{{ path('synapse_admin_spending') }}" data-controller="autosubmit">
                 {{ _self.keep(filter, ['periode', 'mois', 'du', 'au', 'modele', 'usage', 'compte']) }}
@@ -166,7 +166,7 @@
                             </li>
                         {% endfor %}
                     </ol>
-                    {% if line %}<div class="app-chart-line" data-tone="danger" style="--app-chart-value: {{ line }}%"><span>plafond</span></div>{% endif %}
+                    {% if line %}<div class="app-chart-line" data-tone="danger" style="--app-chart-value: {{ line }}%"><span>limite</span></div>{% endif %}
                 </div>
                 <figcaption class="app-sr-only">{{ measures[filter.mesure]|capitalize }}, {{ hourly ? 'heure par heure' : 'jour par jour' }}, du {{ since }} au {{ until }}.</figcaption>
             </figure>
@@ -188,7 +188,7 @@
                                     <tr>
                                         <td data-slot="title">{% if narrowed is not empty %}<a href="{{ path('synapse_admin_spending', kept|merge(narrowed)) }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td>
                                         <td class="synapse-share" data-slot="detail"><div class="app-progress" style="--app-progress: {{ row.percent }}%" role="presentation"></div></td>
-                                        <td class="synapse-nowrap" data-numeric>{{ row.calls }} {{ row.calls > 1 ? 'appels' : 'appel' }}{% if row.failed %}, {{ row.failed }} sans réponse{% endif %}</td>
+                                        <td class="synapse-nowrap" data-numeric>{{ row.calls }} {{ row.calls > 1 ? 'appels' : 'appel' }}{% if row.failed %}, {{ row.failed }} n'ont pas abouti{% endif %}</td>
                                         <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ row.spent }}</td>
                                     </tr>
                                 {% endfor %}
@@ -201,14 +201,14 @@
 
         {% set alone = breakdowns|filter(breakdown => breakdown.rows|length == 1) %}
         {% if alone is not empty %}
-            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à un compte.' : breakdown.alone ~ ' sur la période : ' ~ breakdown.rows[0].key|replace({'.': ' · '}) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
+            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à une personne.' : breakdown.alone ~ ' sur la période : ' ~ breakdown.rows[0].key|replace({'.': ' · '}) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
         {% endif %}
 
         {% if failures is not empty %}
             <section class="app-card">
                 <div>
-                    <h2 class="app-card-title">Pourquoi des appels n'ont pas eu de réponse</h2>
-                    <p class="app-card-meta">Un appel sans réponse ne se paie pas. <a href="{{ path('synapse_admin_calls', {issue: 'failed'}) }}">Voir les appels échoués</a></p>
+                    <h2 class="app-card-title">Pourquoi des appels n'ont pas abouti</h2>
+                    <p class="app-card-meta">Un appel qui n'a pas abouti ne se paie pas. <a href="{{ path('synapse_admin_calls', {issue: 'failed'}) }}">Voir les appels échoués</a></p>
                 </div>
                 <div class="app-table-wrap">
                     <table class="app-table" data-stack>

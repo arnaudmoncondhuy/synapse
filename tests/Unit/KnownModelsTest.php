@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
+
+use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
+use PHPUnit\Framework\TestCase;
+
+final class KnownModelsTest extends TestCase
+{
+    public function testEveryKnownModelHasAUniqueNameAPositivePriceAndADatedPriceListInOrder(): void
+    {
+        $ids = array_map(static fn (KnownModel $model): string => $model->id, KnownModels::all());
+
+        self::assertSame($ids, array_values(array_unique($ids)), 'un nom ne figure qu\'une fois');
+
+        foreach (KnownModels::all() as $model) {
+            self::assertContains($model->kind, [KnownModel::TEXT, KnownModel::IMAGE, KnownModel::VOICE], $model->id);
+            $since = array_column($model->prices, 'since');
+            $sorted = $since;
+            sort($sorted);
+            self::assertSame($sorted, $since, $model->id.' : les prix se suivent par date');
+
+            foreach ($model->prices as $price) {
+                self::assertGreaterThan(0, $price['input'], $model->id);
+                self::assertGreaterThan(0, $price['output'], $model->id);
+            }
+        }
+    }
+
+    public function testTheEntryForTheSettingsCarriesTheModelNameThePlatformTheFamilyAndTheUsdPrices(): void
+    {
+        $entry = KnownModels::find('claude-haiku-5-5')?->entry('app.anthropic');
+
+        self::assertSame('claude-haiku-5-5', $entry['model'] ?? null);
+        self::assertSame('app.anthropic', $entry['platform'] ?? null);
+        self::assertSame('claude', $entry['family'] ?? null);
+        self::assertSame('USD', $entry['prices'][0]['currency'] ?? null);
+        self::assertSame(0.10, $entry['prices'][0]['input'] ?? null);
+        self::assertArrayNotHasKey('voice', $entry);
+        self::assertSame('Sulafat', KnownModels::find('gemini-3.8-flash-tts')?->entry('p')['voice'] ?? null, 'un modèle de voix a une voix');
+        self::assertNull(KnownModels::find('modele-inconnu'));
+    }
+
+    public function testTheAbilitiesOfAModelAreKnownWordsAndAnEmptyListMeansWeDoNotKnow(): void
+    {
+        foreach (KnownModels::all() as $model) {
+            foreach ($model->abilities as $ability) {
+                self::assertArrayHasKey($ability, KnownModel::ABILITIES, $model->id);
+            }
+        }
+
+        self::assertContains('lit les images', KnownModels::find('claude-haiku-5-5')?->abilityLabels() ?? []);
+        self::assertSame([], KnownModels::find('gemini-3.8-flash-tts')?->abilityLabels(), 'un modèle dont on ignore les compétences n\'en affiche aucune');
+        self::assertSame(['image', 'pdf', 'audio', 'video', 'tools', 'thinking', 'structured'], array_keys(KnownModels::find('gemini-4-carbon')?->abilityLabels() ?? []));
+        self::assertArrayNotHasKey('video', KnownModels::find('claude-fable-5-2')?->abilityLabels() ?? [], 'aucun modèle Claude ne regarde la vidéo');
+    }
+
+    public function testNoPromotionIsCountedInTheListAndTheFullPriceIsKept(): void
+    {
+        foreach (['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash'] as $id) {
+            $prices = KnownModels::find($id)->prices ?? [];
+
+            self::assertCount(1, $prices, $id);
+            self::assertSame(1.5, $prices[0]['input'], $id);
+            self::assertSame(7.5, $prices[0]['output'], $id);
+        }
+    }
+
+    public function testARetirementAnnouncedByTheProviderTravelsWithTheModelIntoTheSettings(): void
+    {
+        $model = KnownModels::find('claude-opus-4-5');
+
+        self::assertNotNull($model);
+        self::assertSame('2027-01-22', $model->retires);
+        self::assertSame('2027-01-22', $model->entry('platform')['retires'] ?? null);
+        self::assertArrayNotHasKey('retires', KnownModels::find('claude-opus-5-5')?->entry('platform') ?? []);
+    }
+}

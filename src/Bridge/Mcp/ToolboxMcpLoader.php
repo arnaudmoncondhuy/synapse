@@ -56,7 +56,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         foreach ($this->tools->getTools() as $tool) {
             $class = $tool->getReference()->getClass();
 
-            if (is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class)) {
+            if (is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class) || false === $this->features?->toolOn($tool->getName())) {
                 continue;
             }
 

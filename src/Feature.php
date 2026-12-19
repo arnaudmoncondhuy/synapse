@@ -19,6 +19,9 @@ enum Feature: string
     /** La personne dicte son message, et entend la réponse. */
     case Voice = 'voice';
 
+    /** Après une réponse lue à voix haute, le micro se rouvre pour attendre la suite. */
+    case VoiceConversation = 'voice_conversation';
+
     /** L'assistant relit les notes retenues, et propose d'en retenir de nouvelles. */
     case Memory = 'memory';
 
@@ -31,8 +34,9 @@ enum Feature: string
             self::WebSearch => 'Recherche sur internet',
             self::Openings => 'Pistes pour commencer',
             self::Voice => 'La voix',
+            self::VoiceConversation => 'La conversation vocale',
             self::Memory => 'La mémoire',
-            self::Wakes => 'Les réveils',
+            self::Wakes => 'Les initiatives de l\'assistant',
         };
     }
 
@@ -42,6 +46,7 @@ enum Feature: string
             self::WebSearch => 'L\'assistant peut chercher sur internet pour répondre, là où l\'application le lui permet.',
             self::Openings => 'Une discussion pas encore commencée propose quelques questions à poser.',
             self::Voice => 'Dicter son message au micro, et entendre une phrase de la réponse, lue à voix haute.',
+            self::VoiceConversation => 'Après une réponse lue à voix haute, le micro se rouvre tout seul pour attendre votre suite, jusqu\'à un silence.',
             self::Memory => 'L\'assistant relit ce qui a été retenu, et propose de retenir ce qui servira encore ; rien ne se retient sans votre accord.',
             self::Wakes => 'L\'assistant regarde de lui-même, aux moments prévus, et vous écrit quand quelque chose mérite d\'être dit ; il ne fait alors que lire.',
         };
@@ -55,7 +60,7 @@ enum Feature: string
         return match ($this) {
             self::WebSearch => Capability::WebSearch,
             self::Voice => Capability::SpeechOutput,
-            self::Openings, self::Memory, self::Wakes => null,
+            self::Openings, self::VoiceConversation, self::Memory, self::Wakes => null,
         };
     }
 }

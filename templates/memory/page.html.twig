@@ -11,12 +11,12 @@
 #}
 {% extends synapse_layout %}
 
-{% block title %}Ce que l'assistant retient{% endblock %}
+{% block title %}Mémoire{% endblock %}
 
 {% block body %}
     <div class="app-stack">
         <div>
-            <h1>Ce que l'assistant retient</h1>
+            <h1>Mémoire</h1>
             <p class="app-muted">L'assistant relit ces notes à chaque réponse et les prend pour acquises. Il en propose quand une chose servira encore ; rien ne se retient sans votre accord.</p>
         </div>
 
@@ -30,7 +30,7 @@
             <div class="app-field">
                 <label class="app-field-label" for="synapse-memory-text">Une note à retenir</label>
                 <textarea id="synapse-memory-text" name="text" rows="2" maxlength="{{ max_length }}" required aria-describedby="synapse-memory-hint"></textarea>
-                <span class="app-field-hint" id="synapse-memory-hint">Pour vous seul, dans tous vos fils. Une ou deux phrases qui se comprennent seules.</span>
+                <span class="app-field-hint" id="synapse-memory-hint">Pour vous seul, dans toutes vos conversations. Une ou deux phrases qui se comprennent seules.</span>
             </div>
             <div class="app-row"><button class="app-btn" data-variant="primary" type="submit">Retenir</button></div>
         </form>

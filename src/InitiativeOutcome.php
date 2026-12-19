@@ -30,7 +30,7 @@ enum InitiativeOutcome: string
             self::Spoke => 'A écrit',
             self::Silent => 'S\'est tu',
             self::Nothing => 'Rien à regarder',
-            self::Braked => 'Arrêté par un plafond',
+            self::Braked => 'Arrêté par une limite de dépense',
             self::Failed => 'Échec',
         };
     }

@@ -4,7 +4,7 @@
     },
     "roles": {
         "voice": {
-            "model": "demo-voice"
+            "model": "gemini-voix"
         },
         "light": {
             "model": "claude-haiku"
@@ -18,23 +18,10 @@
             "thinking": "high"
         },
         "image": {
-            "model": "demo-image"
+            "model": "gemini-image"
         }
     },
     "models": {
-        "demo-voice": {
-            "platform": "demo.platform",
-            "family": "gemini",
-            "voice": "Sulafat",
-            "prices": [
-                {
-                    "since": "2026-01-01",
-                    "currency": "USD",
-                    "input": 0.5,
-                    "output": 10.0
-                }
-            ]
-        },
         "claude-haiku": {
             "model": "claude-haiku-5-5",
             "platform": "demo.anthropic",
@@ -69,22 +56,26 @@
                 }
             ]
         },
-        "demo-model": {
+        "gemini-voix": {
+            "model": "gemini-3.8-flash-tts",
             "platform": "demo.platform",
-            "family": "claude",
+            "family": "gemini",
+            "region": "global",
+            "voice": "Sulafat",
             "prices": [
                 {
                     "since": "2026-01-01",
                     "currency": "USD",
-                    "input": 1.0,
-                    "output": 5.0,
-                    "search": 10.0
+                    "input": 0.5,
+                    "output": 10.0
                 }
             ]
         },
-        "demo-image": {
+        "gemini-image": {
+            "model": "gemini-3.1-flash-image",
             "platform": "demo.platform",
             "family": "gemini",
+            "region": "global",
             "prices": [
                 {
                     "since": "2026-01-01",

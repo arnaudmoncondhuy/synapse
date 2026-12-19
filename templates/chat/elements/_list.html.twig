@@ -21,8 +21,8 @@
                    data-action="synapse-chat#open" data-conversation="{{ conversation.id }}"
                    {%- if chat.conversation and chat.conversation.id == conversation.id %} aria-current="page"{% endif %}>
                     <div class="app-chat-summary">
-                        <p class="app-nav-label">{{ conversation.title ?: 'Sans titre' }}</p>
-                        <p class="app-chat-preview"><time datetime="{{ conversation.lastActiveAt|date('c') }}">{{ conversation.lastActiveAt|date('d/m/Y H:i') }}</time></p>
+                        <p class="app-nav-label synapse-list-title">{{ conversation.title ?: 'Sans titre' }}
+                            {%- if conversation.hasUnread and not (chat.conversation and chat.conversation.id == conversation.id) %} <span class="synapse-unread-dot" data-synapse-part="unread" role="img" aria-label="Réponse non lue"></span>{% endif %}</p>
                     </div>
                 </a>
             {% endfor %}

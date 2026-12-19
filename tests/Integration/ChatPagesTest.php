@@ -37,9 +37,12 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManager;
 use Symfony\Component\Uid\Uuid;
+use Twig\Environment;
 
 final class ChatPagesTest extends TestCase
 {
@@ -354,6 +357,25 @@ final class ChatPagesTest extends TestCase
         self::assertSame(403, $this->statusCode());
     }
 
+    public function testAThreadWithAnUnreadAnswerWearsABadgeUntilThePersonOpensIt(): void
+    {
+        $waiting = $this->thread('anne', 'Réponse en attente');
+        $open = $this->thread('anne', 'Déjà ouvert');
+        $conversations = $this->service('test.conversations', Conversations::class);
+        $conversations->update($waiting->unread(new \DateTimeImmutable()));
+        $conversations->update($open->unread(new \DateTimeImmutable('-1 hour')));
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $open->id]);
+        $crawler = $this->browser->getCrawler();
+        self::assertGreaterThan(0, $crawler->filter('[data-conversation="'.$waiting->id.'"] [data-synapse-part="unread"]')->count(), 'le fil en attente porte la pastille');
+        self::assertCount(0, $crawler->filter('[data-conversation="'.$open->id.'"] [data-synapse-part="unread"]'), 'le fil ouvert n\'en porte pas');
+        self::assertNull($this->chat()->find($open->id, 'anne')?->unreadSince, 'ouvrir le fil vaut lecture');
+
+        $this->browser->request('GET', '/assistant/', ['conversation' => $waiting->id]);
+        $this->browser->request('GET', '/assistant/', ['conversation' => $open->id]);
+        self::assertCount(0, $this->browser->getCrawler()->filter('[data-synapse-part="unread"]'));
+    }
+
     public function testAThreadStillBeingAnsweredShowsItsStepAndOneLongGoneDoesNot(): void
     {
         $thread = $this->thread('anne', 'En cours');
@@ -387,7 +409,7 @@ final class ChatPagesTest extends TestCase
         $traces = $this->browser->getCrawler()->filter('.app-chat-trace');
 
         self::assertCount(1, $traces, 'une réponse faite sans outil n\'a pas de bilan');
-        self::assertSame('2 outils utilisés · 1 a échoué', trim($traces->filter('summary')->text()));
+        self::assertSame('2 actions utilisées · 1 a échoué', trim($traces->filter('summary')->text()));
         self::assertSame(['Je regarde la fiche', 'Je regarde la fiche a échoué'], $traces->filter('li')->each(static fn ($line): string => trim(preg_replace('/\s+/', ' ', $line->text()) ?? '')));
         self::assertStringNotContainsString('SQLSTATE', $this->content());
     }
@@ -545,6 +567,29 @@ final class ChatPagesTest extends TestCase
         self::assertSame(['Pistes pour commencer'], $this->browser->getCrawler()->filter('.app-check[data-variant="switch"]')->each(static fn ($switch): string => trim($switch->text())), 'ni la voix ni la mémoire : l\'application ne les offre pas');
     }
 
+    public function testTheSidebarMarksTheCurrentPageOnEveryAssistantPage(): void
+    {
+        $stack = $this->service('test.request_stack', RequestStack::class);
+        $twig = $this->service('test.twig', Environment::class);
+        $render = static fn (): string => $twig->createTemplate("{{ include('@Synapse/navigation/_sidebar.html.twig', {application_label: 'Atelier', application_items: [{label: 'Réparations', href: '/reparations', current: false}], offers: {memory: true, initiatives: true, admin: true}}) }}")->render();
+        $current = static function (string $html): array {
+            preg_match_all('#<a class="app-nav-item" href="[^"]*" aria-current="page"><span class="app-nav-label">([^<]*)</span>#', $html, $found);
+
+            return $found[1];
+        };
+
+        foreach (['synapse_chat' => 'Conversation', 'synapse_chat_memory' => 'Mémoire', 'synapse_chat_features' => 'Mes fonctions', 'synapse_chat_initiatives' => 'Initiatives', 'synapse_chat_usage' => 'Ma consommation', 'synapse_admin_calls' => 'Suivi de l\'IA'] as $route => $label) {
+            $stack->push(new Request(attributes: ['_route' => $route]));
+            $html = $render();
+            $stack->pop();
+
+            self::assertSame([$label], $current($html), 'une seule entrée porte la marque de la page courante : '.$route);
+        }
+
+        self::assertStringContainsString('Mon assistant', $html);
+        self::assertStringContainsString('Administration', $html);
+    }
+
     public function testEachThreadKeepsThePaceItsPersonChoseAndHerNextThreadStartsWithIt(): void
     {
         $paces = ['rapide' => ['label' => 'Rapide', 'role' => 'light'], 'precise' => ['label' => 'Précise', 'role' => 'strong']];
@@ -559,7 +604,7 @@ final class ChatPagesTest extends TestCase
         self::assertSame(200, $this->statusCode());
         $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
         self::assertSame('precise', $this->chat()->find($id, 'anne')?->pace);
-        self::assertSame('scripted-strong', $this->service('test.call_log', CallLog::class)->search(new CallQuery(), 1)[0]->model ?? null, 'le modèle du rôle de l\'allure a répondu');
+        self::assertSame('scripted-strong-5-5', $this->service('test.call_log', CallLog::class)->search(new CallQuery(), 1)[0]->model ?? null, 'le modèle du rôle de l\'allure a répondu');
 
         $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'conversation' => $id, 'message' => 'Encore', 'pace' => 'inventee']);
         self::assertSame('precise', $this->chat()->find($id, 'anne')?->pace, 'une allure que les réglages ne déclarent pas ne change rien');
@@ -656,16 +701,16 @@ final class ChatPagesTest extends TestCase
         self::assertStringContainsString('Rien encore', $this->content());
     }
 
-    public function testHandsFreeIsOfferedOnlyWithTheVoiceAndListensForTheWordTheApplicationChose(): void
+    public function testOneMicrophoneListensAndWritesAndOffersTheVoiceConversationOnlyWhenItIsOn(): void
     {
         $this->kernel->shutdown();
-        $this->boot(['purposes' => VoicePurpose::class, 'speech_purpose' => 'speech', 'chat' => ['wake_word' => 'Synapse']]);
+        $this->boot(['purposes' => VoicePurpose::class, 'speech_purpose' => 'speech']);
 
         $this->browser->request('GET', '/assistant/', ['fresh' => 1]);
         $crawler = $this->browser->getCrawler();
-        self::assertCount(1, $crawler->filter('[data-synapse-chat-target="micButton"]'));
-        self::assertSame('Synapse', $crawler->filter('[data-synapse-chat-target="handsFreeButton"]')->attr('data-wake-word'));
-        self::assertStringContainsString('dites « Synapse »', (string) $crawler->filter('[data-synapse-chat-target="handsFreeButton"]')->attr('aria-label'));
+        self::assertCount(1, $crawler->filter('[data-synapse-chat-target="micButton"]'), 'un seul bouton de voix');
+        self::assertCount(0, $crawler->filter('[data-synapse-chat-target="handsFreeButton"]'));
+        self::assertSame('1', $crawler->filter('[data-synapse-chat-target="micButton"]')->attr('data-conversation'));
     }
 
     public function testAQuestionOfTheAssistantStaysInTheThreadAndOnlyTheLastOneOffersItsChoices(): void

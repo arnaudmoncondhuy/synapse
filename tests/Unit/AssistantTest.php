@@ -289,7 +289,7 @@ final class AssistantTest extends TestCase
         $paused = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
 
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
-        self::assertStringStartsWith('Utiliser l\'outil « take_message »', $paused->pending[0]->description);
+        self::assertStringStartsWith('Take message (message : Supprime tout)', $paused->pending[0]->description);
     }
 
     public function testAToolDeclaredReadOnlyStillRunsAfterOutsideText(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
+use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFiles;
@@ -25,8 +26,13 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('read_attachment', 'Relit une pièce jointe que la personne a envoyée plus tôt dans cette conversation et que tu ne vois plus. Donne son nom exact, tel que la conversation le cite. Ne t\'en sers que si la question en a besoin.', effectHints: new ToolEffectHints(readOnlyHint: true, openWorldHint: false))]
 #[ToolStep('Je relis une pièce jointe')]
-final readonly class ReadAttachmentTool
+final readonly class ReadAttachmentTool implements Labeled
 {
+    public static function label(): string
+    {
+        return 'Lire une pièce jointe';
+    }
+
     public const string NO_CONVERSATION = 'Cette réponse ne fait partie d\'aucune conversation : il n\'y a pas de pièce jointe à relire.';
 
     public const string NONE = 'Cette conversation n\'a aucune pièce jointe.';

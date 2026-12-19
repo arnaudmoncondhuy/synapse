@@ -37,7 +37,7 @@ final class GuardedToolbox implements ToolboxInterface
 
     public const string TOO_MANY_GESTURES = 'Pas proposé : une réponse propose au plus '.self::GESTURES_PER_ANSWER.' gestes à la personne. Dis-lui ce qui reste à faire, elle le redemandera.';
 
-    public const string OUTSIDE_GESTURE = 'Utiliser l\'outil « %s » (%s). La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.';
+    public const string OUTSIDE_GESTURE = '%s (%s). La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.';
 
     private int $gestures = 0;
 
@@ -77,7 +77,8 @@ final class GuardedToolbox implements ToolboxInterface
             $this->inner->getTools(),
             fn (Tool $tool): bool => (null === $this->only || \in_array($tool->getName(), $this->only, true))
                 && $this->allows($tool)
-                && $this->featureAllows($tool->getReference()->getClass()),
+                && $this->featureAllows($tool->getReference()->getClass())
+                && (null === $this->features || $this->features->toolOn($tool->getName())),
         )));
     }
 
@@ -121,7 +122,7 @@ final class GuardedToolbox implements ToolboxInterface
                 return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
             }
 
-            $this->pending[] = new PendingGesture($toolCall, $gesture ? $class::describe($toolCall->getArguments()) : \sprintf(self::OUTSIDE_GESTURE, $toolCall->getName(), self::argumentsOf($toolCall)));
+            $this->pending[] = new PendingGesture($toolCall, $gesture ? $class::describe($toolCall->getArguments()) : \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($toolCall, $class), self::readableArguments($toolCall)));
 
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);
         }
@@ -250,6 +251,26 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         return false;
+    }
+
+    private function labelOf(ToolCall $toolCall, string $class): string
+    {
+        if (is_subclass_of($class, Labeled::class)) {
+            return $class::label();
+        }
+
+        return ucfirst(str_replace(['_', '-'], ' ', $toolCall->getName()));
+    }
+
+    private static function readableArguments(ToolCall $toolCall): string
+    {
+        $parts = [];
+
+        foreach ($toolCall->getArguments() as $name => $value) {
+            $parts[] = $name.' : '.(\is_scalar($value) ? (string) $value : (json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES) ?: '…'));
+        }
+
+        return implode(' ; ', $parts);
     }
 
     private static function describeCall(ToolCall $toolCall): string

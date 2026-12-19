@@ -9,7 +9,7 @@
 {% if trace|default([]) is not empty %}
     {% set failed = trace|filter(line => line.state == 'failed')|length %}
     <details class="app-chat-trace" data-slot="trace">
-        <summary>{{ trace|length == 1 ? '1 outil utilisé' : trace|length ~ ' outils utilisés' }}{% if failed %} · {{ failed == 1 ? '1 a échoué' : failed ~ ' ont échoué' }}{% endif %}</summary>
+        <summary>{{ trace|length == 1 ? '1 action utilisée' : trace|length ~ ' actions utilisées' }}{% if failed %} · {{ failed == 1 ? '1 a échoué' : failed ~ ' ont échoué' }}{% endif %}</summary>
         <ol>
             {% for line in trace %}
                 <li>{{ line.label }}{% if line.state == 'failed' %} <span class="app-badge" data-tone="danger">a échoué</span>{% elseif line.state == 'refused' %} <span class="app-badge">refusé</span>{% endif %}</li>

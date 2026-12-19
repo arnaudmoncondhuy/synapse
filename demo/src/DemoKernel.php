@@ -96,7 +96,7 @@ final class DemoKernel extends Kernel
             'purposes' => DemoPurpose::class,
             'platforms' => $platforms,
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
-            'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig', 'wake_word' => 'Synapse, Synaps'],
+            'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
             'speech_purpose' => DemoPurpose::Voice->value,
             'image_purpose' => DemoPurpose::Image->value,
             'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate', 'generate_image'],
@@ -129,6 +129,7 @@ final class DemoKernel extends Kernel
         $services->set(DemoBusyTimes::class);
         $services->alias(BusyTimes::class, DemoBusyTimes::class);
         $services->set(DemoWake::class);
+        $services->set(DemoNavigation::class);
         $services->set(DemoImages::class)->args(['%kernel.project_dir%/var/images']);
         $services->alias(ImageStore::class, DemoImages::class);
         $services->set('demo.platform', Platform::class)->factory([DemoModel::class, 'create']);

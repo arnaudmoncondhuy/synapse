@@ -41,6 +41,25 @@ return static function (RoutingConfigurator $routes): void {
 
     $routes->add('synapse_admin_settings', '/reglages')
         ->controller([AdminController::class, 'settings'])
+        ->defaults(['section' => 'models'])
+        ->methods(['GET', 'POST']);
+
+    $routes->add('synapse_admin_catalog', '/reglages/catalogue')
+        ->controller([AdminController::class, 'catalog'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_catalog_toggle', '/reglages/catalogue/bascule')
+        ->controller([AdminController::class, 'catalogToggle'])
+        ->methods(['POST']);
+
+    $routes->add('synapse_admin_limits', '/reglages/limites')
+        ->controller([AdminController::class, 'settings'])
+        ->defaults(['section' => 'limits'])
+        ->methods(['GET', 'POST']);
+
+    $routes->add('synapse_admin_features', '/reglages/fonctions')
+        ->controller([AdminController::class, 'settings'])
+        ->defaults(['section' => 'features'])
         ->methods(['GET', 'POST']);
 
     $routes->add('synapse_admin_document', '/reglages/document')

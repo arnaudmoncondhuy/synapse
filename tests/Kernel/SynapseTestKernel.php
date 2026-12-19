@@ -136,7 +136,7 @@ final class SynapseTestKernel extends Kernel
             ],
             'models' => [
                 'scripted-light' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
-                'scripted-strong' => ['platform' => 'test.platform', 'family' => 'claude', 'prices' => [$price]],
+                'scripted-strong' => ['model' => 'scripted-strong-5-5', 'platform' => 'test.platform', 'family' => 'claude', 'prices' => [$price]],
                 'scripted-voice' => ['platform' => 'test.platform', 'family' => 'gemini', 'voice' => 'Sulafat', 'prices' => [$price]],
             ],
             'ceilings' => ['daily' => 1.5],
@@ -215,6 +215,11 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.chat', Chat::class)->public();
         $services->alias('test.conversations', Conversations::class)->public();
         $services->set(LookUpTool::class)->autoconfigure();
+
+        if ($this->withChat) {
+            $services->alias('test.twig', 'twig')->public();
+            $services->alias('test.request_stack', 'request_stack')->public();
+        }
 
         if (true === ($this->synapse['mcp_server'] ?? false)) {
             $services->alias('test.mcp_loader', 'synapse.mcp.loader')->public();

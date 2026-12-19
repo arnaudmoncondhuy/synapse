@@ -40,7 +40,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 {
     public const string REFUSED = 'Vous n\'avez pas le droit d\'utiliser cet outil.';
 
-    public const string SWITCHED_OFF = 'Cette fonction est coupée pour cette personne : l\'outil ne s\'emploie pas.';
+    public const string SWITCHED_OFF = 'Cette fonction est coupée : l\'outil ne s\'emploie pas.';
 
     public const string TOO_FAST = 'Trop d\'appels en une minute pour cette personne : attendez un peu avant de recommencer.';
 
@@ -71,7 +71,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
                 throw new ToolCallException(self::REFUSED);
             }
 
-            if (is_subclass_of($this->class, NeedsFeature::class) && !(null !== $this->features && $this->features->enabled($this->class::feature(), $this->account()))) {
+            if ((is_subclass_of($this->class, NeedsFeature::class) && !(null !== $this->features && $this->features->enabled($this->class::feature(), $this->account()))) || false === $this->features?->toolOn($this->name)) {
                 $outcome = McpCall::REFUSED;
 
                 throw new ToolCallException(self::SWITCHED_OFF);

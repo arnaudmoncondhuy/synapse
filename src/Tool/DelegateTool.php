@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\CallContext;
@@ -27,8 +28,13 @@ use Symfony\Component\Uid\Uuid;
  */
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool(self::NAME, 'Confie une sous-tâche à un aide spécialisé et rends sa réponse. helper est le nom d\'un des aides de la liste ; task dit tout ce qu\'il lui faut, car il ne voit pas la conversation. Plusieurs aides peuvent être appelés dans le même tour, puis tu rassembles leurs réponses.', effectHints: new ToolEffectHints(readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false))]
-final readonly class DelegateTool
+final readonly class DelegateTool implements Labeled
 {
+    public static function label(): string
+    {
+        return 'Confier une sous-tâche à un aide';
+    }
+
     public const string NAME = 'delegate';
 
     /**

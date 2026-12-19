@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
+use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use Psr\Clock\ClockInterface;
@@ -15,8 +16,13 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
  */
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('find_free_slots', 'Trouve les créneaux libres de la personne entre deux jours, d\'après son agenda et ses heures ouvrées : chaque créneau rendu dure au moins la durée demandée. Pour proposer un rendez-vous, sans le prendre.', effectHints: new ToolEffectHints(readOnlyHint: true, openWorldHint: false))]
-final readonly class FindFreeSlotsTool
+final readonly class FindFreeSlotsTool implements Labeled
 {
+    public static function label(): string
+    {
+        return 'Chercher des créneaux libres';
+    }
+
     private const int MAX_DAYS = 31;
 
     private const int MAX_SLOTS = 12;

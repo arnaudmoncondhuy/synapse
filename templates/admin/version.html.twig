@@ -12,12 +12,39 @@
     {% if version.current %}
         <p class="app-alert" data-tone="success">C'est la version en vigueur.</p>
     {% else %}
-        <form class="app-row" method="post" action="{{ path('synapse_admin_version', {id: version.id}) }}">
-            <input type="hidden" name="_token" value="{{ synapse_token }}">
-            <button class="app-btn" type="submit">Revenir à cette version</button>
-            <span class="app-muted">Elle sera enregistrée à nouveau, comme une version nouvelle.</span>
-        </form>
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Ce qui changerait</h2>
+                <p class="app-card-meta">{% if changes is empty %}Rien : cette version dit la même chose que celle en vigueur.{% else %}{{ changes|length }} réglage{{ changes|length > 1 ? 's' : '' }} passerai{{ changes|length > 1 ? 'en' : '' }}t de la valeur en vigueur à celle de cette version.{% endif %}</p>
+            </div>
+            {% if changes is not empty %}
+                <div class="app-table-wrap">
+                    <table class="app-table" data-stack="labels">
+                        <thead><tr><th scope="col">Réglage</th><th scope="col">En vigueur</th><th scope="col">Avec cette version</th></tr></thead>
+                        <tbody>
+                            {% for change in changes %}
+                                <tr>
+                                    <td data-slot="title">{{ change.path }}</td>
+                                    <td data-label="En vigueur">{% if change.before is null %}<span class="app-muted">absent</span>{% else %}<code>{{ change.before }}</code>{% endif %}</td>
+                                    <td data-label="Avec cette version">{% if change.after is null %}<span class="app-muted">retiré</span>{% else %}<code>{{ change.after }}</code>{% endif %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
+            <form class="app-row" method="post" action="{{ path('synapse_admin_version', {id: version.id}) }}"
+                  data-controller="confirm" data-action="submit->confirm#ask"
+                  data-confirm-question-value="Revenir à la version du {{ version.saved_at }} ?{% if changes is not empty %} {{ changes|length }} réglage{{ changes|length > 1 ? 's' : '' }} changer{{ changes|length > 1 ? 'ont' : 'a' }} dès le prochain appel.{% endif %}">
+                <input type="hidden" name="_token" value="{{ synapse_token }}">
+                <button class="app-btn" type="submit">Revenir à cette version</button>
+                <span class="app-muted">Elle sera enregistrée à nouveau, comme une version nouvelle.</span>
+            </form>
+        </section>
     {% endif %}
 
-    <pre class="synapse-code">{{ json }}</pre>
+    <details class="app-accordion">
+        <summary>Le document complet de cette version</summary>
+        <div class="app-accordion-body"><pre class="synapse-code">{{ json }}</pre></div>
+    </details>
 {% endblock %}

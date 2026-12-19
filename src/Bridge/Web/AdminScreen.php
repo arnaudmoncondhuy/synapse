@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\Agent\Labeled;
+use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
 use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\CallGroup;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
@@ -14,6 +16,8 @@ use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
@@ -50,7 +54,7 @@ final readonly class AdminScreen
     public const array PERIODS = [['value' => '24h', 'label' => '24 heures'], ['value' => '7', 'label' => '7 jours'], ['value' => '30', 'label' => '30 jours'], ['value' => '90', 'label' => '90 jours'], ['value' => 'mois', 'label' => 'un mois'], ['value' => 'dates', 'label' => 'des dates']];
 
     /** Ce que le graphique des dépenses mesure. */
-    public const array MEASURES = ['cout' => 'coût', 'appels' => 'appels', 'tokens' => 'tokens'];
+    public const array MEASURES = ['cout' => 'coût', 'appels' => 'appels', 'tokens' => 'volume de texte'];
 
     /** La période la plus longue qu'on puisse choisir, en jours. */
     public const int LONGEST = 366;
@@ -58,28 +62,38 @@ final readonly class AdminScreen
     /** Sous cette longueur, la description d'un outil est trop maigre pour que le modèle sache s'en servir. */
     public const int THIN_DESCRIPTION = 40;
 
+    /** Ce que produit chaque niveau ou type, et pour le texte sa puissance. */
     public const array ROLES = [
-        'light' => 'léger',
-        'standard' => 'ordinaire',
-        'strong' => 'fort',
+        'light' => 'texte rapide',
+        'standard' => 'texte courant',
+        'strong' => 'texte puissant',
+        'image' => 'image',
+        'voice' => 'voix',
+    ];
+
+    /** Le nom court de chaque niveau ou type, sous le titre de son groupe. */
+    public const array SHORT_ROLES = [
+        'light' => 'rapide',
+        'standard' => 'courant',
+        'strong' => 'puissant',
         'image' => 'image',
         'voice' => 'voix',
     ];
 
     public const array THINKING = [
         'minimal' => 'minimale',
-        'low' => 'basse',
+        'low' => 'légère',
         'medium' => 'moyenne',
-        'high' => 'haute',
+        'high' => 'poussée',
     ];
 
     /** Pour chaque issue, son nom et le ton qui la signale. */
     public const array OUTCOMES = [
-        'answered' => ['répondu', 'success'],
+        'answered' => ['réussi', 'success'],
         'interrupted' => ['interrompu', 'warning'],
         'unreadable' => ['illisible', 'warning'],
         'failed' => ['échoué', 'danger'],
-        'refused' => ['refusé par un plafond', 'warning'],
+        'refused' => ['refusé : limite de dépense atteinte', 'warning'],
     ];
 
     /**
@@ -139,11 +153,13 @@ final readonly class AdminScreen
                 'value' => $value,
                 'role' => self::ROLES[$purpose->role()->value],
                 'model' => $route?->name,
+                'model_id' => $route?->model,
                 'region' => $route?->region,
                 'thinking' => null === $route?->thinking ? null : self::THINKING[$route->thinking->value],
                 'zone' => null === $settings ? null : ('eu' === $settings->zoneFor($purpose)->value ? 'Europe' : 'partout'),
                 'calls' => $seen['calls'],
                 'failed' => $seen['failed'],
+                'failing' => self::failing($seen['calls'], $seen['failed']),
                 'spent' => DailyReport::money(DailyReport::total($seen['spent'])),
             ];
             unset($perPurpose[$value]);
@@ -159,11 +175,26 @@ final readonly class AdminScreen
             ],
             'week' => DailyReport::money([$this->log->spentSince($week, $reference)]),
             'purposes' => $purposes,
+            'failing' => array_values(array_filter($purposes, static fn (array $purpose): bool => $purpose['failing'])),
             'others' => array_map(static fn (string $value, array $row): array => ['value' => $value, 'calls' => $row['calls'], 'spent' => DailyReport::money(DailyReport::total($row['spent']))], array_keys($perPurpose), $perPurpose),
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
             'missing' => array_map(self::missingRow(...), $this->missing->latest(10)),
         ];
+    }
+
+    /** À partir de combien d'échecs sur sept jours une activité peut être signalée en panne. */
+    public const int FAILING_AT_LEAST = 3;
+
+    /** La part d'échecs, en pour cent, à partir de laquelle une activité est signalée en panne. */
+    public const int FAILING_SHARE = 20;
+
+    /**
+     * Si une activité est en panne : assez d'échecs, et une part assez grande de ses appels.
+     */
+    public static function failing(int $calls, int $failed): bool
+    {
+        return $failed >= self::FAILING_AT_LEAST && $failed * 100 >= $calls * self::FAILING_SHARE;
     }
 
     /**
@@ -372,8 +403,8 @@ final readonly class AdminScreen
             'breakdowns' => [
                 ['title' => 'Par modèle', 'alone' => 'Un seul modèle', 'narrows' => 'modele', 'rows' => $this->groups($query, CallGrouping::Model, 20)],
                 ...($this->hasModules($byPurpose) ? [['title' => 'Par partie de l\'application', 'alone' => 'Une seule partie de l\'application', 'narrows' => null, 'rows' => $this->groups($query, CallGrouping::Module, 20)]] : []),
-                ['title' => 'Par usage', 'alone' => 'Un seul usage', 'narrows' => 'usage', 'rows' => $byPurpose],
-                ['title' => 'Les comptes qui dépensent le plus', 'alone' => 'Un seul compte', 'narrows' => 'compte', 'rows' => $this->groups($query, CallGrouping::Account, 10)],
+                ['title' => 'Par activité', 'alone' => 'Une seule activité', 'narrows' => 'usage', 'rows' => $byPurpose],
+                ['title' => 'Les personnes qui dépensent le plus', 'alone' => 'Une seule personne', 'narrows' => 'compte', 'rows' => $this->groups($query, CallGrouping::Account, 10)],
             ],
             'failures' => array_map(static fn (array $row): array => $row + self::reason($row['filter']), $failures),
             'models' => $this->modelNames(),
@@ -387,17 +418,19 @@ final readonly class AdminScreen
     }
 
     /**
-     * Pourquoi un appel n'a pas eu de réponse, dit en clair, avec le code tel que le journal le garde.
+     * Pourquoi un appel n'a pas abouti, dit en clair, avec le code tel que le journal le garde.
      *
      * @return array{reason: string, code: string}
      */
     public static function reason(string $error): array
     {
         $reason = ProviderFailure::tryFrom($error)?->describe() ?? match ($error) {
-            Outcome::Refused->value => 'un plafond de dépense a retenu l\'appel',
+            Outcome::Refused->value => 'une limite de dépense a retenu l\'appel',
             Outcome::Interrupted->value => 'la réponse s\'est arrêtée en route',
             Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
             Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
+            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce niveau, dans Réglages › Modèles',
+            'NotNormalizableValueException' => 'la réponse du fournisseur n\'avait pas la forme attendue et n\'a pas pu être lue',
             default => 'une erreur imprévue',
         };
 
@@ -456,6 +489,7 @@ final readonly class AdminScreen
 
             return [
                 'name' => $tool->getName(),
+                'label' => self::toolLabel($tool),
                 'description' => $tool->getDescription(),
                 'class' => $class.'::'.$tool->getReference()->getMethod(),
                 'permission' => $permission,
@@ -473,14 +507,58 @@ final readonly class AdminScreen
                     default => null,
                 },
                 'confirmed' => is_subclass_of($class, Gesture::class),
+                'feature' => is_subclass_of($class, NeedsFeature::class) ? $class::feature()->label() : null,
+                'switched_off' => false === $this->features?->toolOn($tool->getName()) || (is_subclass_of($class, NeedsFeature::class) && FeatureMode::Off === $this->features?->modeOf($class::feature())),
                 'parameters' => $rows,
                 'alerts' => $alerts,
             ];
         }, $this->toolbox->getTools());
 
-        usort($tools, static fn (array $a, array $b): int => [[] === $a['alerts'], $a['name']] <=> [[] === $b['alerts'], $b['name']]);
+        usort($tools, static fn (array $a, array $b): int => [[] === $a['alerts'], $a['label']] <=> [[] === $b['alerts'], $b['label']]);
 
         return $tools;
+    }
+
+    /**
+     * Les noms des outils qu'une fonction commande : coupée, elle les retire à l'assistant.
+     *
+     * @return list<string>
+     */
+    private function toolsOfFeature(Feature $feature): array
+    {
+        $names = [];
+
+        foreach ($this->toolbox?->getTools() ?? [] as $tool) {
+            $class = $tool->getReference()->getClass();
+
+            if (is_subclass_of($class, NeedsFeature::class) && $class::feature() === $feature) {
+                $names[] = self::toolLabel($tool);
+            }
+        }
+
+        sort($names);
+
+        return $names;
+    }
+
+    /**
+     * Les noms des outils qu'aucune fonction ne commande : ils ont leur propre réglage.
+     *
+     * @return list<string>
+     */
+    private function toolsWithoutFeature(): array
+    {
+        $names = [];
+
+        foreach ($this->toolbox?->getTools() ?? [] as $tool) {
+            if (!is_subclass_of($tool->getReference()->getClass(), NeedsFeature::class)) {
+                $names[] = $tool->getName();
+            }
+        }
+
+        sort($names);
+
+        return $names;
     }
 
     /**
@@ -622,15 +700,20 @@ final readonly class AdminScreen
             'roles' => array_map(static fn (string $role): array => [
                 'value' => $role,
                 'label' => self::ROLES[$role],
+                'short' => self::SHORT_ROLES[$role],
+                'kind' => self::kindOfRole($role),
                 'model' => $roles[$role]['model'] ?? null,
                 'fallbacks' => $roles[$role]['fallbacks'] ?? [],
+                'fallback' => $roles[$role]['fallbacks'][0] ?? null,
                 'thinking' => $roles[$role]['thinking'] ?? null,
             ], $shownRoles),
             'purposes' => array_map(static fn (Purpose $purpose): array => [
                 'value' => (string) $purpose->value,
                 'role' => self::ROLES[$purpose->role()->value],
+                'kind' => self::kindOfRole($purpose->role()->value),
                 'model' => $own[(string) $purpose->value]['model'] ?? null,
                 'fallbacks' => $own[(string) $purpose->value]['fallbacks'] ?? [],
+                'fallback' => $own[(string) $purpose->value]['fallbacks'][0] ?? null,
                 'thinking' => $own[(string) $purpose->value]['thinking'] ?? null,
                 'rounds' => $own[(string) $purpose->value]['rounds'] ?? null,
                 'answer' => $own[(string) $purpose->value]['answer'] ?? null,
@@ -638,6 +721,8 @@ final readonly class AdminScreen
             ], $this->purposes::cases()),
             'models' => array_map(fn (string $name, array $model): array => $this->modelRow($name, $model), array_keys($models), $models),
             'model_names' => array_keys($models),
+            'model_groups' => $this->modelGroups($models),
+            'model_labels' => array_map(static fn (string $name, array $model): string => self::modelLabel($name, \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $name), array_keys($models), $models),
             'thinking' => self::THINKING,
             'daily' => $ceilings['daily'] ?? null,
             'answer' => $ceilings['answer'] ?? null,
@@ -646,12 +731,20 @@ final readonly class AdminScreen
             'rounds' => $document['rounds'] ?? Settings::DEFAULT_ROUNDS,
             'rates' => $document['exchange_rates'] ?? [],
             'zone' => 'eu' === ($document['zones']['default'] ?? 'eu') ? 'Europe' : 'partout',
-            'features' => array_map(static fn (Feature $feature): array => [
+            'features' => array_map(fn (Feature $feature): array => [
                 'value' => $feature->value,
                 'label' => $feature->label(),
                 'description' => $feature->description(),
                 'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
+                'tools' => $this->toolsOfFeature($feature),
             ], $this->features?->offered() ?? Feature::cases()),
+            'own_tools' => array_map(fn (string $name): array => [
+                'name' => $name,
+                'label' => $this->toolLabelOf($name),
+                'mode' => 'off' === ($document['tools'][$name] ?? null) ? FeatureMode::Off->value : FeatureMode::On->value,
+            ], $this->toolsWithoutFeature()),
+            'tool_details' => array_column($this->tools(), null, 'name'),
+            'tool_modes' => [FeatureMode::On->value => 'Proposée', FeatureMode::Off->value => 'Désactivée'],
             'modes' => array_combine(
                 array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases()),
                 array_map(static fn (FeatureMode $mode): string => $mode->label(), FeatureMode::cases()),
@@ -682,10 +775,7 @@ final readonly class AdminScreen
 
             /** @var array<string, mixed> $kept */
             $kept = \is_array($document['roles'][$role] ?? null) ? $document['roles'][$role] : [];
-
-            if (($kept['model'] ?? null) !== $text($fields['model'])) {
-                unset($kept['fallbacks']);
-            }
+            $kept = self::withFallback($kept, $fields, $text($fields['model']), $text);
 
             $document['roles'][$role] = ['model' => $text($fields['model']), 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
         }
@@ -698,14 +788,11 @@ final readonly class AdminScreen
             /** @var array<string, mixed> $kept */
             $kept = \is_array($document['purposes'][$purpose] ?? null) ? $document['purposes'][$purpose] : [];
             $model = $text($fields['model'] ?? null);
-
-            if (($kept['model'] ?? null) !== $model) {
-                unset($kept['fallbacks']);
-            }
+            $kept = self::withFallback($kept, $fields, $model, $text);
 
             $own = ['model' => $model, 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
 
-            if (null === $own['model'] && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null)) {
+            if (null === $own['model'] && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null) && [] === ($own['fallbacks'] ?? [])) {
                 unset($document['purposes'][$purpose]);
             } else {
                 $document['purposes'][$purpose] = $own;
@@ -726,9 +813,38 @@ final readonly class AdminScreen
             }
         }
 
+        $add = \is_array($form['add_model'] ?? null) ? $form['add_model'] : [];
+        $known = null === $text($add['id'] ?? null) ? null : KnownModels::find((string) $text($add['id']));
+        $platform = $text($add['platform'] ?? null);
+
+        if (null !== $known && null === $platform) {
+            foreach (\is_array($document['models'] ?? null) ? $document['models'] : [] as $model) {
+                if (\is_array($model) && ($model['family'] ?? null) === $known->family && \is_string($model['platform'] ?? null)) {
+                    $platform = $model['platform'];
+                    break;
+                }
+            }
+        }
+
+        if (null !== $known && null !== $platform) {
+            $alias = $text($add['alias'] ?? null) ?? $known->id;
+
+            if (!isset($document['models'][$alias])) {
+                $document['models'][$alias] = $known->entry($platform);
+            }
+        }
+
         foreach (\is_array($form['features'] ?? null) ? $form['features'] : [] as $feature => $mode) {
             if (null !== Feature::tryFrom((string) $feature) && \is_string($mode)) {
                 $document['features'][$feature] = $mode;
+            }
+        }
+
+        $own = $this->toolsWithoutFeature();
+
+        foreach (\is_array($form['tools'] ?? null) ? $form['tools'] : [] as $tool => $mode) {
+            if (\in_array((string) $tool, $own, true) && \is_string($mode)) {
+                $document['tools'][(string) $tool] = $mode;
             }
         }
 
@@ -764,6 +880,18 @@ final readonly class AdminScreen
         return $this->store->current()?->document;
     }
 
+    /**
+     * La version en vigueur, telle que les pages la montrent.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function currentVersion(): ?array
+    {
+        $current = $this->store->current();
+
+        return null === $current ? null : self::versionRow($current, $current);
+    }
+
     public function isCurrent(SettingsVersion $version): bool
     {
         return $this->store->current()?->id === $version->id;
@@ -781,6 +909,85 @@ final readonly class AdminScreen
             'note' => $version->note,
             'current' => $current?->id === $version->id,
         ];
+    }
+
+    /**
+     * Ce qui change dans les réglages en passant de l'un à l'autre, réglage par réglage, avec la
+     * valeur d'avant et celle d'après (nulle quand le réglage n'existe pas d'un côté).
+     *
+     * @param array<string, mixed> $from
+     * @param array<string, mixed> $to
+     *
+     * @return list<array{path: string, before: ?string, after: ?string}>
+     */
+    public static function changes(array $from, array $to): array
+    {
+        $before = self::flatten($from);
+        $after = self::flatten($to);
+        $changes = [];
+
+        foreach (array_unique([...array_keys($before), ...array_keys($after)]) as $path) {
+            if (($before[$path] ?? null) !== ($after[$path] ?? null)) {
+                $changes[] = ['path' => (string) $path, 'before' => $before[$path] ?? null, 'after' => $after[$path] ?? null];
+            }
+        }
+
+        usort($changes, static fn (array $a, array $b): int => $a['path'] <=> $b['path']);
+
+        return $changes;
+    }
+
+    /**
+     * @param array<array-key, mixed> $document
+     *
+     * @return array<string, string>
+     */
+    private static function flatten(array $document, string $prefix = ''): array
+    {
+        $flat = [];
+
+        foreach ($document as $key => $value) {
+            $path = '' === $prefix ? (string) $key : $prefix.' › '.$key;
+
+            if (\is_array($value) && [] !== $value) {
+                $flat += self::flatten($value, $path);
+            } else {
+                $flat[$path] = json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION) ?: '…';
+            }
+        }
+
+        return $flat;
+    }
+
+    /**
+     * Un modèle tel qu'une liste le propose : son vrai nom chez le fournisseur, puis le nom que lui
+     * donnent les réglages quand il diffère.
+     */
+    private static function modelLabel(string $name, string $id): string
+    {
+        return $id !== $name ? $id.' ('.$name.')' : $name;
+    }
+
+    /**
+     * Le nom qu'une personne lit pour un outil : celui qu'il se donne, ou son nom technique rendu
+     * lisible.
+     */
+    private static function toolLabel(Tool $tool): string
+    {
+        $class = $tool->getReference()->getClass();
+
+        return is_subclass_of($class, Labeled::class) ? $class::label() : ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
+    }
+
+    private function toolLabelOf(string $name): string
+    {
+        foreach ($this->toolbox?->getTools() ?? [] as $tool) {
+            if ($tool->getName() === $name) {
+                return self::toolLabel($tool);
+            }
+        }
+
+        return ucfirst(str_replace(['_', '-'], ' ', $name));
     }
 
     /**
@@ -810,6 +1017,334 @@ final readonly class AdminScreen
     }
 
     /**
+     * Ce que garde un niveau ou une activité quand on enregistre son modèle de secours : celui du
+     * formulaire, ou rien. Sans choix de secours dans le formulaire, changer le modèle efface le
+     * secours, qui n'irait plus avec lui. Le formulaire ne montre que le premier secours : s'il n'a
+     * pas bougé, la liste entière reste.
+     *
+     * @param array<string, mixed>     $kept
+     * @param array<array-key, mixed>  $fields
+     * @param \Closure(mixed): ?string $text
+     *
+     * @return array<string, mixed>
+     */
+    private static function withFallback(array $kept, array $fields, ?string $model, \Closure $text): array
+    {
+        if (!\array_key_exists('fallback', $fields)) {
+            if (($kept['model'] ?? null) !== $model) {
+                unset($kept['fallbacks']);
+            }
+
+            return $kept;
+        }
+
+        $fallback = $text($fields['fallback']);
+        $existing = \is_array($kept['fallbacks'] ?? null) ? $kept['fallbacks'] : [];
+
+        if (null === $fallback || $fallback === $model) {
+            unset($kept['fallbacks']);
+        } elseif (($existing[0] ?? null) !== $fallback) {
+            $kept['fallbacks'] = [$fallback];
+        }
+
+        return $kept;
+    }
+
+    private static function kindOfRole(string $role): string
+    {
+        return match ($role) {
+            Role::Image->value => KnownModel::IMAGE,
+            Role::Voice->value => KnownModel::VOICE,
+            default => KnownModel::TEXT,
+        };
+    }
+
+    private const array MAKERS = ['claude' => 'Anthropic', 'gemini' => 'Google', 'openai' => 'Modèles ouverts'];
+
+    /**
+     * Les modèles des réglages, pour chaque sorte de modèle, rangés par fournisseur : un niveau ne
+     * propose que les modèles qui produisent ce qu'il demande, et ceux dont on ne sait rien.
+     *
+     * @param array<string, array<string, mixed>> $models
+     *
+     * @return array<string, array<string, list<array{name: string, label: string}>>>
+     */
+    private function modelGroups(array $models): array
+    {
+        $groups = [KnownModel::TEXT => [], KnownModel::IMAGE => [], KnownModel::VOICE => []];
+
+        foreach ($models as $name => $model) {
+            $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name;
+            $maker = self::MAKERS[\is_string($model['family'] ?? null) ? $model['family'] : ''] ?? 'Autres';
+            $kind = KnownModels::find($id)?->kind;
+            $entry = ['name' => (string) $name, 'label' => self::modelLabel((string) $name, $id)];
+
+            foreach (array_keys($groups) as $each) {
+                if (null === $kind || $kind === $each) {
+                    $groups[$each][$maker][] = $entry;
+                }
+            }
+        }
+
+        return array_map(static function (array $byMaker): array {
+            ksort($byMaker);
+
+            return $byMaker;
+        }, $groups);
+    }
+
+    /**
+     * La liste de tous les modèles des fournisseurs branchés : ceux des réglages, activés, et ceux que
+     * le paquet connaît pour une famille déjà branchée, à activer. Filtrée et triée comme demandé.
+     *
+     * @param array<string, string|list<string>> $filters q, fournisseur, type, etat, sait, tri, sens
+     *
+     * @return array<string, mixed>
+     */
+    public function catalogView(array $filters): array
+    {
+        $document = $this->store->current()->document ?? [];
+        /** @var array<string, array<string, mixed>> $models */
+        $models = $document['models'] ?? [];
+        $references = self::references($document);
+        $platforms = [];
+        $rows = [];
+
+        foreach ($models as $alias => $model) {
+            $alias = (string) $alias;
+            $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $alias;
+            $known = KnownModels::find($id);
+            $row = $this->modelRow($alias, $model);
+            $family = \is_string($model['family'] ?? null) ? $model['family'] : '';
+
+            if (\is_string($model['platform'] ?? null)) {
+                $platforms[$family] ??= $model['platform'];
+            }
+
+            $rows[] = [
+                'id' => $id,
+                'alias' => $alias,
+                'label' => $known->label ?? $id,
+                'maker' => self::MAKERS[$family] ?? 'Autres',
+                'kind' => $known?->kind,
+                'abilities' => $known?->abilityLabels() ?? [],
+                'context' => $known?->context,
+                'input' => $row['price']['input'] ?? null,
+                'output' => $row['price']['output'] ?? null,
+                'currency' => $row['price']['currency'] ?? null,
+                'platform' => $row['platform'],
+                'platform_label' => $row['platform_label'],
+                'region' => $row['region'],
+                'retires' => $row['retires'],
+                'retired' => $row['retired'],
+                'note' => $known?->note,
+                'active' => true,
+                'used_by' => $references[$alias] ?? [],
+                'can' => true,
+            ];
+        }
+
+        foreach (KnownModels::all() as $known) {
+            $configured = array_filter($rows, static fn (array $row): bool => $row['id'] === $known->id);
+            $platform = $platforms[$known->family] ?? null;
+
+            if ([] !== $configured || null === $platform) {
+                continue;
+            }
+
+            $rows[] = [
+                'id' => $known->id,
+                'alias' => null,
+                'label' => $known->label,
+                'maker' => self::MAKERS[$known->family],
+                'kind' => $known->kind,
+                'abilities' => $known->abilityLabels(),
+                'context' => $known->context,
+                'input' => $known->prices[0]['input'],
+                'output' => $known->prices[0]['output'],
+                'currency' => 'USD',
+                'platform' => $platform,
+                'platform_label' => self::platformLabel($platform),
+                'region' => 'global',
+                'retires' => null === $known->retires ? null : new \DateTimeImmutable($known->retires)->format('d/m/Y'),
+                'retired' => null !== $known->retires && $known->retires <= $this->today()->format('Y-m-d'),
+                'note' => $known->note,
+                'active' => false,
+                'used_by' => [],
+                'can' => true,
+            ];
+        }
+
+        $makers = array_values(array_unique(array_column($rows, 'maker')));
+        sort($makers);
+        $kinds = array_values(array_unique(array_filter(array_column($rows, 'kind'))));
+        $total = \count($rows);
+        $text = static fn (string $key): string => \is_string($filters[$key] ?? null) ? $filters[$key] : '';
+        $search = mb_strtolower(trim($text('q')));
+        $maker = $text('fournisseur');
+        $kind = $text('type');
+        $state = $text('etat');
+        $abilities = \is_array($filters['sait'] ?? null) ? array_values(array_filter($filters['sait'], static fn (string $each): bool => \array_key_exists($each, KnownModel::ABILITIES))) : [];
+        $rows = array_values(array_filter($rows, static fn (array $row): bool => ('' === $search || str_contains(mb_strtolower($row['id'].' '.$row['label'].' '.($row['alias'] ?? '')), $search))
+            && ('' === $maker || $row['maker'] === $maker)
+            && ('' === $kind || $row['kind'] === $kind)
+            && [] === array_diff($abilities, array_keys($row['abilities']))
+            && match ($state) {
+                'active' => $row['active'],
+                'available' => !$row['active'],
+                'used' => [] !== $row['used_by'],
+                default => true,
+            }));
+
+        $sort = \array_key_exists($text('tri'), self::CATALOG_SORTS) ? $text('tri') : '';
+        $descending = 'desc' === $text('sens');
+        usort($rows, static function (array $a, array $b) use ($sort, $descending): int {
+            if ('' !== $sort) {
+                $first = $a[self::CATALOG_SORTS[$sort]] ?? null;
+                $second = $b[self::CATALOG_SORTS[$sort]] ?? null;
+
+                if (null === $first xor null === $second) {
+                    return null === $first ? 1 : -1;
+                }
+            }
+
+            $order = '' === $sort
+                ? [$b['active'] <=> $a['active'], $a['maker'] <=> $b['maker'], $a['label'] <=> $b['label']]
+                : [$a[self::CATALOG_SORTS[$sort]] <=> $b[self::CATALOG_SORTS[$sort]] ?: $a['label'] <=> $b['label']];
+
+            foreach ($order as $each) {
+                if (0 !== $each) {
+                    return $descending ? -$each : $each;
+                }
+            }
+
+            return 0;
+        });
+
+        return [
+            'rows' => $rows,
+            'total' => $total,
+            'makers' => $makers,
+            'kinds' => array_map(static fn (string $key): array => ['value' => $key, 'label' => self::KINDS[$key]], $kinds),
+            'filter' => ['q' => $text('q'), 'fournisseur' => $maker, 'type' => $kind, 'etat' => $state, 'sait' => $abilities],
+            'sort' => $sort,
+            'direction' => $descending ? 'desc' : 'asc',
+            'kind_labels' => self::KINDS,
+            'ability_labels' => KnownModel::ABILITIES,
+            'ability_icons' => KnownModel::ABILITY_ICONS,
+            'version' => ($current = $this->store->current()) ? self::versionRow($current, $current) : null,
+        ];
+    }
+
+    /**
+     * Les réglages avec ce modèle activé ou retiré. Un modèle encore choisi quelque part ne se
+     * retire pas : la liste de ce qui l'emploie remonte à la place.
+     *
+     * @return array{0: array<string, mixed>, 1: list<string>}
+     */
+    public function toggleModel(string $id, bool $enable): array
+    {
+        $document = $this->store->current()->document ?? [];
+        /** @var array<string, array<string, mixed>> $models */
+        $models = $document['models'] ?? [];
+        $alias = null;
+
+        foreach ($models as $name => $model) {
+            if ((\is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name) === $id) {
+                $alias = (string) $name;
+                break;
+            }
+        }
+
+        if ($enable) {
+            $known = KnownModels::find($id);
+
+            if (null === $alias && null !== $known) {
+                $platform = null;
+
+                foreach ($models as $model) {
+                    if (($model['family'] ?? null) === $known->family && \is_string($model['platform'] ?? null)) {
+                        $platform = $model['platform'];
+                        break;
+                    }
+                }
+
+                if (null !== $platform) {
+                    $document['models'][$known->id] = $known->entry($platform);
+                }
+            }
+
+            return [$document, []];
+        }
+
+        if (null === $alias) {
+            return [$document, []];
+        }
+
+        $by = self::references($document)[$alias] ?? [];
+
+        if ([] !== $by) {
+            return [$document, $by];
+        }
+
+        unset($document['models'][$alias]);
+
+        return [$document, []];
+    }
+
+    /**
+     * Ce qui emploie chaque modèle des réglages : un niveau, un type ou une activité, comme modèle
+     * ou comme modèle de secours.
+     *
+     * @param array<string, mixed> $document
+     *
+     * @return array<string, list<string>>
+     */
+    private static function references(array $document): array
+    {
+        $by = [];
+        $note = static function (mixed $entry, string $where) use (&$by): void {
+            if (!\is_array($entry)) {
+                return;
+            }
+
+            foreach ([$entry['model'] ?? null, ...(\is_array($entry['fallbacks'] ?? null) ? $entry['fallbacks'] : [])] as $name) {
+                if (\is_string($name) && !\in_array($where, $by[$name] ?? [], true)) {
+                    $by[$name][] = $where;
+                }
+            }
+        };
+
+        foreach (\is_array($document['roles'] ?? null) ? $document['roles'] : [] as $role => $entry) {
+            $note($entry, self::ROLES[$role] ?? (string) $role);
+        }
+
+        foreach (\is_array($document['purposes'] ?? null) ? $document['purposes'] : [] as $purpose => $entry) {
+            $note($entry, 'activité '.self::purposeLabel((string) $purpose));
+        }
+
+        return $by;
+    }
+
+    /** Les colonnes que le catalogue sait trier, et la valeur qu'elles comparent. */
+    private const array CATALOG_SORTS = ['nom' => 'label', 'fournisseur' => 'maker', 'type' => 'kind', 'envoi' => 'input', 'reponse' => 'output', 'contexte' => 'context', 'etat' => 'active'];
+
+    private const array KINDS = [KnownModel::TEXT => 'texte', KnownModel::IMAGE => 'image', KnownModel::VOICE => 'voix'];
+
+    /**
+     * Le fournisseur tel qu'une personne le nomme, à partir de l'identifiant du service qui le sert.
+     */
+    public static function platformLabel(string $platform): string
+    {
+        return match (true) {
+            str_contains($platform, 'vertex') => 'Google Vertex AI',
+            str_contains($platform, 'anthropic') => 'Anthropic',
+            str_contains($platform, 'gemini') => 'Google Gemini',
+            default => $platform,
+        };
+    }
+
+    /**
      * @param array<string, mixed> $model
      *
      * @return array<string, mixed>
@@ -828,6 +1363,9 @@ final readonly class AdminScreen
             'name' => $name,
             'provider' => \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : null,
             'platform' => $model['platform'] ?? '',
+            'platform_label' => \is_string($model['platform'] ?? null) ? self::platformLabel($model['platform']) : '',
+            'kind' => null === ($known = KnownModels::find(\is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $name)) ? null : self::KINDS[$known->kind],
+            'abilities' => $known?->abilityLabels() ?? [],
             'family' => $model['family'] ?? '',
             'region' => $model['region'] ?? null,
             'retires' => null === $retires ? null : new \DateTimeImmutable($retires)->format('d/m/Y'),
@@ -913,7 +1451,7 @@ final readonly class AdminScreen
      * Où chaque outil est proposé, quand l'application place ses outils : un tableau des outils
      * par endroit, ou nul.
      *
-     * @return array{places: list<string>, rows: list<array{tool: string, in: list<bool>}>}|null
+     * @return array{places: list<string>, rows: list<array{tool: string, label: string, in: list<bool>}>}|null
      */
     public function placements(): ?array
     {
@@ -929,6 +1467,7 @@ final readonly class AdminScreen
             'places' => $places,
             'rows' => array_map(fn (string $tool): array => [
                 'tool' => $tool,
+                'label' => $this->toolLabelOf($tool),
                 'in' => array_map(fn (string $place): bool => $this->places->offers($tool, $place), $places),
             ], $names),
         ];

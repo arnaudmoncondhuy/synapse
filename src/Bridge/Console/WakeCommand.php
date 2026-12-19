@@ -37,7 +37,7 @@ final class WakeCommand extends Command
         $only = $input->getOption('reveil');
 
         if (\is_string($only) && !\in_array($only, $this->waker->names(), true)) {
-            $output->writeln(\sprintf('<error>Aucun réveil ne s\'appelle « %s ». Les réveils : %s.</error>', $only, implode(', ', $this->waker->names()) ?: 'aucun'));
+            $output->writeln(\sprintf('<error>Aucune initiative ne s\'appelle « %s ». Les initiatives : %s.</error>', $only, implode(', ', $this->waker->names()) ?: 'aucun'));
 
             return Command::FAILURE;
         }

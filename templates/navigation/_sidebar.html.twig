@@ -1,0 +1,33 @@
+{#
+    La barre latérale d'une application qui pose l'assistant dans ses pages : un groupe pour ses
+    propres pages, un pour l'assistant, un pour le suivi de l'IA. L'entrée de la page où l'on est
+    porte toujours la marque de la page courante.
+
+    Attendus :
+      application_label  le titre du groupe des pages de l'application
+      application_items  ses entrées : label, href, current (vrai sur cette page)
+      offers             ce que l'application offre : memory, initiatives, admin (vrai ou faux)
+#}
+{% set route = app.request.attributes.get('_route') %}
+<nav class="app-nav" data-orientation="vertical" aria-label="Pages">
+    <p class="app-nav-heading">{{ application_label }}</p>
+    {% for item in application_items %}
+        <a class="app-nav-item" href="{{ item.href }}"{% if item.current %} aria-current="page"{% endif %}><span class="app-nav-label">{{ item.label }}</span></a>
+    {% endfor %}
+
+    <p class="app-nav-heading">Mon assistant</p>
+    <a class="app-nav-item" href="{{ path('synapse_chat') }}"{% if route == 'synapse_chat' %} aria-current="page"{% endif %}><span class="app-nav-label">Conversation</span></a>
+    {% if offers.memory %}
+        <a class="app-nav-item" href="{{ path('synapse_chat_memory') }}"{% if route starts with 'synapse_chat_memory' %} aria-current="page"{% endif %}><span class="app-nav-label">Mémoire</span></a>
+    {% endif %}
+    <a class="app-nav-item" href="{{ path('synapse_chat_features') }}"{% if route == 'synapse_chat_features' %} aria-current="page"{% endif %}><span class="app-nav-label">Mes fonctions</span></a>
+    {% if offers.initiatives %}
+        <a class="app-nav-item" href="{{ path('synapse_chat_initiatives') }}"{% if route == 'synapse_chat_initiatives' %} aria-current="page"{% endif %}><span class="app-nav-label">Initiatives</span></a>
+    {% endif %}
+    <a class="app-nav-item" href="{{ path('synapse_chat_usage') }}"{% if route == 'synapse_chat_usage' %} aria-current="page"{% endif %}><span class="app-nav-label">Ma consommation</span></a>
+
+{% if offers.admin %}
+    <p class="app-nav-heading">Administration</p>
+    <a class="app-nav-item" href="{{ path('synapse_admin') }}"{% if route starts with 'synapse_admin' %} aria-current="page"{% endif %}><span class="app-nav-label">Suivi de l'IA</span></a>
+{% endif %}
+</nav>

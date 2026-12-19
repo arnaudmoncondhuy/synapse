@@ -62,9 +62,80 @@ final class AdminPagesTest extends TestCase
         self::assertSame(200, $this->statusCode());
         $content = $this->content();
         self::assertStringContainsString('0,25 USD', $content, 'la dépense du jour');
-        self::assertStringContainsString('du plafond de 1,50 USD', $content);
+        self::assertStringContainsString('de la limite de 1,50 USD', $content);
         self::assertStringContainsString('scripted-strong', $content, 'le modèle de l\'usage qui demande le rôle fort');
         self::assertStringContainsString('aria-valuenow="17"', $content, 'la part du plafond déjà dépensée');
+    }
+
+    public function testTheOverviewNamesTheRealModelAndItsVersionNotOnlyItsSettingsName(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/');
+        $content = $this->content();
+
+        self::assertStringContainsString('scripted-strong-5-5', $content, 'le vrai nom et la version du modèle');
+        self::assertStringContainsString('« scripted-strong » dans les réglages', $content, 'le nom des réglages en complément');
+
+        $this->browser->request('GET', '/ia/reglages');
+
+        self::assertStringContainsString('scripted-strong-5-5 (scripted-strong)', $this->content(), 'les listes de choix portent le vrai nom d\'abord, celui des réglages ensuite');
+
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+
+        self::assertStringContainsString('scripted-strong-5-5', $this->content(), 'le catalogue montre le vrai nom');
+    }
+
+    public function testTheOverviewFlagsAtTheTopAnActivityWhereAtLeastOneCallInFiveFailedThisWeek(): void
+    {
+        $this->boot();
+
+        foreach (range(1, 6) as $each) {
+            $this->record('chat', 'scripted-light', Outcome::Answered, 1_000);
+            $this->record('sorting', 'scripted-light', Outcome::Answered, 1_000);
+        }
+
+        foreach (range(1, 3) as $each) {
+            $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'UnsupportedCapability');
+        }
+
+        $this->record('sorting', 'scripted-light', Outcome::Failed, 0, error: 'quota');
+
+        $this->browser->request('GET', '/ia/');
+        $alert = $this->browser->getCrawler()->filter('.app-alert[data-tone="danger"]');
+
+        self::assertCount(1, $alert, 'une seule alerte de panne en tête');
+        self::assertStringContainsString('chat ne marche plus : 3 appels sur 9 n\'ont pas abouti ces sept jours', $alert->text());
+        self::assertStringNotContainsString('sorting', $alert->text(), 'un échec isolé ne fait pas une panne');
+        self::assertCount(1, $this->browser->getCrawler()->filter('.app-badge:contains("en panne")'));
+    }
+
+    public function testGoingBackToAVersionShowsWhatWouldChangeAndAsksForConfirmationFirst(): void
+    {
+        $this->boot();
+        $first = $this->store()->current();
+        self::assertNotNull($first);
+        $this->editor()->save(['ceilings' => ['daily' => 9.0] + SynapseTestKernel::settings()['ceilings']] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages/versions/'.$first->id);
+        $crawler = $this->browser->getCrawler();
+        $row = $crawler->filter('table tbody tr')->reduce(static fn ($tr): bool => str_contains($tr->text(), 'ceilings › daily'));
+
+        self::assertCount(1, $row, 'la limite du jour fait partie de ce qui changerait');
+        self::assertStringContainsString('9.0', $row->text(), 'la valeur en vigueur');
+        self::assertStringContainsString('1.5', $row->text(), 'la valeur de cette version');
+        self::assertSame('confirm', $crawler->filter('form[action$="'.$first->id.'"]')->attr('data-controller'), 'le retour demande confirmation');
+    }
+
+    public function testEachToolIsShownByItsReadableNameWithItsTechnicalNameBeside(): void
+    {
+        $this->boot();
+
+        $this->browser->request('GET', '/ia/outils');
+        $summary = $this->browser->getCrawler()->filter('details summary')->reduce(static fn ($node): bool => str_contains($node->text(), 'look_up'));
+
+        self::assertCount(1, $summary);
+        self::assertSame('Look up', $summary->filter('strong')->text(), 'sans nom donné, le nom technique rendu lisible passe devant');
+        self::assertSame('look_up', $summary->filter('code')->text());
     }
 
     public function testTheCallLogFiltersByPurposeAndOutcomeAndShowsEveryCallOfTheSameAnswer(): void
@@ -114,27 +185,237 @@ final class AdminPagesTest extends TestCase
         self::assertSame(2_500_000, $current->settings()->daily?->micros);
     }
 
-    public function testTheAdminGivesEachFeatureOneOfThreeSettingsOnTheSettingsPage(): void
+    public function testTheSettingsAreSplitIntoModelsLimitsAndFeaturesTabsAndEachShowsOnlyItsOwn(): void
+    {
+        $this->boot();
+
+        $this->browser->request('GET', '/ia/reglages');
+        $models = $this->content();
+        self::assertStringContainsString('Modèles de texte', $models);
+        self::assertStringContainsString('Images et voix', $models);
+        self::assertStringContainsString('Les activités', $models);
+        self::assertStringNotContainsString('Ajouter un modèle', $models, 'le catalogue a son propre onglet');
+        self::assertStringNotContainsString('Les limites de dépense', $models);
+        self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="features"]'));
+
+        $this->browser->request('GET', '/ia/reglages/limites');
+        $limits = $this->content();
+        self::assertStringContainsString('Les limites de dépense', $limits);
+        self::assertStringContainsString('Les limites d\'utilisation', $limits);
+        self::assertStringNotContainsString('Les freins', $limits);
+        self::assertStringNotContainsString('Les plafonds', $limits);
+        self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="roles"]'));
+
+        $this->browser->request('GET', '/ia/reglages/fonctions');
+        self::assertGreaterThan(0, $this->browser->getCrawler()->filter('select[name^="features"]')->count());
+        self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="roles"]'));
+        self::assertSame('Fonctions', trim($this->browser->getCrawler()->filter('.synapse-tabs [aria-current="page"]')->text()));
+    }
+
+    public function testTextLevelsAndOutputTypesAreShownApartAndTheCatalogueSaysWhatEachModelCanDo(): void
     {
         $this->boot();
         $this->browser->request('GET', '/ia/reglages');
+        $tables = $this->browser->getCrawler()->filter('section.app-card')->each(static fn ($card): string => trim($card->filter('h2')->text()));
+
+        self::assertContains('Modèles de texte', $tables, 'la puissance du texte a son groupe');
+        self::assertContains('Images et voix', $tables, 'le type de sortie a le sien');
+        self::assertSame(['voix'], $this->browser->getCrawler()->filter('section.app-card')->reduce(static fn ($card): bool => 'Images et voix' === trim($card->filter('h2')->text()))->filter('tbody td[data-label="Type"]')->each(static fn ($cell): string => trim($cell->text())), 'seuls les types sans niveau de puissance y figurent');
+
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        self::assertStringContainsString('Claude Haiku 4.5', $this->content());
+        self::assertStringContainsString('aria-label="lit les images"', $this->content(), 'les compétences d\'un modèle connu se lisent en icônes, nommées pour qui ne les reconnaît pas');
+        self::assertStringContainsString('non renseigné', $this->content(), 'on dit quand on ne sait pas');
+    }
+
+    public function testTheModelListsAreSortedByMakerAndEachLevelOffersTheModelsThatSuitIt(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+
+        self::assertContains('Anthropic', $crawler->filter('select[name="roles[standard][model]"] optgroup')->each(static fn ($group): string => (string) $group->attr('label')), 'les modèles se rangent par fournisseur');
+        self::assertCount(1, $crawler->filter('select[name="roles[standard][fallback]"]'), 'chaque niveau a son choix de modèle de secours');
+        self::assertSame('aucun', trim($crawler->filter('select[name="roles[standard][fallback]"] option')->first()->text()));
+        self::assertCount(1, $crawler->filter('select[name="purposes[chat][fallback]"]'), 'chaque activité aussi');
+    }
+
+    public function testTheFallbackModelOfALevelIsChosenOnTheFormAndSurvivesAChangeOfItsModel(): void
+    {
+        $this->boot();
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'roles' => ['standard' => ['model' => 'scripted-light', 'thinking' => '', 'fallback' => 'scripted-strong']]]);
+        self::assertSame(['scripted-strong'], $this->store()->current()?->document['roles']['standard']['fallbacks'] ?? []);
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'roles' => ['standard' => ['model' => 'scripted-strong', 'thinking' => '', 'fallback' => 'scripted-light']]]);
+        self::assertSame(['scripted-light'], $this->store()->current()?->document['roles']['standard']['fallbacks'] ?? [], 'le secours choisi vaut après le changement de modèle');
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'roles' => ['standard' => ['model' => 'scripted-strong', 'thinking' => '', 'fallback' => '']]]);
+        self::assertSame([], $this->store()->current()?->document['roles']['standard']['fallbacks'] ?? [], 'aucun secours : le niveau n\'en a plus');
+    }
+
+    public function testAModelOfTheCatalogueIsActivatedWithItsPriceAndTheMakersPlatformThenDeactivated(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        self::assertCount(1, $this->browser->getCrawler()->filter('tr:contains("claude-haiku-4-5") input[type="checkbox"]:not([checked])'), 'un modèle inactif a un interrupteur éteint');
+
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'claude-haiku-4-5', 'enable' => '1']);
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/catalogue?enregistre=1'));
+        $document = $this->store()->current()?->document;
+
+        self::assertSame('claude-haiku-4-5', $document['models']['claude-haiku-4-5']['model'] ?? null);
+        self::assertSame('test.platform', $document['models']['claude-haiku-4-5']['platform'] ?? null, 'la plateforme des autres modèles de la même famille');
+        self::assertSame(1.0, $document['models']['claude-haiku-4-5']['prices'][0]['input'] ?? null);
+        self::assertSame(5.0, $document['models']['claude-haiku-4-5']['prices'][0]['output'] ?? null);
+
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        self::assertCount(1, $this->browser->getCrawler()->filter('tr:contains("claude-haiku-4-5") input[type="checkbox"][checked]'), 'un modèle actif a un interrupteur allumé');
+
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'claude-haiku-4-5', 'enable' => '0']);
+        self::assertArrayNotHasKey('claude-haiku-4-5', $this->store()->current()?->document['models'] ?? [], 'un modèle que personne ne choisit sort des réglages');
+    }
+
+    public function testAModelStillChosenByALevelCannotBeDeactivatedFromTheCatalogue(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        $switch = $this->browser->getCrawler()->filter('tr:contains("scripted-strong-5-5") input[type="checkbox"]');
+        self::assertNotNull($switch->attr('disabled'), 'l\'interrupteur d\'un modèle choisi est grisé');
+        self::assertStringContainsString('sert à', (string) $switch->closest('label')?->attr('data-tooltip'), 'la bulle dit à quoi il sert');
+
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'scripted-strong-5-5', 'enable' => '0']);
+
+        self::assertSame(422, $this->browser->getResponse()->getStatusCode());
+        self::assertArrayHasKey('scripted-strong', $this->store()->current()?->document['models'] ?? [], 'le modèle reste dans les réglages');
+    }
+
+    public function testAModelWithAnAnnouncedRetirementColoursItsRowAndMoreSoWhenActive(): void
+    {
+        $this->boot();
+        $row = fn (): \Symfony\Component\DomCrawler\Crawler => (function (): \Symfony\Component\DomCrawler\Crawler {
+            $this->browser->request('GET', '/ia/reglages/catalogue');
+
+            return $this->browser->getCrawler()->filter('tbody tr:contains("claude-opus-4-5")');
+        })();
+
+        self::assertSame('soon', $row()->attr('data-retiring'), 'un retrait annoncé marque la ligne');
+        self::assertStringStartsWith('Retrait annoncé le ', (string) $row()->filter('td[data-label="Modèle"] [data-tooltip]')->attr('data-tooltip'), 'la date est dans la bulle du nom');
+        self::assertNull($row()->attr('data-active'));
+
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'claude-opus-4-5', 'enable' => '1']);
+        self::assertNotNull($row()->attr('data-active'), 'activé, la ligne le dit aussi, pour un ton plus voyant');
+        self::assertNull($this->browser->getCrawler()->filter('tbody tr:contains("claude-opus-4-6")')->attr('data-retiring'), 'sans retrait annoncé, la ligne reste neutre');
+    }
+
+    public function testEachCatalogueModelTakesOneLineAndItsDetailsAreInATooltip(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        $row = $this->browser->getCrawler()->filter('tbody tr:contains("claude-haiku-4-5")');
+
+        self::assertSame('claude-haiku-4-5', $row->filter('td[data-label="Modèle"] [data-tooltip]')->attr('data-tooltip'), 'le nom technique passe dans la bulle');
+        self::assertStringStartsWith('via ', (string) $row->filter('td[data-label="Fournisseur"] [data-tooltip]')->attr('data-tooltip'), 'la plateforme passe dans la bulle');
+        self::assertCount(0, $row->filter('td[data-label="Modèle"] br, td[data-label="Fournisseur"] br'), 'une seule ligne visible');
+    }
+
+    public function testACatalogueSwitchSavesWithoutReloadingThePage(): void
+    {
+        $this->boot();
+        $json = ['HTTP_ACCEPT' => 'application/json'];
+
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'claude-haiku-4-5', 'enable' => '1'], [], $json);
+        self::assertSame(200, $this->browser->getResponse()->getStatusCode());
+        $answer = json_decode((string) $this->browser->getResponse()->getContent(), true);
+        self::assertTrue($answer['active'] ?? null, 'l\'état enregistré revient à l\'interrupteur');
+        self::assertStringStartsWith('En vigueur : la version du ', $answer['version'] ?? '');
+        self::assertArrayHasKey('claude-haiku-4-5', $this->store()->current()?->document['models'] ?? []);
+
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'scripted-strong-5-5', 'enable' => '0'], [], $json);
+        self::assertSame(422, $this->browser->getResponse()->getStatusCode());
+        self::assertStringContainsString('ne peut pas être désactivé', json_decode((string) $this->browser->getResponse()->getContent(), true)['message'] ?? '');
+    }
+
+    public function testTheCatalogueIsFilteredAndSorted(): void
+    {
+        $this->boot();
+        $names = fn (string $query): array => (function () use ($query): array {
+            $this->browser->request('GET', '/ia/reglages/catalogue'.$query);
+
+            return $this->browser->getCrawler()->filter('tbody tr td:first-child .synapse-catalog-hint')->each(static fn ($cell): string => trim($cell->text()));
+        })();
+
+        self::assertSame([], array_filter($names('?q=haiku'), static fn (string $name): bool => !str_contains(strtolower($name), 'haiku')), 'la recherche ne garde que les noms qui la contiennent');
+        self::assertNotSame([], $names('?q=haiku'));
+
+        $images = $names('?type=image');
+        self::assertNotSame([], $images);
+        self::assertSame([], array_filter($images, static fn (string $name): bool => !str_contains($name, 'Image') && !str_contains($name, 'Nano')), 'le type image ne garde que les modèles qui dessinent');
+
+        $seeing = $names('?sait[]=image&sait[]=video');
+        self::assertNotSame([], $seeing, 'on peut demander plusieurs compétences à la fois');
+        self::assertNotContains('Claude Haiku 4.5', $seeing, 'seuls restent les modèles qui savent tout ce qui est coché');
+        self::assertContains('Gemini 3.1 Pro (préversion)', $seeing);
+
+        $this->browser->request('GET', '/ia/reglages/catalogue?sait[]=video');
+        self::assertCount(1, $this->browser->getCrawler()->filter('a.synapse-pill[aria-pressed="true"]'), 'la compétence demandée est une pastille enfoncée');
+        self::assertCount(6, $this->browser->getCrawler()->filter('a.synapse-pill[aria-pressed="false"]'));
+        self::assertSame('/ia/reglages/catalogue', $this->browser->getCrawler()->filter('a.synapse-pill[aria-pressed="true"]')->attr('href'), 'un second clic sur la pastille l\'ôte');
+
+        $roomiest = $names('?tri=contexte&sens=desc');
+        self::assertStringContainsString('Gemini', $roomiest[0], 'le tri par fenêtre de lecture met les plus grandes en tête');
+
+        $active = $names('?etat=active');
+        self::assertNotContains('Claude Haiku 4.5', $active, 'seuls les modèles activés restent');
+
+        $cheapFirst = $names('?type=text&tri=envoi&sens=asc');
+        $dearFirst = $names('?type=text&tri=envoi&sens=desc');
+        self::assertEqualsCanonicalizing($cheapFirst, $dearFirst, 'le tri ne change pas les lignes, seulement leur ordre');
+        self::assertNotSame($cheapFirst[0], $dearFirst[0]);
+    }
+
+    public function testTheAdminGivesEachFeatureOneOfThreeSettingsOnTheirOwnTab(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/fonctions');
         $options = $this->browser->getCrawler()->filter('select[name="features[web_search]"] option');
 
         self::assertSame(['Désactivée', 'Toujours activée', 'Au choix de chaque personne'], $options->each(static fn ($option): string => trim($option->text())));
         self::assertSame('on', $this->browser->getCrawler()->filter('select[name="features[web_search]"] option[selected]')->attr('value'), 'sans réglage, toujours activée');
 
-        $this->browser->request('POST', '/ia/reglages', [
+        $this->browser->request('POST', '/ia/reglages/fonctions', [
             '_token' => $this->token(),
             'features' => ['web_search' => 'choice', 'openings' => 'off', 'inconnue' => 'off'],
         ]);
 
-        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages?enregistre=1'));
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
         $settings = $this->store()->current()?->settings();
         self::assertSame(FeatureMode::Choice, $settings?->featureMode(Feature::WebSearch));
         self::assertSame(FeatureMode::Off, $settings->featureMode(Feature::Openings));
 
         $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'features' => ['web_search' => 'parfois']]);
         self::assertSame(422, $this->browser->getResponse()->getStatusCode(), 'une valeur hors des trois est refusée');
+    }
+
+    public function testTheAdminSwitchesOffAToolOnTheFeaturesTabAndTheToolsPageSaysSo(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/fonctions');
+        $select = $this->browser->getCrawler()->filter('select[name="tools[look_up]"]');
+
+        self::assertCount(1, $select, 'une action qu\'aucune fonction ne commande a son propre réglage');
+        self::assertSame(['Proposée', 'Désactivée'], $select->filter('option')->each(static fn ($option): string => trim($option->text())));
+        self::assertSame('on', $select->filter('option[selected]')->attr('value'), 'sans réglage, proposée');
+        self::assertStringContainsString('Cherche une fiche par son nom.', implode(' ', $this->browser->getCrawler()->filter('dialog')->each(static fn ($dialog): string => $dialog->text())), 'chaque action a son détail en fenêtre, comme la page des actions');
+
+        $this->browser->request('POST', '/ia/reglages/fonctions', ['_token' => $this->token(), 'tools' => ['look_up' => 'off', 'inconnue' => 'off']]);
+
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
+        $settings = $this->store()->current()?->settings();
+        self::assertFalse($settings?->toolOn('look_up'));
+        self::assertTrue($settings->toolOn('inconnue'), 'un nom qui n\'est celui d\'aucune action est ignoré');
+
+        $this->browser->request('GET', '/ia/outils');
+        self::assertStringContainsString('désactivée', $this->content());
     }
 
     public function testSettingsThatWouldLeaveACallWithoutAModelAreRefusedOnScreenAndNothingIsSaved(): void
@@ -247,7 +528,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame(303, $this->statusCode());
         $this->browser->followRedirect();
 
-        self::assertStringContainsString('Une trace effacée : le journal des appels reste.', $this->content());
+        self::assertStringContainsString('Un échange effacé : le journal des appels reste.', $this->content());
         self::assertNull($this->service('test.call_traces', CallTraces::class)->get($call->id));
         self::assertCount(1, $this->log()->search(new CallQuery(), 10, 0), 'le journal garde l\'appel');
     }
@@ -306,7 +587,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame(200, $this->statusCode());
         $content = $this->content();
         self::assertStringContainsString('value="7" checked', $content, 'la période choisie reste cochée');
-        foreach (['Par modèle', 'Par partie de l&#039;application', 'Par usage', 'Un seul compte sur la période : anne', 'Pourquoi des appels n\'ont pas eu de réponse', 'learning · atelier', 'quota'] as $expected) {
+        foreach (['Par modèle', 'Par partie de l&#039;application', 'Par activité', 'Une seule personne sur la période : anne', 'Pourquoi des appels n\'ont pas abouti', 'learning · atelier', 'quota'] as $expected) {
             self::assertStringContainsString($expected, $content);
         }
     }
@@ -332,7 +613,7 @@ final class AdminPagesTest extends TestCase
         $this->log()->record(new CallRecord(Uuid::v7()->toRfc4122(), 'chat', Role::Standard, 'scripted-light', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 300, 0, 20, 0, 0, 500, Currency::Usd, 500, Currency::Usd, null, 'anne', null, null));
         $this->browser->request('GET', '/ia/depenses');
 
-        self::assertStringContainsString('dont 60 % de l\'envoi relu dans le cache, à prix réduit', $this->content(), '300 tokens relus sur 500 envoyés en tout');
+        self::assertStringContainsString('dont 60 % du texte envoyé déjà gardé en mémoire par le modèle, à prix réduit', $this->content(), '300 tokens relus sur 500 envoyés en tout');
     }
 
     public function testDatesThatCannotBeReadSayWhichPeriodThePageShowsInstead(): void
@@ -406,8 +687,8 @@ final class AdminPagesTest extends TestCase
 
         $table = $this->browser->getCrawler()->filter('table')->reduce(static fn ($table): bool => str_contains($table->text(), 'serveur MCP'));
         self::assertCount(1, $table);
-        self::assertSame(['Outil', 'assistant', 'serveur MCP'], $table->filter('thead th')->each(static fn ($cell): string => trim($cell->text())));
-        self::assertSame([['delete_note', 'proposé', '—'], ['look_up', 'proposé', 'proposé']], $table->filter('tbody tr')->each(static fn ($row): array => $row->filter('td')->each(static fn ($cell): string => trim($cell->text()))));
+        self::assertSame(['Action', 'assistant', 'serveur MCP'], $table->filter('thead th')->each(static fn ($cell): string => trim($cell->text())));
+        self::assertSame([['Delete note delete_note', 'proposé', '—'], ['Look up look_up', 'proposé', 'proposé']], $table->filter('tbody tr')->each(static fn ($row): array => $row->filter('td')->each(static fn ($cell): string => trim($cell->text()))));
     }
 
     public function testTheToolsPageListsTheLatestMcpCallsAndTheirOutcome(): void

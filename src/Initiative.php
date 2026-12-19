@@ -28,7 +28,7 @@ final readonly class Initiative
         public ?string $run = null,
     ) {
         if ('' === $wake || mb_strlen($wake) > 64) {
-            throw new \InvalidArgumentException('Le nom d\'un réveil compte de 1 à 64 caractères.');
+            throw new \InvalidArgumentException('Le nom d\'une initiative compte de 1 à 64 caractères.');
         }
 
         if ('' === $account || \strlen($account) > 190) {

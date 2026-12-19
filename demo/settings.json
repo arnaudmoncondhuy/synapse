@@ -4,25 +4,29 @@
     },
     "roles": {
         "voice": {
-            "model": "demo-voice"
+            "model": "gemini-voix"
         },
         "light": {
-            "model": "demo-model"
+            "model": "claude-haiku"
         },
         "standard": {
-            "model": "demo-model"
+            "model": "claude-haiku",
+            "thinking": "low"
         },
         "strong": {
-            "model": "demo-model"
+            "model": "claude-sonnet",
+            "thinking": "high"
         },
         "image": {
-            "model": "demo-image"
+            "model": "gemini-image"
         }
     },
     "models": {
-        "demo-voice": {
+        "gemini-voix": {
+            "model": "gemini-3.8-flash-tts",
             "platform": "demo.platform",
             "family": "gemini",
+            "region": "global",
             "voice": "Sulafat",
             "prices": [
                 {
@@ -33,21 +37,45 @@
                 }
             ]
         },
-        "demo-model": {
+        "claude-haiku": {
+            "model": "claude-haiku-5-5",
             "platform": "demo.platform",
             "family": "claude",
+            "region": "global",
             "prices": [
                 {
-                    "since": "2026-01-01",
+                    "since": "2026-11-01",
                     "currency": "USD",
-                    "input": 1.0,
-                    "output": 5.0
+                    "input": 0.1,
+                    "output": 0.5,
+                    "cache_read": 0.01,
+                    "cache_write": 0.125,
+                    "search": 10.0
                 }
             ]
         },
-        "demo-image": {
+        "claude-sonnet": {
+            "model": "claude-sonnet-5-5",
+            "platform": "demo.platform",
+            "family": "claude",
+            "region": "global",
+            "prices": [
+                {
+                    "since": "2026-11-01",
+                    "currency": "USD",
+                    "input": 2.0,
+                    "output": 10.0,
+                    "cache_read": 0.1,
+                    "cache_write": 2.5,
+                    "search": 10.0
+                }
+            ]
+        },
+        "gemini-image": {
+            "model": "gemini-3.1-flash-image",
             "platform": "demo.platform",
             "family": "gemini",
+            "region": "global",
             "prices": [
                 {
                     "since": "2026-01-01",

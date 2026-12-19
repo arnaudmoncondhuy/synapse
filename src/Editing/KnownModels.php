@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Editing;
+
+/**
+ * La liste des modèles que le paquet sait décrire : leur nom chez le fournisseur, ce qu'ils savent
+ * faire, et leurs prix publics en USD par million de tokens. Elle ne remplace pas les réglages :
+ * elle propose des modèles à y ajouter, prix déjà remplis et datés. Un modèle absent de la liste
+ * s'ajoute à la main, dans le document entier.
+ *
+ * Les compétences ne sont écrites que quand on les connaît : une liste vide veut dire « on ne
+ * sait pas », pas « il ne sait rien faire ».
+ */
+final class KnownModels
+{
+    private const string FULL_PRICE = 'Plein tarif : les promotions ne se comptent jamais, le coût affiché est un plafond.';
+
+    private const string IMAGE_OUTPUT = 'La sortie est comptée par million de tokens d\'image.';
+
+    private const array CLAUDE = ['image', 'pdf', 'tools', 'thinking', 'structured'];
+
+    private const array GEMINI_TEXT = ['image', 'pdf', 'audio', 'video', 'tools', 'thinking', 'structured'];
+
+    /** Les fenêtres de lecture connues, en tokens, par modèle. */
+    private const array CONTEXTS = [
+        'claude-fable-5-2' => 1000000,
+        'claude-fable-5-1' => 1000000,
+        'claude-fable-5' => 1000000,
+        'claude-opus-5-5' => 1000000,
+        'claude-opus-5' => 1000000,
+        'claude-opus-4-8' => 1000000,
+        'claude-opus-4-7' => 1000000,
+        'claude-opus-4-6' => 1000000,
+        'claude-opus-4-5' => 200000,
+        'claude-sonnet-5-5' => 1000000,
+        'claude-sonnet-5' => 1000000,
+        'claude-sonnet-4-6' => 1000000,
+        'claude-haiku-5-5' => 1000000,
+        'claude-haiku-4-5' => 200000,
+        'gemini-4-carbon' => 1048576,
+        'gemini-4-neon' => 1048576,
+        'gemini-4-hydrogen' => 1048576,
+        'gemini-helium' => 1048576,
+        'gemini-3.8-flash' => 1048576,
+        'gemini-3.7-flash' => 1048576,
+        'gemini-3.6-flash' => 1048576,
+        'gemini-3.5-flash' => 1048576,
+        'gemini-3.5-flash-lite' => 1048576,
+        'gemini-3.1-flash-lite' => 1048576,
+        'gemini-3.1-pro-preview' => 1048576,
+        'gemini-3-flash-preview' => 1048576,
+        'gemini-3.1-flash-image' => 131072,
+        'gemini-3.1-flash-lite-image' => 65536,
+        'gemini-3-pro-image' => 65536,
+        'gemini-nano-banana-3' => 131072,
+        'gemini-nano-banana-2.1' => 131072,
+    ];
+
+    /** Le jour où le fournisseur retire le modèle, quand il l'a annoncé. */
+    private const array RETIREMENTS = [
+        'claude-opus-4-5' => '2027-01-22',
+        'gemini-3.7-flash' => '2027-01-28',
+        'gemini-3.6-flash' => '2027-01-28',
+    ];
+
+    /** @var ?list<KnownModel> */
+    private static ?array $all = null;
+
+    /**
+     * @return list<KnownModel>
+     */
+    public static function all(): array
+    {
+        return self::$all ??= [
+            self::claude('claude-fable-5-2', 'Claude Fable 5.2', 8.0, 40.0, 0.20, self::CLAUDE),
+            self::claude('claude-fable-5-1', 'Claude Fable 5.1', 10.0, 50.0, 0.25, self::CLAUDE),
+            self::claude('claude-fable-5', 'Claude Fable 5', 10.0, 50.0, 1.0, self::CLAUDE),
+            self::claude('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 0.20, self::CLAUDE),
+            self::claude('claude-opus-5', 'Claude Opus 5', 5.0, 25.0, 0.50, self::CLAUDE),
+            self::claude('claude-opus-4-8', 'Claude Opus 4.8', 5.0, 25.0, 0.50, self::CLAUDE),
+            self::claude('claude-opus-4-7', 'Claude Opus 4.7', 5.0, 25.0, 0.50, self::CLAUDE),
+            self::claude('claude-opus-4-6', 'Claude Opus 4.6', 5.0, 25.0, 0.50, self::CLAUDE),
+            self::claude('claude-opus-4-5', 'Claude Opus 4.5', 5.0, 25.0, 0.50, self::CLAUDE),
+            self::claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', 2.0, 10.0, 0.10, self::CLAUDE),
+            self::claude('claude-sonnet-5', 'Claude Sonnet 5', 2.0, 10.0, 0.20, self::CLAUDE),
+            self::claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', 3.0, 15.0, 0.30, self::CLAUDE),
+            self::claude('claude-haiku-5-5', 'Claude Haiku 5.5', 0.10, 0.50, 0.01, self::CLAUDE, 'Ce prix vaut pour les demandes jusqu\'à 100 000 tokens ; au-delà, 0,50 USD en lecture et 2,50 USD en écriture.'),
+            self::claude('claude-haiku-4-5', 'Claude Haiku 4.5', 1.0, 5.0, 0.10, self::CLAUDE),
+
+            self::gemini('gemini-4-carbon', 'Gemini 4 Carbon', KnownModel::TEXT, 4.0, 20.0, 0.20, self::GEMINI_TEXT, 'Prix depuis le 1er décembre 2026 (2 et 10 USD avant). Réservé aux clients professionnels vérifiés de certaines régions.'),
+            self::gemini('gemini-4-neon', 'Gemini 4 Neon', KnownModel::TEXT, 3.0, 15.0, 0.15, self::GEMINI_TEXT),
+            self::gemini('gemini-4-hydrogen', 'Gemini 4 Hydrogen', KnownModel::TEXT, 1.50, 7.50, 0.075, self::GEMINI_TEXT),
+            self::gemini('gemini-helium', 'Gemini Helium', KnownModel::TEXT, 1.50, 7.50, 0.075, self::GEMINI_TEXT, 'Chez Vertex AI, seule la page des prix le cite : à essayer avant de le choisir.'),
+            self::gemini('gemini-3.8-flash', 'Gemini 3.8 Flash', KnownModel::TEXT, 1.50, 7.50, 0.15, self::GEMINI_TEXT, self::FULL_PRICE),
+            self::gemini('gemini-3.7-flash', 'Gemini 3.7 Flash', KnownModel::TEXT, 1.50, 7.50, 0.15, self::GEMINI_TEXT, self::FULL_PRICE),
+            self::gemini('gemini-3.6-flash', 'Gemini 3.6 Flash', KnownModel::TEXT, 1.50, 7.50, 0.15, self::GEMINI_TEXT, self::FULL_PRICE),
+            self::gemini('gemini-3.5-flash', 'Gemini 3.5 Flash', KnownModel::TEXT, 1.50, 9.0, 0.15, self::GEMINI_TEXT),
+            self::gemini('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', KnownModel::TEXT, 0.30, 2.50, 0.03, self::GEMINI_TEXT),
+            self::gemini('gemini-3.1-flash-lite', 'Gemini 3.1 Flash-Lite', KnownModel::TEXT, 0.25, 1.50, 0.025, self::GEMINI_TEXT),
+            self::gemini('gemini-3.1-pro-preview', 'Gemini 3.1 Pro (préversion)', KnownModel::TEXT, 2.0, 12.0, 0.20, self::GEMINI_TEXT, 'Ce prix vaut jusqu\'à 200 000 tokens ; au-delà, 4 USD en lecture et 18 USD en écriture.'),
+            self::gemini('gemini-3-flash-preview', 'Gemini 3 Flash (préversion)', KnownModel::TEXT, 0.50, 3.0, 0.05, self::GEMINI_TEXT, 'Le prix de réponse vient de la page de l\'API Gemini : Vertex AI ne l\'écrit pas.'),
+            self::gemini('gemini-3.1-flash-image', 'Gemini 3.1 Flash Image', KnownModel::IMAGE, 0.50, 60.0, 0.05, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
+            self::gemini('gemini-3.1-flash-lite-image', 'Gemini 3.1 Flash-Lite Image', KnownModel::IMAGE, 0.25, 30.0, 0.025, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
+            self::gemini('gemini-3-pro-image', 'Gemini 3 Pro Image', KnownModel::IMAGE, 2.0, 120.0, 0.20, ['image', 'pdf', 'thinking'], self::IMAGE_OUTPUT),
+            self::gemini('gemini-nano-banana-3', 'Gemini Nano Banana 3', KnownModel::IMAGE, 1.50, 30.0, 0.15, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
+            self::gemini('gemini-nano-banana-2.1', 'Gemini Nano Banana 2.1', KnownModel::IMAGE, 1.50, 30.0, 0.15, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
+            self::gemini('gemini-3.8-flash-tts', 'Gemini 3.8 Flash, voix', KnownModel::VOICE, 1.0, 18.0, null, [], self::FULL_PRICE),
+            self::gemini('gemini-3.8-flash-lite-tts', 'Gemini 3.8 Flash-Lite, voix', KnownModel::VOICE, 1.0, 12.0, null, [], self::FULL_PRICE),
+        ];
+    }
+
+    public static function find(string $id): ?KnownModel
+    {
+        foreach (self::all() as $model) {
+            if ($model->id === $id) {
+                return $model;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param non-empty-string $id
+     * @param list<string>     $abilities
+     */
+    private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, ?string $note = null): KnownModel
+    {
+        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null);
+    }
+
+    /**
+     * @param non-empty-string                                     $id
+     * @param KnownModel::TEXT|KnownModel::IMAGE|KnownModel::VOICE $kind
+     * @param list<string>                                         $abilities
+     */
+    private static function gemini(string $id, string $label, string $kind, float $input, float $output, ?float $cacheRead, array $abilities, ?string $note = null): KnownModel
+    {
+        $price = ['since' => '2026-01-01', 'input' => $input, 'output' => $output];
+
+        return new KnownModel($id, $label, 'google', 'gemini', $kind, [null === $cacheRead ? $price : $price + ['cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null);
+    }
+}

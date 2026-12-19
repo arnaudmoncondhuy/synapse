@@ -113,7 +113,7 @@ final readonly class ChatController
         try {
             $sound = $this->speaker->say($request->request->getString('text'), new CallContext($account));
         } catch (CeilingReached) {
-            return self::refused('La lecture à voix haute a atteint son plafond de dépense.', Response::HTTP_TOO_MANY_REQUESTS);
+            return self::refused('La lecture à voix haute a atteint sa limite de dépense.', Response::HTTP_TOO_MANY_REQUESTS);
         } catch (\Throwable $failure) {
             // Le texte lu ne s'écrit jamais au journal : il peut porter des données personnelles.
             $this->logger->warning('La lecture à voix haute a échoué : {error}.', ['error' => $failure::class]);
@@ -130,7 +130,7 @@ final readonly class ChatController
 
     public function page(Request $request): Response
     {
-        $view = $this->view($request);
+        $view = $this->seen($this->view($request));
 
         return new Response($this->twig->render('@Synapse/chat/page.html.twig', ['chat' => $view, 'synapse_layout' => $this->layout]));
     }
@@ -140,7 +140,7 @@ final readonly class ChatController
      */
     public function thread(Request $request): Response
     {
-        return new Response($this->twig->render('@Synapse/chat/_conversation.html.twig', ['chat' => $this->view($request)]));
+        return new Response($this->twig->render('@Synapse/chat/_conversation.html.twig', ['chat' => $this->seen($this->view($request))]));
     }
 
     /**
@@ -402,6 +402,10 @@ final readonly class ChatController
         $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation): array {
             $kept = $chat->find($id, $conversation->account);
 
+            if (null !== $kept && !connection_aborted()) {
+                $chat->markRead($kept);
+            }
+
             $last = null === $kept ? null : $screen->lastAnswer($kept);
 
             return [
@@ -427,6 +431,18 @@ final readonly class ChatController
     private function voiceOffered(): bool
     {
         return null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account());
+    }
+
+    /**
+     * La page montre le fil ouvert : sa dernière réponse est vue.
+     */
+    private function seen(ChatView $view): ChatView
+    {
+        if (null !== $view->conversation) {
+            $this->chat->markRead($view->conversation);
+        }
+
+        return $view;
     }
 
     private function view(Request $request): ChatView

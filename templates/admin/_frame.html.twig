@@ -3,7 +3,7 @@
 
     Attendus :
       synapse_layout  le gabarit de l'application que les pages étendent
-      synapse_tab     l'onglet de la page : overview, calls, spending, tools ou settings
+      synapse_tab     l'onglet de la page : overview, calls, spending, tools, settings (le choix des modèles), catalog, limits ou features
       synapse_token   le jeton que les formulaires portent
 #}
 {% extends synapse_layout %}
@@ -23,7 +23,7 @@
         </div>
 
         <nav class="app-tabs synapse-tabs" aria-label="Pages du suivi">
-            {% for tab, entry in {overview: ['synapse_admin', 'Aperçu'], calls: ['synapse_admin_calls', 'Appels'], spending: ['synapse_admin_spending', 'Dépenses'], tools: ['synapse_admin_tools', 'Outils'], settings: ['synapse_admin_settings', 'Réglages']} %}
+            {% for tab, entry in {overview: ['synapse_admin', 'Aperçu'], calls: ['synapse_admin_calls', 'Appels'], spending: ['synapse_admin_spending', 'Dépenses'], tools: ['synapse_admin_tools', 'Actions'], settings: ['synapse_admin_settings', 'Modèles'], catalog: ['synapse_admin_catalog', 'Catalogue'], limits: ['synapse_admin_limits', 'Limites'], features: ['synapse_admin_features', 'Fonctions']} %}
                 <a class="app-tabs-item" href="{{ path(entry[0]) }}"{% if tab == synapse_tab %} aria-current="page"{% endif %}>{{ entry[1] }}</a>
             {% endfor %}
         </nav>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Feature;
@@ -25,8 +26,13 @@ use Symfony\Component\Uid\Uuid;
  */
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool(self::NAME, 'Propose à la personne de retenir une note que tu reliras à chaque réponse : une préférence, une contrainte, un fait durable qu\'elle t\'a donné et qui servira encore. La note ne s\'écrit qu\'avec son accord. Écris-la en une ou deux phrases qui se comprennent seules, sans donnée secrète. scope vaut « person » pour ce qui la concerne elle, dans tous ses fils, ou « subject » pour ce qui concerne le sujet du fil, que toute personne ouverte sur ce sujet relira. Ne propose pas ce qui est déjà noté, ni ce qui ne vaut que pour la question du moment.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false))]
-final readonly class RememberTool implements Gesture, NeedsFeature
+final readonly class RememberTool implements Gesture, NeedsFeature, Labeled
 {
+    public static function label(): string
+    {
+        return 'Retenir une note';
+    }
+
     public const string NAME = 'remember';
 
     public function __construct(

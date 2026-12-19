@@ -13,8 +13,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le journal des appels** (`synapse_model_call`) : l'usage, le modèle, la zone, la durée,
   l'issue, les tokens par sorte, le coût dans la monnaie de la facture et dans celle des plafonds,
   le compte et l'objet concernés (des identifiants, jamais des noms ni des contenus).
-- **Les plafonds de dépense par jour**, pour tous les usages et par usage.
-- **Les freins de débit** : au plus tant de demandes à l'assistant par personne et par heure
+- **Les limites de dépense par jour**, pour toutes les activités et par activité (le plafond, dans les réglages).
+- **Les limites d'utilisation** : au plus tant de demandes à l'assistant par personne et par heure
   (`ceilings.person_hourly`), au plus tant d'appels d'outils par minute pour un agent MCP au nom
   d'une personne (`ceilings.mcp_per_minute`). Vides par défaut ; un refus n'y compte pas.
 - **Les réglages en base** (`synapse_settings_version`) : quel modèle tient chaque rôle, ses prix
@@ -464,6 +464,10 @@ dernière choisie par la personne à cet endroit, sinon la première déclarée.
 n'envoient pas toutes les données au même endroit, le menu dit pour chacune si elle reste en
 Europe.
 
+Un fil dont la réponse s'est achevée sans que la personne l'ait vue porte une pastille dans la liste
+(colonne `unread_since` de `synapse_conversation`, à ajouter par une migration de l'application) ;
+l'ouvrir, ou la regarder arriver en direct, l'efface.
+
 Une allure, comme un usage (`purposes.<usage>.quick`), peut déclarer un **passage rapide** :
 `"equilibree": { "label": "Équilibrée", "role": "standard", "quick": "light" }`. Le modèle du
 rôle rapide répond d'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de
@@ -491,20 +495,10 @@ haute ; elle ne reste pas dans le fil. Avant d'être lue, la phrase perd ce qui 
 porte des modèles : elle se compte sous son usage et tombe sous ses plafonds. La voix est une
 fonction qui se coupe (`features.voice`).
 
-Un casque, à côté du micro, met la fenêtre en **mains libres** : après chaque réponse lue, elle
-écoute de nouveau, et un silence arrête le mode. L'application peut choisir un mot d'éveil :
-
-```yaml
-synapse:
-    chat:
-        wake_word: 'Synapse'
-```
-
-La fenêtre écoute alors en continu sans rien envoyer, jusqu'à entendre ce mot ; seule la phrase
-qui le suit part au modèle. Le mot est un seul mot ; la reconnaissance passe sur les accents, les
-majuscules et une lettre de travers (deux au-delà de six lettres), et plusieurs graphies se
-séparent par des virgules (`'Synapse, Synaps'`).
-L'écoute reste celle du navigateur : rien de ce qui est entendu avant le mot ne quitte la page.
+Un seul micro : un clic écoute et écrit le message, qui part à la fin de la phrase. La fonction
+« conversation vocale » (`Feature::VoiceConversation`, réglable comme les autres) rouvre le micro
+après chaque réponse lue, jusqu'à un silence ou un nouveau clic.
+L'écoute reste celle du navigateur.
 
 ### Les fichiers de l'application, cités
 
@@ -717,30 +711,41 @@ les dix secondes. Un refus est un objet `{message}` en français.
 
 ## Les pages de suivi
 
-Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en cinq onglets :
+Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en huit onglets :
 
-- **l'aperçu** : la dépense du jour face à son plafond, les appels du jour et ceux restés
-  sans réponse, puis, pour chaque usage, le modèle qui le sert, sa réflexion, la zone de ses
-  données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce qui a
-  manqué au modèle ;
-- **les appels** : le journal, filtré par usage, par modèle, par issue, par compte ou par jour ; un
-  appel sans réponse dit pourquoi en clair, avec le code que le journal garde ; chaque appel montre
+- **l'aperçu** : la dépense du jour face à sa limite, les appels du jour et ceux qui n'ont pas
+  abouti, puis, pour chaque activité, le modèle qui la sert (son nom et sa version chez le
+  fournisseur, avec le nom des réglages quand il diffère), son effort de réflexion, la zone de ses
+  données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce que
+  l'assistant n'a pas pu faire ;
+- **les appels** : le journal, filtré par activité, par modèle, par résultat, par personne ou par jour ; un
+  appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; chaque appel montre
   ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
 - **les dépenses** : sur 24 heures, 7, 30 ou 90 jours, un mois ou deux dates (366 jours au plus),
-  filtrées par modèle, par usage ou par compte ; la dépense, le coût moyen d'un appel (avec la part
+  filtrées par modèle, par activité ou par personne ; la dépense, le coût moyen d'un appel (avec la part
   des tokens envoyés que le cache du fournisseur a resservie, à prix réduit), son rythme
   sur un mois (ou, sur une longue période, le jour le plus cher), un graphique heure par heure ou
-  jour par jour avec la ligne du plafond, puis la part de chaque modèle, de chaque partie de
-  l'application, de chaque usage et des comptes qui dépensent le plus — une répartition d'une seule
-  ligne se dit en une phrase — et les raisons des appels sans réponse. Deux dates illisibles ou à
+  jour par jour avec la ligne de la limite, puis la part de chaque modèle, de chaque partie de
+  l'application, de chaque activité et des personnes qui dépensent le plus — une répartition d'une seule
+  ligne se dit en une phrase — et les raisons des appels qui n'ont pas abouti. Deux dates illisibles ou à
   l'envers ne passent pas en silence : la page dit quelle période elle montre à la place ;
-- **les outils** : chaque outil tel que le modèle le lit — sa description, ses paramètres, le droit
-  qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
+- **les actions** : chaque outil de l'assistant tel que le modèle le lit — sa description, ses paramètres,
+  l'autorisation qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
   (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
-- **les réglages** : le modèle et la réflexion de chaque rôle et de chaque usage, et les plafonds,
-  qui se changent par un formulaire ; le document entier, en JSON, pour ajouter un modèle ou un
-  prix ; les versions, où l'on revient à une version passée ; et l'essai des modèles employés, qui
-  se paie et demande donc confirmation.
+- **les modèles** : qui fait quoi — le modèle, son modèle de secours et l'effort de réflexion de
+  chaque niveau de texte (rapide, courant, puissant), de l'image et de la voix, puis de chaque
+  activité qui veut le sien ;
+- **le catalogue** : la liste de tous les modèles des fournisseurs branchés, qu'ils soient activés ou
+  non, avec leur type (texte, image, voix), ce qu'ils savent faire en icônes, leur fenêtre de
+  lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,
+  type, état, et des pastilles cliquables par compétence) et on la trie par colonne (nom, fournisseur,
+  type, fenêtre de lecture, prix, état) ; un interrupteur active ou désactive chaque modèle, et
+  refuse de retirer un modèle que les réglages choisissent encore. Le document entier, en JSON,
+  reste là pour un modèle absent de la liste, avec les versions, où l'on revient à une version
+  passée, et l'essai des modèles utilisés, qui se paie et demande donc confirmation ;
+- **les limites** : les limites de dépense (par jour, par réponse) et les limites d'utilisation
+  (demandes par personne et par heure, appels d'un outil externe par minute) ;
+- **les fonctions** : pour chaque fonction, désactivée, toujours activée ou au choix de chacun.
 
 Les montants se lisent partout de la même façon : deux décimales à partir d'une unité, et sous
 l'unité assez de décimales pour garder deux chiffres parlants — « 0,25 USD », « 0,0021 USD ».

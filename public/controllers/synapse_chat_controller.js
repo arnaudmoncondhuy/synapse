@@ -1,5 +1,4 @@
 import { Controller } from '@hotwired/stimulus';
-import { afterTheWord } from '../wake_word.js';
 import { eventOf, shown } from '../chat_text.js';
 
 /*
@@ -38,7 +37,7 @@ export default class extends Controller {
         'body', 'log', 'blank', 'step', 'stepLabel', 'stepTime', 'error', 'errorText', 'retry', 'stopButton',
         'mineTemplate', 'theirsTemplate', 'gestureTemplate', 'gesture',
         'form', 'input', 'files', 'chosen', 'chosenTemplate', 'chosenImageTemplate', 'fileTemplate', 'imageTemplate', 'sendButton', 'conversationField',
-        'title', 'list', 'drawer', 'panel', 'paceLabel', 'micButton', 'spokenField', 'handsFreeButton',
+        'title', 'list', 'drawer', 'panel', 'paceLabel', 'micButton', 'spokenField', 'listenLabel',
     ];
 
     static values = {
@@ -72,12 +71,16 @@ export default class extends Controller {
         this.scrollDown();
         this.followIfAnswering();
 
-        if (this.hasMicButtonTarget && Recognition) {
-            this.micButtonTarget.hidden = false;
+        this.showVoiceButtons();
+    }
+
+    showVoiceButtons() {
+        if (!Recognition) {
+            return;
         }
 
-        if (this.hasHandsFreeButtonTarget && Recognition) {
-            this.handsFreeButtonTarget.hidden = false;
+        if (this.hasMicButtonTarget) {
+            this.micButtonTarget.hidden = false;
         }
     }
 
@@ -359,6 +362,7 @@ export default class extends Controller {
 
                 this.unfollow();
                 this.bodyTarget.innerHTML = html;
+                this.showVoiceButtons();
                 this.fillBack();
                 this.setBusy(false);
                 this.scrollDown();
@@ -414,12 +418,6 @@ export default class extends Controller {
     // La dictée : ce que le navigateur entend s'écrit dans la saisie, et le message part seul à la
     // fin, marqué comme dicté. Un second appui l'arrête.
     dictate() {
-        if (this.listening) {
-            this.listening.stop();
-
-            return;
-        }
-
         const listening = new Recognition();
         const before = this.inputTarget.value.trim();
         let heard = '';
@@ -433,37 +431,45 @@ export default class extends Controller {
         };
         listening.onend = () => {
             this.listening = null;
-            this.micButtonTarget.setAttribute('aria-pressed', 'false');
+            this.markMic();
 
             if (heard !== '' && this.hasSpokenFieldTarget) {
                 this.spokenFieldTarget.value = '1';
                 this.formTarget.requestSubmit();
-            } else if (this.free) {
-                // Un silence met fin aux mains libres : le micro ne reste pas ouvert pour rien.
-                this.handsFree();
+            } else {
+                // Un silence met fin à la conversation vocale : le micro ne reste pas ouvert pour rien.
+                this.free = false;
             }
         };
-        listening.onerror = () => {
+        listening.onerror = (event) => {
             heard = '';
+
+            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                this.free = false;
+                this.markMic();
+                this.inputTarget.placeholder = 'Le navigateur n’autorise pas le micro : autorisez-le dans la barre d’adresse.';
+            }
         };
 
         this.silence();
         this.listening = listening;
-        this.micButtonTarget.setAttribute('aria-pressed', 'true');
         listening.start();
+        this.markMic();
     }
 
-    // Les mains libres : le micro se rouvre après chaque réponse. Avec un mot de réveil, l'écoute
-    // reste ouverte, et seule une phrase qui le porte part ; sans lui, une dictée par réponse.
+    // Un clic écoute et écrit le message, qui part à la fin de la phrase. Quand la personne a réglé la
+    // conversation vocale, le micro se rouvre après chaque réponse lue, jusqu'à un silence ou un clic.
     handsFree() {
-        this.free = !this.free;
-        this.handsFreeButtonTarget.setAttribute('aria-pressed', this.free ? 'true' : 'false');
+        if (this.listening) {
+            this.free = false;
+            this.listening.abort();
+            this.markMic();
 
-        if (this.free) {
-            this.listenAgain();
-        } else {
-            this.listening?.abort();
+            return;
         }
+
+        this.free = this.micButtonTarget.dataset.conversation === '1';
+        this.dictate();
     }
 
     listenAgain() {
@@ -471,43 +477,16 @@ export default class extends Controller {
             return;
         }
 
-        if ((this.handsFreeButtonTarget.dataset.wakeWord ?? '').trim() === '') {
-            this.dictate();
-
-            return;
-        }
-
-        this.watch(this.handsFreeButtonTarget.dataset.wakeWord);
+        this.dictate();
     }
 
-    // La veille : l'écoute continue, et ce qui suit le mot de réveil est la question.
-    watch(word) {
-        const watching = new Recognition();
+    // Le micro est allumé tant que l'écoute est ouverte ; l'étiquette le dit.
+    markMic() {
+        this.micButtonTarget.setAttribute('aria-pressed', this.listening ? 'true' : 'false');
 
-        watching.lang = document.documentElement.lang || 'fr-FR';
-        watching.continuous = true;
-        watching.onresult = (event) => {
-            for (let i = event.resultIndex; i < event.results.length; i += 1) {
-                const asked = event.results[i].isFinal ? afterTheWord(event.results[i][0].transcript, word) : null;
-
-                if (asked) {
-                    this.inputTarget.value = asked;
-                    this.typed();
-                    this.spokenFieldTarget.value = '1';
-                    watching.abort();
-                    this.formTarget.requestSubmit();
-
-                    return;
-                }
-            }
-        };
-        watching.onend = () => {
-            this.listening = null;
-            window.setTimeout(() => this.listenAgain(), 300);
-        };
-
-        this.listening = watching;
-        watching.start();
+        if (this.hasListenLabelTarget) {
+            this.listenLabelTarget.hidden = !this.listening;
+        }
     }
 
     // La phrase courte d'une réponse à un message dicté, lue à voix haute.
@@ -702,6 +681,8 @@ export default class extends Controller {
             window.location.assign(link.href);
             return;
         }
+
+        this.showVoiceButtons();
 
         this.conversationValue = conversation;
         this.markCurrent();

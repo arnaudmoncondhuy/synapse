@@ -48,6 +48,14 @@ final readonly class Features
     }
 
     /**
+     * Si l'action n'est pas coupée par l'admin ; une action que les réglages ne nomment pas est proposée.
+     */
+    public function toolOn(string $name): bool
+    {
+        return $this->settings->current()?->settings()->toolOn($name) ?? true;
+    }
+
+    /**
      * Les fonctions laissées au choix des personnes, avec ce que celle-ci a choisi.
      *
      * @return list<array{feature: Feature, enabled: bool}>

@@ -1,9 +1,19 @@
 {% extends '@Synapse/admin/_frame.html.twig' %}
 
-{% block synapse_intro %}<p class="app-muted">Quel modèle sert chaque usage, ce qu'il coûte, et jusqu'où l'IA peut dépenser. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.</p>{% endblock %}
+{% macro models(groups, chosen) %}
+    {% for maker, entries in groups %}
+        <optgroup label="{{ maker }}">
+            {% for entry in entries %}<option value="{{ entry.name }}"{% if entry.name == chosen %} selected{% endif %}>{{ entry.label }}</option>{% endfor %}
+        </optgroup>
+    {% endfor %}
+{% endmacro %}
+
+{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : le texte, l'image, la voix, et chaque activité de l'application. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set posted = form ?? null %}
+    {% set section = section ?? 'models' %}
+    {% set save_route = {models: 'synapse_admin_settings', limits: 'synapse_admin_limits', features: 'synapse_admin_features'}[section] %}
 
     {% if app.request.query.get('enregistre') %}
         <p class="app-alert" data-tone="success">Les réglages sont enregistrés : ils servent dès le prochain appel.</p>
@@ -19,57 +29,50 @@
         {% endif %}
         <div class="synapse-toolbar">
             <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_versions') }}">Les versions</a>
-            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_document') }}">Modifier le document entier</a>
+            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_document') }}">Modifier en texte (avancé)</a>
         </div>
     </div>
 
-    {% if probes is defined %}
-        <section class="app-card">
-            <h2 class="app-card-title">Essai des modèles</h2>
-            <ul class="app-list">
-                {% for probe in probes %}
-                    <li class="app-list-item">
-                        <div>
-                            <p class="app-list-title">{{ probe.model }}</p>
-                            <p class="app-list-meta">{{ probe.reason ?? 'a répondu' }} · {{ probe.duration }}</p>
-                        </div>
-                        <span class="app-badge" data-tone="{{ probe.reason is null ? 'success' : 'danger' }}">{{ probe.reason is null ? 'répond' : 'ne répond pas' }}</span>
-                    </li>
-                {% else %}
-                    <li class="app-list-item"><p class="app-muted">Aucun modèle n'est nommé par les réglages.</p></li>
-                {% endfor %}
-            </ul>
-        </section>
-    {% endif %}
-
-    <form class="app-stack" method="post" action="{{ path('synapse_admin_settings') }}" data-controller="unsaved" data-unsaved-question-value="Les réglages changés ne sont pas enregistrés. Quitter quand même ?">
+    <form class="app-stack" method="post" action="{{ path(save_route) }}" data-controller="unsaved" data-unsaved-question-value="Les réglages changés ne sont pas enregistrés. Quitter quand même ?">
         <input type="hidden" name="_token" value="{{ synapse_token }}">
         <p class="app-alert" data-tone="warning" hidden data-unsaved-target="notice">Des réglages ont changé et ne sont pas encore enregistrés.</p>
 
+        {% if section == 'models' %}
+        {% set groups = [
+            {title: 'Modèles de texte', meta: 'L\'application demande un niveau de puissance : rapide, courant ou puissant. Choisissez le modèle qui tient chaque niveau. Le modèle de secours prend le relais quand le fournisseur ne peut pas répondre.', head: 'Niveau', rows: roles|filter(r => r.kind == 'text')},
+            {title: 'Images et voix', meta: 'Un modèle d\'image dessine, un modèle de voix lit à voix haute. Chacun a son propre modèle.', head: 'Type', rows: roles|filter(r => r.kind != 'text')},
+        ] %}
+        {% for group in groups %}{% if group.rows is not empty %}
         <section class="app-card">
             <div>
-                <h2 class="app-card-title">Les rôles</h2>
-                <p class="app-card-meta">Le code demande un genre de modèle ; ici se choisit le modèle qui le tient. Ses replis servent quand le fournisseur ne peut pas le servir. Changer le modèle d'un rôle efface ses replis : ils se règlent de nouveau dans le document entier.</p>
+                <h2 class="app-card-title">{{ group.title }}</h2>
+                <p class="app-card-meta">{{ group.meta }}</p>
             </div>
             <div class="app-table-wrap">
                 <table class="app-table" data-stack="labels">
-                    <thead><tr><th scope="col">Rôle</th><th scope="col">Modèle</th><th scope="col">Replis</th><th scope="col">Réflexion</th></tr></thead>
+                    <thead><tr><th scope="col">{{ group.head }}</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th></tr></thead>
                     <tbody>
-                        {% for role in roles %}
+                        {% for role in group.rows %}
                             {% set chosen = posted ? (posted.roles[role.value].model ?? '') : role.model %}
                             {% set level = posted ? (posted.roles[role.value].thinking ?? '') : role.thinking %}
                             <tr>
-                                <td data-label="Rôle">{{ role.label }}</td>
+                                <td data-label="{{ group.head }}">{{ role.short }}</td>
                                 <td data-label="Modèle">
-                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][model]" aria-label="Modèle du rôle {{ role.label }}">
+                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][model]" aria-label="Modèle : {{ role.label }}">
                                         {% if not chosen %}<option value="">— à choisir —</option>{% endif %}
-                                        {% for name in model_names %}<option value="{{ name }}"{% if name == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                        {{ _self.models(model_groups[role.kind], chosen) }}
                                     </select></div>
                                 </td>
-                                <td data-label="Replis">{{ role.fallbacks is empty ? '—' : role.fallbacks|join(', ') }}</td>
-                                <td data-label="Réflexion">
-                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][thinking]" aria-label="Réflexion du rôle {{ role.label }}">
-                                        <option value="">laissée au modèle</option>
+                                <td data-label="Modèle de secours">
+                                    {% set backup = posted ? (posted.roles[role.value].fallback ?? '') : role.fallback %}
+                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][fallback]" aria-label="Modèle de secours : {{ role.label }}">
+                                        <option value="">aucun</option>
+                                        {{ _self.models(model_groups[role.kind], backup) }}
+                                    </select></div>
+                                </td>
+                                <td data-label="Effort de réflexion">
+                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][thinking]" aria-label="Effort de réflexion : {{ role.label }}">
+                                        <option value="">au choix du modèle</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
                                 </td>
@@ -79,40 +82,48 @@
                 </table>
             </div>
         </section>
+        {% endif %}{% endfor %}
 
-        <section class="app-card">
+        <details class="app-card"{% if posted or purposes|filter(p => p.model or p.fallback or p.thinking)|length > 0 %} open{% endif %}>
+            <summary><strong>Les activités</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
             <div>
-                <h2 class="app-card-title">Les usages</h2>
-                <p class="app-card-meta">Un usage prend le modèle de son rôle, sauf s'il en nomme un autre ici. Changer son modèle efface ses replis.</p>
+                <p class="app-card-meta">Une activité prend le modèle de son niveau ou de son type, sauf si on en nomme un autre ici.</p>
             </div>
             <div class="app-table-wrap">
                 <table class="app-table" data-stack="labels">
-                    <thead><tr><th scope="col">Usage</th><th scope="col">Rôle</th><th scope="col">Modèle</th><th scope="col">Réflexion</th><th scope="col">Autres réglages</th></tr></thead>
+                    <thead><tr><th scope="col">Activité</th><th scope="col">Type</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th><th scope="col">Autres réglages</th></tr></thead>
                     <tbody>
                         {% for purpose in purposes %}
                             {% set chosen = posted ? (posted.purposes[purpose.value].model ?? '') : purpose.model %}
                             {% set level = posted ? (posted.purposes[purpose.value].thinking ?? '') : purpose.thinking %}
                             <tr>
-                                <td data-label="Usage">{{ purpose.value|replace({'.': ' · '}) }}</td>
-                                <td data-label="Rôle">{{ purpose.role }}</td>
+                                <td data-label="Activité">{{ purpose.value|replace({'.': ' · '}) }}</td>
+                                <td data-label="Type">{{ purpose.role }}</td>
                                 <td data-label="Modèle">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de l'usage {{ purpose.value }}">
-                                        <option value="">comme son rôle</option>
-                                        {% for name in model_names %}<option value="{{ name }}"{% if name == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de l'activité {{ purpose.value }}">
+                                        <option value="">comme son type</option>
+                                        {{ _self.models(model_groups[purpose.kind], chosen) }}
                                     </select></div>
                                 </td>
-                                <td data-label="Réflexion">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Réflexion de l'usage {{ purpose.value }}">
-                                        <option value="">comme son rôle</option>
+                                <td data-label="Modèle de secours">
+                                    {% set backup = posted ? (posted.purposes[purpose.value].fallback ?? '') : purpose.fallback %}
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de l'activité {{ purpose.value }}">
+                                        <option value="">comme son type</option>
+                                        {{ _self.models(model_groups[purpose.kind], backup) }}
+                                    </select></div>
+                                </td>
+                                <td data-label="Effort de réflexion">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de l'activité {{ purpose.value }}">
+                                        <option value="">comme son type</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
                                 </td>
                                 <td data-label="Autres réglages" class="app-muted">
                                     {%- set extras = [] -%}
-                                    {%- if purpose.fallbacks is not empty %}{% set extras = extras|merge(['replis : ' ~ purpose.fallbacks|join(', ')]) %}{% endif -%}
+                                    {%- if purpose.fallbacks is not empty %}{% set extras = extras|merge(['modèles de secours : ' ~ purpose.fallbacks|join(', ')]) %}{% endif -%}
                                     {%- if purpose.rounds %}{% set extras = extras|merge([purpose.rounds ~ ' allers-retours']) %}{% endif -%}
-                                    {%- if purpose.answer is not null %}{% set extras = extras|merge(['plafond par réponse : ' ~ purpose.answer ~ ' ' ~ currency]) %}{% endif -%}
-                                    {%- if purpose.ceiling is not null %}{% set extras = extras|merge(['plafond par jour : ' ~ purpose.ceiling ~ ' ' ~ currency]) %}{% endif -%}
+                                    {%- if purpose.answer is not null %}{% set extras = extras|merge(['limite par réponse : ' ~ purpose.answer ~ ' ' ~ currency]) %}{% endif -%}
+                                    {%- if purpose.ceiling is not null %}{% set extras = extras|merge(['limite par jour : ' ~ purpose.ceiling ~ ' ' ~ currency]) %}{% endif -%}
                                     {{- extras is empty ? '—' : extras|join(' · ') -}}
                                 </td>
                             </tr>
@@ -120,61 +131,104 @@
                     </tbody>
                 </table>
             </div>
+        </details>
+
+        {% elseif section == 'limits' %}
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Les limites de dépense</h2>
+                <p class="app-card-meta">Vide : pas de limite. Un appel qui dépasserait la limite ne part pas.</p>
+            </div>
+            <div class="app-grid" data-cols="2">
+                <div class="app-field synapse-short">
+                    <label class="app-field-label" for="synapse-daily">Par jour, toutes activités confondues</label>
+                    <span class="synapse-unit" style="--synapse-unit-chars: {{ currency|length }}"><input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily ?? '' : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun"><span class="synapse-unit-label">{{ currency }}</span></span>
+                </div>
+                <div class="app-field synapse-short">
+                    <label class="app-field-label" for="synapse-answer">Par réponse, tous ses appels compris</label>
+                    <span class="synapse-unit" style="--synapse-unit-chars: {{ currency|length }}"><input id="synapse-answer" name="answer" inputmode="decimal" value="{{ posted ? posted.answer ?? '' : (answer is null ? '' : answer|replace({'.': ','})) }}" placeholder="aucun"><span class="synapse-unit-label">{{ currency }}</span></span>
+                </div>
+            </div>
+            <p class="app-muted">Une réponse fait au plus {{ rounds }} allers-retours avec les actions de l'assistant. {{ zone == 'Europe' ? 'Par défaut, les données restent en Europe.' : 'Par défaut, les données sont traitées là où le fournisseur le décide, n\'importe où dans le monde.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
         </section>
 
         <section class="app-card">
             <div>
-                <h2 class="app-card-title">Les plafonds</h2>
-                <p class="app-card-meta">En {{ currency }}. Vide : pas de plafond. Un appel qui le dépasserait ne part pas.</p>
+                <h2 class="app-card-title">Les limites d'utilisation</h2>
+                <p class="app-card-meta">Combien de demandes une même personne peut faire. Vide : pas de limite. Une demande refusée ne compte pas.</p>
             </div>
             <div class="app-grid" data-cols="2">
-                <div class="app-field">
-                    <label class="app-field-label" for="synapse-daily">Par jour, tous usages ensemble</label>
-                    <input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily ?? '' : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun">
+                <div class="app-field synapse-short">
+                    <label class="app-field-label" for="synapse-person-hourly">Demandes à l'assistant, par personne</label>
+                    <span class="synapse-unit" style="--synapse-unit-chars: 9"><input id="synapse-person-hourly" name="person_hourly" inputmode="numeric" value="{{ posted ? posted.person_hourly ?? '' : person_hourly }}" placeholder="aucun"><span class="synapse-unit-label">par heure</span></span>
                 </div>
-                <div class="app-field">
-                    <label class="app-field-label" for="synapse-answer">Par réponse, tous ses appels ensemble</label>
-                    <input id="synapse-answer" name="answer" inputmode="decimal" value="{{ posted ? posted.answer ?? '' : (answer is null ? '' : answer|replace({'.': ','})) }}" placeholder="aucun">
-                </div>
-            </div>
-            <p class="app-muted">Une réponse fait au plus {{ rounds }} allers-retours d'outils. {{ zone == 'Europe' ? 'Par défaut, les données restent en Europe.' : 'Par défaut, les données vont là où le fournisseur les traite, sans contrainte de lieu.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
-        </section>
-
-        <section class="app-card">
-            <div>
-                <h2 class="app-card-title">Les freins</h2>
-                <p class="app-card-meta">Combien de demandes une même personne peut faire. Vide : pas de frein. Une demande refusée ne compte pas.</p>
-            </div>
-            <div class="app-grid" data-cols="2">
-                <div class="app-field">
-                    <label class="app-field-label" for="synapse-person-hourly">Demandes à l'assistant, par personne et par heure</label>
-                    <input id="synapse-person-hourly" name="person_hourly" inputmode="numeric" value="{{ posted ? posted.person_hourly ?? '' : person_hourly }}" placeholder="aucun">
-                </div>
-                <div class="app-field">
-                    <label class="app-field-label" for="synapse-mcp-per-minute">Appels d'un agent extérieur, par personne et par minute</label>
-                    <input id="synapse-mcp-per-minute" name="mcp_per_minute" inputmode="numeric" value="{{ posted ? posted.mcp_per_minute ?? '' : mcp_per_minute }}" placeholder="aucun">
+                <div class="app-field synapse-short">
+                    <label class="app-field-label" for="synapse-mcp-per-minute">Appels d'un outil externe, par personne</label>
+                    <span class="synapse-unit" style="--synapse-unit-chars: 10"><input id="synapse-mcp-per-minute" name="mcp_per_minute" inputmode="numeric" value="{{ posted ? posted.mcp_per_minute ?? '' : mcp_per_minute }}" placeholder="aucun"><span class="synapse-unit-label">par minute</span></span>
                 </div>
             </div>
         </section>
 
+        {% else %}
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Les fonctions</h2>
-                <p class="app-card-meta">Ce qui peut se couper. Au choix de chaque personne : elle la garde tant qu'elle ne l'a pas coupée, depuis sa page de consommation.</p>
+                <p class="app-card-meta">Pour chaque fonction : coupée pour tout le monde, toujours active, ou au choix de chacun. « Au choix » : la personne la garde tant qu'elle ne l'a pas coupée, depuis sa page « Mes fonctions ».</p>
             </div>
             <div class="app-grid" data-cols="2">
                 {% for feature in features %}
                     {% set mode = posted ? (posted.features[feature.value] ?? feature.mode) : feature.mode %}
-                    <div class="app-field">
+                    <div class="app-field synapse-short">
                         <label class="app-field-label" for="synapse-feature-{{ feature.value }}">{{ feature.label }}</label>
                         <select id="synapse-feature-{{ feature.value }}" name="features[{{ feature.value }}]" aria-describedby="synapse-feature-{{ feature.value }}-hint">
                             {% for value, label in modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
                         </select>
-                        <span class="app-field-hint" id="synapse-feature-{{ feature.value }}-hint">{{ feature.description }}</span>
+                        <span class="app-field-hint" id="synapse-feature-{{ feature.value }}-hint">{{ feature.description }}{% if feature.tools is not empty %} Coupée, elle retire aussi à l'assistant {{ feature.tools|length > 1 ? 'les actions' : 'l\'action' }} {% for name in feature.tools %}« {{ name }} »{{ not loop.last ? ', ' : '' }}{% endfor %}.{% endif %}</span>
                     </div>
                 {% endfor %}
             </div>
         </section>
+
+        {% if own_tools is not empty %}
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Les actions</h2>
+                <p class="app-card-meta">Celles qu'aucune fonction ci-dessus ne commande. Une action désactivée n'est plus proposée à l'assistant, ni par le serveur MCP, pour tout le monde ; les droits de chacun restent ce qu'ils sont.</p>
+            </div>
+            <div class="app-stack">
+                {% for tool in own_tools %}
+                    {% set mode = posted ? (posted.tools[tool.name] ?? tool.mode) : tool.mode %}
+                    {% set detail = tool_details[tool.name]|default(null) %}
+                    {% set first = detail ? detail.description|split('. ')|first|trim('.') : '' %}
+                    <div class="synapse-tool-row" data-controller="dialog">
+                        <div class="synapse-tool-name">
+                            <label class="app-field-label" for="synapse-tool-{{ tool.name }}">{{ tool.label }} <code class="app-muted">{{ tool.name }}</code>{% if detail %} <span class="app-badge"{% if detail.tone %} data-tone="{{ detail.tone }}"{% endif %}>{{ detail.effect }}</span>{% endif %}</label>
+                            {% if first %}<span class="app-field-hint">{{ first|length > 160 ? first|slice(0, 160)|trim ~ '…' : first ~ '.' }}</span>{% endif %}
+                        </div>
+                        <div class="app-row">
+                            <select id="synapse-tool-{{ tool.name }}" name="tools[{{ tool.name }}]">
+                                {% for value, label in tool_modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                            </select>
+                            {% if detail %}<button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="dialog#open">Détail</button>{% endif %}
+                        </div>
+                        {% if detail %}
+                            <dialog class="app-modal" data-size="lg" data-dialog-target="dialog" aria-labelledby="synapse-tool-title-{{ tool.name }}">
+                                <div class="app-modal-header">
+                                    <h3 id="synapse-tool-title-{{ tool.name }}">{{ tool.label }} <code class="app-muted">{{ tool.name }}</code></h3>
+                                    <button type="button" class="app-btn" data-variant="ghost" data-size="sm" data-icon data-action="dialog#close" aria-label="Fermer">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                                    </button>
+                                </div>
+                                <div class="app-stack">{% include '@Synapse/admin/_tool_detail.html.twig' with {tool: detail, in_settings: true} only %}</div>
+                            </dialog>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+
+        {% endif %}
 
         <div class="app-field">
             <label class="app-field-label" for="synapse-note">Pourquoi ce changement</label>
@@ -186,46 +240,4 @@
             <button class="app-btn" type="submit">Enregistrer</button>
         </div>
     </form>
-
-    <section class="app-card">
-        <div>
-            <h2 class="app-card-title">Les modèles</h2>
-            <p class="app-card-meta">Les modèles que les rôles et les usages peuvent nommer, et leur prix du jour, par million de tokens. Ils s'ajoutent ou se retirent dans le document entier.</p>
-        </div>
-        <div class="app-table-wrap">
-            <table class="app-table" data-stack="labels">
-                <thead>
-                    <tr>
-                        <th scope="col">Modèle</th>
-                        <th scope="col">Plateforme</th>
-                        <th scope="col">Région</th>
-                        <th scope="col" data-numeric>Lu</th>
-                        <th scope="col" data-numeric>Écrit</th>
-                        <th scope="col">Retrait</th>
-                        <th scope="col">Employé</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for model in models %}
-                        <tr>
-                            <td data-label="Modèle">{{ model.name }}{% if model.provider %} <span class="app-muted">({{ model.provider }})</span>{% endif %}</td>
-                            <td data-label="Plateforme">{{ model.platform }} <span class="app-muted">· {{ model.family }}</span></td>
-                            <td data-label="Région">{{ model.region ?? '—' }}</td>
-                            <td data-label="Lu" data-numeric>{{ model.price ? model.price.input|replace({'.': ','}) ~ ' ' ~ model.price.currency : '—' }}</td>
-                            <td data-label="Écrit" data-numeric>{{ model.price ? model.price.output|replace({'.': ','}) ~ ' ' ~ model.price.currency : '—' }}</td>
-                            <td data-label="Retrait">{% if model.retires %}<span class="app-badge" data-tone="{{ model.retired ? 'danger' : 'warning' }}">{{ model.retired ? 'retiré le' : 'le' }} {{ model.retires }}</span>{% else %}—{% endif %}</td>
-                            <td data-label="Employé">{% if model.used %}<span class="app-badge" data-tone="accent">employé</span>{% else %}<span class="app-muted">non</span>{% endif %}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        <form class="app-card-footer synapse-toolbar" method="post" action="{{ path('synapse_admin_probe') }}"
-              data-controller="confirm" data-action="submit->confirm#ask"
-              data-confirm-question-value="Chaque modèle employé va recevoir une question d'un mot. L'essai se paie et s'écrit au journal. Lancer l'essai ?">
-            <input type="hidden" name="_token" value="{{ synapse_token }}">
-            <button class="app-btn" data-variant="subtle" type="submit">Essayer les modèles employés</button>
-            <span class="app-muted">Pour savoir s'ils répondent. L'essai se paie, et s'écrit au journal.</span>
-        </form>
-    </section>
 {% endblock %}

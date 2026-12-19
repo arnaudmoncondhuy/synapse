@@ -1,0 +1,36 @@
+{# Ce que lit le modèle d'une action : alertes, description, effet, droit, paramètres. Reçoit `tool`. #}
+{% if tool.alerts is not empty %}
+    <div class="app-alert" data-tone="warning">
+        <ul>{% for alert in tool.alerts %}<li>{{ alert }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+<div>
+    <p class="app-field-label">Ce que le modèle lit</p>
+    <pre class="synapse-code">{{ tool.description }}</pre>
+</div>
+<dl class="app-dl">
+    <dt>Réglage</dt><dd>{% if tool.feature %}commandée par la fonction « {{ tool.feature }} »{% else %}réglée une à une{% endif %}{% if tool.switched_off %} : <strong>désactivée</strong>, l'assistant ne la voit pas{% endif %}{% if not in_settings|default(false) %} · <a href="{{ path('synapse_admin_features') }}">régler dans les fonctions</a>{% endif %}</dd>
+    <dt>Son effet</dt><dd>{{ tool.tone ? tool.effect : 'l\'action ne dit pas s\'il lit, écrit ou détruit' }}{% if tool.confirmed %}, et la personne confirme chaque geste avant qu'il parte{% endif %}</dd>
+    <dt>Autorisation requise</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% else %}aucun : ouvert à toute personne qui parle à l'assistant{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
+    <dt>Détail technique</dt><dd><code>{{ tool.class }}</code></dd>
+</dl>
+{% if tool.parameters is not empty %}
+    <div class="app-table-wrap">
+        <table class="app-table" data-stack="labels">
+            <thead><tr><th scope="col">Paramètre</th><th scope="col">Type</th><th scope="col">Requis</th><th scope="col">Par défaut</th><th scope="col">Description</th></tr></thead>
+            <tbody>
+                {% for parameter in tool.parameters %}
+                    <tr>
+                        <td data-label="Paramètre" class="synapse-nowrap"><code>{{ parameter.name }}</code></td>
+                        <td data-label="Type">{{ parameter.type }}{% if parameter.values %} <span class="app-muted">: {{ parameter.values }}</span>{% endif %}</td>
+                        <td data-label="Requis">{{ parameter.required ? 'oui' : 'non' }}</td>
+                        <td data-label="Par défaut">{{ parameter.default ?? '—' }}</td>
+                        <td data-label="Description">{{ parameter.description ?: '—' }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <p class="app-muted">Il ne prend aucun paramètre.</p>
+{% endif %}

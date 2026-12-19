@@ -28,6 +28,7 @@ final readonly class Settings
      * @param array<string, int>                        $ownRounds   par valeur d'usage, quand il a ses propres allers-retours
      * @param array<string, Money>                      $ownAnswers  par valeur d'usage, quand il a son propre plafond par réponse
      * @param array<string, FeatureMode>                $features    par valeur de fonction, quand elle n'est pas toujours activée
+     * @param array<string, true>                       $offTools    par nom d'outil, ceux que l'admin a coupés
      * @param array<string, Pace>                       $paces       par clé, dans l'ordre déclaré : la première est celle d'un fil neuf
      * @param array<string, Role>                       $quick       par valeur d'usage, le rôle de son passage rapide
      */
@@ -48,6 +49,7 @@ final readonly class Settings
         private array $features = [],
         private array $paces = [],
         private array $quick = [],
+        private array $offTools = [],
     ) {
     }
 
@@ -66,6 +68,7 @@ final readonly class Settings
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int},
          *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string}>,
          *     features?: array<string, string>,
+         *     tools?: array<string, string>,
          *     paces?: array<string, array{label: string, role: string, quick?: ?string}>,
          * } $document
          */
@@ -131,6 +134,7 @@ final readonly class Settings
             ),
             self::pacesOf($document['paces'] ?? []),
             $quick,
+            array_fill_keys(array_keys(array_filter($document['tools'] ?? [], static fn (string $mode): bool => FeatureMode::Off->value === $mode)), true),
         );
     }
 
@@ -303,6 +307,14 @@ final readonly class Settings
         return $this->features[$feature->value] ?? FeatureMode::On;
     }
 
+    /**
+     * Si l'admin laisse cette action à l'assistant.
+     */
+    public function toolOn(string $name): bool
+    {
+        return !isset($this->offTools[$name]);
+    }
+
     public function zoneFor(Purpose $purpose): DataZone
     {
         return $this->zones[(string) $purpose->value] ?? $this->zone;
@@ -340,7 +352,7 @@ final readonly class Settings
     }
 
     /**
-     * Le plus d'appels au modèle qu'une personne fait en une heure, ou nul sans frein.
+     * Le plus d'appels au modèle qu'une personne fait en une heure, ou nul sans limite.
      */
     public function personHourlyCalls(): ?int
     {
@@ -350,7 +362,7 @@ final readonly class Settings
     }
 
     /**
-     * Le plus d'appels d'outils qu'un agent MCP fait en une minute au nom d'une personne, ou nul sans frein.
+     * Le plus d'appels d'outils qu'un agent MCP fait en une minute au nom d'une personne, ou nul sans limite.
      */
     public function mcpCallsPerMinute(): ?int
     {

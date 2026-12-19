@@ -49,7 +49,6 @@ final readonly class ChatScreen
         private ?Features $features = null,
         private ?SettingsStore $settings = null,
         private ?Speaker $speaker = null,
-        private ?string $wakeWord = null,
         private ?ReferencedFiles $referenced = null,
     ) {
     }
@@ -89,7 +88,7 @@ final readonly class ChatScreen
             null === $shown ? $this->openings?->abilities($subject) ?? [] : [],
             $this->paceChoices($subject, null === $shown ? $this->lastPace($conversations) : $shown->pace),
             null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account()),
-            $this->wakeWord,
+            null !== $this->speaker && false !== $this->features?->enabled(Feature::VoiceConversation, $this->setup->account()),
             array_map(fn (FileReference $file): array => ['reference' => $file->reference, 'name' => $file->name, 'format' => $file->format, 'url' => $this->referenced?->url($file->reference)], $this->offeredFiles($subject)),
         );
     }
