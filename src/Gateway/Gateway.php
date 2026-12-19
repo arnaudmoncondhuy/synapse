@@ -293,9 +293,11 @@ final readonly class Gateway
             $this->logger->warning('Le modèle {model} ne sait pas chercher sur internet : l\'usage {purpose} reçoit une réponse sans recherche.', ['model' => $route->model, 'purpose' => $call->purpose->value]);
         }
 
+        $options = FamilyDialect::canonicalOptions($options);
+
         try {
             $settings = array_replace_recursive(
-                isset($options['max_tokens']) ? [] : FamilyDialect::defaultOptions($route->family),
+                FamilyDialect::defaultOptions($route->family),
                 null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, $route->thinking),
                 FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities, $route->voice),
             );

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -32,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
+use Symfony\AI\Platform\Bridge\Anthropic\Factory as AnthropicFactory;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Message;
@@ -41,6 +43,7 @@ use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\Provider;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
@@ -51,9 +54,14 @@ use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\JsonMockResponse;
 
 final class GatewayTest extends TestCase
 {
+    /** Une réponse imposée en JSON, sous la forme que l'application donne à la porte. */
+    private const array JSON_ANSWER = ['response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'tri', 'schema' => ['type' => 'object', 'properties' => ['titre' => ['type' => 'string']], 'required' => ['titre'], 'additionalProperties' => false], 'strict' => true]]];
+
     private MockClock $clock;
 
     private InMemoryCallLog $log;
@@ -155,6 +163,52 @@ final class GatewayTest extends TestCase
         $options = $this->client->getCalls()[0]['options'];
         self::assertSame(['effort' => 'low'], $options['output_config']);
         self::assertSame(0.2, $options['temperature']);
+    }
+
+    public function testTheAnswerFormatAndTheWritingLimitOfTheCallerReachTheClientUnchangedForClaudeAndGemini(): void
+    {
+        $gateway = $this->gateway(static fn () => self::answer('{}', null));
+
+        $gateway->ask(TestPurpose::Research, 'Trie', [...self::JSON_ANSWER, 'max_tokens' => 1200, 'output_config' => ['effort' => 'low']]);
+        $gateway->ask(TestPurpose::Sorting, 'Trie', [...self::JSON_ANSWER, 'max_tokens' => 1200]);
+
+        [$claude, $gemini] = array_map(static fn (array $call): array => $call['options'], $this->client->getCalls());
+        self::assertSame(self::JSON_ANSWER['response_format'], $claude['response_format']);
+        self::assertSame(self::JSON_ANSWER['response_format'], $gemini['response_format']);
+        self::assertSame(['effort' => 'low'], $claude['output_config']);
+        foreach ([$claude, $gemini] as $options) {
+            self::assertSame([PlatformOptions::MAX_OUTPUT_TOKENS => 1200], array_intersect_key($options, ['max_tokens' => true, PlatformOptions::MAX_OUTPUT_TOKENS => true]), 'un seul plafond d\'écriture, celui de l\'appel, sous le nom que chaque pont traduit');
+        }
+    }
+
+    public function testTheAnswerFormatAndTheWritingLimitOfTheCallerLeaveForTheProviderInItsOwnWords(): void
+    {
+        $bodies = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
+            $bodies[] = json_decode((string) ($options['body'] ?? '{}'), true);
+
+            return new JsonMockResponse(str_contains($url, 'anthropic')
+                ? ['id' => 'm', 'type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'text', 'text' => '{}']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]
+                : ['candidates' => [['content' => ['parts' => [['text' => '{}']]], 'finishReason' => 'STOP']], 'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1]]);
+        });
+        $gateway = $this->gatewayToTheProviders($http);
+        $messages = new MessageBag(Message::forSystem('Trie la note.'), Message::ofUser('Acheter du pain'));
+
+        $gateway->ask(TestPurpose::Research, $messages, [...self::JSON_ANSWER, 'max_tokens' => 1200, 'output_config' => ['effort' => 'low']]);
+        $gateway->ask(TestPurpose::Sorting, $messages, [...self::JSON_ANSWER, 'max_tokens' => 1200]);
+
+        [$claude, $gemini] = $bodies;
+        $schema = self::JSON_ANSWER['response_format']['json_schema']['schema'];
+        self::assertSame(['effort' => 'low', 'format' => ['type' => 'json_schema', 'schema' => $schema]], $claude['output_config']);
+        self::assertSame(1200, $claude['max_tokens']);
+        self::assertArrayNotHasKey('response_format', $claude);
+        self::assertArrayNotHasKey(PlatformOptions::MAX_OUTPUT_TOKENS, $claude);
+
+        $generation = $gemini['generation_config'];
+        self::assertSame('application/json', $generation['responseMimeType']);
+        self::assertSame(['type' => 'object', 'properties' => ['titre' => ['type' => 'string']], 'required' => ['titre']], $generation['responseSchema']);
+        self::assertSame(1200, $generation['maxOutputTokens']);
+        self::assertSame([], array_intersect_key($gemini, ['response_format' => true, 'max_tokens' => true, PlatformOptions::MAX_OUTPUT_TOKENS => true]), 'rien que Vertex AI ne lirait pas');
     }
 
     public function testACostInAnotherCurrencyIsAlsoWrittenInTheReferenceCurrency(): void
@@ -508,6 +562,41 @@ final class GatewayTest extends TestCase
             $this->clock,
             $logger ?? new NullLogger(),
             features: new Features($store, $choices ?? new InMemoryFeatureChoices()),
+        );
+    }
+
+    /**
+     * Une porte branchée sur les vrais ponts de Claude et de Vertex AI, dont seul le client HTTP
+     * est simulé : ce qu'il reçoit est ce qui partirait chez le fournisseur.
+     */
+    private function gatewayToTheProviders(MockHttpClient $http): Gateway
+    {
+        $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]];
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', $this->clock->now(), 'test', null, SettingsSchema::normalize([
+            'currency' => 'USD',
+            'zones' => ['default' => 'any'],
+            'roles' => [
+                'light' => ['model' => 'gemini', 'thinking' => 'low'],
+                'standard' => ['model' => 'gemini'],
+                'strong' => ['model' => 'claude', 'thinking' => 'high'],
+            ],
+            'models' => [
+                'gemini' => ['model' => 'gemini-test', 'platform' => 'vertex', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price],
+                'claude' => ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => $price],
+            ],
+        ])));
+
+        return new Gateway(
+            $store,
+            new ServiceLocator([
+                'anthropic' => static fn (): PlatformInterface => AnthropicFactory::createPlatform('clé-test', $http),
+                'vertex' => static fn (): VertexPlatforms => new VertexPlatforms('projet-test', $http),
+            ]),
+            new Ceilings($this->log, $this->clock),
+            $this->log,
+            $this->clock,
+            new NullLogger(),
         );
     }
 

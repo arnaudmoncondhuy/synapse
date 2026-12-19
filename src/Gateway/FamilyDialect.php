@@ -56,6 +56,28 @@ final class FamilyDialect
     }
 
     /**
+     * Les réglages de l'appel, son plafond d'écriture dit sous le nom commun
+     * (`PlatformOptions::MAX_OUTPUT_TOKENS`) que chaque pont traduit dans les mots de son
+     * fournisseur : `max_tokens` pour Claude, `generationConfig.maxOutputTokens` pour Gemini. Un
+     * `max_tokens` donné par l'appel l'emporte sur le nom commun.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @return array<string, mixed>
+     */
+    public static function canonicalOptions(array $options): array
+    {
+        if (!\array_key_exists('max_tokens', $options)) {
+            return $options;
+        }
+
+        $options[PlatformOptions::MAX_OUTPUT_TOKENS] = $options['max_tokens'];
+        unset($options['max_tokens']);
+
+        return $options;
+    }
+
+    /**
      * Les réglages à envoyer au fournisseur pour ce niveau de réflexion.
      *
      * @return array<string, mixed>
