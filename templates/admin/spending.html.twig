@@ -9,7 +9,7 @@
 
 {% block synapse_admin %}
     {% set kept = filter|filter(value => value != '') %}
-    {% set narrowing = {modele: 'Modèle', usage: 'Activité', compte: 'Personne'}|filter((label, key) => filter[key] != '') %}
+    {% set narrowing = {modele: 'Modèle', usage: 'Tâche', compte: 'Personne'}|filter((label, key) => filter[key] != '') %}
     {% set quick = periods|filter(period => period.value not in ['mois', 'dates']) %}
     {% set other = filter.periode in ['mois', 'dates'] %}
 
@@ -71,7 +71,7 @@
                         </select>
                     </div>
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-spending-purpose">Activité</label>
+                        <label class="app-field-label" for="synapse-spending-purpose">Tâche</label>
                         <select id="synapse-spending-purpose" name="usage">
                             <option value="">Tous</option>
                             {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|synapse_purpose }}</option>{% endfor %}

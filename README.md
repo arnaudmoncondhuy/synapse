@@ -13,7 +13,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le journal des appels** (`synapse_model_call`) : l'usage, le modèle, la zone, la durée,
   l'issue, les tokens par sorte, le coût dans la monnaie de la facture et dans celle des plafonds,
   le compte et l'objet concernés (des identifiants, jamais des noms ni des contenus).
-- **Les limites de dépense par jour**, pour toutes les activités et par activité (le plafond, dans les réglages).
+- **Les limites de dépense par jour**, pour toutes les tâches et par tâche (le plafond, dans les réglages).
 - **Les limites d'utilisation** : au plus tant de demandes à l'assistant par personne et par heure
   (`ceilings.person_hourly`), au plus tant d'appels d'outils par minute pour un agent MCP au nom
   d'une personne (`ceilings.mcp_per_minute`). Vides par défaut ; un refus n'y compte pas.
@@ -108,6 +108,38 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    facultatif : sans `label()`, la valeur s'affiche seule, et un usage du journal que
    l'application ne déclare plus garde toujours sa valeur.
 
+   Les écrans appellent un usage une **tâche**. Une tâche qui demande au modèle de savoir faire
+   quelque chose — lire un PDF, écouter un vocal, utiliser les actions — le dit en implémentant
+   aussi `\ArnaudMoncondhuy\Synapse\NeedsAbilities`, et en donnant `needs()` à chacune, dans les
+   mots du catalogue (`image`, `pdf`, `audio`, `video`, `tools`, `thinking`, `structured`, que
+   l'interface donne aussi en constantes) :
+
+   ```php
+   enum AiPurpose: string implements \ArnaudMoncondhuy\Synapse\LabelledPurpose, \ArnaudMoncondhuy\Synapse\NeedsAbilities
+   {
+       // … les cas, role() et label() comme ci-dessus
+
+       public function needs(): array
+       {
+           return match ($this) {
+               self::Sorting => [self::PDF],
+               self::Chat => [],
+           };
+       }
+   }
+   ```
+
+   La porte garantit alors ces besoins. Quand le modèle de l'appel ne sait pas, d'après le
+   catalogue du paquet, elle prend le premier modèle de secours qui sait ; sinon le premier modèle
+   des réglages qui sait, produit la même chose (texte, image ou voix), n'est pas retiré et sert
+   dans la zone de la tâche, avec la réflexion du modèle qu'il remplace ; sinon l'appel ne part
+   pas et lève `NoAbleModel`, sans s'écrire au journal. Le journal écrit le modèle qui a vraiment
+   répondu, et le journal de l'application dit le remplacement. Un modèle absent du catalogue, ou
+   dont le catalogue n'écrit pas les compétences, est cru capable. Un modèle forcé par
+   `CallContext(model: …)` n'est jamais remplacé : s'il ne sait pas, l'appel lève `NoAbleModel`.
+   Un besoin qui n'est pas un mot du catalogue empêche l'application de démarrer. C'est
+   facultatif : sans `NeedsAbilities`, une tâche n'a aucun besoin et rien ne change.
+
 2. Dire, dans `config/packages/synapse.yaml`, ce qui tient au code. Vertex AI est servi par le
    paquet, depuis la région que les réglages de chaque modèle disent, avec le compte de service de
    l'application (`GOOGLE_APPLICATION_CREDENTIALS`) ; il demande `symfony/ai-vertex-ai-platform` et
@@ -194,7 +226,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    ```
 
    Tant qu'aucun réglage n'est enregistré, l'appel lève `NoSettings` ; un plafond atteint lève
-   `CeilingReached` ; dans les deux cas, l'appel n'est pas parti. Quand aucun modèle du rôle n'a pu
+   `CeilingReached` ; quand aucun modèle ne sait faire ce dont la tâche a besoin, il lève
+   `NoAbleModel` ; dans ces cas, l'appel n'est pas parti. Quand aucun modèle du rôle n'a pu
    répondre, l'appel lève `ModelUnavailable`, qui dit pour chacun pourquoi.
 
    Une réponse peut ne permettre qu'une partie des outils de l'application, en les nommant :
@@ -738,27 +771,28 @@ les dix secondes. Un refus est un objet `{message}` en français.
 Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en huit onglets :
 
 - **l'aperçu** : la dépense du jour face à sa limite, les appels du jour et ceux qui n'ont pas
-  abouti, puis, pour chaque activité, le modèle qui la sert (son nom et sa version chez le
+  abouti, puis, pour chaque tâche, le modèle qui la sert (son nom et sa version chez le
   fournisseur, avec le nom des réglages quand il diffère), son effort de réflexion, la zone de ses
   données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce que
   l'assistant n'a pas pu faire ;
-- **les appels** : le journal, filtré par activité, par modèle, par résultat, par personne ou par jour ; un
+- **les appels** : le journal, filtré par tâche, par modèle, par résultat, par personne ou par jour ; un
   appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; chaque appel montre
   ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
 - **les dépenses** : sur 24 heures, 7, 30 ou 90 jours, un mois ou deux dates (366 jours au plus),
-  filtrées par modèle, par activité ou par personne ; la dépense, le coût moyen d'un appel (avec la part
+  filtrées par modèle, par tâche ou par personne ; la dépense, le coût moyen d'un appel (avec la part
   des tokens envoyés que le cache du fournisseur a resservie, à prix réduit), son rythme
   sur un mois (ou, sur une longue période, le jour le plus cher), un graphique heure par heure ou
   jour par jour avec la ligne de la limite, puis la part de chaque modèle, de chaque partie de
-  l'application, de chaque activité et des personnes qui dépensent le plus — une répartition d'une seule
+  l'application, de chaque tâche et des personnes qui dépensent le plus — une répartition d'une seule
   ligne se dit en une phrase — et les raisons des appels qui n'ont pas abouti. Deux dates illisibles ou à
   l'envers ne passent pas en silence : la page dit quelle période elle montre à la place ;
 - **les actions** : chaque outil de l'assistant tel que le modèle le lit — sa description, ses paramètres,
   l'autorisation qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
   (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
-- **les modèles** : qui fait quoi — le modèle, son modèle de secours et l'effort de réflexion de
-  chaque niveau de texte (rapide, courant, puissant), de l'image et de la voix, puis de chaque
-  activité qui veut le sien ;
+- **les niveaux** : qui fait quoi — le modèle, son modèle de secours et l'effort de réflexion de
+  chaque niveau de texte (rapide, courant, puissant), de l'image et de la voix, puis, à part, de
+  chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
+  ses choix ne laissent prendre qu'un modèle qui sait les remplir ;
 - **le catalogue** : la liste de tous les modèles des fournisseurs branchés, qu'ils soient activés ou
   non, avec leur type (texte, image, voix), ce qu'ils savent faire en icônes, leur fenêtre de
   lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,

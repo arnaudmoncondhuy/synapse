@@ -9,15 +9,20 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\NeedsAbilities;
+use ArnaudMoncondhuy\Synapse\NoAbleModel;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -59,6 +64,12 @@ use Symfony\Component\Uid\Uuid;
  * fournisseur injoignable), l'appel passe au repli suivant, et chaque essai s'écrit au journal.
  * Une réponse arrivée, refusée ou une demande mal formée n'en essaie aucun. Un modèle retiré, ou
  * servi hors de la zone de l'usage, n'est jamais essayé.
+ *
+ * Un usage qui dit ses besoins ({@see NeedsAbilities}) n'est servi que par un modèle qui sait les
+ * remplir, d'après le catalogue du paquet : un modèle qui ne sait pas est sauté au profit du premier
+ * modèle de secours qui sait, sinon du premier modèle des réglages qui sait et produit la même
+ * chose. Un modèle dont le catalogue ne connaît pas les compétences est cru capable. Un modèle
+ * forcé par le contexte n'est jamais remplacé.
  */
 final readonly class Gateway
 {
@@ -86,6 +97,7 @@ final readonly class Gateway
      * @throws CeilingReached   quand un plafond est atteint ; l'appel n'est pas parti
      * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
      * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
+     * @throws NoAbleModel      quand aucun modèle permis ne sait faire ce dont l'usage a besoin ; l'appel n'est pas parti
      *
      * Un modèle qui ne sait pas faire ce qui est demandé lève {@see UnsupportedCapability}, avant
      * que l'appel parte
@@ -126,6 +138,7 @@ final readonly class Gateway
      * @throws CeilingReached   quand un plafond est atteint ; l'appel n'est pas parti
      * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
      * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
+     * @throws NoAbleModel      quand aucun modèle permis ne sait faire ce dont l'usage a besoin ; l'appel n'est pas parti
      *
      * Un modèle qui ne sait pas faire ce qui est demandé lève {@see UnsupportedCapability}, avant
      * que l'appel parte
@@ -212,6 +225,7 @@ final readonly class Gateway
      * @throws NoSettings
      * @throws CeilingReached
      * @throws ModelUnavailable
+     * @throws NoAbleModel
      */
     private function attempt(Purpose $purpose, CallContext $context, \Closure $call): mixed
     {
@@ -230,6 +244,8 @@ final readonly class Gateway
         if ([] === $routes) {
             throw NoSettings::noRouteLeft((null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
+
+        $routes = $this->ableRoutes($purpose, $routes, $settings, $context);
 
         $attempts = [];
 
@@ -260,6 +276,80 @@ final readonly class Gateway
         }
 
         throw new \LogicException('Aucun modèle n\'a été essayé.');
+    }
+
+    /**
+     * Les modèles de l'appel qui savent faire ce dont l'usage a besoin, dans leur ordre ; sans
+     * aucun, le premier modèle des réglages qui sait, produit la même chose, n'est pas retiré et sert
+     * dans la zone de l'usage, avec la réflexion du modèle qu'il remplace.
+     *
+     * @param non-empty-list<ModelRoute> $routes
+     *
+     * @return non-empty-list<ModelRoute>
+     *
+     * @throws NoAbleModel
+     */
+    private function ableRoutes(Purpose $purpose, array $routes, Settings $settings, CallContext $context): array
+    {
+        $needs = $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [];
+
+        if ([] === $needs) {
+            return $routes;
+        }
+
+        $able = array_values(array_filter($routes, static fn (ModelRoute $route): bool => KnownModels::mayDo($route->model, $needs)));
+        $labels = array_map(static fn (string $need): string => KnownModel::ABILITIES[$need] ?? $need, $needs);
+
+        if (null !== $context->model) {
+            return [] === $able ? throw NoAbleModel::forcedModel($purpose, $context->model, $labels) : $able;
+        }
+
+        if ([] === $able) {
+            $able = [$this->ableElsewhere($purpose, $routes, $settings, $needs) ?? throw NoAbleModel::forPurpose($purpose, $labels)];
+        }
+
+        if ($able[0] !== $routes[0]) {
+            $this->logger->warning('Le modèle {model} ne sait pas faire ce dont l\'usage {purpose} a besoin ({needs}) : {replacement} répond à sa place.', [
+                'model' => $routes[0]->model,
+                'purpose' => $purpose->value,
+                'needs' => implode(', ', $labels),
+                'replacement' => $able[0]->model,
+            ]);
+        }
+
+        return $able;
+    }
+
+    /**
+     * @param non-empty-list<ModelRoute> $routes
+     * @param non-empty-list<string>     $needs
+     */
+    private function ableElsewhere(Purpose $purpose, array $routes, Settings $settings, array $needs): ?ModelRoute
+    {
+        $kind = match ($purpose->role()) {
+            Role::Image => KnownModel::IMAGE,
+            Role::Voice => KnownModel::VOICE,
+            default => KnownModel::TEXT,
+        };
+        $tried = array_map(static fn (ModelRoute $route): string => $route->name, $routes);
+        $zone = $settings->zoneFor($purpose);
+        $today = $this->clock->now();
+        /** @var array<string, mixed> $models */
+        $models = $settings->document['models'] ?? [];
+
+        foreach (array_keys($models) as $name) {
+            $route = \in_array((string) $name, $tried, true) ? null : $settings->model((string) $name);
+            $known = null === $route ? null : KnownModels::find($route->model);
+
+            if (null === $route || null === $known || $known->kind !== $kind || [] !== array_diff($needs, $known->abilities)
+                || $route->isRetiredAt($today) || !$zone->allows($route->region)) {
+                continue;
+            }
+
+            return null === $routes[0]->thinking ? $route : $route->thinking($routes[0]->thinking);
+        }
+
+        return null;
     }
 
     private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): OpenCall

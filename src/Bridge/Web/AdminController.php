@@ -238,7 +238,7 @@ final readonly class AdminController
     private function toggleAnswer(array $document, array $usedBy, string $id): JsonResponse
     {
         if ([] !== $usedBy) {
-            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Modèles ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Niveaux ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         try {

@@ -123,6 +123,19 @@ final class KnownModels
     }
 
     /**
+     * Si ce modèle, sous son nom chez le fournisseur, sait faire tout cela ; un modèle absent de la
+     * liste, ou dont les compétences ne sont pas écrites, est cru capable.
+     *
+     * @param list<string> $needs des clés de {@see KnownModel::ABILITIES}
+     */
+    public static function mayDo(string $id, array $needs): bool
+    {
+        $abilities = self::find($id)->abilities ?? [];
+
+        return [] === $abilities || [] === array_diff($needs, $abilities);
+    }
+
+    /**
      * @param non-empty-string $id
      * @param list<string>     $abilities
      */

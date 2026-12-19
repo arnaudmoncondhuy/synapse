@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
@@ -159,10 +160,10 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Répondre dans la discussion <code class="app-muted">chat</code>', $this->content());
 
         $this->browser->request('GET', '/ia/depenses', ['usage' => 'chat']);
-        self::assertStringContainsString('Activité : Répondre dans la discussion', $this->browser->getCrawler()->filter('.synapse-chip')->text());
+        self::assertStringContainsString('Tâche : Répondre dans la discussion', $this->browser->getCrawler()->filter('.synapse-chip')->text());
 
         $this->browser->request('GET', '/ia/reglages');
-        self::assertCount(1, $this->browser->getCrawler()->filter('select[aria-label="Modèle de l\'activité Chercher en profondeur"]'), 'les réglages par activité la nomment');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[aria-label="Modèle de la tâche Chercher en profondeur"]'), 'les réglages par tâche la nomment');
     }
 
     public function testWithoutANameGivenByTheApplicationAPurposeIsShownByItsValueAsBefore(): void
@@ -248,7 +249,7 @@ final class AdminPagesTest extends TestCase
         $models = $this->content();
         self::assertStringContainsString('Modèles de texte', $models);
         self::assertStringContainsString('Images et voix', $models);
-        self::assertStringContainsString('Les activités', $models);
+        self::assertStringContainsString('Les tâches', $models);
         self::assertStringNotContainsString('Ajouter un modèle', $models, 'le catalogue a son propre onglet');
         self::assertStringNotContainsString('Les limites de dépense', $models);
         self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="features"]'));
@@ -306,6 +307,44 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'roles' => ['standard' => ['model' => 'scripted-strong', 'thinking' => '', 'fallback' => '']]]);
         self::assertSame([], $this->store()->current()?->document['roles']['standard']['fallbacks'] ?? [], 'aucun secours : le niveau n\'en a plus');
+    }
+
+    public function testTheLevelsTabShowsWhatATaskNeedsAndOffersOnlyTheModelsThatCanDoIt(): void
+    {
+        $this->boot(synapse: ['purposes' => AbleTestPurpose::class]);
+        $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0];
+        $this->editor()->save([
+            'zones' => ['default' => 'any'],
+            'roles' => ['light' => ['model' => 'claude-haiku-4-5'], 'standard' => ['model' => 'claude-haiku-4-5']],
+            'models' => [
+                'claude-haiku-4-5' => ['platform' => 'test.platform', 'family' => 'claude', 'region' => 'global', 'prices' => [$price]],
+                'gemini-3.5-flash-lite' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
+                'maison-7b' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
+            ],
+            'purposes' => ['watch' => ['model' => 'claude-haiku-4-5']],
+            'ceilings' => ['daily' => 1.5],
+        ], 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+
+        self::assertSame('Niveaux', trim($crawler->filter('.synapse-tabs [aria-current="page"]')->text()), 'l\'onglet des niveaux s\'appelle ainsi');
+        $listen = $crawler->filter('td[data-label="Tâche"]')->reduce(static fn ($cell): bool => str_contains($cell->text(), 'Écouter un vocal'));
+        self::assertStringContainsString('a besoin de : écoute l\'audio', $listen->text(), 'ses besoins se lisent en clair');
+        self::assertCount(1, $listen->filter('.synapse-need .synapse-icon'), 'avec l\'icône du catalogue');
+
+        $unable = $crawler->filter('select[name="purposes[listen][model]"] option[value="claude-haiku-4-5"]');
+        self::assertNotNull($unable->attr('disabled'), 'un modèle qui ne sait pas ne se choisit pas');
+        self::assertStringContainsString('ne sait pas : écoute l\'audio', $unable->text());
+        self::assertNull($crawler->filter('select[name="purposes[listen][model]"] option[value="gemini-3.5-flash-lite"]')->attr('disabled'), 'un modèle qui sait se choisit');
+        self::assertNull($crawler->filter('select[name="purposes[listen][model]"] option[value="maison-7b"]')->attr('disabled'), 'un modèle dont on ne sait rien se choisit');
+        self::assertNull($crawler->filter('select[name="purposes[listen][fallback]"] option[value="gemini-3.5-flash-lite"]')->attr('disabled'), 'le modèle de secours aussi');
+        self::assertNull($crawler->filter('select[name="purposes[plain][model]"] option[value="claude-haiku-4-5"]')->attr('disabled'), 'une tâche sans besoin les propose tous');
+
+        $kept = $crawler->filter('select[name="purposes[watch][model]"] option[value="claude-haiku-4-5"]');
+        self::assertNotNull($kept->attr('selected'), 'un modèle déjà choisi qui ne sait pas reste choisi, pour qu\'enregistrer ne change rien en silence');
+        self::assertNull($kept->attr('disabled'));
+        self::assertStringContainsString('ne sait pas : regarde la vidéo', $kept->text());
     }
 
     public function testAModelOfTheCatalogueIsActivatedWithItsPriceAndTheMakersPlatformThenDeactivated(): void
@@ -642,7 +681,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame(200, $this->statusCode());
         $content = $this->content();
         self::assertStringContainsString('value="7" checked', $content, 'la période choisie reste cochée');
-        foreach (['Par modèle', 'Par partie de l&#039;application', 'Par activité', 'Une seule personne sur la période : anne', 'Pourquoi des appels n\'ont pas abouti', 'learning · atelier', 'quota'] as $expected) {
+        foreach (['Par modèle', 'Par partie de l&#039;application', 'Par tâche', 'Une seule personne sur la période : anne', 'Pourquoi des appels n\'ont pas abouti', 'learning · atelier', 'quota'] as $expected) {
             self::assertStringContainsString($expected, $content);
         }
     }

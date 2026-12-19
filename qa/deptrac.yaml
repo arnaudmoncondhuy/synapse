@@ -78,8 +78,10 @@ deptrac:
     Testing:
       - Contract
 
+    # La porte lit le catalogue des modèles pour savoir ce que chacun sait faire.
     Gateway:
       - Contract
+      - Editing
 
     Agent:
       - Contract

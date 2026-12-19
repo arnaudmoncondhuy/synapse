@@ -1,15 +1,23 @@
 {% extends '@Synapse/admin/_frame.html.twig' %}
 {% import '@Synapse/admin/_purpose.html.twig' as usage %}
 
-{% macro models(groups, chosen) %}
+{#
+    Les modèles qu'un choix propose, rangés par fournisseur. Pour une tâche qui a des besoins, un
+    modèle qui ne sait pas les remplir est marqué et ne se choisit pas ; déjà choisi, il le reste,
+    marqué, pour que l'enregistrement ne change rien en silence.
+#}
+{% macro models(groups, chosen, needs = [], labels = {}) %}
     {% for maker, entries in groups %}
         <optgroup label="{{ maker }}">
-            {% for entry in entries %}<option value="{{ entry.name }}"{% if entry.name == chosen %} selected{% endif %}>{{ entry.label }}</option>{% endfor %}
+            {% for entry in entries %}
+                {% set missing = entry.abilities is empty ? [] : needs|filter(need => need not in entry.abilities) %}
+                <option value="{{ entry.name }}"{% if entry.name == chosen %} selected{% elseif missing is not empty %} disabled{% endif %}{% if missing is not empty %} data-unable{% endif %}>{{ entry.label }}{% if missing is not empty %} — ne sait pas : {{ missing|map(need => (labels[need] ?? need))|join(', ') }}{% endif %}</option>
+            {% endfor %}
         </optgroup>
     {% endfor %}
 {% endmacro %}
 
-{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : le texte, l'image, la voix, et chaque activité de l'application. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les niveaux de texte, l'image, la voix, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set posted = form ?? null %}
@@ -86,35 +94,37 @@
         {% endif %}{% endfor %}
 
         <details class="app-card"{% if posted or purposes|filter(p => p.model or p.fallback or p.thinking)|length > 0 %} open{% endif %}>
-            <summary><strong>Les activités</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
+            <summary><strong>Les tâches</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
             <div>
-                <p class="app-card-meta">Une activité prend le modèle de son niveau ou de son type, sauf si on en nomme un autre ici.</p>
+                <p class="app-card-meta">Une tâche prend le modèle de son niveau ou de son type, sauf si on en nomme un autre ici. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
             </div>
             <div class="app-table-wrap">
                 <table class="app-table" data-stack="labels">
-                    <thead><tr><th scope="col">Activité</th><th scope="col">Type</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th><th scope="col">Autres réglages</th></tr></thead>
+                    <thead><tr><th scope="col">Tâche</th><th scope="col">Type</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th><th scope="col">Autres réglages</th></tr></thead>
                     <tbody>
                         {% for purpose in purposes %}
                             {% set chosen = posted ? (posted.purposes[purpose.value].model ?? '') : purpose.model %}
                             {% set level = posted ? (posted.purposes[purpose.value].thinking ?? '') : purpose.thinking %}
                             <tr>
-                                <td data-label="Activité">{{ usage.name(purpose.value) }}</td>
+                                <td data-label="Tâche">{{ usage.name(purpose.value) }}{% if purpose.needs is not empty %}
+                                    <span class="synapse-needs"><span class="app-muted">a besoin de :</span>{% for need in purpose.needs %} <span class="app-badge synapse-need">{% if ability_icons[need] is defined %}{{ include('@Synapse/chat/elements/_icon.html.twig', {name: ability_icons[need]}, with_context = false) }} {% endif %}{{ ability_labels[need] ?? need }}</span>{% endfor %}</span>
+                                {% endif %}</td>
                                 <td data-label="Type">{{ purpose.role }}</td>
                                 <td data-label="Modèle">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de l'activité {{ purpose.value|synapse_purpose }}">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
-                                        {{ _self.models(model_groups[purpose.kind], chosen) }}
+                                        {{ _self.models(model_groups[purpose.kind], chosen, purpose.needs, ability_labels) }}
                                     </select></div>
                                 </td>
                                 <td data-label="Modèle de secours">
                                     {% set backup = posted ? (posted.purposes[purpose.value].fallback ?? '') : purpose.fallback %}
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de l'activité {{ purpose.value|synapse_purpose }}">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
-                                        {{ _self.models(model_groups[purpose.kind], backup) }}
+                                        {{ _self.models(model_groups[purpose.kind], backup, purpose.needs, ability_labels) }}
                                     </select></div>
                                 </td>
                                 <td data-label="Effort de réflexion">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de l'activité {{ purpose.value|synapse_purpose }}">
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
@@ -142,7 +152,7 @@
             </div>
             <div class="app-grid" data-cols="2">
                 <div class="app-field synapse-short">
-                    <label class="app-field-label" for="synapse-daily">Par jour, toutes activités confondues</label>
+                    <label class="app-field-label" for="synapse-daily">Par jour, toutes tâches confondues</label>
                     <span class="synapse-unit" style="--synapse-unit-chars: {{ currency|length }}"><input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily ?? '' : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun"><span class="synapse-unit-label">{{ currency }}</span></span>
                 </div>
                 <div class="app-field synapse-short">

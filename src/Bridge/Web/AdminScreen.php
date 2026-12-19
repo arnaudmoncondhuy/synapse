@@ -27,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReport;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -185,14 +186,14 @@ final readonly class AdminScreen
         ];
     }
 
-    /** À partir de combien d'échecs sur sept jours une activité peut être signalée en panne. */
+    /** À partir de combien d'échecs sur sept jours une tâche peut être signalée en panne. */
     public const int FAILING_AT_LEAST = 3;
 
-    /** La part d'échecs, en pour cent, à partir de laquelle une activité est signalée en panne. */
+    /** La part d'échecs, en pour cent, à partir de laquelle une tâche est signalée en panne. */
     public const int FAILING_SHARE = 20;
 
     /**
-     * Si une activité est en panne : assez d'échecs, et une part assez grande de ses appels.
+     * Si une tâche est en panne : assez d'échecs, et une part assez grande de ses appels.
      */
     public static function failing(int $calls, int $failed): bool
     {
@@ -405,7 +406,7 @@ final readonly class AdminScreen
             'breakdowns' => [
                 ['title' => 'Par modèle', 'alone' => 'Un seul modèle', 'narrows' => 'modele', 'rows' => $this->groups($query, CallGrouping::Model, 20)],
                 ...($this->hasModules($byPurpose) ? [['title' => 'Par partie de l\'application', 'alone' => 'Une seule partie de l\'application', 'narrows' => null, 'rows' => $this->groups($query, CallGrouping::Module, 20)]] : []),
-                ['title' => 'Par activité', 'alone' => 'Une seule activité', 'narrows' => 'usage', 'rows' => $byPurpose],
+                ['title' => 'Par tâche', 'alone' => 'Une seule tâche', 'narrows' => 'usage', 'rows' => $byPurpose],
                 ['title' => 'Les personnes qui dépensent le plus', 'alone' => 'Une seule personne', 'narrows' => 'compte', 'rows' => $this->groups($query, CallGrouping::Account, 10)],
             ],
             'failures' => array_map(static fn (array $row): array => $row + self::reason($row['filter']), $failures),
@@ -431,7 +432,7 @@ final readonly class AdminScreen
             Outcome::Interrupted->value => 'la réponse s\'est arrêtée en route',
             Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
             Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
-            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce niveau, dans Réglages › Modèles',
+            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce niveau, dans l\'onglet « Niveaux »',
             'NotNormalizableValueException' => 'la réponse du fournisseur n\'avait pas la forme attendue et n\'a pas pu être lue',
             default => 'une erreur imprévue',
         };
@@ -712,12 +713,15 @@ final readonly class AdminScreen
                 'rounds' => $own[(string) $purpose->value]['rounds'] ?? null,
                 'answer' => $own[(string) $purpose->value]['answer'] ?? null,
                 'ceiling' => $ceilings['purposes'][(string) $purpose->value] ?? null,
+                'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
             ], $this->purposes::cases()),
             'models' => array_map(fn (string $name, array $model): array => $this->modelRow($name, $model), array_keys($models), $models),
             'model_names' => array_keys($models),
             'model_groups' => $this->modelGroups($models),
             'model_labels' => array_map(static fn (string $name, array $model): string => self::modelLabel($name, \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $name), array_keys($models), $models),
             'thinking' => self::THINKING,
+            'ability_labels' => KnownModel::ABILITIES,
+            'ability_icons' => KnownModel::ABILITY_ICONS,
             'daily' => $ceilings['daily'] ?? null,
             'answer' => $ceilings['answer'] ?? null,
             'person_hourly' => $ceilings['person_hourly'] ?? null,
@@ -1011,7 +1015,7 @@ final readonly class AdminScreen
     }
 
     /**
-     * Ce que garde un niveau ou une activité quand on enregistre son modèle de secours : celui du
+     * Ce que garde un niveau ou une tâche quand on enregistre son modèle de secours : celui du
      * formulaire, ou rien. Sans choix de secours dans le formulaire, changer le modèle efface le
      * secours, qui n'irait plus avec lui. Le formulaire ne montre que le premier secours : s'il n'a
      * pas bougé, la liste entière reste.
@@ -1061,7 +1065,7 @@ final readonly class AdminScreen
      *
      * @param array<string, array<string, mixed>> $models
      *
-     * @return array<string, array<string, list<array{name: string, label: string}>>>
+     * @return array<string, array<string, list<array{name: string, label: string, abilities: list<string>}>>>
      */
     private function modelGroups(array $models): array
     {
@@ -1070,8 +1074,9 @@ final readonly class AdminScreen
         foreach ($models as $name => $model) {
             $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name;
             $maker = self::MAKERS[\is_string($model['family'] ?? null) ? $model['family'] : ''] ?? 'Autres';
-            $kind = KnownModels::find($id)?->kind;
-            $entry = ['name' => (string) $name, 'label' => self::modelLabel((string) $name, $id)];
+            $known = KnownModels::find($id);
+            $kind = $known?->kind;
+            $entry = ['name' => (string) $name, 'label' => self::modelLabel((string) $name, $id), 'abilities' => $known->abilities ?? []];
 
             foreach (array_keys($groups) as $each) {
                 if (null === $kind || $kind === $each) {
@@ -1287,7 +1292,7 @@ final readonly class AdminScreen
     }
 
     /**
-     * Ce qui emploie chaque modèle des réglages : un niveau, un type ou une activité, comme modèle
+     * Ce qui emploie chaque modèle des réglages : un niveau, un type ou une tâche, comme modèle
      * ou comme modèle de secours.
      *
      * @param array<string, mixed> $document
@@ -1314,7 +1319,7 @@ final readonly class AdminScreen
         }
 
         foreach (\is_array($document['purposes'] ?? null) ? $document['purposes'] : [] as $purpose => $entry) {
-            $note($entry, 'activité '.$this->names->name((string) $purpose));
+            $note($entry, 'tâche '.$this->names->name((string) $purpose));
         }
 
         return $by;

@@ -3,7 +3,7 @@
 
     Attendus :
       synapse_layout  le gabarit de l'application que les pages étendent ; sans lui, celui de `synapse.admin.layout`
-      synapse_tab     l'onglet de la page : overview, calls, spending, tools, settings (le choix des modèles), catalog,
+      synapse_tab     l'onglet de la page : overview, calls, spending, tools, settings (les niveaux et les modèles des tâches), catalog,
                       limits ou features, ou la route d'un onglet de l'application ; sans lui, l'onglet de
                       l'application dont la route est celle de la page
       synapse_token   le jeton que les formulaires portent
@@ -28,7 +28,7 @@
         </div>
 
         <nav class="app-tabs synapse-tabs" aria-label="Pages du suivi">
-            {% for tab, entry in {overview: ['synapse_admin', 'Aperçu'], calls: ['synapse_admin_calls', 'Appels'], spending: ['synapse_admin_spending', 'Dépenses'], tools: ['synapse_admin_tools', 'Actions'], settings: ['synapse_admin_settings', 'Modèles'], catalog: ['synapse_admin_catalog', 'Catalogue'], limits: ['synapse_admin_limits', 'Limites'], features: ['synapse_admin_features', 'Fonctions']} %}
+            {% for tab, entry in {overview: ['synapse_admin', 'Aperçu'], calls: ['synapse_admin_calls', 'Appels'], spending: ['synapse_admin_spending', 'Dépenses'], tools: ['synapse_admin_tools', 'Actions'], settings: ['synapse_admin_settings', 'Niveaux'], catalog: ['synapse_admin_catalog', 'Catalogue'], limits: ['synapse_admin_limits', 'Limites'], features: ['synapse_admin_features', 'Fonctions']} %}
                 <a class="app-tabs-item" href="{{ path(entry[0]) }}"{% if tab == (synapse_tab ?? null) %} aria-current="page"{% endif %}>{{ entry[1] }}</a>
             {% endfor %}
             {% set current = synapse_tab ?? (app.request ? app.request.attributes.get('_route') : null) %}

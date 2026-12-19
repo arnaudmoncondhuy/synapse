@@ -44,14 +44,14 @@
 
     <section class="app-card">
         <div>
-            <h2 class="app-card-title">Les activités</h2>
-            <p class="app-card-meta">Le modèle qui sert chaque activité, avant tout modèle de secours, et ce qu'elle a coûté ces sept jours.</p>
+            <h2 class="app-card-title">Les tâches</h2>
+            <p class="app-card-meta">Le modèle qui sert chaque tâche, avant tout modèle de secours, et ce qu'elle a coûté ces sept jours.</p>
         </div>
         <div class="app-table-wrap">
             <table class="app-table" data-stack>
                 <thead>
                     <tr>
-                        <th scope="col">Activité</th>
+                        <th scope="col">Tâche</th>
                         <th scope="col">Modèle</th>
                         <th scope="col" data-numeric>Appels</th>
                         <th scope="col" data-numeric>Dépense</th>
@@ -72,7 +72,7 @@
                     {% for other in others %}
                         <tr>
                             <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: other.value}) }}">{{ other.value|replace({'.': ' · '}) }}</a></td>
-                            <td data-slot="detail"><span class="app-muted">une activité que l'application ne déclare plus</span></td>
+                            <td data-slot="detail"><span class="app-muted">une tâche que l'application ne déclare plus</span></td>
                             <td class="synapse-nowrap" data-numeric>{{ other.calls }} {{ other.calls > 1 ? 'appels' : 'appel' }}</td>
                             <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ other.spent }}</td>
                         </tr>

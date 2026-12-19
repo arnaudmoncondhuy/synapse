@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
+use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\Purpose;
 
@@ -214,6 +215,12 @@ final class SettingsFaults
                 $faults[] = \sprintf('L\'usage %s::%s doit avoir une valeur en texte : c\'est son nom dans le journal.', $class, $case->name);
             } elseif (\strlen($case->value) > self::PURPOSE_MAX_LENGTH) {
                 $faults[] = \sprintf('L\'usage « %s » dépasse %d caractères.', $case->value, self::PURPOSE_MAX_LENGTH);
+            }
+
+            if ($case instanceof NeedsAbilities) {
+                foreach (array_diff($case->needs(), array_keys(KnownModel::ABILITIES)) as $unknown) {
+                    $faults[] = \sprintf('L\'usage %s::%s a besoin de « %s », que le catalogue ne connaît pas : %s.', $class, $case->name, $unknown, implode(', ', array_keys(KnownModel::ABILITIES)));
+                }
             }
         }
 

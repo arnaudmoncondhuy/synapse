@@ -4,7 +4,7 @@
 
 {% block synapse_admin %}
     {% set kept = filter|filter(value => value != '') %}
-    {% set narrowing = {usage: 'Activité', modele: 'Modèle', compte: 'Personne', issue: 'Résultat', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
+    {% set narrowing = {usage: 'Tâche', modele: 'Modèle', compte: 'Personne', issue: 'Résultat', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
 
     <div class="synapse-toolbar">
         <form method="get" action="{{ path('synapse_admin_calls') }}" data-controller="autosubmit">
@@ -21,7 +21,7 @@
                 <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_calls') }}">
                     {% if by_run %}<input type="hidden" name="vue" value="reponses">{% endif %}
                     <div class="app-field">
-                        <label class="app-field-label" for="synapse-calls-purpose">Activité</label>
+                        <label class="app-field-label" for="synapse-calls-purpose">Tâche</label>
                         <select id="synapse-calls-purpose" name="usage">
                             <option value="">Tous</option>
                             {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|synapse_purpose }}</option>{% endfor %}
@@ -88,7 +88,7 @@
                     <thead>
                         <tr>
                             <th scope="col">Quand</th>
-                            <th scope="col">Activité et personne</th>
+                            <th scope="col">Tâche et personne</th>
                             <th scope="col" data-numeric>Appels</th>
                             <th scope="col" data-numeric>Durée</th>
                             <th scope="col" data-numeric>Coût</th>
@@ -123,7 +123,7 @@
                     <thead>
                         <tr>
                             <th scope="col">Quand</th>
-                            <th scope="col">Activité et modèle</th>
+                            <th scope="col">Tâche et modèle</th>
                             <th scope="col" data-numeric>Durée</th>
                             <th scope="col" class="synapse-nowrap" data-numeric>Texte <abbr title="envoyé au modèle, puis reçu de lui, en tokens (morceaux de mots)">envoyé → reçu</abbr></th>
                             <th scope="col" data-numeric>Coût</th>

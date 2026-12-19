@@ -157,6 +157,25 @@ pre.synapse-code {
     height: 1.1rem;
 }
 
+/* Ce dont une tâche a besoin, sous son nom : une pastille par compétence, icône et mot. */
+.synapse-needs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--app-space-xs, 0.25rem);
+    margin-top: var(--app-space-xs, 0.25rem);
+    font-size: 0.875em;
+}
+
+.synapse-need {
+    gap: var(--app-space-xs, 0.25rem);
+}
+
+.synapse-need .synapse-icon {
+    width: 1rem;
+    height: 1rem;
+}
+
 .synapse-tool-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
