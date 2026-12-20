@@ -7,6 +7,8 @@
     marqué, pour que l'enregistrement ne change rien en silence.
 #}
 {% macro models(groups, chosen, needs = [], labels = {}) %}
+    {% set listed = [] %}{% for entries in groups %}{% for entry in entries %}{% set listed = listed|merge([entry.name]) %}{% endfor %}{% endfor %}
+    {% if chosen and chosen not in listed %}<option value="{{ chosen }}" selected>{{ chosen }}</option>{% endif %}
     {% for maker, entries in groups %}
         <optgroup label="{{ maker }}">
             {% for entry in entries %}
@@ -93,13 +95,13 @@
         </section>
         {% endif %}{% endfor %}
 
-        <details class="app-card"{% if posted or purposes|filter(p => p.model or p.fallback or p.thinking)|length > 0 %} open{% endif %}>
+        <details class="app-card"{% if posted or purposes|filter(p => p.model or p.fallback or p.thinking or p.stages is not empty)|length > 0 %} open{% endif %}>
             <summary><strong>Les tâches</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
             <div>
-                <p class="app-card-meta">Une tâche prend le modèle de son niveau ou de son type, sauf si on en nomme un autre ici. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
+                <p class="app-card-meta">Une tâche prend le modèle de son niveau ou de son type, sauf si on en nomme un autre ici. Une tâche à plusieurs étages en a une ligne par étage : chacun suit ce que l'application a prévu pour lui, sauf si on lui donne ici un autre niveau, un autre modèle ou une autre réflexion. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
             </div>
             <div class="app-table-wrap">
-                <table class="app-table" data-stack="labels">
+                <table class="app-table synapse-purposes" data-stack="labels">
                     <thead><tr><th scope="col">Tâche</th><th scope="col">Type</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th><th scope="col">Autres réglages</th></tr></thead>
                     <tbody>
                         {% for purpose in purposes %}
@@ -138,6 +140,36 @@
                                     {{- extras is empty ? '—' : extras|join(' · ') -}}
                                 </td>
                             </tr>
+                            {% for stage in purpose.stages %}
+                                {% set field = 'purposes[' ~ purpose.value ~ '][stages][' ~ stage.name ~ ']' %}
+                                {% set posted_stage = posted ? (posted.purposes[purpose.value].stages[stage.name] ?? {}) : null %}
+                                {% set stage_role = posted ? (posted_stage.role ?? '') : stage.role %}
+                                {% set stage_model = posted ? (posted_stage.model ?? '') : stage.model %}
+                                {% set stage_thinking = posted ? (posted_stage.thinking ?? '') : stage.thinking %}
+                                <tr class="synapse-stage-row" data-stage="{{ purpose.value }}/{{ stage.name }}">
+                                    <td data-label="Étage"><span class="app-muted">Étage {{ loop.index }} :</span> {{ stage.title }} <code class="app-muted">{{ stage.name }}</code><br><span class="app-muted" data-slot="planned">prévu : {{ stage.declared_level }}{% if stage.declared_thinking %}, réflexion {{ stage.declared_thinking }}{% endif %}</span></td>
+                                    <td data-label="Niveau">
+                                        <div class="app-field" data-size="sm"><select name="{{ field }}[role]" aria-label="Niveau de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
+                                            <option value="">comme prévu</option>
+                                            {% for role in roles|filter(r => r.kind == purpose.kind) %}<option value="{{ role.value }}"{% if role.value == stage_role %} selected{% endif %}>niveau {{ role.short }}</option>{% endfor %}
+                                        </select></div>
+                                    </td>
+                                    <td data-label="Modèle">
+                                        <div class="app-field" data-size="sm"><select name="{{ field }}[model]" aria-label="Modèle de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
+                                            <option value="">selon son niveau</option>
+                                            {{ _self.models(model_groups[purpose.kind], stage_model, purpose.needs, ability_labels) }}
+                                        </select></div>
+                                    </td>
+                                    <td data-label="Modèle de secours" class="app-muted">{{ stage.fallbacks is empty ? '—' : stage.fallbacks|join(', ') }}</td>
+                                    <td data-label="Effort de réflexion">
+                                        <div class="app-field" data-size="sm"><select name="{{ field }}[thinking]" aria-label="Effort de réflexion de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
+                                            <option value="">comme prévu</option>
+                                            {% for value, label in thinking %}<option value="{{ value }}"{% if value == stage_thinking %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                        </select></div>
+                                    </td>
+                                    <td data-label="Autres réglages" class="app-muted">—</td>
+                                </tr>
+                            {% endfor %}
                         {% endfor %}
                     </tbody>
                 </table>

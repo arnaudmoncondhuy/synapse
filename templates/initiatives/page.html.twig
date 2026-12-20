@@ -36,7 +36,7 @@
                             <li class="app-list-item">
                                 <div>
                                     <p><strong>{{ task.title }}</strong></p>
-                                    <p class="app-list-meta">{{ task.repeat|capitalize }}{% if task.active and task.next %} · prochain passage {{ task.next }}{% endif %}</p>
+                                    <p class="app-list-meta">{{ task.repeat|first|upper ~ task.repeat|slice(1) }}{% if task.active and task.next %} · prochain passage {{ task.next }}{% endif %}</p>
                                 </div>
                                 {% if task.active %}
                                     <form method="post" action="{{ path('synapse_chat_task_stop', {id: task.id}) }}">
@@ -64,8 +64,8 @@
                     {% for initiative in initiatives %}
                         <li class="app-list-item">
                             <div>
-                                {% if initiative.said %}<p>{{ initiative.said }}</p>{% elseif initiative.reason %}<p>{{ initiative.reason|capitalize }}</p>{% endif %}
-                                <p class="app-list-meta">{{ initiative.wake|capitalize }} · {{ initiative.at|date('d/m/Y à H:i') }}</p>
+                                {% if initiative.said %}<p>{{ initiative.said }}</p>{% elseif initiative.reason %}<p>{{ initiative.reason|first|upper ~ initiative.reason|slice(1) }}</p>{% endif %}
+                                <p class="app-list-meta">{{ initiative.wake|first|upper ~ initiative.wake|slice(1) }} · {{ initiative.at|date('d/m/Y à H:i') }}</p>
                             </div>
                             <span class="app-badge"{% if initiative.tone %} data-tone="{{ initiative.tone }}"{% endif %}>{{ initiative.outcome }}</span>
                         </li>

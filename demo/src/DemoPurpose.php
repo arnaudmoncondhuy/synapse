@@ -7,8 +7,11 @@ namespace ArnaudMoncondhuy\Synapse\Demo;
 use ArnaudMoncondhuy\Synapse\LabelledPurpose;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\Stage;
+use ArnaudMoncondhuy\Synapse\StagedPurpose;
+use ArnaudMoncondhuy\Synapse\Thinking;
 
-enum DemoPurpose: string implements LabelledPurpose, NeedsAbilities
+enum DemoPurpose: string implements LabelledPurpose, NeedsAbilities, StagedPurpose
 {
     case Chat = 'assistant.chat';
 
@@ -40,5 +43,17 @@ enum DemoPurpose: string implements LabelledPurpose, NeedsAbilities
     public function needs(): array
     {
         return self::Chat === $this ? [self::IMAGE, self::PDF] : [];
+    }
+
+    /**
+     * La discussion a deux étages : elle répond d'abord vite, au niveau de la tâche, puis passe la
+     * main au niveau puissant, qui réfléchit, quand il faut les outils de l'atelier.
+     */
+    public function stages(): array
+    {
+        return self::Chat === $this ? [
+            new Stage('vite', label: 'Répondre vite'),
+            new Stage('outils', Role::Strong, Thinking::Medium, 'Avec les outils'),
+        ] : [];
     }
 }

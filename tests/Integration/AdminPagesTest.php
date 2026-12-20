@@ -23,8 +23,11 @@ use ArnaudMoncondhuy\Synapse\ScheduledTask;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
@@ -837,6 +840,110 @@ final class AdminPagesTest extends TestCase
         self::assertMatchesRegularExpression('/Pas encore déclarées\s*:\s*research/', $this->content());
     }
 
+    public function testTheTasksTabShowsEachStageOfATaskWithItsLevelItsModelAndItsThinking(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class], tasks: StagedTestTasks::class);
+        $this->editor()->save(['purposes' => ['note_care' => ['stages' => ['effort-2' => ['role' => 'strong']]]]] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('GET', '/ia/taches');
+
+        $care = $this->browser->getCrawler()->filter('[data-task="note_care"] [data-stage]');
+        self::assertSame(['effort-1', 'effort-2', 'effort-3'], $care->each(static fn ($stage): string => (string) $stage->attr('data-stage')));
+        self::assertSame('Premier effort · niveau rapide · scripted-light · réflexion légère', trim((string) preg_replace('/\s+/u', ' ', $care->eq(0)->text())));
+        self::assertSame('puis Deuxième effort · niveau puissant · scripted-strong-5-5 · réflexion légère', trim((string) preg_replace('/\s+/u', ' ', $care->eq(1)->text())), 'le niveau que les réglages lui donnent');
+        self::assertStringContainsString('puis Troisième effort · niveau puissant', $care->eq(2)->text());
+        self::assertCount(2, $this->browser->getCrawler()->filter('[data-task="chat"] [data-stage]'));
+        self::assertCount(0, $this->browser->getCrawler()->filter('[data-task="voice"] [data-stage]'), 'une tâche sans étage montre son seul modèle');
+    }
+
+    public function testTheSentenceOfATriggerKeepsItsCapitalsAndOnlyItsFirstLetterIsRaised(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class], tasks: StagedTestTasks::class);
+
+        $this->browser->request('GET', '/ia/taches');
+
+        $chat = $this->browser->getCrawler()->filter('[data-task="chat"] .synapse-trigger')->text();
+        self::assertStringContainsString('Quand Jarvis lit un PDF', $chat);
+        self::assertStringContainsString('Quand la personne fait lire une réponse', $this->browser->getCrawler()->filter('[data-task="voice"] .synapse-trigger')->text());
+    }
+
+    public function testTheLevelsTabShowsEachStageOfATaskAndSetsItsLevelModelAndThinking(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        self::assertSame(['chat/quick', 'chat/tools', 'wake/triage', 'wake/thinking', 'note_care/effort-1', 'note_care/effort-2', 'note_care/effort-3'], $crawler->filter('tr[data-stage]')->each(static fn ($row): string => (string) $row->attr('data-stage')));
+        $effort = $crawler->filter('tr[data-stage="note_care/effort-2"]');
+        self::assertStringContainsString('Deuxième effort', $effort->text());
+        self::assertSame('prévu : niveau courant, réflexion légère', trim($effort->filter('[data-slot="planned"]')->text()), 'ce que l\'application prévoit se lit sous son nom');
+        self::assertSame('comme prévu', trim($effort->filter('select[name="purposes[note_care][stages][effort-2][role]"] option')->first()->text()));
+        self::assertSame('prévu : le niveau de la tâche, réflexion légère', trim($crawler->filter('tr[data-stage="note_care/effort-1"] [data-slot="planned"]')->text()));
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['note_care' => ['model' => '', 'thinking' => '', 'stages' => [
+            'effort-1' => ['role' => '', 'model' => '', 'thinking' => 'high'],
+            'effort-2' => ['role' => 'strong', 'model' => '', 'thinking' => ''],
+            'effort-3' => ['role' => '', 'model' => '', 'thinking' => ''],
+        ]]]]);
+
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages?enregistre=1'));
+        $current = $this->store()->current();
+        self::assertNotNull($current);
+        self::assertSame(['effort-1', 'effort-2'], array_keys($current->document['purposes']['note_care']['stages'] ?? []), 'un étage laissé comme prévu ne s\'écrit pas');
+        self::assertSame('high', $current->document['purposes']['note_care']['stages']['effort-1']['thinking']);
+        self::assertSame(Role::Strong, $current->settings()->levelOf(StagedTestPurpose::Care, 'effort-2'));
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['note_care' => ['model' => '', 'thinking' => '', 'stages' => [
+            'effort-1' => ['role' => '', 'model' => '', 'thinking' => ''],
+            'effort-2' => ['role' => '', 'model' => '', 'thinking' => ''],
+        ]]]]);
+        self::assertArrayNotHasKey('note_care', $this->store()->current()?->document['purposes'] ?? [], 'tout remis comme prévu, la tâche n\'a plus de réglage à part');
+    }
+
+    public function testAVoiceOrEmbeddingTaskIsOfferedOnlyModelsOfItsKindAndSavingThePageKeepsItsModel(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+        $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0];
+        $settings = SynapseTestKernel::settings();
+        $settings['models'] += [
+            'gemini-3.8-flash-tts' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
+            'gemini-embedding-2' => ['platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [$price]],
+            'claude-haiku-4-5' => ['platform' => 'test.platform', 'family' => 'claude', 'region' => 'global', 'prices' => [$price]],
+        ];
+        $settings['purposes'] = ['voice' => ['model' => 'gemini-3.8-flash-tts'], 'memory' => ['model' => 'gemini-embedding-2']];
+        $this->editor()->save($settings, 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        $offered = static fn (string $select): array => $crawler->filter('select[name="'.$select.'"] option')->each(static fn ($option): string => (string) $option->attr('value'));
+
+        self::assertContains('gemini-3.8-flash-tts', $offered('purposes[voice][model]'));
+        self::assertNotContains('claude-haiku-4-5', $offered('purposes[voice][model]'), 'une tâche de voix ne se voit proposer que des modèles de voix');
+        self::assertNotContains('gemini-embedding-2', $offered('purposes[voice][model]'));
+        self::assertContains('gemini-embedding-2', $offered('purposes[memory][model]'));
+        self::assertNotContains('claude-haiku-4-5', $offered('purposes[memory][model]'), 'une tâche d\'empreintes ne se voit proposer que des modèles d\'empreintes');
+        self::assertNotContains('gemini-embedding-2', $offered('roles[light][model]'), 'un niveau de texte ne propose pas un modèle d\'empreintes');
+        self::assertNotContains('gemini-embedding-2', $offered('purposes[chat][model]'));
+        self::assertNotContains('gemini-3.8-flash-tts', $offered('roles[light][model]'));
+
+        $form = $crawler->filter('form.app-stack')->form();
+        $this->browser->submit($form);
+
+        $purposes = $this->store()->current()?->document['purposes'] ?? [];
+        self::assertSame('gemini-3.8-flash-tts', $purposes['voice']['model'] ?? null, 'enregistrer la page n\'efface pas le modèle de la voix');
+        self::assertSame('gemini-embedding-2', $purposes['memory']['model'] ?? null);
+    }
+
+    public function testTheCallLogSaysWhichStageOfItsTaskACallServed(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+        $this->log()->record(new CallRecord(Uuid::v7()->toRfc4122(), 'note_care', Role::Strong, 'scripted-strong-5-5', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, 500, Currency::Usd, 500, Currency::Usd, null, 'anne', null, null, 'effort-3'));
+
+        $this->browser->request('GET', '/ia/appels');
+
+        self::assertStringContainsString('Troisième effort', $this->browser->getCrawler()->filter('tbody')->last()->text());
+    }
+
     public function testATaskPostedByTheAssistantShowsWhoPostedItAndStopsInOneGestureWithTheFormToken(): void
     {
         $this->boot(synapse: ['common_tools' => ['schedule_task']]);
@@ -866,13 +973,13 @@ final class AdminPagesTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed>|null $admin   la configuration des pages ; nulle, elles sont ouvertes
-     * @param array<string, mixed>      $traces  la configuration des traces
-     * @param bool                      $debug   le mode développement
-     * @param array<string, mixed>      $synapse le reste de la configuration du paquet
-     * @param bool                      $tasks   vrai pour que l'application déclare ses tâches
+     * @param array<string, mixed>|null   $admin   la configuration des pages ; nulle, elles sont ouvertes
+     * @param array<string, mixed>        $traces  la configuration des traces
+     * @param bool                        $debug   le mode développement
+     * @param array<string, mixed>        $synapse le reste de la configuration du paquet
+     * @param bool|class-string<TaskList> $tasks   vrai pour que l'application déclare ses tâches d'essai, ou la liste de ses tâches
      */
-    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool $tasks = false): void
+    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool|string $tasks = false): void
     {
         $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug, withTasks: $tasks);
         $this->kernel->boot();

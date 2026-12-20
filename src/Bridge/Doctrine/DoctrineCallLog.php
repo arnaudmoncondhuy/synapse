@@ -24,7 +24,7 @@ use Doctrine\DBAL\Types\Types;
  *
  * Il écrit par la connexion, sans passer par le gestionnaire d'entités : enregistrer un appel ne
  * doit pas emporter avec lui les changements que l'application a en cours et n'a pas encore
- * validés.
+ * validés. L'étage ne s'écrit que pour un appel qui en nomme un.
  */
 final readonly class DoctrineCallLog implements CallLog
 {
@@ -60,7 +60,7 @@ final readonly class DoctrineCallLog implements CallLog
             'account' => $record->account,
             'subject' => $record->subject,
             'run' => $record->run,
-        ], [
+        ] + (null === $record->stage ? [] : ['stage' => $record->stage]), [
             'started_at' => Types::DATETIME_IMMUTABLE,
         ]);
     }
@@ -208,7 +208,7 @@ final readonly class DoctrineCallLog implements CallLog
      */
     private static function recordOf(array $row): CallRecord
     {
-        $text = static fn (string $column): ?string => null === $row[$column] ? null : (string) $row[$column];
+        $text = static fn (string $column): ?string => null === ($row[$column] ?? null) ? null : (string) $row[$column];
 
         return new CallRecord(
             (string) $row['id'],
@@ -233,6 +233,7 @@ final readonly class DoctrineCallLog implements CallLog
             $text('account'),
             $text('subject'),
             $text('run'),
+            $text('stage'),
         );
     }
 }

@@ -33,6 +33,9 @@ final readonly class CallContext
      * @param bool        $background   la réponse travaille seule, pour un réveil : elle a les
      *                                  droits de la personne en lecture seule, et ne voit aucun
      *                                  outil qui écrit
+     * @param string|null $stage        l'étage de la tâche que l'appel sert, quand son usage en
+     *                                  déclare ({@see StagedPurpose}) : le modèle et la réflexion
+     *                                  de cet étage répondent, et le journal le garde
      */
     public function __construct(
         public ?string $account = null,
@@ -44,7 +47,12 @@ final readonly class CallContext
         public ?string $model = null,
         public bool $rehearsal = false,
         public bool $background = false,
+        public ?string $stage = null,
     ) {
+        if (null !== $stage && ('' === $stage || \strlen($stage) > Stage::NAME_LENGTH)) {
+            throw new \InvalidArgumentException(\sprintf('L\'étage d\'un appel compte de 1 à %d octets.', Stage::NAME_LENGTH));
+        }
+
         foreach (['account' => $account, 'subject' => $subject, 'run' => $run, 'conversation' => $conversation] as $field => $value) {
             if (null !== $value && (\strlen($value) > 190 || '' === $value)) {
                 throw new \InvalidArgumentException(\sprintf('Le lien « %s » doit compter de 1 à 190 octets.', $field));
@@ -59,13 +67,14 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background);
+        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $this->stage);
     }
 
     /**
      * Le même appel pour un usage qui a son propre rôle — dessiner, par exemple : il garde le
      * compte, le sujet et la réponse dont il fait partie, mais ni l'allure, ni le passage rapide,
-     * ni le modèle choisis pour la conversation, qui le feraient partir chez un modèle de texte.
+     * ni le modèle, ni l'étage choisis pour la conversation, qui le feraient partir chez un modèle
+     * de texte.
      */
     public function forOwnRole(): self
     {
@@ -77,6 +86,14 @@ final readonly class CallContext
      */
     public function quickly(): self
     {
-        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal, $this->background);
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal, $this->background, $this->stage);
+    }
+
+    /**
+     * Le même appel, pour cet étage de la tâche.
+     */
+    public function atStage(string $stage): self
+    {
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $stage);
     }
 }

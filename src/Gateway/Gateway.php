@@ -181,6 +181,28 @@ final readonly class Gateway
     }
 
     /**
+     * Le modèle qui répondrait aujourd'hui à cet appel, avec sa réflexion, sans rien envoyer : celui
+     * de l'usage, ou de l'étage que le contexte nomme, sans les modèles retirés ni ceux qui sortent
+     * de la zone de l'usage, et remplacé comme à l'appel quand il ne sait pas faire ce dont l'usage
+     * a besoin. Un repli ne se prévoit pas : c'est le premier modèle qui est rendu.
+     *
+     * @throws NoSettings
+     * @throws NoAbleModel
+     * @throws \InvalidArgumentException quand l'usage ne déclare pas l'étage nommé
+     */
+    public function routeFor(Purpose $purpose, CallContext $context = new CallContext()): ModelRoute
+    {
+        $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
+        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
+
+        if ([] === $routes) {
+            throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
+        }
+
+        return $this->ableRoutes($purpose, $routes, $settings, $context, quiet: true)[0];
+    }
+
+    /**
      * Essaie un modèle, sans plafond ni repli, par une question d'un mot. L'essai se paie, et
      * s'écrit au journal sous l'usage « synapse:doctor ».
      *
@@ -230,8 +252,8 @@ final readonly class Gateway
     private function attempt(Purpose $purpose, CallContext $context, \Closure $call): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $first = $settings->routeFor($purpose) ?? throw NoSettings::forRole($purpose->role(), $purpose);
-        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model);
+        $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->levelOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
+        $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
         try {
             $this->ceilings->check($settings, $purpose, $context->account);
@@ -242,7 +264,7 @@ final readonly class Gateway
         }
 
         if ([] === $routes) {
-            throw NoSettings::noRouteLeft((null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
+            throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
         $routes = $this->ableRoutes($purpose, $routes, $settings, $context);
@@ -289,7 +311,7 @@ final readonly class Gateway
      *
      * @throws NoAbleModel
      */
-    private function ableRoutes(Purpose $purpose, array $routes, Settings $settings, CallContext $context): array
+    private function ableRoutes(Purpose $purpose, array $routes, Settings $settings, CallContext $context, bool $quiet = false): array
     {
         $needs = $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [];
 
@@ -308,7 +330,7 @@ final readonly class Gateway
             $able = [$this->ableElsewhere($purpose, $routes, $settings, $needs) ?? throw NoAbleModel::forPurpose($purpose, $labels)];
         }
 
-        if ($able[0] !== $routes[0]) {
+        if ($able[0] !== $routes[0] && !$quiet) {
             $this->logger->warning('Le modèle {model} ne sait pas faire ce dont l\'usage {purpose} a besoin ({needs}) : {replacement} répond à sa place.', [
                 'model' => $routes[0]->model,
                 'purpose' => $purpose->value,
@@ -354,7 +376,11 @@ final readonly class Gateway
 
     private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): OpenCall
     {
-        $role = $context->quick ? $settings->quickFor($purpose, $context->pace) : (null === $context->pace ? null : $settings->pace($context->pace)?->role);
+        $role = match (true) {
+            $context->quick => $settings->quickFor($purpose, $context->pace),
+            null !== $context->stage => $settings->levelOf($purpose, $context->stage),
+            default => null === $context->pace ? null : $settings->pace($context->pace)?->role,
+        };
 
         return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role);
     }
@@ -582,6 +608,7 @@ final readonly class Gateway
             account: $call->context->account,
             subject: $call->context->subject,
             run: $call->context->run,
+            stage: $call->context->stage,
         );
     }
 }

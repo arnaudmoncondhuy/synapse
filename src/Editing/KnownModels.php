@@ -108,6 +108,7 @@ final class KnownModels
             self::gemini('gemini-nano-banana-2.1', 'Gemini Nano Banana 2.1', KnownModel::IMAGE, 1.50, 30.0, 0.15, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
             self::gemini('gemini-3.8-flash-tts', 'Gemini 3.8 Flash, voix', KnownModel::VOICE, 1.0, 18.0, null, [], self::FULL_PRICE),
             self::gemini('gemini-3.8-flash-lite-tts', 'Gemini 3.8 Flash-Lite, voix', KnownModel::VOICE, 1.0, 12.0, null, [], self::FULL_PRICE),
+            self::gemini('gemini-embedding-2', 'Gemini Embedding 2, empreintes', KnownModel::EMBEDDING, 0.20, 0.0, null, [], 'Il ne rédige rien : il rend l\'empreinte d\'un texte, pour chercher par le sens. Seule la lecture se paie.'),
         ];
     }
 
@@ -124,15 +125,22 @@ final class KnownModels
 
     /**
      * Si ce modèle, sous son nom chez le fournisseur, sait faire tout cela ; un modèle absent de la
-     * liste, ou dont les compétences ne sont pas écrites, est cru capable.
+     * liste, ou un modèle de texte dont les compétences ne sont pas écrites, est cru capable. Un
+     * modèle connu qui dessine, parle ou rend des empreintes, sans compétence écrite, ne sait rien
+     * de ce qu'une tâche peut demander.
      *
      * @param list<string> $needs des clés de {@see KnownModel::ABILITIES}
      */
     public static function mayDo(string $id, array $needs): bool
     {
-        $abilities = self::find($id)->abilities ?? [];
+        $known = self::find($id);
+        $abilities = $known->abilities ?? [];
 
-        return [] === $abilities || [] === array_diff($needs, $abilities);
+        if ([] === $abilities) {
+            return null === $known || KnownModel::TEXT === $known->kind || [] === $needs;
+        }
+
+        return [] === array_diff($needs, $abilities);
     }
 
     /**
@@ -145,9 +153,9 @@ final class KnownModels
     }
 
     /**
-     * @param non-empty-string                                     $id
-     * @param KnownModel::TEXT|KnownModel::IMAGE|KnownModel::VOICE $kind
-     * @param list<string>                                         $abilities
+     * @param non-empty-string                                                           $id
+     * @param KnownModel::TEXT|KnownModel::IMAGE|KnownModel::VOICE|KnownModel::EMBEDDING $kind
+     * @param list<string>                                                               $abilities
      */
     private static function gemini(string $id, string $label, string $kind, float $input, float $output, ?float $cacheRead, array $abilities, ?string $note = null): KnownModel
     {

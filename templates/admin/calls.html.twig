@@ -134,7 +134,7 @@
                         {% for call in calls %}
                             <tr>
                                 <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: call.id}) }}" title="{{ call.at }}">{% if call.day != today %}<span class="app-muted">{{ call.day }}</span> {% endif %}{{ call.time }}</a></td>
-                                <td data-slot="detail"><span{% if call.purpose is synapse_labelled_purpose %} title="{{ call.purpose }}"{% endif %}>{{ call.purpose|synapse_purpose }}</span> <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
+                                <td data-slot="detail"><span{% if call.purpose is synapse_labelled_purpose %} title="{{ call.purpose }}"{% endif %}>{{ call.purpose|synapse_purpose }}</span>{% if call.stage %} <span class="app-muted synapse-nowrap">· {{ call.stage|synapse_stage(call.purpose) }}</span>{% endif %} <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.duration }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ call.spent }}</td>

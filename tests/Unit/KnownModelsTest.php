@@ -17,7 +17,7 @@ final class KnownModelsTest extends TestCase
         self::assertSame($ids, array_values(array_unique($ids)), 'un nom ne figure qu\'une fois');
 
         foreach (KnownModels::all() as $model) {
-            self::assertContains($model->kind, [KnownModel::TEXT, KnownModel::IMAGE, KnownModel::VOICE], $model->id);
+            self::assertContains($model->kind, [KnownModel::TEXT, KnownModel::IMAGE, KnownModel::VOICE, KnownModel::EMBEDDING], $model->id);
             $since = array_column($model->prices, 'since');
             $sorted = $since;
             sort($sorted);
@@ -25,7 +25,9 @@ final class KnownModelsTest extends TestCase
 
             foreach ($model->prices as $price) {
                 self::assertGreaterThan(0, $price['input'], $model->id);
-                self::assertGreaterThan(0, $price['output'], $model->id);
+                if (KnownModel::EMBEDDING !== $model->kind) {
+                    self::assertGreaterThan(0, $price['output'], $model->id.' : seul un modèle d\'empreintes n\'écrit rien');
+                }
             }
         }
     }

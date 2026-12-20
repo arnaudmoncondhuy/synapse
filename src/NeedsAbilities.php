@@ -12,8 +12,8 @@ namespace ArnaudMoncondhuy\Synapse;
  * porte garantir ces besoins. Quand le modèle d'un appel ne sait pas, d'après le catalogue du
  * paquet, la porte prend à sa place le premier modèle de secours qui sait, sinon le premier modèle
  * des réglages qui sait et produit la même chose ; sans aucun, l'appel ne part pas et lève
- * {@see NoAbleModel}. Un modèle que le catalogue ne connaît pas, ou dont il ne connaît pas les
- * compétences, est cru capable. Un modèle forcé par `CallContext::$model` n'est jamais remplacé :
+ * {@see NoAbleModel}. Un modèle que le catalogue ne connaît pas, ou un modèle de texte dont il ne
+ * connaît pas les compétences, est cru capable. Un modèle forcé par `CallContext::$model` n'est jamais remplacé :
  * s'il ne sait pas, l'appel lève {@see NoAbleModel}.
  *
  * Sans cette interface, un usage n'a aucun besoin et rien ne change.

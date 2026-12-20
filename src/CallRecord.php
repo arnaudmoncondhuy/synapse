@@ -36,6 +36,7 @@ final class CallRecord
         public readonly ?string $account,
         public readonly ?string $subject,
         public readonly ?string $run,
+        public readonly ?string $stage = null,
     ) {
     }
 

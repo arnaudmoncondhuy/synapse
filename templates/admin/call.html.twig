@@ -20,6 +20,7 @@
             <dl class="app-dl">
                 <dt>Résultat</dt><dd>{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}</dd>
                 <dt>Tâche</dt><dd>{{ usage.name(call.purpose) }} <span class="app-muted">· {{ call.role }}</span></dd>
+                {% if call.stage %}<dt>Étage</dt><dd>{{ call.stage|synapse_stage(call.purpose) }} <code class="app-muted">{{ call.stage }}</code></dd>{% endif %}
                 <dt>Modèle</dt><dd>{{ call.model }}{% if call.region %} <span class="app-muted">· {{ call.region }}</span>{% endif %}</dd>
                 <dt>Durée</dt><dd class="app-tabular-nums">{{ call.duration }}</dd>
                 {% if call.account %}<dt>Personne</dt><dd>{{ call.account }}</dd>{% endif %}

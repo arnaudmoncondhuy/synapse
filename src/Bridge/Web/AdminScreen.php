@@ -36,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Stage;
 use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
@@ -705,7 +706,8 @@ final readonly class AdminScreen
             'purposes' => array_map(static fn (Purpose $purpose): array => [
                 'value' => (string) $purpose->value,
                 'role' => self::ROLES[$purpose->role()->value],
-                'kind' => self::kindOfRole($purpose->role()->value),
+                'kind' => self::kindOfPurpose($purpose, $own, $models),
+                'stages' => self::stageRows($purpose, $own),
                 'model' => $own[(string) $purpose->value]['model'] ?? null,
                 'fallbacks' => $own[(string) $purpose->value]['fallbacks'] ?? [],
                 'fallback' => $own[(string) $purpose->value]['fallbacks'][0] ?? null,
@@ -790,7 +792,29 @@ final readonly class AdminScreen
 
             $own = ['model' => $model, 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
 
-            if (null === $own['model'] && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null) && [] === ($own['fallbacks'] ?? [])) {
+            foreach (\is_array($fields['stages'] ?? null) ? $fields['stages'] : [] as $stage => $at) {
+                if (!\is_array($at)) {
+                    continue;
+                }
+
+                /** @var array<string, mixed> $was */
+                $was = \is_array($own['stages'][$stage] ?? null) ? $own['stages'][$stage] : [];
+                $stageModel = $text($at['model'] ?? null);
+                $was = self::withFallback($was, $at, $stageModel, $text);
+                $entry = ['role' => $text($at['role'] ?? null), 'model' => $stageModel, 'thinking' => $text($at['thinking'] ?? null)] + $was;
+
+                if (null === $entry['role'] && null === $entry['model'] && null === $entry['thinking'] && [] === ($entry['fallbacks'] ?? [])) {
+                    unset($own['stages'][$stage]);
+                } else {
+                    $own['stages'][$stage] = $entry;
+                }
+            }
+
+            if ([] === ($own['stages'] ?? null)) {
+                unset($own['stages']);
+            }
+
+            if (null === $own['model'] && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null) && [] === ($own['fallbacks'] ?? []) && !isset($own['stages'])) {
                 unset($document['purposes'][$purpose]);
             } else {
                 $document['purposes'][$purpose] = $own;
@@ -1048,6 +1072,60 @@ final readonly class AdminScreen
         return $kept;
     }
 
+    /**
+     * Ce que produit le modèle d'une tâche : ce que demande son niveau, sauf quand elle nomme un
+     * modèle connu qui produit autre chose qu'un texte — une voix, des empreintes —, qui dit alors
+     * ce qu'elle est.
+     *
+     * @param array<array-key, mixed>             $own
+     * @param array<string, array<string, mixed>> $models
+     */
+    private static function kindOfPurpose(Purpose $purpose, array $own, array $models): string
+    {
+        $kind = self::kindOfRole($purpose->role()->value);
+        $name = \is_array($own[(string) $purpose->value] ?? null) ? ($own[(string) $purpose->value]['model'] ?? null) : null;
+
+        if (KnownModel::TEXT !== $kind || !\is_string($name) || '' === $name) {
+            return $kind;
+        }
+
+        $id = \is_string($models[$name]['model'] ?? null) && '' !== $models[$name]['model'] ? $models[$name]['model'] : $name;
+
+        return KnownModels::find($id)->kind ?? $kind;
+    }
+
+    /**
+     * Les étages d'une tâche, avec ce que l'application déclare pour chacun et ce que les réglages
+     * en changent.
+     *
+     * @param array<array-key, mixed> $own
+     *
+     * @return list<array{name: string, title: string, declared_level: string, declared_thinking: ?string, role: ?string, model: ?string, thinking: ?string, fallbacks: list<string>}>
+     */
+    private static function stageRows(Purpose $purpose, array $own): array
+    {
+        $rows = [];
+        $set = \is_array($own[(string) $purpose->value] ?? null) && \is_array($own[(string) $purpose->value]['stages'] ?? null) ? $own[(string) $purpose->value]['stages'] : [];
+
+        foreach (Stage::of($purpose) as $stage) {
+            $mine = \is_array($set[$stage->name] ?? null) ? $set[$stage->name] : [];
+            $text = static fn (string $key): ?string => \is_string($mine[$key] ?? null) && '' !== $mine[$key] ? $mine[$key] : null;
+
+            $rows[] = [
+                'name' => $stage->name,
+                'title' => $stage->title(),
+                'declared_level' => null === $stage->role ? 'le niveau de la tâche' : 'niveau '.self::SHORT_ROLES[$stage->role->value],
+                'declared_thinking' => null === $stage->thinking ? null : self::THINKING[$stage->thinking->value],
+                'role' => $text('role'),
+                'model' => $text('model'),
+                'thinking' => $text('thinking'),
+                'fallbacks' => array_values(array_filter(\is_array($mine['fallbacks'] ?? null) ? $mine['fallbacks'] : [], \is_string(...))),
+            ];
+        }
+
+        return $rows;
+    }
+
     private static function kindOfRole(string $role): string
     {
         return match ($role) {
@@ -1069,7 +1147,7 @@ final readonly class AdminScreen
      */
     private function modelGroups(array $models): array
     {
-        $groups = [KnownModel::TEXT => [], KnownModel::IMAGE => [], KnownModel::VOICE => []];
+        $groups = [KnownModel::TEXT => [], KnownModel::IMAGE => [], KnownModel::VOICE => [], KnownModel::EMBEDDING => []];
 
         foreach ($models as $name => $model) {
             $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name;
@@ -1328,7 +1406,7 @@ final readonly class AdminScreen
     /** Les colonnes que le catalogue sait trier, et la valeur qu'elles comparent. */
     private const array CATALOG_SORTS = ['nom' => 'label', 'fournisseur' => 'maker', 'type' => 'kind', 'envoi' => 'input', 'reponse' => 'output', 'contexte' => 'context', 'etat' => 'active'];
 
-    private const array KINDS = [KnownModel::TEXT => 'texte', KnownModel::IMAGE => 'image', KnownModel::VOICE => 'voix'];
+    private const array KINDS = [KnownModel::TEXT => 'texte', KnownModel::IMAGE => 'image', KnownModel::VOICE => 'voix', KnownModel::EMBEDDING => 'empreintes'];
 
     /**
      * Le fournisseur tel qu'une personne le nomme, à partir de l'identifiant du service qui le sert.
@@ -1395,6 +1473,7 @@ final readonly class AdminScreen
             'time' => $record->startedAt->format('H:i:s'),
             'answered' => Outcome::Answered === $record->outcome,
             'purpose' => $record->purpose,
+            'stage' => $record->stage,
             'model' => $record->model,
             'region' => $record->region,
             'duration' => DailyReport::seconds($record->durationMs),

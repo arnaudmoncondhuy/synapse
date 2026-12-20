@@ -221,3 +221,22 @@ pre.synapse-code {
 .synapse-catalog-hint {
     cursor: help;
 }
+
+/* Les étages d'une tâche, l'un sous l'autre, dans l'ordre où ils servent. */
+.synapse-stages {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--app-space-xs, 0.25rem);
+}
+
+/* L'étage d'une tâche, sous sa ligne dans l'onglet « Niveaux ». */
+.synapse-stage-row > td:first-child {
+    padding-inline-start: calc(var(--app-space-md, 1rem) * 1.5);
+}
+
+/* Dans le tableau des tâches, chaque liste garde assez de place pour lire son premier choix. */
+.synapse-purposes select {
+    min-width: 9.5rem;
+}

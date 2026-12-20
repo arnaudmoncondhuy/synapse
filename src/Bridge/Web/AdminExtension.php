@@ -14,7 +14,8 @@ use Twig\TwigTest;
  * Ce que les gabarits des pages de suivi demandent, et qu'une page de l'application posée dans
  * leur cadre reçoit aussi.
  *
- * `valeur|synapse_purpose` rend le nom lisible d'un usage ; `valeur is synapse_labelled_purpose`
+ * `valeur|synapse_purpose` rend le nom lisible d'un usage, `étage|synapse_stage(valeur)` celui d'un
+ * de ses étages ; `valeur is synapse_labelled_purpose`
  * dit si l'application lui en donne un, pour montrer la valeur à côté. `synapse_admin_tabs()` rend
  * les onglets que l'application ajoute après ceux du paquet, et `synapse_admin_layout()` le
  * gabarit que les pages étendent.
@@ -33,7 +34,10 @@ final class AdminExtension extends AbstractExtension
 
     public function getFilters(): array
     {
-        return [new TwigFilter('synapse_purpose', $this->names->name(...))];
+        return [
+            new TwigFilter('synapse_purpose', $this->names->name(...)),
+            new TwigFilter('synapse_stage', fn (string $stage, string $purpose): string => $this->names->stage($purpose, $stage)),
+        ];
     }
 
     public function getTests(): array

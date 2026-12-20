@@ -39,5 +39,6 @@
         <field name="account" type="string" column="account" length="190" nullable="true"/>
         <field name="subject" type="string" column="subject" length="190" nullable="true"/>
         <field name="run" type="string" column="run" length="190" nullable="true"/>
+        <field name="stage" type="string" column="stage" length="64" nullable="true"/>
     </entity>
 </doctrine-mapping>

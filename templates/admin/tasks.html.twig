@@ -3,7 +3,7 @@
     l'assistant a posées lui-même.
 
     Attendus :
-      declared        les tâches déclarées : name, value, title, named, about, needs, triggers, turns, runner, last_pass, sample, level, model, model_name, own, thinking, calls, failed, spent
+      declared        les tâches déclarées : name, value, title, named, about, needs, triggers, turns, runner, last_pass, sample, level, model, model_name, own, thinking, stages (name, title, level, model, model_name, own, thinking), calls, failed, spent
       undeclared      les tâches de l'application qu'aucune déclaration ne décrit : value, title, level, model, model_name, own, calls, spent
       faults          ce que les déclarations ont de faux
       posed           les tâches posées par l'assistant : id, title, instruction, account, conversation, subject, repeat, next, created, last, outcome, passes, state, tone, active, stopped
@@ -74,11 +74,11 @@
                                         <p class="synapse-trigger">
                                             <span class="app-badge"{% if trigger.kind == 'clock' %} data-tone="info"{% endif %}>{{ trigger.kind_label }}</span>
                                             {% if trigger.kind == 'clock' %}
-                                                {{ trigger.text|capitalize }}{% if trigger.next %} <span class="app-muted">· prochain passage {{ trigger.next }}</span>{% endif %}
+                                                {{ trigger.text|first|upper ~ trigger.text|slice(1) }}{% if trigger.next %} <span class="app-muted">· prochain passage {{ trigger.next }}</span>{% endif %}
                                                 {% if trigger.sentence %}<br><span class="app-muted">{{ trigger.sentence }}</span>{% endif %}
                                                 <br><span class="app-muted">{% if trigger.by_synapse %}passe par <code>synapse:tasks:run</code>{% elseif trigger.command %}<code>{{ trigger.command }}</code>{% endif %}{% if trigger.cron %} <code>{{ trigger.cron }}</code>{% endif %}</span>
                                             {% else %}
-                                                {{ trigger.sentence|capitalize }}
+                                                {{ trigger.sentence|first|upper ~ trigger.sentence|slice(1) }}
                                                 <br><code class="app-muted">{{ trigger.event }}</code>
                                             {% endif %}
                                         </p>
@@ -88,8 +88,14 @@
                                     {% if task.last_pass %}<p class="app-muted">Dernier passage par le paquet : {{ task.last_pass.at }}{% if task.last_pass.succeeded is same as(false) %}, <strong>échoué</strong>{% elseif task.last_pass.succeeded is same as(null) %}, en cours{% endif %}</p>{% endif %}
                                 </td>
                                 <td data-slot="detail">
-                                    {% if task.model %}{{ task.model }}{% if task.model_name and task.model_name != task.model %} <span class="app-muted">(« {{ task.model_name }} » dans les réglages)</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
-                                    <br><span class="app-muted">{% if task.own %}modèle propre{% else %}niveau {{ task.level }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>
+                                    {% if task.stages is not empty %}
+                                        <ol class="synapse-stages">
+                                            {% for stage in task.stages %}
+                                                <li data-stage="{{ stage.name }}">{% if not loop.first %}<span class="app-muted">puis </span>{% endif %}<strong>{{ stage.title }}</strong> <span class="app-muted">·</span> {% if stage.own %}modèle propre{% else %}niveau {{ stage.level }}{% endif %} <span class="app-muted">·</span> {% if stage.model %}{{ stage.model }}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}{% if stage.thinking %} <span class="app-muted">· réflexion {{ stage.thinking }}</span>{% endif %}</li>
+                                            {% endfor %}
+                                        </ol>
+                                    {% elseif task.model %}{{ task.model }}{% if task.model_name and task.model_name != task.model %} <span class="app-muted">(« {{ task.model_name }} » dans les réglages)</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
+                                    {% if task.stages is empty %}<br><span class="app-muted">{% if task.own %}modèle propre{% else %}niveau {{ task.level }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>{% endif %}
                                 </td>
                                 <td class="synapse-nowrap" data-slot="aside" data-numeric>
                                     {% if task.calls %}<a href="{{ path('synapse_admin_calls', {usage: task.value}) }}">{{ task.calls }} {{ task.calls > 1 ? 'appels' : 'appel' }}</a><br>{{ task.spent }}{% else %}aucun appel{% endif %}
@@ -134,7 +140,7 @@
                                     {% if task.run %}<br><a href="{{ path('synapse_admin_calls', {reponse: task.run}) }}">la réponse qui l'a posée</a>{% endif %}
                                 </td>
                                 <td data-slot="detail">
-                                    {{ task.repeat|capitalize }}
+                                    {{ task.repeat|first|upper ~ task.repeat|slice(1) }}
                                     {% if task.next %}<br><span class="app-muted">prochain passage {{ task.next }}</span>{% endif %}
                                     {% if task.last %}<br><span class="app-muted">{{ task.passes }} {{ task.passes > 1 ? 'passages' : 'passage' }}, le dernier {{ task.last }}{% if task.outcome %} : {{ task.outcome|lower }}{% endif %}</span>{% endif %}
                                 </td>

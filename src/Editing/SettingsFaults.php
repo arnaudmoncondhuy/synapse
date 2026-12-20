@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Stage;
 
 /**
  * Ce qui, dans des réglages, laisserait un appel partir sans modèle, sans prix ou sans taux pour
@@ -93,6 +94,7 @@ final class SettingsFaults
         }
 
         $faults = [...$faults, ...self::purposeFaults($purposes, $own, $models), ...self::thinkingFaults($roles, $own, $models)];
+        $faults = [...$faults, ...self::stageFaults($purposes, $roles, $own, $models)];
         $faults = [...$faults, ...self::zoneFaults($document, $purposes, $roles, $models)];
 
         if (null !== $today) {
@@ -169,9 +171,17 @@ final class SettingsFaults
         $roles = $document['roles'];
         /** @var array<string, array{retires?: ?string}> $models */
         $models = $document['models'];
-        /** @var array<string, array{model: ?string, fallbacks: list<string>}> $own */
+        /** @var array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{model: ?string, fallbacks: list<string>}>}> $own */
         $own = $document['purposes'] ?? [];
         $chains = [...array_values(array_map(self::chain(...), $roles)), ...array_values(array_map(self::chain(...), array_filter($own, static fn (array $purpose): bool => null !== $purpose['model'])))];
+
+        foreach ($own as $purpose) {
+            foreach ($purpose['stages'] ?? [] as $stage) {
+                if (null !== $stage['model'] && '' !== $stage['model']) {
+                    $chains[] = self::chain($stage);
+                }
+            }
+        }
         $used = array_unique(array_merge(...$chains));
         $notice = $today->modify(\sprintf('+%d days', self::RETIREMENT_NOTICE_DAYS));
         $warnings = [];
@@ -221,6 +231,12 @@ final class SettingsFaults
                 foreach (array_diff($case->needs(), array_keys(KnownModel::ABILITIES)) as $unknown) {
                     $faults[] = \sprintf('L\'usage %s::%s a besoin de « %s », que le catalogue ne connaît pas : %s.', $class, $case->name, $unknown, implode(', ', array_keys(KnownModel::ABILITIES)));
                 }
+            }
+
+            $names = array_map(static fn (Stage $stage): string => $stage->name, Stage::of($case));
+
+            foreach (array_unique(array_diff_assoc($names, array_unique($names))) as $twice) {
+                $faults[] = \sprintf('L\'usage %s::%s déclare deux étages « %s ».', $class, $case->name, $twice);
             }
         }
 
@@ -313,6 +329,97 @@ final class SettingsFaults
     }
 
     /**
+     * Les modèles qu'un appel de chaque étage de cet usage peut essayer, dans l'ordre, sous le nom
+     * qui le dit : les siens, sinon ceux de son niveau, sinon ceux de l'usage.
+     *
+     * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                        $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, model: ?string, fallbacks: list<string>}>}> $own
+     *
+     * @return array<string, list<string>>
+     */
+    private static function stageChainsOf(Purpose $case, array $roles, array $own): array
+    {
+        $chains = [];
+
+        foreach (Stage::of($case) as $stage) {
+            $set = $own[(string) $case->value]['stages'][$stage->name] ?? null;
+            $role = \is_string($set['role'] ?? null) ? $set['role'] : $stage->role?->value;
+            $who = \sprintf('l\'étage « %s » de l\'usage « %s »', $stage->name, $case->value);
+
+            $chains[$who] = match (true) {
+                null !== ($set['model'] ?? null) && '' !== $set['model'] => self::chain($set),
+                null !== $role => isset($roles[$role]) ? self::chain($roles[$role]) : [],
+                default => self::chainOf($case, $roles, $own),
+            };
+        }
+
+        return $chains;
+    }
+
+    /**
+     * Ce qu'un étage règle doit viser un étage déclaré, un niveau tenu et des modèles déclarés ;
+     * chaque étage doit trouver un modèle.
+     *
+     * @param class-string<Purpose>                                                                                                                                                   $purposes
+     * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                                           $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, model: ?string, fallbacks: list<string>, thinking: ?string}>}> $own
+     * @param array<string, array{family?: string}>                                                                                                                                   $models
+     *
+     * @return list<string>
+     */
+    private static function stageFaults(string $purposes, array $roles, array $own, array $models): array
+    {
+        $faults = [];
+
+        foreach ($own as $value => $settings) {
+            $case = $purposes::tryFrom((string) $value);
+
+            foreach ($settings['stages'] ?? [] as $name => $stage) {
+                $declared = null === $case ? [] : array_map(static fn (Stage $declared): string => $declared->name, Stage::of($case));
+
+                if (null !== $case && !\in_array((string) $name, $declared, true)) {
+                    $faults[] = \sprintf('Des réglages visent l\'étage « %s » de l\'usage « %s », qu\'il ne déclare pas.', $name, $value);
+                }
+
+                if (null === $stage['model'] || '' === $stage['model']) {
+                    if ([] !== $stage['fallbacks']) {
+                        $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » nomme des replis sans nommer son modèle.', $name, $value);
+                    }
+
+                    continue;
+                }
+
+                $chain = self::chain($stage);
+
+                foreach (array_unique($chain) as $model) {
+                    if (!isset($models[$model])) {
+                        $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » nomme le modèle « %s », qui n\'est pas déclaré.', $name, $value, $model);
+                    } elseif (null !== $stage['thinking'] && Family::OpenAi->value === ($models[$model]['family'] ?? null)) {
+                        $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande une réflexion « %s », et son modèle « %s » est de la famille openai, qui ne la règle pas : la laisser nulle.', $name, $value, $stage['thinking'], $model);
+                    }
+                }
+
+                if (\count(array_unique($chain)) !== \count($chain)) {
+                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » nomme deux fois le même modèle parmi ses replis.', $name, $value);
+                }
+            }
+        }
+
+        foreach ($purposes::cases() as $case) {
+            foreach (Stage::of($case) as $stage) {
+                $set = $own[(string) $case->value]['stages'][$stage->name] ?? null;
+                $role = \is_string($set['role'] ?? null) ? $set['role'] : $stage->role?->value;
+
+                if (null !== $role && !isset($roles[$role]) && (null === ($set['model'] ?? null) || '' === $set['model'])) {
+                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $stage->name, $case->value, $role);
+                }
+            }
+        }
+
+        return $faults;
+    }
+
+    /**
      * Un niveau de réflexion ne se demande pas à un modèle de la famille compatible OpenAI, qui ne
      * sait pas le régler.
      *
@@ -393,15 +500,26 @@ final class SettingsFaults
             $role = $case->role()->value;
             $owner = null === self::ownModel($own, $case) ? \sprintf('de son rôle « %s »', $role) : 'qu\'il nomme';
 
-            foreach (self::chainOf($case, $roles, $own) as $name) {
-                if (isset($models[$name]) && !$zone->allows($models[$name]['region'])) {
-                    $faults[] = \sprintf(
-                        'L\'usage « %s » garde ses données en Europe, et le modèle « %s » %s est servi depuis %s. Choisir une région européenne (« eu », « europe-… »), ou autoriser cet usage sous zones.purposes.',
-                        $case->value,
-                        $name,
-                        $owner,
-                        null === $models[$name]['region'] ? 'une région non dite' : '« '.$models[$name]['region'].' »',
-                    );
+            $chains = [$owner => self::chainOf($case, $roles, $own)];
+
+            foreach (self::stageChainsOf($case, $roles, $own) as $who => $chain) {
+                $chains['de '.$who] = $chain;
+            }
+
+            $said = [];
+
+            foreach ($chains as $by => $chain) {
+                foreach ($chain as $name) {
+                    if (isset($models[$name]) && !$zone->allows($models[$name]['region']) && !isset($said[$name])) {
+                        $said[$name] = true;
+                        $faults[] = \sprintf(
+                            'L\'usage « %s » garde ses données en Europe, et le modèle « %s » %s est servi depuis %s. Choisir une région européenne (« eu », « europe-… »), ou autoriser cet usage sous zones.purposes.',
+                            $case->value,
+                            $name,
+                            $by,
+                            null === $models[$name]['region'] ? 'une région non dite' : '« '.$models[$name]['region'].' »',
+                        );
+                    }
                 }
             }
         }
@@ -427,6 +545,10 @@ final class SettingsFaults
         foreach ($purposes::cases() as $case) {
             $key = null === self::ownModel($own, $case) ? 'du rôle « '.$case->role()->value.' »' : 'de l\'usage « '.$case->value.' »';
             $chains[$key] = self::chainOf($case, $roles, $own);
+
+            foreach (self::stageChainsOf($case, $roles, $own) as $who => $chain) {
+                $chains['de '.$who] = $chain;
+            }
         }
 
         foreach ($chains as $who => $chain) {

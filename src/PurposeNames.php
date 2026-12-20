@@ -29,6 +29,29 @@ final readonly class PurposeNames
     }
 
     /**
+     * Le nom lisible d'un étage de cet usage, ou son nom stable quand l'application ne le déclare
+     * pas, ou plus.
+     */
+    public function stage(string $value, string $stage): string
+    {
+        if (null !== $this->purposes && is_subclass_of($this->purposes, StagedPurpose::class)) {
+            try {
+                $purpose = $this->purposes::tryFrom($value);
+            } catch (\TypeError) {
+                $purpose = null;
+            }
+
+            foreach (null === $purpose ? [] : Stage::of($purpose) as $declared) {
+                if ($declared->name === $stage) {
+                    return $declared->title();
+                }
+            }
+        }
+
+        return $stage;
+    }
+
+    /**
      * Le nom que l'application donne à cet usage, ou nul quand elle ne lui en donne pas.
      */
     public function label(string $value): ?string

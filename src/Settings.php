@@ -19,18 +19,21 @@ final readonly class Settings
     public const int DEFAULT_ROUNDS = 10;
 
     /**
-     * @param array<string, mixed>                      $document    le document d'où ils sont tirés, normalisé
-     * @param array<string, non-empty-list<ModelRoute>> $routes      par valeur de rôle : le modèle du rôle, puis ses replis dans l'ordre
-     * @param array<string, Money>                      $perPurpose  par valeur d'usage
-     * @param array<string, DataZone>                   $zones       par valeur d'usage, quand elle n'est pas celle par défaut
-     * @param array<string, non-empty-list<ModelRoute>> $ownRoutes   par valeur d'usage, quand il a son propre modèle
-     * @param array<string, Thinking>                   $ownThinking par valeur d'usage, quand il garde les modèles de son rôle avec sa propre réflexion
-     * @param array<string, int>                        $ownRounds   par valeur d'usage, quand il a ses propres allers-retours
-     * @param array<string, Money>                      $ownAnswers  par valeur d'usage, quand il a son propre plafond par réponse
-     * @param array<string, FeatureMode>                $features    par valeur de fonction, quand elle n'est pas toujours activée
-     * @param array<string, true>                       $offTools    par nom d'outil, ceux que l'admin a coupés
-     * @param array<string, Pace>                       $paces       par clé, dans l'ordre déclaré : la première est celle d'un fil neuf
-     * @param array<string, Role>                       $quick       par valeur d'usage, le rôle de son passage rapide
+     * @param array<string, mixed>                                     $document      le document d'où ils sont tirés, normalisé
+     * @param array<string, non-empty-list<ModelRoute>>                $routes        par valeur de rôle : le modèle du rôle, puis ses replis dans l'ordre
+     * @param array<string, Money>                                     $perPurpose    par valeur d'usage
+     * @param array<string, DataZone>                                  $zones         par valeur d'usage, quand elle n'est pas celle par défaut
+     * @param array<string, non-empty-list<ModelRoute>>                $ownRoutes     par valeur d'usage, quand il a son propre modèle
+     * @param array<string, Thinking>                                  $ownThinking   par valeur d'usage, quand il garde les modèles de son rôle avec sa propre réflexion
+     * @param array<string, int>                                       $ownRounds     par valeur d'usage, quand il a ses propres allers-retours
+     * @param array<string, Money>                                     $ownAnswers    par valeur d'usage, quand il a son propre plafond par réponse
+     * @param array<string, FeatureMode>                               $features      par valeur de fonction, quand elle n'est pas toujours activée
+     * @param array<string, true>                                      $offTools      par nom d'outil, ceux que l'admin a coupés
+     * @param array<string, Pace>                                      $paces         par clé, dans l'ordre déclaré : la première est celle d'un fil neuf
+     * @param array<string, Role>                                      $quick         par valeur d'usage, le rôle de son passage rapide
+     * @param array<string, array<string, non-empty-list<ModelRoute>>> $stageRoutes   par valeur d'usage puis par étage, quand l'étage a son propre modèle
+     * @param array<string, array<string, Role>>                       $stageRoles    par valeur d'usage puis par étage, quand les réglages changent son niveau
+     * @param array<string, array<string, Thinking>>                   $stageThinking par valeur d'usage puis par étage, quand les réglages changent sa réflexion
      */
     private function __construct(
         public array $document,
@@ -50,6 +53,9 @@ final readonly class Settings
         private array $paces = [],
         private array $quick = [],
         private array $offTools = [],
+        private array $stageRoutes = [],
+        private array $stageRoles = [],
+        private array $stageThinking = [],
     ) {
     }
 
@@ -66,7 +72,7 @@ final readonly class Settings
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int},
-         *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string}>,
+         *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, stages?: array<string, array{role: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
          *     paces?: array<string, array{label: string, role: string, quick?: ?string}>,
@@ -88,8 +94,28 @@ final readonly class Settings
         $ownRounds = [];
         $ownAnswers = [];
         $quick = [];
+        $stageRoutes = [];
+        $stageRoles = [];
+        $stageThinking = [];
 
         foreach ($document['purposes'] ?? [] as $purpose => $own) {
+            foreach ($own['stages'] ?? [] as $stage => $at) {
+                if (null !== $at['model'] && '' !== $at['model']) {
+                    $stageRoutes[$purpose][$stage] = array_map(
+                        static fn (string $name): ModelRoute => self::routeOf($name, $document['models'][$name], null),
+                        [$at['model'], ...$at['fallbacks']],
+                    );
+                }
+
+                if (null !== $role = Role::tryFrom((string) $at['role'])) {
+                    $stageRoles[$purpose][$stage] = $role;
+                }
+
+                if (null !== $at['thinking']) {
+                    $stageThinking[$purpose][$stage] = Thinking::from($at['thinking']);
+                }
+            }
+
             if (null !== $role = Role::tryFrom((string) ($own['quick'] ?? ''))) {
                 $quick[$purpose] = $role;
             }
@@ -135,6 +161,9 @@ final readonly class Settings
             self::pacesOf($document['paces'] ?? []),
             $quick,
             array_fill_keys(array_keys(array_filter($document['tools'] ?? [], static fn (string $mode): bool => FeatureMode::Off->value === $mode)), true),
+            $stageRoutes,
+            $stageRoles,
+            $stageThinking,
         );
     }
 
@@ -198,11 +227,41 @@ final readonly class Settings
     }
 
     /**
-     * Le modèle qui sert cet usage, avant tout repli : le sien, ou celui de son rôle.
+     * Le modèle qui sert cet usage, avant tout repli : le sien, ou celui de son rôle. Pour un étage,
+     * celui de l'étage ({@see self::routesFor()}).
+     *
+     * @throws \InvalidArgumentException quand l'usage ne déclare pas cet étage
      */
-    public function routeFor(Purpose $purpose): ?ModelRoute
+    public function routeFor(Purpose $purpose, ?string $stage = null): ?ModelRoute
     {
-        return $this->chainOf($purpose)[0] ?? null;
+        return (null === $stage ? $this->chainOf($purpose) : $this->stageChain($purpose, $stage, null))[0] ?? null;
+    }
+
+    /**
+     * Le niveau dont les modèles servent cet usage, ou cet étage ; nul quand les réglages lui
+     * nomment son propre modèle. Un étage sans niveau prend celui de l'usage.
+     *
+     * @throws \InvalidArgumentException quand l'usage ne déclare pas cet étage
+     */
+    public function levelOf(Purpose $purpose, ?string $stage = null): ?Role
+    {
+        $value = (string) $purpose->value;
+
+        if (null !== $stage) {
+            $declared = Stage::named($purpose, $stage);
+
+            if (isset($this->stageRoutes[$value][$stage])) {
+                return null;
+            }
+
+            $role = $this->stageRoles[$value][$stage] ?? $declared->role;
+
+            if (null !== $role) {
+                return $role;
+            }
+        }
+
+        return isset($this->ownRoutes[$value]) ? null : $purpose->role();
     }
 
     /**
@@ -212,9 +271,15 @@ final readonly class Settings
      * inconnue est sans effet. Pour le passage rapide, ce sont les modèles de son rôle. Un modèle
      * nommé, pour le banc d'essai, est seul essayé, sans repli, et dans la zone de l'usage.
      *
+     * Pour un étage, ce sont les modèles que les réglages lui nomment, sinon ceux de son niveau
+     * (celui des réglages, sinon celui qu'il déclare), sinon ceux de l'usage, allure comprise ; avec
+     * la réflexion des réglages de l'étage, sinon celle qu'il déclare, sinon celle de ces modèles.
+     *
      * @return list<ModelRoute>
+     *
+     * @throws \InvalidArgumentException quand l'usage ne déclare pas cet étage
      */
-    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null, bool $quick = false, ?string $model = null): array
+    public function routesFor(Purpose $purpose, \DateTimeImmutable $day, ?string $pace = null, bool $quick = false, ?string $model = null, ?string $stage = null): array
     {
         $zone = $this->zoneFor($purpose);
 
@@ -231,8 +296,14 @@ final readonly class Settings
             return [];
         }
 
+        if (null !== $stage && !$quick) {
+            $chain = $this->stageChain($purpose, $stage, $chosen);
+        } else {
+            $chain = null === $role ? $this->chainOf($purpose) : $this->routes[$role->value] ?? [];
+        }
+
         return array_values(array_filter(
-            null === $role ? $this->chainOf($purpose) : $this->routes[$role->value] ?? [],
+            $chain,
             static fn (ModelRoute $route): bool => !$route->isRetiredAt($day) && $zone->allows($route->region),
         ));
     }
@@ -271,6 +342,26 @@ final readonly class Settings
     }
 
     /**
+     * @return list<ModelRoute>
+     */
+    private function stageChain(Purpose $purpose, string $stage, ?Pace $pace): array
+    {
+        $declared = Stage::named($purpose, $stage);
+        $value = (string) $purpose->value;
+        $thinking = $this->stageThinking[$value][$stage] ?? $declared->thinking;
+        $role = $this->stageRoles[$value][$stage] ?? $declared->role;
+
+        $chain = match (true) {
+            isset($this->stageRoutes[$value][$stage]) => $this->stageRoutes[$value][$stage],
+            null !== $role => $this->routes[$role->value] ?? [],
+            null !== $pace => $this->routes[$pace->role->value] ?? [],
+            default => $this->chainOf($purpose),
+        };
+
+        return null === $thinking ? $chain : array_map(static fn (ModelRoute $route): ModelRoute => $route->thinking($thinking), $chain);
+    }
+
+    /**
      * Le modèle déclaré sous ce nom, hors de tout rôle.
      */
     public function model(string $name): ?ModelRoute
@@ -282,7 +373,7 @@ final readonly class Settings
     }
 
     /**
-     * Les noms des modèles que les rôles et les usages nomment, replis compris, chacun une fois.
+     * Les noms des modèles que les rôles, les usages et leurs étages nomment, replis compris, chacun une fois.
      *
      * @return list<string>
      */
@@ -290,7 +381,7 @@ final readonly class Settings
     {
         $names = [];
 
-        foreach ([...array_values($this->routes), ...array_values($this->ownRoutes)] as $chain) {
+        foreach ([...array_values($this->routes), ...array_values($this->ownRoutes), ...array_merge([], ...array_values(array_map(array_values(...), $this->stageRoutes)))] as $chain) {
             foreach ($chain as $route) {
                 $names[$route->name] = true;
             }

@@ -61,7 +61,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le serveur OAuth du serveur MCP** (`mcp_oauth`), pour qu'un connecteur — celui de claude.ai —
   agisse au nom d'une personne qui l'a autorisé. Voir « Brancher un connecteur ».
 - **Les tâches** (`TaskList`, `Task`, `Trigger`) : l'application déclare ce qui lance chaque appel
-  à l'IA, l'onglet « Tâches » le montre, et `Testing\TaskCheck` vérifie que c'est vrai. L'assistant
+  à l'IA, l'onglet « Tâches » le montre, et `Testing\TaskCheck` vérifie que c'est vrai. Une tâche
+  peut avoir plusieurs étages (`StagedPurpose`, `Stage`), chacun à son niveau et avec sa réflexion,
+  réglables un par un dans l'onglet « Niveaux ». L'assistant
   peut aussi se poser une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
@@ -139,10 +141,50 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    dans la zone de la tâche, avec la réflexion du modèle qu'il remplace ; sinon l'appel ne part
    pas et lève `NoAbleModel`, sans s'écrire au journal. Le journal écrit le modèle qui a vraiment
    répondu, et le journal de l'application dit le remplacement. Un modèle absent du catalogue, ou
-   dont le catalogue n'écrit pas les compétences, est cru capable. Un modèle forcé par
+   un modèle de texte dont le catalogue n'écrit pas les compétences, est cru capable ; un modèle
+   connu qui parle, dessine ou rend des empreintes, sans compétence écrite, ne l'est pour aucun
+   besoin (`KnownModels::mayDo`). Un modèle forcé par
    `CallContext(model: …)` n'est jamais remplacé : s'il ne sait pas, l'appel lève `NoAbleModel`.
    Un besoin qui n'est pas un mot du catalogue empêche l'application de démarrer. C'est
    facultatif : sans `NeedsAbilities`, une tâche n'a aucun besoin et rien ne change.
+
+   Une tâche qui appelle le modèle en plusieurs **étages** — trier vite puis réfléchir, répondre
+   vite puis passer la main au modèle qui a les outils, monter de niveau avec le retard — les
+   déclare en implémentant aussi `\ArnaudMoncondhuy\Synapse\StagedPurpose`, et en donnant
+   `stages()` à chacune : une liste de `Stage`, chacun avec son nom stable (minuscules, chiffres,
+   `-`, `_`, `.`), son niveau (nul : celui de la tâche, réglage propre compris), sa réflexion
+   (nulle : celle de son modèle) et son nom lisible :
+
+   ```php
+   use ArnaudMoncondhuy\Synapse\{Role, Stage, Thinking};
+
+   public function stages(): array
+   {
+       return match ($this) {
+           self::Chat => [new Stage('quick', label: 'Répondre vite'), new Stage('tools', Role::Standard, label: 'Avec les outils')],
+           self::Wake => [new Stage('triage', Role::Light, label: 'Trier'), new Stage('thinking', label: 'Réfléchir')],
+           self::NoteCare => [
+               new Stage('effort-1', thinking: Thinking::Low, label: 'Premier effort'),
+               new Stage('effort-2', Role::Standard, Thinking::Low, 'Deuxième effort'),
+               new Stage('effort-3', Role::Strong, Thinking::Medium, 'Troisième effort'),
+           ],
+           default => [],
+       };
+   }
+   ```
+
+   Un appel nomme son étage dans son contexte, `new CallContext(stage: 'tools')` ou
+   `$context->atStage('tools')` ; la porte le sert alors au modèle et avec la réflexion de cet
+   étage, et le journal garde l'étage (colonne `stage`). L'application qui veut savoir d'avance
+   quel modèle répondra à un étage le demande à la porte, sans rien envoyer :
+   `$gateway->routeFor(AiPurpose::Wake, new CallContext(stage: 'triage'))` rend le `ModelRoute`
+   (son nom `name`, son nom chez le fournisseur `model`, sa réflexion `thinking`), remplacé comme
+   à l'appel quand il ne sait pas faire ce dont la tâche a besoin ; `Settings::routeFor($usage,
+   $étage)` et `Settings::levelOf($usage, $étage)` disent ce que les réglages lui donnent avant
+   tout remplacement. Les besoins de la tâche valent pour chacun de ses étages. Un appel sans étage
+   est servi comme la tâche, et un étage que la tâche ne déclare pas lève
+   `\InvalidArgumentException` ; deux étages du même nom empêchent l'application de démarrer.
+   C'est facultatif : sans `StagedPurpose`, une tâche n'a qu'un étage et rien ne change.
 
 2. Dire, dans `config/packages/synapse.yaml`, ce qui tient au code. Vertex AI est servi par le
    paquet, depuis la région que les réglages de chaque modèle disent, avec le compte de service de
@@ -164,7 +206,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    une réponse qui se sert d'outils passe par `Agent\Assistant`.
 
 3. Créer les tables par une migration de l'application (`doctrine:migrations:diff`), et vérifier
-   qu'elle ne crée que les tables `synapse_*`.
+   qu'elle ne crée que les tables `synapse_*`. Une application qui passe d'une version à la
+   suivante refait de même : la 0.8 ajoute ainsi la colonne `stage` à `synapse_model_call`, sans
+   laquelle un appel qui nomme un étage ne peut pas s'écrire au journal.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -219,6 +263,15 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
      (`model`, `fallbacks`), une autre réflexion (`thinking`), d'autres allers-retours (`rounds`)
      ou un autre plafond par réponse (`answer`) :
      `"purposes": {"chat_fast": {"model": "flash-lite"}, "deep": {"rounds": 20, "answer": 0.2}}`.
+   - **Un étage à part.** Sous `purposes.<usage>.stages`, un étage peut prendre un autre niveau
+     (`role`), un modèle à lui (`model`, `fallbacks`) ou une autre réflexion (`thinking`) que ce que
+     l'application déclare pour lui :
+     `"purposes": {"note_care": {"stages": {"effort-2": {"role": "strong"}, "effort-3": {"model": "claude", "thinking": "high"}}}}`.
+     Le modèle de l'étage vient, dans l'ordre, de son `model`, sinon de son niveau (le `role` des
+     réglages, sinon celui qu'il déclare), sinon de la tâche elle-même (son modèle propre ou son
+     niveau, et l'allure du fil) ; sa réflexion, de son `thinking`, sinon de celle qu'il déclare,
+     sinon de celle de ce modèle. Un étage que l'application ne déclare pas, un niveau que personne
+     ne tient ou un modèle non déclaré empêchent d'enregistrer.
    - **Les modèles ouverts.** Sur `synapse.platform.vertexai`, un nom « éditeur/modèle »
      (`openai/gpt-oss-120b-maas`) passe par la porte compatible OpenAI de la région, avec la
      famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
@@ -684,8 +737,9 @@ elle seule (fonction « Les réveils », offerte dès qu'un réveil existe).
 Une tâche, c'est un usage (`Purpose`) vu depuis ce qui le lance. L'application déclare les siennes
 dans un service qui implémente `TaskList` (il se range seul) ; l'onglet « Tâches » des pages de
 suivi les montre, avec leur prochain passage, leurs tours, le niveau et le modèle que les réglages
-leur donnent (« modèle propre » quand la tâche en nomme un), et leurs appels et leur dépense sur
-sept jours. Une tâche prend le titre et les besoins de son usage (`LabelledPurpose`,
+leur donnent (« modèle propre » quand la tâche en nomme un) — pour une tâche à étages, chaque étage
+dans l'ordre, « Répondre vite · niveau rapide · modèle, puis Avec les outils · niveau courant ·
+modèle » —, et leurs appels et leur dépense sur sept jours. Une tâche prend le titre et les besoins de son usage (`LabelledPurpose`,
 `NeedsAbilities`) ; plusieurs tâches peuvent servir le même usage, sous des noms différents, et
 partagent alors ses chiffres de la semaine.
 
@@ -887,7 +941,8 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf 
   données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce que
   l'assistant n'a pas pu faire ;
 - **les appels** : le journal, filtré par tâche, par modèle, par résultat, par personne ou par jour ; un
-  appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; chaque appel montre
+  appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; un appel qui sert
+  un étage de sa tâche le dit à côté d'elle ; chaque appel montre
   ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
 - **les dépenses** : sur 24 heures, 7, 30 ou 90 jours, un mois ou deux dates (366 jours au plus),
   filtrées par modèle, par tâche ou par personne ; la dépense, le coût moyen d'un appel (avec la part
@@ -903,12 +958,17 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf 
 - **les niveaux** : qui fait quoi — le modèle, son modèle de secours et l'effort de réflexion de
   chaque niveau de texte (rapide, courant, puissant), de l'image et de la voix, puis, à part, de
   chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
-  ses choix ne laissent prendre qu'un modèle qui sait les remplir ;
+  ses choix ne laissent prendre qu'un modèle qui sait les remplir ; une tâche à étages a, sous sa
+  ligne, une ligne par étage, qui dit ce que l'application prévoit pour lui et laisse lui choisir
+  un autre niveau, un autre modèle ou une autre réflexion. Une tâche ne se voit proposer que des
+  modèles de sa sorte : une tâche de voix des modèles de voix, une tâche qui nomme un modèle
+  d'empreintes des modèles d'empreintes, et un niveau de texte jamais ni l'un ni l'autre ; un
+  modèle déjà choisi reste toujours dans sa liste, pour qu'enregistrer la page ne l'efface jamais ;
 - **les tâches** : ce qui lance chaque tâche que l'application déclare, son prochain passage, ses
-  tours, son modèle et sa semaine, puis les tâches que l'assistant a posées, qu'un bouton arrête
+  tours, son modèle (chaque étage, pour une tâche qui en a) et sa semaine, puis les tâches que l'assistant a posées, qu'un bouton arrête
   (voir « Les tâches ») ; une application qui ne déclare rien y lit qu'elle ne le fait pas encore ;
 - **le catalogue** : la liste de tous les modèles des fournisseurs branchés, qu'ils soient activés ou
-  non, avec leur type (texte, image, voix), ce qu'ils savent faire en icônes, leur fenêtre de
+  non, avec leur type (texte, image, voix, empreintes), ce qu'ils savent faire en icônes, leur fenêtre de
   lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,
   type, état, et des pastilles cliquables par compétence) et on la trie par colonne (nom, fournisseur,
   type, fenêtre de lecture, prix, état) ; un interrupteur active ou désactive chaque modèle, et

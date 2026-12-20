@@ -19,6 +19,8 @@ use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\Stage;
+use ArnaudMoncondhuy\Synapse\StagedPurpose;
 use ArnaudMoncondhuy\Synapse\Task;
 use ArnaudMoncondhuy\Synapse\TaskPasses;
 use ArnaudMoncondhuy\Synapse\Trigger;
@@ -172,19 +174,39 @@ final readonly class TasksScreen
      *
      * @param array<array-key, mixed> $own
      *
-     * @return array{level: string, model: ?string, model_name: ?string, own: bool, thinking: ?string}
+     * Une tâche à étages ({@see StagedPurpose}) les donne chacun, dans l'ordre où ils servent
+     *
+     * @return array{level: string, model: ?string, model_name: ?string, own: bool, thinking: ?string, stages: list<array{name: string, title: string, level: string, model: ?string, model_name: ?string, own: bool, thinking: ?string}>}
      */
     private function model(Purpose $purpose, ?Settings $settings, array $own): array
     {
         $route = $settings?->routeFor($purpose);
         $mine = $own[(string) $purpose->value] ?? null;
+        $ownModel = \is_array($mine) && \is_string($mine['model'] ?? null) && '' !== $mine['model'];
+        $stages = [];
+
+        foreach (Stage::of($purpose) as $stage) {
+            $at = $settings?->routeFor($purpose, $stage->name);
+            $level = null === $settings ? ($stage->role ?? $purpose->role()) : $settings->levelOf($purpose, $stage->name);
+
+            $stages[] = [
+                'name' => $stage->name,
+                'title' => $stage->title(),
+                'level' => null === $level ? '' : AdminScreen::SHORT_ROLES[$level->value],
+                'model' => $at?->model,
+                'model_name' => $at?->name,
+                'own' => null === $level,
+                'thinking' => null === $at?->thinking ? null : AdminScreen::THINKING[$at->thinking->value],
+            ];
+        }
 
         return [
             'level' => AdminScreen::SHORT_ROLES[$purpose->role()->value],
             'model' => $route?->model,
             'model_name' => $route?->name,
-            'own' => \is_array($mine) && \is_string($mine['model'] ?? null) && '' !== $mine['model'],
+            'own' => $ownModel,
             'thinking' => null === $route?->thinking ? null : AdminScreen::THINKING[$route->thinking->value],
+            'stages' => $stages,
         ];
     }
 

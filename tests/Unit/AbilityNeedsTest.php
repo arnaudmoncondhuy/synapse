@@ -155,12 +155,16 @@ final class AbilityNeedsTest extends TestCase
         self::assertStringContainsString('« odorat »', $faults[0]);
     }
 
-    public function testTheCatalogueTrustsAModelWhoseAbilitiesItDoesNotKnow(): void
+    public function testTheCatalogueTrustsATextModelWhoseAbilitiesItDoesNotKnowButNeverAModelThatSpeaksOrMakesEmbeddings(): void
     {
         self::assertTrue(KnownModels::mayDo('gemini-3.5-flash-lite', ['audio', 'video']));
         self::assertFalse(KnownModels::mayDo('claude-haiku-4-5', ['audio']));
-        self::assertTrue(KnownModels::mayDo('gemini-3.8-flash-tts', ['audio']), 'ses compétences ne sont pas écrites');
         self::assertTrue(KnownModels::mayDo('maison-7b', ['pdf']), 'il est absent du catalogue');
+        self::assertFalse(KnownModels::mayDo('gemini-3.8-flash-tts', ['audio']), 'un modèle qui parle ne lit rien de ce qu\'une tâche demande');
+        self::assertFalse(KnownModels::mayDo('gemini-embedding-2', ['tools']), 'un modèle d\'empreintes non plus');
+        self::assertTrue(KnownModels::mayDo('gemini-embedding-2', []), 'mais il sert une tâche sans besoin');
+        self::assertSame(KnownModel::EMBEDDING, KnownModels::find('gemini-embedding-2')?->kind);
+        self::assertSame(KnownModel::VOICE, KnownModels::find('gemini-3.8-flash-tts')?->kind);
     }
 
     /**

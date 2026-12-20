@@ -22,6 +22,7 @@ use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
+use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
@@ -59,7 +60,8 @@ final class SynapseTestKernel extends Kernel
     use MicroKernelTrait;
 
     /**
-     * @param array<string, mixed> $synapse ce qui remplace ou complète la configuration de base
+     * @param array<string, mixed>        $synapse   ce qui remplace ou complète la configuration de base
+     * @param bool|class-string<TaskList> $withTasks vrai pour les tâches d'essai, ou la liste de tâches à déclarer
      */
     public function __construct(
         private readonly array $synapse = [],
@@ -69,7 +71,7 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withChat = false,
         bool $debug = true,
         private readonly bool $withOauth = false,
-        private readonly bool $withTasks = false,
+        private readonly bool|string $withTasks = false,
     ) {
         parent::__construct('test', $debug);
     }
@@ -237,8 +239,8 @@ final class SynapseTestKernel extends Kernel
             $services->set(TestHelper::class)->autoconfigure();
         }
 
-        if ($this->withTasks) {
-            $services->set(TestTasks::class)->autoconfigure();
+        if (false !== $this->withTasks) {
+            $services->set(true === $this->withTasks ? TestTasks::class : $this->withTasks)->autoconfigure();
         }
 
         if ($this->withClock) {

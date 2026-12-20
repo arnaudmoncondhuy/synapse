@@ -16,6 +16,9 @@ final readonly class KnownModel
 
     public const string VOICE = 'voice';
 
+    /** Un modèle d'empreintes : il rend, pour un texte, la suite de nombres qui en dit le sens. */
+    public const string EMBEDDING = 'embedding';
+
     /** Ce qu'un modèle peut savoir faire, pour chaque marque, son nom lisible. */
     public const array ABILITIES = [
         'image' => 'lit les images',
@@ -44,7 +47,7 @@ final readonly class KnownModel
      * @param non-empty-string                                                                      $id        le nom du modèle, tel que le fournisseur le connaît
      * @param 'anthropic'|'google'                                                                  $maker     qui l'a fait
      * @param 'claude'|'gemini'                                                                     $family    la famille de ses réglages
-     * @param self::TEXT|self::IMAGE|self::VOICE                                                    $kind      ce qu'il produit
+     * @param self::TEXT|self::IMAGE|self::VOICE|self::EMBEDDING                                    $kind      ce qu'il produit
      * @param non-empty-list<array{since: string, input: float, output: float, cache_read?: float}> $prices    en USD par million de tokens
      * @param ?string                                                                               $note      ce qu'un prix ne dit pas
      * @param list<string>                                                                          $abilities les clés de ABILITIES que le modèle sait faire ; vide : on ne sait pas
