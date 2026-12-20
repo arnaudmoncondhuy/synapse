@@ -18,6 +18,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
@@ -27,7 +28,9 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineScheduledTasks;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineTaskPasses;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
@@ -52,6 +55,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
@@ -69,6 +73,9 @@ use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
+use ArnaudMoncondhuy\Synapse\Schedule\DueTasks;
+use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
+use ArnaudMoncondhuy\Synapse\Schedule\Timing;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
@@ -78,6 +85,7 @@ use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\RememberTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
+use ArnaudMoncondhuy\Synapse\Tool\ScheduleTaskTool;
 use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
 use League\Bundle\OAuth2ServerBundle\Event\AuthorizationRequestResolveEvent;
 use League\Bundle\OAuth2ServerBundle\Manager\ClientManagerInterface;
@@ -130,9 +138,17 @@ final class SynapseBundle extends AbstractBundle
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
     /** Les outils du paquet qu'une application peut proposer au modèle. */
-    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate'];
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task'];
 
     public const string HELPER_TAG = 'synapse.helper';
+
+    public const string TASK_LIST_TAG = 'synapse.task_list';
+
+    public const string TASK_RUNNER_TAG = 'synapse.task_runner';
+
+    public const string TASK_SHOWCASE_TAG = 'synapse.task_showcase';
+
+    public const string TASK_DELIVERY_TAG = 'synapse.task_delivery';
 
     protected string $extensionAlias = 'synapse';
 
@@ -345,6 +361,20 @@ final class SynapseBundle extends AbstractBundle
                         ->end()
                     ->end()
                 ->end()
+                ->arrayNode('tasks')
+                    ->info('Les tâches : celles que l\'application déclare (TaskList), et celles que l\'assistant pose avec l\'outil schedule_task, que synapse:tasks:run fait passer.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('timezone')->info('Le fuseau des heures des tâches. Nul : celui de PHP (date.timezone).')->defaultNull()->end()
+                        ->integerNode('per_day')->info('Le plus de tâches qu\'une personne fait poser sur vingt-quatre heures.')->defaultValue(10)->min(1)->end()
+                        ->integerNode('active')->info('Le plus de tâches en cours pour une personne.')->defaultValue(20)->min(1)->end()
+                        ->integerNode('shortest_interval')->info('L\'intervalle le plus court d\'une tâche répétée, en minutes.')->defaultValue(60)->min(1)->end()
+                        ->scalarNode('purpose')->info('La valeur de l\'usage sous lequel passe toute tâche posée par l\'assistant. Nul : celui de la réponse qui l\'a posée.')->defaultNull()->end()
+                        ->scalarNode('instructions')->info('La consigne de l\'application pour une tâche posée qui passe : qui est l\'assistant, pour qui il travaille.')->defaultValue('')->end()
+                        ->scalarNode('store')->info('Le service où se rangent les tâches posées par l\'assistant (ScheduledTasks). Par défaut, la table du paquet.')->defaultValue('synapse.scheduled_tasks.doctrine')->end()
+                        ->scalarNode('passes')->info('Le service où se rangent les passages des tâches déclarées que le paquet fait passer (TaskPasses). Par défaut, la table du paquet.')->defaultValue('synapse.task_passes.doctrine')->end()
+                    ->end()
+                ->end()
                 ->arrayNode('working_hours')
                     ->info('Les heures où un rendez-vous peut se prendre, pour l\'outil find_free_slots.')
                     ->addDefaultsIfNotSet()
@@ -399,7 +429,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -407,6 +437,10 @@ final class SynapseBundle extends AbstractBundle
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
+        }
+
+        if (null !== $config['tasks']['purpose'] && is_subclass_of($config['purposes'], Purpose::class) && null === $config['purposes']::tryFrom($config['tasks']['purpose'])) {
+            throw new InvalidConfigurationException(\sprintf('synapse.tasks.purpose nomme l\'usage « %s », que %s ne déclare pas.', $config['tasks']['purpose'], $config['purposes']));
         }
 
         $missing = self::commonToolFaults($config['common_tools'], $config['guides'], $config['image_purpose']);
@@ -517,8 +551,8 @@ final class SynapseBundle extends AbstractBundle
                 ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']])]);
         }
 
-        $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services);
-        $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock);
+        $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
+        $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
             ->args([service(SettingsEditor::class), service(SettingsStore::class)])
@@ -560,6 +594,8 @@ final class SynapseBundle extends AbstractBundle
             ->args([service(Waker::class)])
             ->tag('console.command');
 
+        $this->loadTasks($config, $services, $clock);
+
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class)])
             ->tag('console.command');
@@ -578,10 +614,68 @@ final class SynapseBundle extends AbstractBundle
         $container->addCompilerPass(new OfferWakesPass(self::WAKE_TAG));
         $container->registerForAutoconfiguration(Wake::class)->addTag(self::WAKE_TAG);
         $container->registerForAutoconfiguration(Helper::class)->addTag(self::HELPER_TAG);
+        $container->registerForAutoconfiguration(TaskList::class)->addTag(self::TASK_LIST_TAG);
+        $container->registerForAutoconfiguration(TaskRunner::class)->addTag(self::TASK_RUNNER_TAG);
+        $container->registerForAutoconfiguration(TaskShowcase::class)->addTag(self::TASK_SHOWCASE_TAG);
+        $container->registerForAutoconfiguration(TaskDelivery::class)->addTag(self::TASK_DELIVERY_TAG);
         $container->addCompilerPass(new RefuseDelegateWithoutHelpersPass(self::HELPER_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
             $definition->addTag(self::TOOL_TAG);
         });
+    }
+
+    /**
+     * Les tâches : le livre des tâches déclarées, l'endroit des tâches posées par l'assistant, son
+     * outil quand l'application l'offre, et la commande qui passe ce qui est dû.
+     *
+     * @param array{purposes: string, common_tools: list<string>, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     */
+    private function loadTasks(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    {
+        $tasks = $config['tasks'];
+        $services->set('synapse.tasks.timezone', \DateTimeZone::class)->args([$tasks['timezone'] ?? date_default_timezone_get()]);
+        $zone = service('synapse.tasks.timezone');
+
+        $services->set(Timing::class)->args([$zone]);
+        $services->set(TaskBook::class)
+            ->public()
+            ->args([tagged_iterator(self::TASK_LIST_TAG), tagged_iterator(self::TASK_RUNNER_TAG), tagged_iterator(self::TASK_SHOWCASE_TAG), $config['purposes']]);
+
+        $services->set('synapse.scheduled_tasks.doctrine', DoctrineScheduledTasks::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(ScheduledTasks::class, $tasks['store']);
+        $services->set('synapse.task_passes.doctrine', DoctrineTaskPasses::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(TaskPasses::class, $tasks['passes']);
+
+        if (\in_array(ScheduleTaskTool::NAME, $config['common_tools'], true)) {
+            $services->set('synapse.tool.schedule_task', ScheduleTaskTool::class)
+                ->args([service(ScheduledTasks::class), service(RunScope::class), $clock, $zone, $tasks['per_day'], $tasks['active'], $tasks['shortest_interval'], $tasks['purpose']])
+                ->tag(self::TOOL_TAG);
+        }
+
+        $services->set(DueTasks::class)
+            ->args([
+                service(ScheduledTasks::class),
+                service(TaskPasses::class),
+                service(TaskBook::class),
+                service(Assistant::class),
+                service(Chat::class),
+                service(Conversations::class),
+                service(Initiatives::class),
+                $clock,
+                service(Timing::class),
+                $config['purposes'],
+                $tasks['purpose'],
+                $tasks['instructions'],
+                tagged_iterator(self::TASK_DELIVERY_TAG),
+                service('logger')->nullOnInvalid(),
+            ])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set('synapse.command.tasks_run', RunTasksCommand::class)
+            ->args([service(DueTasks::class), '%kernel.cache_dir%/synapse_tasks.lock'])
+            ->tag('console.command');
     }
 
     private function loadVertex(string $projectId, string $httpClient, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $tracing): void
@@ -851,8 +945,9 @@ final class SynapseBundle extends AbstractBundle
      * @param string|null                           $adminRole       le rôle qui ouvre les pages de suivi
      * @param bool                                  $memory          vrai quand l'application offre la mémoire
      * @param string|null                           $referencedFiles le service qui laisse citer les fichiers de l'application
+     * @param bool                                  $scheduling      vrai quand l'assistant peut poser des tâches
      */
-    private function loadChat(array $chat, ?string $adminRole, bool $memory, ?string $referencedFiles, ServicesConfigurator $services): void
+    private function loadChat(array $chat, ?string $adminRole, bool $memory, ?string $referencedFiles, ServicesConfigurator $services, bool $scheduling = false): void
     {
         if (null === $chat['setup']) {
             return;
@@ -946,6 +1041,11 @@ final class SynapseBundle extends AbstractBundle
                 service(ChatSetup::class),
                 service('twig'),
                 $chat['layout'],
+                $scheduling ? service(ScheduledTasks::class) : null,
+                service('security.csrf.token_manager'),
+                service('router'),
+                service(Timing::class),
+                service(UseApplicationClockPass::CLOCK),
             ])
             ->tag('controller.service_arguments');
 
@@ -960,6 +1060,7 @@ final class SynapseBundle extends AbstractBundle
                 $memory,
                 service(Features::class),
                 service(PurposeNames::class),
+                $scheduling,
             ])
             ->tag('controller.service_arguments');
     }
@@ -969,8 +1070,9 @@ final class SynapseBundle extends AbstractBundle
      *
      * @param array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>} $admin
      * @param array<string, string>                                                                 $toolPermissions
+     * @param bool                                                                                  $scheduling      vrai quand l'assistant peut poser des tâches
      */
-    private function loadAdmin(array $admin, string $purposes, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    private function loadAdmin(array $admin, string $purposes, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $scheduling = false): void
     {
         if (!class_exists(Environment::class) || !interface_exists(CsrfTokenManagerInterface::class) || !interface_exists(UrlGeneratorInterface::class)) {
             return;
@@ -997,6 +1099,8 @@ final class SynapseBundle extends AbstractBundle
                 service(Features::class),
                 service(PurposeNames::class),
             ]);
+        $services->set(TasksScreen::class)
+            ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
         $services->set(AdminController::class)
             ->public()
             ->args([
@@ -1011,6 +1115,7 @@ final class SynapseBundle extends AbstractBundle
                 service('security.token_storage')->nullOnInvalid(),
                 service(Gateway::class),
                 $clock,
+                service(TasksScreen::class),
             ])
             ->tag('controller.service_arguments');
     }

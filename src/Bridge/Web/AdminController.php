@@ -76,6 +76,7 @@ final readonly class AdminController
         private ?TokenStorageInterface $tokenStorage = null,
         private ?Gateway $gateway = null,
         private ClockInterface $clock = new NativeClock(),
+        private ?TasksScreen $tasks = null,
     ) {
     }
 
@@ -182,6 +183,33 @@ final readonly class AdminController
         $this->guard();
 
         return $this->render('tools', 'tools', ['tools' => $this->screen->tools(), 'mcp_calls' => $this->screen->mcpCalls(), 'placements' => $this->screen->placements()]);
+    }
+
+    /**
+     * Les tâches : celles que l'application déclare, et celles que l'assistant a posées.
+     */
+    public function tasks(Request $request): Response
+    {
+        $this->guard();
+
+        return $this->render('tasks', 'tasks', ($this->tasks?->view() ?? ['declared' => [], 'undeclared' => [], 'faults' => [], 'posed' => [], 'offered' => false, 'timezone' => date_default_timezone_get(), 'ability_labels' => [], 'ability_icons' => []]) + [
+            'stopped' => $request->query->has('arretee'),
+        ]);
+    }
+
+    /**
+     * Arrête d'un geste une tâche que l'assistant a posée.
+     */
+    public function stopTask(Request $request, string $id): Response
+    {
+        $this->guard();
+        $this->checkToken($request);
+
+        if (null === $this->tasks || !$this->tasks->stop($id, $this->author())) {
+            throw new NotFoundHttpException();
+        }
+
+        return new RedirectResponse($this->urls->generate('synapse_admin_tasks', ['arretee' => 1]), Response::HTTP_SEE_OTHER);
     }
 
     public function settings(Request $request, string $section = 'models'): Response

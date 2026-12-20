@@ -99,7 +99,7 @@ final class DemoKernel extends Kernel
             'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
             'speech_purpose' => DemoPurpose::Voice->value,
             'image_purpose' => DemoPurpose::Image->value,
-            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate', 'generate_image'],
+            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate', 'generate_image', 'schedule_task'],
             'working_hours' => ['timezone' => 'Europe/Paris', 'days' => [1, 2, 3, 4, 5, 6], 'from' => '08:00', 'to' => '18:00'],
             'referenced_files' => DemoFiles::class,
             'tool_places' => [
@@ -113,7 +113,9 @@ final class DemoKernel extends Kernel
                 'read_attachment' => ['dossier', 'atelier'],
                 'report_missing' => ['dossier', 'atelier'],
                 'remember' => ['dossier', 'atelier'],
+                'schedule_task' => ['dossier', 'atelier'],
             ],
+            'tasks' => ['timezone' => 'Europe/Paris'],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],
         ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]));
 
@@ -129,6 +131,7 @@ final class DemoKernel extends Kernel
         $services->set(DemoBusyTimes::class);
         $services->alias(BusyTimes::class, DemoBusyTimes::class);
         $services->set(DemoWake::class);
+        $services->set(DemoTasks::class);
         $services->set(DemoNavigation::class);
         $services->set(DemoImages::class)->args(['%kernel.project_dir%/var/images']);
         $services->alias(ImageStore::class, DemoImages::class);

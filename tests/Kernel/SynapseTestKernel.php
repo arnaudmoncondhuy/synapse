@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
@@ -29,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestHelper;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
@@ -67,6 +69,7 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withChat = false,
         bool $debug = true,
         private readonly bool $withOauth = false,
+        private readonly bool $withTasks = false,
     ) {
         parent::__construct('test', $debug);
     }
@@ -93,7 +96,7 @@ final class SynapseTestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks]));
     }
 
     public function getProjectDir(): string
@@ -215,6 +218,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.missing_reports', MissingReports::class)->public();
         $services->alias('test.chat', Chat::class)->public();
         $services->alias('test.conversations', Conversations::class)->public();
+        $services->alias('test.scheduled_tasks', ScheduledTasks::class)->public();
         $services->set(LookUpTool::class)->autoconfigure();
 
         if ($this->withChat) {
@@ -231,6 +235,10 @@ final class SynapseTestKernel extends Kernel
             $services->set(BusyTimes::class, FixedBusyTimes::class);
             $services->set(ImageStore::class, KeptImages::class);
             $services->set(TestHelper::class)->autoconfigure();
+        }
+
+        if ($this->withTasks) {
+            $services->set(TestTasks::class)->autoconfigure();
         }
 
         if ($this->withClock) {

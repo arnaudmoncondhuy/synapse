@@ -54,6 +54,12 @@ deptrac:
         - type: classLike
           value: '^ArnaudMoncondhuy\\Synapse\\Editing\\.+$'
 
+    # ── Schedule : les tâches, leurs heures, et ce qui passe ce qui est dû ──────────────
+    - name: Schedule
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Schedule\\.+$'
+
     # ── DependencyInjection : les refus au montage ───────────────────────────────────────
     - name: DependencyInjection
       collectors:
@@ -99,6 +105,13 @@ deptrac:
       - Gateway
       - Agent
 
+    # Une tâche qui passe fait répondre l'assistant et écrit dans la conversation de la personne.
+    Schedule:
+      - Contract
+      - Gateway
+      - Agent
+      - Conversation
+
     Editing:
       - Contract
 
@@ -114,6 +127,7 @@ deptrac:
       - Editing
       - Agent
       - Conversation
+      - Schedule
 
     Bundle:
       - Contract
@@ -123,6 +137,7 @@ deptrac:
       - Agent
       - Tool
       - Conversation
+      - Schedule
       - DependencyInjection
 
   # Aucune violation tolérée. Une dette figée ici cesse d'être visible.

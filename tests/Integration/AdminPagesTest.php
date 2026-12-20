@@ -19,6 +19,9 @@ use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\ScheduledTask;
+use ArnaudMoncondhuy\Synapse\ScheduledTasks;
+use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
@@ -47,7 +50,7 @@ final class AdminPagesTest extends TestCase
     {
         $this->boot([]);
 
-        foreach (['/ia/', '/ia/appels', '/ia/appels/'.Uuid::v7()->toRfc4122(), '/ia/depenses', '/ia/outils', '/ia/reglages', '/ia/reglages/versions'] as $page) {
+        foreach (['/ia/', '/ia/appels', '/ia/appels/'.Uuid::v7()->toRfc4122(), '/ia/depenses', '/ia/outils', '/ia/taches', '/ia/reglages', '/ia/reglages/versions'] as $page) {
             $this->browser->request('GET', $page);
             self::assertSame(403, $this->statusCode(), $page.' demande ROLE_ADMIN, que personne n\'a ici');
         }
@@ -548,7 +551,7 @@ final class AdminPagesTest extends TestCase
         $this->boot();
         $before = \count($this->store()->history());
 
-        foreach (['/ia/reglages', '/ia/reglages/document', '/ia/reglages/essai'] as $page) {
+        foreach (['/ia/reglages', '/ia/reglages/document', '/ia/reglages/essai', '/ia/taches/'.Uuid::v7()->toRfc4122().'/arret'] as $page) {
             $this->browser->request('POST', $page, ['_token' => 'faux', 'daily' => '3', 'document' => '{}']);
             self::assertSame(403, $this->statusCode(), $page);
         }
@@ -800,15 +803,78 @@ final class AdminPagesTest extends TestCase
         self::assertSame(['18/12/2026 09:30', 'look_up', 'claire@example.test', 'name', '42 ms', 'refusé : droit manquant'], $row->filter('td')->each(static fn ($cell): string => trim($cell->text())));
     }
 
+    public function testWithoutDeclaredTasksTheTasksTabSaysSoSimply(): void
+    {
+        $this->boot();
+
+        $this->browser->request('GET', '/ia/taches');
+
+        self::assertSame(200, $this->statusCode());
+        self::assertSame('Tâches', trim($this->browser->getCrawler()->filter('[aria-current="page"]')->text()));
+        self::assertStringContainsString('L\'application ne déclare pas encore ses tâches', $this->content());
+        self::assertStringContainsString('L\'assistant ne pose pas de tâches dans cette application.', $this->content());
+    }
+
+    public function testTheTasksTabShowsWhatLaunchesEachTaskItsNextPassItsTurnsItsModelAndItsWeek(): void
+    {
+        $this->boot(tasks: true);
+        $this->editor()->save(['purposes' => ['sorting' => ['model' => 'scripted-strong']]] + SynapseTestKernel::settings(), 'compte-7');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 250_000);
+
+        $this->browser->request('GET', '/ia/taches');
+
+        self::assertSame(200, $this->statusCode());
+        $rows = $this->browser->getCrawler()->filter('[data-task]');
+        self::assertSame(['sorting', 'chat'], $rows->each(static fn ($row): string => (string) $row->attr('data-task')));
+        $sorting = $rows->eq(0)->text();
+        foreach (['Tri des notes', 'Range chaque note qui arrive.', 'Horloge', 'Chaque jour à 0 h 05', 'prochain passage demain à 0 h 05', 'app:notes:lire', '5 0 * * *', 'Un seul appel', 'modèle propre', 'scripted-strong', '0,25 USD', 'Range cette note dans un thème.'] as $expected) {
+            self::assertStringContainsString($expected, $sorting);
+        }
+        $chat = $rows->eq(1)->text();
+        foreach (['Événement', 'App\\Message\\NoteWritten', 'Quand la personne écrit une note', 'Jusqu\'à 6 appels', 'niveau courant'] as $expected) {
+            self::assertStringContainsString($expected, $chat);
+        }
+        self::assertMatchesRegularExpression('/Pas encore déclarées\s*:\s*research/', $this->content());
+    }
+
+    public function testATaskPostedByTheAssistantShowsWhoPostedItAndStopsInOneGestureWithTheFormToken(): void
+    {
+        $this->boot(synapse: ['common_tools' => ['schedule_task']]);
+        $tasks = $this->service('test.scheduled_tasks', ScheduledTasks::class);
+        $id = Uuid::v7()->toRfc4122();
+        $tasks->add(new ScheduledTask($id, 'anne', 'c-12', null, 'chat', 'Le colis', 'Regarder si le colis est arrivé.', 'P1D', new \DateTimeImmutable('+1 hour'), ScheduledTaskState::Active, new \DateTimeImmutable()));
+
+        $this->browser->request('GET', '/ia/taches');
+        $row = $this->browser->getCrawler()->filter('[data-posed-task]')->text();
+        foreach (['Le colis', 'anne', 'conversation c-12', 'Chaque jour', 'En cours'] as $expected) {
+            self::assertStringContainsString($expected, $row);
+        }
+
+        $this->browser->request('POST', '/ia/taches/'.$id.'/arret', ['_token' => 'faux']);
+        self::assertSame(403, $this->statusCode());
+        self::assertSame(ScheduledTaskState::Active, $tasks->find($id)?->state);
+
+        $this->browser->request('GET', '/ia/taches');
+        $form = $this->browser->getCrawler()->filter('[data-posed-task] form');
+        $this->browser->request('POST', (string) $form->attr('action'), ['_token' => (string) $form->filter('input[name="_token"]')->attr('value')]);
+        $this->browser->followRedirect();
+
+        self::assertSame(ScheduledTaskState::Stopped, $tasks->find($id)->state);
+        self::assertSame(AdminController::ANONYMOUS, $tasks->find($id)->stoppedBy);
+        self::assertStringContainsString('La tâche est arrêtée', $this->content());
+        self::assertStringContainsString('Arrêtée', $this->browser->getCrawler()->filter('[data-posed-task]')->text());
+    }
+
     /**
      * @param array<string, mixed>|null $admin   la configuration des pages ; nulle, elles sont ouvertes
      * @param array<string, mixed>      $traces  la configuration des traces
      * @param bool                      $debug   le mode développement
      * @param array<string, mixed>      $synapse le reste de la configuration du paquet
+     * @param bool                      $tasks   vrai pour que l'application déclare ses tâches
      */
-    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = []): void
+    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool $tasks = false): void
     {
-        $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug);
+        $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug, withTasks: $tasks);
         $this->kernel->boot();
 
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);

@@ -47,6 +47,11 @@ return static function (RoutingConfigurator $routes): void {
         ->controller(InitiativesController::class)
         ->methods(['GET']);
 
+    $routes->add('synapse_chat_task_stop', '/reveils/taches/{id}/arret')
+        ->controller([InitiativesController::class, 'stop'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
     $routes->add('synapse_chat_thread', '/fil')
         ->controller([ChatController::class, 'thread'])
         ->methods(['GET']);

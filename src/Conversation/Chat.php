@@ -223,6 +223,57 @@ final readonly class Chat
     }
 
     /**
+     * Si le fil peut recevoir un message de l'assistant qui ne répond à rien : aucune réponse ne
+     * s'y fait ni n'y attend un accord, et il n'est pas à la corbeille.
+     */
+    public function canPost(Conversation $conversation): bool
+    {
+        return null === $conversation->paused && null === $conversation->trashedAt && !$this->answeringNow($conversation);
+    }
+
+    /**
+     * Pose dans le fil un message de l'assistant qui ne répond à rien — ce qu'une tâche qu'il
+     * s'était donnée a trouvé —, et le marque comme non lu.
+     *
+     * @throws \LogicException quand le fil ne peut pas le recevoir ({@see canPost()}) : le message couperait une réponse
+     */
+    public function post(Conversation $conversation, string $text): Conversation
+    {
+        $conversation = $this->current($conversation);
+
+        if (!$this->canPost($conversation)) {
+            throw new \LogicException('Ce fil a une réponse en cours ou en attente : un message de l\'assistant la couperait.');
+        }
+
+        $stored = $this->conversations->messages($conversation->id, 0, false);
+        $position = [] === $stored ? 0 : $stored[\count($stored) - 1]->position + 1;
+        $row = $this->row($conversation, $position, Message::ofAssistant($text));
+
+        if (null === $row) {
+            return $conversation;
+        }
+
+        $this->conversations->replaceFrom($conversation->id, $position, [$row]);
+        $now = $this->clock->now();
+        $conversation = ('' === $conversation->title ? $conversation->titled(Title::from($text)) : $conversation)->activeAt($now)->unread($now);
+        $this->conversations->update($conversation);
+
+        return $conversation;
+    }
+
+    /**
+     * Ouvre un fil neuf, déjà nommé.
+     */
+    public function openTitled(Purpose $purpose, ?string $account, ?string $subject, string $title): Conversation
+    {
+        $now = $this->clock->now();
+        $conversation = new Conversation(Uuid::v7()->toRfc4122(), $account, $subject, (string) $purpose->value, mb_substr($title, 0, Conversation::TITLE_LENGTH), $now, $now);
+        $this->conversations->add($conversation);
+
+        return $conversation;
+    }
+
+    /**
      * Une réponse est en train de se faire dans ce fil, ailleurs que dans cette requête peut-être.
      */
     public function answeringNow(Conversation $conversation): bool

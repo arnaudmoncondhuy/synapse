@@ -44,6 +44,15 @@ return static function (RoutingConfigurator $routes): void {
         ->defaults(['section' => 'models'])
         ->methods(['GET', 'POST']);
 
+    $routes->add('synapse_admin_tasks', '/taches')
+        ->controller([AdminController::class, 'tasks'])
+        ->methods(['GET']);
+
+    $routes->add('synapse_admin_task_stop', '/taches/{id}/arret')
+        ->controller([AdminController::class, 'stopTask'])
+        ->methods(['POST'])
+        ->requirements(['id' => '[0-9a-f-]{36}']);
+
     $routes->add('synapse_admin_catalog', '/reglages/catalogue')
         ->controller([AdminController::class, 'catalog'])
         ->methods(['GET']);

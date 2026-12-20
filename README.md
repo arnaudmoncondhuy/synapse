@@ -60,8 +60,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le serveur MCP** : les mêmes outils, avec les mêmes droits (`Bridge\Mcp\ToolboxMcpLoader`), quand l'application le demande (`mcp_server: true`).
 - **Le serveur OAuth du serveur MCP** (`mcp_oauth`), pour qu'un connecteur — celui de claude.ai —
   agisse au nom d'une personne qui l'a autorisé. Voir « Brancher un connecteur ».
+- **Les tâches** (`TaskList`, `Task`, `Trigger`) : l'application déclare ce qui lance chaque appel
+  à l'IA, l'onglet « Tâches » le montre, et `Testing\TaskCheck` vérifie que c'est vrai. L'assistant
+  peut aussi se poser une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
-  `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`),
+  `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
+  `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
 ## Brancher le paquet
@@ -675,6 +679,113 @@ migration), qu'il ait écrit, se soit tu, n'ait rien eu à regarder, ou ait ét�
 plafond. La personne relit les siens sur `/assistant/reveils`, et peut couper les réveils pour
 elle seule (fonction « Les réveils », offerte dès qu'un réveil existe).
 
+### Les tâches
+
+Une tâche, c'est un usage (`Purpose`) vu depuis ce qui le lance. L'application déclare les siennes
+dans un service qui implémente `TaskList` (il se range seul) ; l'onglet « Tâches » des pages de
+suivi les montre, avec leur prochain passage, leurs tours, le niveau et le modèle que les réglages
+leur donnent (« modèle propre » quand la tâche en nomme un), et leurs appels et leur dépense sur
+sept jours. Une tâche prend le titre et les besoins de son usage (`LabelledPurpose`,
+`NeedsAbilities`) ; plusieurs tâches peuvent servir le même usage, sous des noms différents, et
+partagent alors ses chiffres de la semaine.
+
+```php
+use ArnaudMoncondhuy\Synapse\{Task, TaskList, Trigger, Turns};
+
+final class AppTasks implements TaskList
+{
+    public function tasks(): iterable
+    {
+        yield new Task(AppPurpose::NoteReading, [
+            Trigger::event(NoteWritten::class, 'quand la personne écrit une note'),
+            Trigger::cron('5 0 * * *', 'app:notes:lire', 'les notes restées sans lecture repartent'),
+        ], Turns::one());
+        yield new Task(AppPurpose::Wake, [Trigger::cron('*/5 * * * *', 'app:jarvis:reveiller')], Turns::upTo(8), about: 'Regarde la journée de la personne.');
+        yield new Task(AppPurpose::Chat, [Trigger::event('message de la personne', 'quand la personne écrit')], Turns::rounds());
+    }
+}
+```
+
+- `Trigger::cron($expression, $commande, $phrase)` : une horloge, en expression cron de cinq champs
+  (ou `@daily`, `@hourly`…), avec la commande que la crontab lance. L'onglet la dit en clair
+  (« chaque jour à 0 h 05 », « toutes les 15 minutes, aux minutes 7, 22, 37 et 52 ») et donne son
+  prochain passage, dans le fuseau de `tasks.timezone` (celui de PHP par défaut).
+- `Trigger::every('PT6H')` : une horloge en intervalle, d'une minute à une semaine.
+- `Trigger::event($nom, $phrase)` : un événement, par exemple la classe d'un message Messenger.
+- `Turns::one()`, `Turns::upTo(6)`, `Turns::rounds()` : un seul appel, au plus tant, ou les
+  allers-retours que les réglages donnent à la tâche.
+
+**Ce qu'elle envoie.** Un service qui implémente `TaskShowcase` rend, pour une tâche, un
+`TaskSample` : ce qui part, la consigne, la forme de réponse, un exemple, le dernier message envoyé.
+Le paquet n'en garde rien : l'application le tire d'où elle veut. L'onglet le montre replié.
+
+**Coller au code.** Les déclarations ne disent que ce que le code fait si un test de
+l'application le vérifie :
+
+```php
+use ArnaudMoncondhuy\Synapse\Testing\TaskCheck;
+
+$tasks = iterator_to_array(new AppTasks()->tasks(), false);
+
+self::assertSame([], TaskCheck::againstCrontab($tasks, file_get_contents(__DIR__.'/../../crontab'),
+    withoutAi: ['app:telephones:deconnecter-inactifs', 'cache:pool:prune']));
+self::assertSame([], TaskCheck::againstMessages($tasks,
+    array_map(fn (string $f): string => 'App\\Message\\'.basename($f, '.php'), glob(__DIR__.'/../../src/Message/*.php')),
+    withoutAi: ['App\\Message\\PingDevice']));
+```
+
+`againstCrontab` signale une horloge qu'aucune ligne ne lance, ou à une autre heure, une ligne
+qui ne lance aucune tâche déclarée sans que sa commande soit dite sans IA, et une commande dite sans
+IA qu'aucune ligne ne lance ; `againstMessages` fait de même avec les messages. Chaque écart est une
+phrase ; une liste vide veut dire que tout colle.
+
+**Le paquet peut faire passer une tâche horloge.** Un service qui implémente `TaskRunner` (son
+`task()` rend le nom de la tâche, son `run($creneau)` la fait) laisse `synapse:tasks:run` la lancer
+à chaque créneau de ses horloges, une seule fois par créneau, même avec plusieurs serveurs (table
+`synapse_task_pass`). Sa ligne de crontab doit alors partir : `TaskCheck::againstCrontab(..., runners: ['nom'])`
+la signale. Rien n'y oblige : une application garde sa crontab telle quelle.
+
+### Les tâches posées par l'assistant
+
+Avec l'outil commun `schedule_task`, l'assistant pose une tâche qu'il fera plus tard, seul : une
+fois à une heure dite (« reviens vérifier demain à 9 h si le colis est arrivé »), ou à intervalles
+réguliers. Elle est gardée dans la table `synapse_scheduled_task` (à créer par une migration),
+montrée dans l'onglet « Tâches » avec qui l'a posée, sa conversation et son prochain passage, et
+sur `/assistant/reveils` pour la personne ; un bouton l'arrête, à l'une comme à l'autre — la
+personne n'arrête que les siennes.
+
+```yaml
+synapse:
+    common_tools: [schedule_task]
+    tasks:
+        timezone: Europe/Paris   # l'heure que l'assistant lit et écrit ; celle de PHP par défaut
+        per_day: 10              # tâches posées par personne sur vingt-quatre heures
+        active: 20               # tâches en cours par personne
+        shortest_interval: 60    # en minutes : pas plus souvent
+        purpose: ~               # l'usage sous lequel toute tâche passe ; nul, celui de la réponse qui l'a posée
+        instructions: ''         # la consigne de l'application, avant celle du paquet
+```
+
+Une tâche est toujours celle de la personne de la réponse : le compte vient du contexte, jamais du
+modèle. Elle passe à son nom, avec les droits qu'elle prête et **en lecture seule**, comme un
+réveil : elle ne voit donc pas `schedule_task`, et ne pose jamais d'autres tâches. Une réponse qui
+a lu un texte venu du dehors ne pose rien sans l'accord de la personne. Chaque passage tombe sous
+les limites de dépense et s'inscrit au journal des initiatives. Ce que dit la tâche arrive dans la
+conversation où elle a été posée ; quand celle-ci est à la corbeille, en pause ou attend un accord,
+dans une conversation neuve « Tâche : … ». Un service qui implémente `TaskDelivery` prévient en
+plus la personne (une notification).
+
+`synapse:tasks:run`, lancé **chaque minute**, fait passer ce qui est dû :
+
+```
+* * * * * cd /app && php bin/console synapse:tasks:run
+```
+
+Un verrou empêche deux passages de se chevaucher sur une machine, et chaque tâche est prise en base
+avant de partir : elle ne part jamais en double. Une tâche prise puis interrompue par une panne ne
+repart pas — une fois de moins plutôt qu'une fois de trop. Les passages manqués pendant un arrêt ne
+se rattrapent pas un à un : un seul passage, puis la grille reprend.
+
 ## Les consignes du serveur MCP
 
 Un agent lit à la connexion ce que le serveur dit de lui-même. L'application écrit son texte sous
@@ -768,7 +879,7 @@ les dix secondes. Un refus est un objet `{message}` en français.
 
 ## Les pages de suivi
 
-Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en huit onglets :
+Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf onglets :
 
 - **l'aperçu** : la dépense du jour face à sa limite, les appels du jour et ceux qui n'ont pas
   abouti, puis, pour chaque tâche, le modèle qui la sert (son nom et sa version chez le
@@ -793,6 +904,9 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en huit 
   chaque niveau de texte (rapide, courant, puissant), de l'image et de la voix, puis, à part, de
   chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
   ses choix ne laissent prendre qu'un modèle qui sait les remplir ;
+- **les tâches** : ce qui lance chaque tâche que l'application déclare, son prochain passage, ses
+  tours, son modèle et sa semaine, puis les tâches que l'assistant a posées, qu'un bouton arrête
+  (voir « Les tâches ») ; une application qui ne déclare rien y lit qu'elle ne le fait pas encore ;
 - **le catalogue** : la liste de tous les modèles des fournisseurs branchés, qu'ils soient activés ou
   non, avec leur type (texte, image, voix), ce qu'ils savent faire en icônes, leur fenêtre de
   lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,
@@ -887,6 +1001,7 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Présente quand `symfony/yaml` est installé. |
+| `synapse:tasks:run` | Fait passer ce qui est dû : les tâches posées par l'assistant, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure (`--reveil` pour un seul, `--force` sans attendre son heure) ; à lancer à intervalle régulier par le planificateur du serveur. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre

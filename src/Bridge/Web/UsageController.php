@@ -43,6 +43,7 @@ final readonly class UsageController
         private bool $memory = false,
         private ?Features $features = null,
         private PurposeNames $names = new PurposeNames(),
+        private bool $scheduling = false,
     ) {
     }
 
@@ -67,7 +68,7 @@ final readonly class UsageController
         $spent = self::micros($purposes);
         $total = self::micros($everyone);
         $steps = [];
-        $peak = max(1, ...array_map(static fn (CallGroup $group): int => $group->spent->micros, array_values($days)));
+        $peak = max([1, ...array_map(static fn (CallGroup $group): int => $group->spent->micros, array_values($days))]);
 
         for ($day = $since; $day < $until; $day = $day->modify('+1 day')) {
             $group = $days[$day->format('Y-m-d')] ?? null;
@@ -82,7 +83,7 @@ final readonly class UsageController
         return new Response($this->twig->render('@Synapse/usage/page.html.twig', [
             'synapse_layout' => $this->layout,
             'memory' => $this->memory,
-            'wakes' => \in_array(Feature::Wakes, $this->features?->offered() ?? [], true),
+            'wakes' => $this->scheduling || \in_array(Feature::Wakes, $this->features?->offered() ?? [], true),
             'periods' => self::PERIODS,
             'period' => $period,
             'since' => $since->format('d/m/Y'),

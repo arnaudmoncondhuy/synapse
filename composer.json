@@ -21,6 +21,7 @@
         "php": ">=8.4",
         "arnaudmoncondhuy/design-system": "^0.19",
         "doctrine/orm": "^3.6",
+        "dragonmantank/cron-expression": "^3.6",
         "psr/clock": "^1.0",
         "psr/container": "^2.0",
         "psr/log": "^3.0",

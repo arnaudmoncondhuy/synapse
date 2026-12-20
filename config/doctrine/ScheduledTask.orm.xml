@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des tâches que l'assistant a posées lui-même. Le paquet y écrit par la connexion, sans
+    gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\ScheduledTask" table="synapse_scheduled_task" read-only="true">
+        <indexes>
+            <index name="synapse_scheduled_task_state_next_at" columns="state,next_at"/>
+            <index name="synapse_scheduled_task_account_created_at" columns="account,created_at"/>
+        </indexes>
+        <id name="id" type="guid" column="id"/>
+        <field name="account" type="string" column="account" length="190"/>
+        <field name="conversation" type="string" column="conversation" length="190" nullable="true"/>
+        <field name="subject" type="string" column="subject" length="190" nullable="true"/>
+        <field name="purpose" type="string" column="purpose" length="190"/>
+        <field name="title" type="string" column="title" length="80"/>
+        <field name="instruction" type="text" column="instruction"/>
+        <field name="every" type="string" column="repeat_every" length="32" nullable="true"/>
+        <field name="nextAt" type="datetime_immutable" column="next_at" nullable="true"/>
+        <field name="state" type="string" column="state" length="16"/>
+        <field name="createdAt" type="datetime_immutable" column="created_at"/>
+        <field name="run" type="string" column="run" length="190" nullable="true"/>
+        <field name="passes" type="integer" column="passes"/>
+        <field name="lastAt" type="datetime_immutable" column="last_at" nullable="true"/>
+        <field name="lastOutcome" type="string" column="last_outcome" length="16" nullable="true"/>
+        <field name="stoppedAt" type="datetime_immutable" column="stopped_at" nullable="true"/>
+        <field name="stoppedBy" type="string" column="stopped_by" length="190" nullable="true"/>
+    </entity>
+</doctrine-mapping>

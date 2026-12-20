@@ -407,6 +407,29 @@ final class BundleTest extends TestCase
         self::assertSame('2026-03-04 10:00:00', $reports[0]->reportedAt->format('Y-m-d H:i:s'));
     }
 
+    public function testTheCommandThatRunsWhatIsDueStopsWhenAnotherRunHoldsTheLock(): void
+    {
+        $this->boot();
+        $run = $this->command('synapse:tasks:run');
+
+        $run->execute([]);
+        $run->assertCommandIsSuccessful();
+        self::assertStringContainsString('0 passage(s).', $run->getDisplay());
+
+        $lock = fopen($this->kernel->getCacheDir().'/synapse_tasks.lock', 'c');
+        self::assertNotFalse($lock);
+        flock($lock, \LOCK_EX);
+
+        try {
+            $run->execute([]);
+            $run->assertCommandIsSuccessful();
+            self::assertStringContainsString('Un autre passage est en cours : celui-ci s\'arrête.', $run->getDisplay());
+        } finally {
+            flock($lock, \LOCK_UN);
+            fclose($lock);
+        }
+    }
+
     public function testACommonToolIsOfferedOnlyWhenTheApplicationAsksForIt(): void
     {
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__], withBackends: true);
@@ -418,7 +441,7 @@ final class BundleTest extends TestCase
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
     }
 
     public function testTheMcpServerReceivesTheAssistantsToolsOnlyWhenTheApplicationAsks(): void

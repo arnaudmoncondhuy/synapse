@@ -3,7 +3,11 @@
 
     Attendus :
       synapse_layout  le gabarit de l'application que la page étend
+      wakes           vrai quand l'application offre les réveils
       enabled         vrai quand les réveils sont allumés pour elle
+      tasks           null sans tâche posée par l'assistant ; sinon les siennes : id, title, instruction, repeat, next, state, active
+      token           le jeton du bouton « Arrêter »
+      stopped         vrai juste après l'arrêt d'une tâche
       initiatives     ses passages, les plus récents d'abord : wake, at, outcome, tone, said, reason
 #}
 {% extends synapse_layout %}
@@ -17,7 +21,37 @@
             <p class="app-muted">Aux moments prévus, l'assistant regarde pour vous, avec vos droits et sans rien changer. Chaque passage est ici : ce qu'il vous a écrit, ou pourquoi il s'est tu.</p>
         </div>
 
-        {% if not enabled %}<p class="app-alert" data-tone="info">Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
+        {% if stopped %}<p class="app-alert" data-tone="success">La tâche est arrêtée : elle ne passera plus.</p>{% endif %}
+
+        {% if wakes and not enabled %}<p class="app-alert" data-tone="info">Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
+
+        {% if tasks is not null %}
+            <div class="app-card">
+                <h2 class="app-card-title">Les tâches posées pour vous</h2>
+                {% if tasks is empty %}
+                    <p class="app-muted">Aucune pour l'instant. Demandez à l'assistant de faire une chose plus tard ou à intervalles réguliers : la tâche s'inscrira ici, et vous l'arrêterez d'un geste.</p>
+                {% else %}
+                    <ul class="app-list">
+                        {% for task in tasks %}
+                            <li class="app-list-item">
+                                <div>
+                                    <p><strong>{{ task.title }}</strong></p>
+                                    <p class="app-list-meta">{{ task.repeat|capitalize }}{% if task.active and task.next %} · prochain passage {{ task.next }}{% endif %}</p>
+                                </div>
+                                {% if task.active %}
+                                    <form method="post" action="{{ path('synapse_chat_task_stop', {id: task.id}) }}">
+                                        <input type="hidden" name="_token" value="{{ token }}">
+                                        <button type="submit" class="app-btn" data-variant="subtle" data-size="sm">Arrêter</button>
+                                    </form>
+                                {% else %}
+                                    <span class="app-badge">{{ task.state }}</span>
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            </div>
+        {% endif %}
 
         {% if initiatives is empty %}
             <div class="app-empty">

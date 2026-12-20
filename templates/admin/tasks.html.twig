@@ -1,0 +1,158 @@
+{#
+    Les tâches de l'IA : celles que l'application déclare, avec ce qui les lance, et celles que
+    l'assistant a posées lui-même.
+
+    Attendus :
+      declared        les tâches déclarées : name, value, title, named, about, needs, triggers, turns, runner, last_pass, sample, level, model, model_name, own, thinking, calls, failed, spent
+      undeclared      les tâches de l'application qu'aucune déclaration ne décrit : value, title, level, model, model_name, own, calls, spent
+      faults          ce que les déclarations ont de faux
+      posed           les tâches posées par l'assistant : id, title, instruction, account, conversation, subject, repeat, next, created, last, outcome, passes, state, tone, active, stopped
+      offered         vrai quand l'assistant peut poser des tâches
+      timezone        le fuseau des heures montrées
+      stopped         vrai juste après l'arrêt d'une tâche
+#}
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_intro %}<p class="app-muted">Ce que fait l'IA, tâche par tâche : ce qui la lance, quand elle passe, combien d'appels elle fait, le modèle qui la sert et ce qu'elle a coûté ces sept jours. Les heures sont celles de {{ timezone }}.</p>{% endblock %}
+
+{% block synapse_admin %}
+    {% if stopped %}<p class="app-alert" data-tone="success" role="status">La tâche est arrêtée : elle ne passera plus.</p>{% endif %}
+
+    {% if faults is not empty %}
+        <div class="app-alert" data-tone="danger" role="alert">
+            <p><strong>Les déclarations des tâches ont des fautes :</strong></p>
+            <ul>{% for fault in faults %}<li>{{ fault }}</li>{% endfor %}</ul>
+        </div>
+    {% endif %}
+
+    <section class="app-card">
+        <div>
+            <h2 class="app-card-title">Les tâches de l'application</h2>
+            <p class="app-card-meta">Telles que le code les déclare : ce qui les lance et leur prochain passage, puis le modèle que les réglages leur donnent.</p>
+        </div>
+        {% if declared is empty %}
+            <div class="app-empty">
+                <p class="app-empty-title">L'application ne déclare pas encore ses tâches</p>
+                <p>Ses appels à l'IA se lisent dans l'aperçu et dans les appels ; ce qui les lance n'est pas dit ici tant qu'elle ne les déclare pas (un service <code>TaskList</code>).</p>
+            </div>
+        {% else %}
+            <div class="app-table-wrap">
+                <table class="app-table synapse-tasks" data-stack>
+                    <thead>
+                        <tr>
+                            <th scope="col">Tâche</th>
+                            <th scope="col">Ce qui la lance</th>
+                            <th scope="col">Modèle</th>
+                            <th scope="col" data-numeric>7 jours</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for task in declared %}
+                            <tr id="tache-{{ task.name }}" data-task="{{ task.name }}">
+                                <td data-slot="title">
+                                    <strong>{{ task.title }}</strong>{% if task.named %} <code class="app-muted">{{ task.name }}</code>{% endif %}
+                                    {% if task.about %}<br><span class="app-muted">{{ task.about }}</span>{% endif %}
+                                    <br><span class="app-muted">{{ task.turns }}</span>
+                                    {% if task.needs is not empty %}
+                                        <span class="synapse-needs"><span class="app-muted">a besoin de :</span>{% for need in task.needs %} <span class="app-badge synapse-need">{% if ability_icons[need] is defined %}{{ include('@Synapse/chat/elements/_icon.html.twig', {name: ability_icons[need]}, with_context = false) }} {% endif %}{{ ability_labels[need] ?? need }}</span>{% endfor %}</span>
+                                    {% endif %}
+                                    {% if task.sample %}
+                                        <details class="app-accordion">
+                                            <summary>Ce qu'elle envoie</summary>
+                                            <div class="app-accordion-body app-stack synapse-tight">
+                                                {% if task.sample.sends %}<p><span class="app-muted">Ce qui part :</span> {{ task.sample.sends }}</p>{% endif %}
+                                                {% if task.sample.instructions %}<p class="app-muted">La consigne</p><pre class="synapse-code">{{ task.sample.instructions }}</pre>{% endif %}
+                                                {% if task.sample.format %}<p class="app-muted">La forme de réponse demandée</p><pre class="synapse-code">{{ task.sample.format }}</pre>{% endif %}
+                                                {% if task.sample.example %}<p class="app-muted">Un exemple de message</p><pre class="synapse-code">{{ task.sample.example }}</pre>{% endif %}
+                                                {% if task.sample.last_sent %}<p class="app-muted">Le dernier message parti{% if task.sample.last_sent_at %}, {{ task.sample.last_sent_at }}{% endif %}</p><pre class="synapse-code">{{ task.sample.last_sent }}</pre>{% endif %}
+                                            </div>
+                                        </details>
+                                    {% endif %}
+                                </td>
+                                <td data-slot="detail">
+                                    {% for trigger in task.triggers %}
+                                        <p class="synapse-trigger">
+                                            <span class="app-badge"{% if trigger.kind == 'clock' %} data-tone="info"{% endif %}>{{ trigger.kind_label }}</span>
+                                            {% if trigger.kind == 'clock' %}
+                                                {{ trigger.text|capitalize }}{% if trigger.next %} <span class="app-muted">· prochain passage {{ trigger.next }}</span>{% endif %}
+                                                {% if trigger.sentence %}<br><span class="app-muted">{{ trigger.sentence }}</span>{% endif %}
+                                                <br><span class="app-muted">{% if trigger.by_synapse %}passe par <code>synapse:tasks:run</code>{% elseif trigger.command %}<code>{{ trigger.command }}</code>{% endif %}{% if trigger.cron %} <code>{{ trigger.cron }}</code>{% endif %}</span>
+                                            {% else %}
+                                                {{ trigger.sentence|capitalize }}
+                                                <br><code class="app-muted">{{ trigger.event }}</code>
+                                            {% endif %}
+                                        </p>
+                                    {% else %}
+                                        <p class="app-muted">Rien ne la lance d'elle-même : elle part d'une autre tâche ou à la main.</p>
+                                    {% endfor %}
+                                    {% if task.last_pass %}<p class="app-muted">Dernier passage par le paquet : {{ task.last_pass.at }}{% if task.last_pass.succeeded is same as(false) %}, <strong>échoué</strong>{% elseif task.last_pass.succeeded is same as(null) %}, en cours{% endif %}</p>{% endif %}
+                                </td>
+                                <td data-slot="detail">
+                                    {% if task.model %}{{ task.model }}{% if task.model_name and task.model_name != task.model %} <span class="app-muted">(« {{ task.model_name }} » dans les réglages)</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
+                                    <br><span class="app-muted">{% if task.own %}modèle propre{% else %}niveau {{ task.level }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>
+                                </td>
+                                <td class="synapse-nowrap" data-slot="aside" data-numeric>
+                                    {% if task.calls %}<a href="{{ path('synapse_admin_calls', {usage: task.value}) }}">{{ task.calls }} {{ task.calls > 1 ? 'appels' : 'appel' }}</a><br>{{ task.spent }}{% else %}aucun appel{% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+
+        {% if declared is not empty and undeclared is not empty %}
+            <p class="app-muted">Pas encore déclarées : {% for purpose in undeclared %}{{ purpose.title }}{% if purpose.calls %} ({{ purpose.calls }} {{ purpose.calls > 1 ? 'appels' : 'appel' }}, {{ purpose.spent }}){% endif %}{{ loop.last ? '.' : ', ' }}{% endfor %}</p>
+        {% endif %}
+    </section>
+
+    <section class="app-card">
+        <div>
+            <h2 class="app-card-title">Les tâches posées par l'assistant</h2>
+            <p class="app-card-meta">Ce que l'assistant s'est donné à faire plus tard, à la demande d'une personne : il le fait seul, avec ses droits et sans rien changer, et écrit dans sa conversation.</p>
+        </div>
+        {% if posed is empty %}
+            <p class="app-muted">{{ offered ? 'Aucune tâche n\'a encore été posée.' : 'L\'assistant ne pose pas de tâches dans cette application.' }}</p>
+        {% else %}
+            <div class="app-table-wrap">
+                <table class="app-table" data-stack>
+                    <thead>
+                        <tr>
+                            <th scope="col">Tâche</th>
+                            <th scope="col">Posée par</th>
+                            <th scope="col">Quand</th>
+                            <th scope="col">État</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for task in posed %}
+                            <tr data-posed-task="{{ task.id }}">
+                                <td data-slot="title"><strong>{{ task.title }}</strong><br><span class="app-muted">{{ task.instruction }}</span></td>
+                                <td data-slot="detail">
+                                    {{ task.account }}
+                                    <br><span class="app-muted">{{ task.created }}{% if task.conversation %} · conversation <code>{{ task.conversation|slice(0, 8) }}</code>{% endif %}{% if task.subject %} · sur <code>{{ task.subject }}</code>{% endif %}</span>
+                                    {% if task.run %}<br><a href="{{ path('synapse_admin_calls', {reponse: task.run}) }}">la réponse qui l'a posée</a>{% endif %}
+                                </td>
+                                <td data-slot="detail">
+                                    {{ task.repeat|capitalize }}
+                                    {% if task.next %}<br><span class="app-muted">prochain passage {{ task.next }}</span>{% endif %}
+                                    {% if task.last %}<br><span class="app-muted">{{ task.passes }} {{ task.passes > 1 ? 'passages' : 'passage' }}, le dernier {{ task.last }}{% if task.outcome %} : {{ task.outcome|lower }}{% endif %}</span>{% endif %}
+                                </td>
+                                <td data-slot="aside">
+                                    <span class="app-badge"{% if task.tone %} data-tone="{{ task.tone }}"{% endif %}>{{ task.state }}</span>
+                                    {% if task.stopped %}<br><span class="app-muted">{{ task.stopped }}</span>{% endif %}
+                                    {% if task.active %}
+                                        <form method="post" action="{{ path('synapse_admin_task_stop', {id: task.id}) }}">
+                                            <input type="hidden" name="_token" value="{{ synapse_token }}">
+                                            <button class="app-btn" data-variant="subtle" data-size="sm" type="submit">Arrêter</button>
+                                        </form>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

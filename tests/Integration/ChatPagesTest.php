@@ -24,6 +24,9 @@ use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\ScheduledTask;
+use ArnaudMoncondhuy\Synapse\ScheduledTasks;
+use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -89,6 +92,13 @@ final class ChatPagesTest extends TestCase
         self::assertSame(['0,040 USD', '2', '40 %'], $stats, 'sa dépense, ses appels, sa part des 0,10 USD de tous');
         self::assertStringContainsString('de 0,10 USD pour toute l\'application', $this->content());
         self::assertSame(['chat', 'research'], $this->browser->getCrawler()->filter('tbody td[data-slot="title"]')->each(static fn ($cell): string => $cell->text()), 'seulement ses usages à elle');
+    }
+
+    public function testAPersonWhoHasNotCalledTheAssistantYetSeesHerSpendingPage(): void
+    {
+        $this->browser->request('GET', '/assistant/consommation');
+
+        self::assertSame(200, $this->statusCode());
     }
 
     public function testAnApplicationWithoutAccountsHasNoSpendingPage(): void
@@ -699,6 +709,41 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('GET', '/assistant/reveils');
         self::assertCount(0, $this->browser->getCrawler()->filter('.app-list-item'), 'Paul ne voit pas les passages d\'Anne');
         self::assertStringContainsString('Rien encore', $this->content());
+    }
+
+    public function testAPersonSeesTheTasksTheAssistantPostedForHerAndStopsThemButNeverThoseOfAnother(): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['common_tools' => ['schedule_task']]);
+        $tasks = $this->service('test.scheduled_tasks', ScheduledTasks::class);
+        $id = Uuid::v7()->toRfc4122();
+        $tasks->add(new ScheduledTask($id, 'anne', null, null, 'chat', 'Le colis', 'Regarder si le colis est arrivé.', 'P1D', new \DateTimeImmutable('+1 hour'), ScheduledTaskState::Active, new \DateTimeImmutable()));
+
+        $this->browser->request('GET', '/assistant/consommation');
+        self::assertCount(1, $this->browser->getCrawler()->filter('a[href="/assistant/reveils"]'), 'la page de consommation y mène');
+
+        $this->browser->request('GET', '/assistant/reveils');
+        self::assertSame(200, $this->statusCode());
+        self::assertStringContainsString('Les tâches posées pour vous', $this->content());
+        self::assertStringContainsString('Le colis', $this->content());
+        $form = $this->browser->getCrawler()->filter('form[action$="/arret"]');
+        $action = (string) $form->attr('action');
+        $token = (string) $form->filter('input[name="_token"]')->attr('value');
+
+        $this->service(TestChatSetup::class, TestChatSetup::class)->account = 'paul';
+        $this->browser->request('GET', '/assistant/reveils');
+        self::assertStringNotContainsString('Le colis', $this->content(), 'Paul ne voit pas les tâches d\'Anne');
+        $this->browser->request('POST', $action, ['_token' => $token]);
+        self::assertSame(404, $this->statusCode(), 'ni ne les arrête');
+        self::assertSame(ScheduledTaskState::Active, $tasks->find($id)?->state);
+
+        $this->service(TestChatSetup::class, TestChatSetup::class)->account = 'anne';
+        $this->browser->request('POST', $action, ['_token' => 'faux']);
+        self::assertSame(403, $this->statusCode());
+        $this->browser->request('POST', $action, ['_token' => $token]);
+        $this->browser->followRedirect();
+        self::assertSame(ScheduledTaskState::Stopped, $tasks->find($id)->state);
+        self::assertStringContainsString('La tâche est arrêtée', $this->content());
     }
 
     public function testOneMicrophoneListensAndWritesAndOffersTheVoiceConversationOnlyWhenItIsOn(): void

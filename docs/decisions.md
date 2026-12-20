@@ -307,6 +307,23 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Un passage qui échoue ou qu'un plafond arrête s'inscrit comme tel, sans arrêter ceux des autres personnes ; ce qui n'a pas été remis ne passe pas pour dit. | `WakerTest::testADeliveryThatFailsIsJournaledWithoutStoppingTheOtherPersons`, `WakerTest::testAWakeStoppedByACeilingIsJournaledAsBraked` |
 | 18/12/2026 | La personne relit ce que l'assistant a fait de lui-même pour elle, et jamais pour une autre. | `ChatPagesTest::testAPersonReadsWhatTheAssistantDidOnItsOwnForHerAndNeverForAnother` |
 
+## Les tâches
+
+| Date | Règle | Test |
+|---|---|---|
+| 20/12/2026 | L'onglet « Tâches » ne dit que ce que l'application déclare dans son code : ce qui lance chaque tâche (horloge ou événement), son prochain passage dans le fuseau de l'application, ses tours, le niveau et le modèle des réglages, et sa semaine ; une application qui ne déclare rien le lit simplement. | `AdminPagesTest::testTheTasksTabShowsWhatLaunchesEachTaskItsNextPassItsTurnsItsModelAndItsWeek`, `AdminPagesTest::testWithoutDeclaredTasksTheTasksTabSaysSoSimply`, `TimingTest::testTheNextPassIsReadInTheZoneOfTheApplication` |
+| 20/12/2026 | Une expression cron se dit avec des mots de tous les jours. | `TimingTest::testACronExpressionIsSaidInEverydayWords` |
+| 20/12/2026 | Une application vérifie par un test que ses tâches déclarées collent à sa crontab et à ses messages ; chaque écart est une phrase, et une tâche que le paquet fait passer ne garde pas sa ligne de crontab. | `TaskCheckTest::testEachGapWithTheCrontabIsSaid`, `TaskCheckTest::testATaskPassedByTheBundleMustLeaveTheCrontab`, `TaskCheckTest::testEachMessageOfTheApplicationIsDeclaredOrSaidWithoutAi` |
+| 20/12/2026 | Une déclaration qui cloche (en double, d'un autre usage, cron illisible, exécutant sans tâche ou sans horloge) est dite en tête de l'onglet, sans empêcher l'application de démarrer. | `TaskBookTest::testATaskDeclaredTwiceCountsOnceAndTheFaultIsSaid`, `TaskBookTest::testATaskOfAnotherPurposeEnumAndARunnerWithoutClockAreFaults` |
+| 20/12/2026 | Une tâche posée par l'assistant est toujours celle de la personne de la réponse : le compte vient du contexte, jamais du modèle. | `ScheduleTaskToolTest::testTheAccountComesFromTheAnswerAndNeverFromTheModel` |
+| 20/12/2026 | Une tâche posée reste bornée : tant par personne sur vingt-quatre heures, tant en cours, pas plus souvent que l'intervalle le plus court, ni dans le passé, ni à plus d'un an ; chaque passage tombe sous les limites de dépense. | `ScheduleTaskToolTest::testAPersonPostsOnlySoManyTasksADayAndHasOnlySoManyRunning`, `ScheduleTaskToolTest::testATimeThatIsPastTooFarOrTooOftenIsRefused` |
+| 20/12/2026 | Une tâche qui passe le fait au nom de sa personne, en lecture seule : elle ne voit jamais l'outil qui pose une tâche, et ne peut donc pas en poser en boucle. | `ScheduleTaskToolTest::testATaskThatPassesInTheBackgroundDoesNotSeeTheTool`, `DueTasksTest::testAPassingTaskCanOnlyReadAndNeverSeesTheToolThatPostsATask` |
+| 20/12/2026 | Un secret repéré dans une tâche posée n'est gardé que masqué. | `ScheduleTaskToolTest::testASecretInTheInstructionIsKeptHidden` |
+| 20/12/2026 | Une tâche ne part jamais en double : elle est prise avant de partir, et une tâche prise puis interrompue ne repart pas. Deux passages ne se chevauchent pas. | `DueTasksTest::testAOneOffTaskPassesOnlyOnceEvenWhenTheCommandRunsTwice`, `BundleTest::testTheCommandThatRunsWhatIsDueStopsWhenAnotherRunHoldsTheLock` |
+| 20/12/2026 | Les passages manqués ne se rattrapent pas un à un : un seul passage, puis la grille reprend ; une tâche déclarée qui n'a jamais passé ne part pas pour un créneau vieux de plus de deux minutes. | `DueTasksTest::testARepeatedTaskMovesToItsNextTimeAndSkipsTheMissedOnes`, `DueTasksTest::testADeclaredTaskWithARunnerPassesOncePerSlotAndNeverForAnOldSlot` |
+| 20/12/2026 | Ce que dit une tâche arrive dans la conversation où elle a été posée, et jamais dans celle d'une autre personne ; à défaut, dans une conversation neuve. | `DueTasksTest::testWhatATaskSaysArrivesInItsConversationAndOtherwiseInANewOne`, `DueTasksTest::testATaskNeverWritesInTheConversationOfAnotherPerson` |
+| 20/12/2026 | Une tâche posée s'arrête d'un geste, avec le jeton du formulaire : dans les pages de suivi pour toutes, sur sa page pour la personne, qui n'arrête et ne voit que les siennes. Une tâche arrêtée ne passe plus. | `AdminPagesTest::testATaskPostedByTheAssistantShowsWhoPostedItAndStopsInOneGestureWithTheFormToken`, `ChatPagesTest::testAPersonSeesTheTasksTheAssistantPostedForHerAndStopsThemButNeverThoseOfAnother`, `DueTasksTest::testAStoppedTaskNoLongerPasses` |
+
 ## Les tables
 
 | Date | Règle | Test |
