@@ -628,7 +628,7 @@ final class SynapseBundle extends AbstractBundle
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
 
-        $this->loadAgent($config, $services, $clock);
+        $this->loadAgent($config, $services, $clock, $builder);
 
         if ($config['mcp_oauth']['enabled']) {
             $this->loadOauth($config['mcp_oauth'], $config['chat']['layout'], $services);
@@ -798,9 +798,9 @@ final class SynapseBundle extends AbstractBundle
     /**
      * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
-    private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock, ContainerBuilder $builder): void
     {
-        $servers = self::remoteServers($config['mcp_clients'], $config['tool_places']);
+        $servers = self::remoteServers($config['mcp_clients'], $config['tool_places'], static fn (string $value): bool => $builder->resolveEnvPlaceholders($value, '%%env(%s)%%') === $value);
 
         $services->set('synapse.tool_access.permission', PermissionToolAccess::class)
             ->args([
@@ -1387,16 +1387,20 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * Les serveurs MCP distants, par leur nom, une fois vérifiés : un nom, une adresse ou un
-     * préfixe mal formé, deux préfixes qui se confondent, l'endroit « mcp », ou un serveur placé
+     * Les serveurs MCP distants, par leur nom, une fois vérifiés : un nom, une adresse écrite en
+     * toutes lettres ou un préfixe mal formé, deux préfixes qui se confondent, l'endroit « mcp », ou un serveur placé
      * nulle part alors que l'application place ses outils empêchent l'application de démarrer.
      *
      * @param array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}> $clients
      * @param array<string, list<string>>                                                                                                                                 $toolPlaces
      *
+     * Une adresse tirée de l'environnement ne se connaît qu'à l'exécution : le client la vérifie
+     * alors, au premier échange
+     * @param \Closure(string): bool $literal si une valeur est écrite en toutes lettres, sans variable d'environnement
+     *
      * @return array<string, RemoteServer>
      */
-    private static function remoteServers(array $clients, array $toolPlaces): array
+    private static function remoteServers(array $clients, array $toolPlaces, \Closure $literal): array
     {
         $servers = [];
         $faults = [];
@@ -1409,7 +1413,7 @@ final class SynapseBundle extends AbstractBundle
                 $faults[] = \sprintf('« %s » : un serveur se nomme en lettres minuscules, chiffres et « _ », 32 au plus, en commençant par une lettre.', $name);
             }
 
-            if (1 !== preg_match('#^https?://[^\s/]+#', $client['url'])) {
+            if ($literal($client['url']) && !McpHttpClient::reachable($client['url'])) {
                 $faults[] = \sprintf('« %s » : son adresse doit commencer par https:// (ou http://).', $name);
             }
 

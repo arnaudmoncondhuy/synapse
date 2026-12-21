@@ -749,6 +749,22 @@ final class BundleTest extends TestCase
         self::assertSame(['look_up', 'server:budget'], $this->service('test.tool_places', ToolPlaces::class)->in('assistant'));
     }
 
+    public function testARemoteMcpServerWhoseAddressComesFromTheEnvironmentStartsAndAnUnusableAddressLeavesItAbsent(): void
+    {
+        $_SERVER['SYNAPSE_TEST_BUDGET_URL'] = 'ftp://budget.example/mcp';
+
+        try {
+            $this->kernel = new SynapseTestKernel(['mcp_clients' => ['budget' => ['url' => '%env(SYNAPSE_TEST_BUDGET_URL)%', 'permission' => 'anyone']]]);
+            $this->kernel->boot();
+
+            $tools = $this->service('test.toolbox', ToolboxInterface::class)->getTools();
+
+            self::assertSame([], array_values(array_filter(array_map(static fn ($tool): string => $tool->getName(), $tools), static fn (string $name): bool => str_starts_with($name, 'budget_'))), 'une adresse ni https ni http laisse le serveur absent, comme une panne');
+        } finally {
+            unset($_SERVER['SYNAPSE_TEST_BUDGET_URL']);
+        }
+    }
+
     public function testEveryToolIsPlacedSomewhereAndEveryPlacedNameIsATool(): void
     {
         foreach ([

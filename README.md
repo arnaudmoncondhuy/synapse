@@ -1345,6 +1345,10 @@ synapse:
     # mcp_credentials: App\Mcp\McpKeys           # par défaut, le service nommé McpServerCredentials
 ```
 
+Une adresse écrite en toutes lettres se vérifie au démarrage ; une adresse tirée de
+l'environnement se vérifie au premier échange : ni https:// ni http://, le serveur est absent,
+avec un avertissement au journal, comme un serveur en panne (0.17.1).
+
 Le paquet ne garde aucun secret : à chaque échange, il demande à l'application les en-têtes qui
 ouvrent le serveur pour la personne de la réponse, par un service qui implémente
 `ArnaudMoncondhuy\Synapse\McpServerCredentials`. Il rend nul quand cette personne n'y a pas accès :

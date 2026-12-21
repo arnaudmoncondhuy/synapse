@@ -37,6 +37,14 @@ final class McpHttpClient
     }
 
     /**
+     * Si cette adresse est une adresse HTTP que le client sait appeler.
+     */
+    public static function reachable(string $url): bool
+    {
+        return 1 === preg_match('#^https?://[^\s/]+#', $url);
+    }
+
+    /**
      * Les outils du serveur, tels qu'il les décrit.
      *
      * @param array<string, string> $headers
@@ -172,6 +180,10 @@ final class McpHttpClient
      */
     private function post(RemoteServer $server, array $headers, ?string $session, string $protocol, array $message): ResponseInterface
     {
+        if (!self::reachable($server->url)) {
+            throw new McpClientFailure(\sprintf('L\'adresse du serveur MCP « %s » ne commence ni par https:// ni par http:// : il n\'est pas appelé.', $server->name));
+        }
+
         $sent = ['Accept' => 'application/json, text/event-stream', 'Content-Type' => 'application/json', 'MCP-Protocol-Version' => $protocol, ...$headers];
 
         if (null !== $session) {

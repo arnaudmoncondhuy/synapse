@@ -175,6 +175,15 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertContains('budget_read_month', array_map(static fn ($tool): string => $tool->getName(), $toolbox->getTools()), 'il est relu peu après');
     }
 
+    public function testAnAddressThatIsNeitherHttpsNorHttpLeavesTheServerAbsentWithAWarningAndNothingLeaves(): void
+    {
+        $toolbox = $this->toolbox(url: 'ftp://budget.example/mcp');
+
+        self::assertSame(['look_up', 'take_message'], array_map(static fn ($tool): string => $tool->getName(), $toolbox->getTools()));
+        self::assertSame([], $this->requests);
+        self::assertStringContainsString('ne commence ni par https:// ni par http://', $this->warnings[0]);
+    }
+
     public function testACallThatFailsIsToldToTheModelInASentenceWithoutItsTechnicalDetail(): void
     {
         $toolbox = $this->toolbox();
@@ -253,11 +262,11 @@ final class RemoteMcpToolsTest extends TestCase
     /**
      * Les outils, demandés pendant une réponse faite pour ce compte.
      */
-    private function toolbox(string $account = 'anne'): ToolboxInterface
+    private function toolbox(string $account = 'anne', string $url = 'https://budget.example/mcp'): ToolboxInterface
     {
         $scope = new RunScope();
 
-        return new class($this->remote($scope), $scope, $account) implements ToolboxInterface {
+        return new class($this->remote($scope, $url), $scope, $account) implements ToolboxInterface {
             public function __construct(private readonly RemoteMcpToolbox $inner, private readonly RunScope $scope, private readonly string $account)
             {
             }
@@ -274,7 +283,7 @@ final class RemoteMcpToolsTest extends TestCase
         };
     }
 
-    private function remote(RunScope $scope): RemoteMcpToolbox
+    private function remote(RunScope $scope, string $url = 'https://budget.example/mcp'): RemoteMcpToolbox
     {
         $credentials = new class implements McpServerCredentials {
             public function headers(string $server, ?string $account): ?array
@@ -318,7 +327,7 @@ final class RemoteMcpToolsTest extends TestCase
         return new RemoteMcpToolbox(
             new Toolbox([new LookUpTool(), new TakeMessageTool()]),
             new McpHttpClient(new MockHttpClient($this->serve(...), 'https://budget.example')),
-            [new RemoteServer('budget', 'https://budget.example/mcp', 'Budget', 'budget_')],
+            [new RemoteServer('budget', $url, 'Budget', 'budget_')],
             $credentials,
             $scope,
             $calls,
