@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
@@ -173,6 +174,51 @@ final readonly class DoctrineConversations implements Conversations
         }
 
         return array_values(array_map($this->row(...), $select->fetchAllAssociative()));
+    }
+
+    public function findConversations(?string $account, ConversationQuery $query): array
+    {
+        $select = $this->select();
+
+        if (null === $account) {
+            $select->where('account IS NULL');
+        } else {
+            $select->where('account = :account')->setParameter('account', $account);
+        }
+
+        if (ThreadState::Kept === $query->threads) {
+            $select->andWhere('trashed_at IS NULL');
+        } elseif (ThreadState::Trashed === $query->threads) {
+            $select->andWhere('trashed_at IS NOT NULL');
+        }
+
+        if (null !== $query->subject) {
+            $select->andWhere('subject = :subject')->setParameter('subject', $query->subject);
+        }
+
+        if ($query->withoutSubject) {
+            $select->andWhere('subject IS NULL');
+        }
+
+        if (null !== $query->trashedBefore) {
+            $select->andWhere('trashed_at IS NOT NULL')->andWhere('trashed_at < :trashed_before')->setParameter('trashed_before', $query->trashedBefore, Types::DATETIME_IMMUTABLE);
+        }
+
+        if (null !== $query->purpose) {
+            $select->andWhere('purpose = :purpose')->setParameter('purpose', $query->purpose);
+        }
+
+        if ($query->mainFirst) {
+            $select->addOrderBy('main', 'DESC');
+        }
+
+        $select->addOrderBy(ThreadState::Trashed === $query->threads ? 'trashed_at' : 'last_active_at', 'DESC')->addOrderBy('id', 'DESC');
+
+        if (null !== $query->limit) {
+            $select->setMaxResults($query->limit);
+        }
+
+        return array_values(array_map($this->conversation(...), $select->fetchAllAssociative()));
     }
 
     public function replaceData(string $message, array $data): bool

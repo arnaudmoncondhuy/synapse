@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
+use ArnaudMoncondhuy\Synapse\Agent\Trial\FieldExpectation;
+use ArnaudMoncondhuy\Synapse\Agent\Trial\FormattedBench;
+use ArnaudMoncondhuy\Synapse\Agent\Trial\FormattedCase;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\TrialCase;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\TrialRun;
 use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\TrialCall;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -36,6 +40,21 @@ use Symfony\Component\Yaml\Yaml;
  *         outils_sans: [close_record]
  *         reponse: Il attend la relance du client.
  *
+ * Un appel à format fixe se joue aussi, et se juge champ par champ, sans IA : un appel de
+ * l'application ({@see TrialCall}), par son nom et ce qu'il reçoit,
+ *
+ *     - nom: Une note datée
+ *       appel: lire_note
+ *       entree: {texte: Rappeler le garage vendredi}
+ *       attendu:
+ *         champs:
+ *           titre: {contient: [garage], sans: [vendredi]}
+ *           echeance: {au_plus: +7 days, vide: false}
+ *
+ * ou un appel écrit dans le cas, par un usage, une consigne, un message et le schéma JSON de la
+ * réponse (`format`). Un champ attendu vaut une valeur, ou dit `egal`, `contient`, `sans`,
+ * `au_plus`, `au_moins` (une date, relative ou non, ou un nombre) et `vide`.
+ *
  * Chaque appel coûte : le total s'affiche à la fin.
  */
 #[AsCommand(name: 'synapse:bench', description: 'Joue un banc d\'essai de l\'assistant, écrit en YAML, contre la vraie IA.')]
@@ -45,6 +64,10 @@ final class BenchCommand extends Command
 
     private const array EXPECTATIONS = ['dit', 'ne_dit_pas', 'outils', 'outils_sans', 'reponse'];
 
+    private const array FORMATTED_KEYS = ['nom', 'appel', 'entree', 'usage', 'message', 'consigne', 'format', 'attendu'];
+
+    private const array FIELD_CHECKS = ['egal', 'contient', 'sans', 'au_plus', 'au_moins', 'vide'];
+
     /**
      * @param class-string<Purpose&\BackedEnum> $purposes
      */
@@ -52,6 +75,7 @@ final class BenchCommand extends Command
         private readonly Bench $bench,
         private readonly SettingsStore $settings,
         private readonly string $purposes,
+        private readonly ?FormattedBench $formatted = null,
     ) {
         parent::__construct();
     }
@@ -61,11 +85,11 @@ final class BenchCommand extends Command
      *
      * @param class-string<Purpose&\BackedEnum> $purposes
      *
-     * @return list<TrialCase>
+     * @return list<TrialCase|FormattedCase>
      */
     public static function casesIn(string $yaml, string $purposes): array
     {
-        $raw = Yaml::parse($yaml);
+        $raw = Yaml::parse($yaml, Yaml::PARSE_DATETIME);
 
         if (!\is_array($raw) || !array_is_list($raw) || [] === $raw) {
             throw new \UnexpectedValueException('Le banc d\'essai est une liste de cas.');
@@ -75,6 +99,12 @@ final class BenchCommand extends Command
 
         foreach ($raw as $index => $case) {
             $name = \is_array($case) && \is_string($case['nom'] ?? null) ? $case['nom'] : 'cas '.($index + 1);
+
+            if (\is_array($case) && (isset($case['appel']) || isset($case['format']))) {
+                $cases[] = self::formattedCase($case, $name, $purposes);
+
+                continue;
+            }
 
             if (!\is_array($case) || [] !== array_diff(array_keys($case), self::KEYS) || !\is_string($case['message'] ?? null)) {
                 throw new \UnexpectedValueException(\sprintf('« %s » : un cas a un nom, un usage, un message, et seulement les clés %s.', $name, implode(', ', self::KEYS)));
@@ -111,6 +141,96 @@ final class BenchCommand extends Command
         }
 
         return $cases;
+    }
+
+    /**
+     * @param array<mixed>                      $case
+     * @param class-string<Purpose&\BackedEnum> $purposes
+     */
+    private static function formattedCase(array $case, string $name, string $purposes): FormattedCase
+    {
+        if ([] !== array_diff(array_keys($case), self::FORMATTED_KEYS)) {
+            throw new \UnexpectedValueException(\sprintf('« %s » : un cas à format fixe ne connaît que les clés %s.', $name, implode(', ', self::FORMATTED_KEYS)));
+        }
+
+        $expected = $case['attendu'] ?? null;
+        $fields = \is_array($expected) && [] === array_diff(array_keys($expected), ['champs']) ? ($expected['champs'] ?? null) : null;
+
+        if (!\is_array($fields) || [] === $fields) {
+            throw new \UnexpectedValueException(\sprintf('« %s » : « attendu » d\'un cas à format fixe ne connaît que « champs », la valeur attendue de chaque champ.', $name));
+        }
+
+        $checks = [];
+
+        foreach ($fields as $field => $check) {
+            if (\is_array($check) && [] !== array_diff(array_keys($check), self::FIELD_CHECKS)) {
+                throw new \UnexpectedValueException(\sprintf('« %s » : le champ « %s » ne se juge que par %s.', $name, $field, implode(', ', self::FIELD_CHECKS)));
+            }
+
+            $checks[] = \is_array($check)
+                ? new FieldExpectation(
+                    (string) $field,
+                    self::bound($check['egal'] ?? null),
+                    self::words($check['contient'] ?? []),
+                    self::words($check['sans'] ?? []),
+                    self::bound($check['au_plus'] ?? null),
+                    self::bound($check['au_moins'] ?? null),
+                    \is_bool($check['vide'] ?? null) ? $check['vide'] : null,
+                )
+                : new FieldExpectation((string) $field, self::bound($check), empty: null === $check ? true : null);
+        }
+
+        $purpose = null;
+
+        if (!isset($case['appel'])) {
+            $purpose = $purposes::tryFrom(\is_string($case['usage'] ?? null) ? $case['usage'] : '');
+
+            if (!$purpose instanceof Purpose || !\is_array($case['format']) || !\is_string($case['message'] ?? null)) {
+                throw new \UnexpectedValueException(\sprintf('« %s » : un appel écrit dans le cas a un usage de l\'application, un message et un format (le schéma JSON de la réponse).', $name));
+            }
+        }
+
+        $input = self::plain($case['entree'] ?? []);
+
+        try {
+            return new FormattedCase(
+                $name,
+                $checks,
+                isset($case['appel']) ? (string) $case['appel'] : null,
+                \is_array($input) ? array_combine(array_map(strval(...), array_keys($input)), array_values($input)) : [],
+                $purpose,
+                \is_string($case['consigne'] ?? null) ? $case['consigne'] : '',
+                \is_string($case['message'] ?? null) ? $case['message'] : '',
+                isset($case['appel']) || !\is_array($case['format']) ? null : array_combine(array_map(strval(...), array_keys($case['format'])), array_values($case['format'])),
+            );
+        } catch (\InvalidArgumentException $wrong) {
+            throw new \UnexpectedValueException($wrong->getMessage(), previous: $wrong);
+        }
+    }
+
+    /**
+     * Ce que reçoit un appel, ses dates en texte (« 2026-12-25 »).
+     */
+    private static function plain(mixed $value): mixed
+    {
+        return match (true) {
+            $value instanceof \DateTimeInterface => $value->format('Y-m-d'),
+            \is_array($value) => array_map(self::plain(...), $value),
+            default => $value,
+        };
+    }
+
+    /**
+     * Une valeur attendue, en texte : une date écrite sans guillemets se lit comme une date.
+     */
+    private static function bound(mixed $value): ?string
+    {
+        return match (true) {
+            $value instanceof \DateTimeInterface => $value->format('Y-m-d'),
+            \is_bool($value) => $value ? 'true' : 'false',
+            \is_scalar($value) => (string) $value,
+            default => null,
+        };
     }
 
     /**
@@ -172,7 +292,16 @@ final class BenchCommand extends Command
         $only = $input->getOption('cas');
 
         if (\is_string($only)) {
-            $cases = array_values(array_filter($cases, static fn (TrialCase $case): bool => str_contains(mb_strtolower($case->name), mb_strtolower($only))));
+            $cases = array_values(array_filter($cases, static fn (TrialCase|FormattedCase $case): bool => str_contains(mb_strtolower($case->name), mb_strtolower($only))));
+        }
+
+        $assistantCases = array_values(array_filter($cases, static fn (TrialCase|FormattedCase $case): bool => $case instanceof TrialCase));
+        $formattedCases = array_values(array_filter($cases, static fn (TrialCase|FormattedCase $case): bool => $case instanceof FormattedCase));
+
+        if ([] !== $formattedCases && null === $this->formatted) {
+            $output->writeln('<error>Ce banc joue des appels à format fixe, que l\'application n\'offre pas.</error>');
+
+            return Command::FAILURE;
         }
 
         /** @var list<string> $asked */
@@ -186,7 +315,11 @@ final class BenchCommand extends Command
             return Command::FAILURE;
         }
 
-        $runs = $this->bench->play($cases, [] === $asked ? [null] : $asked);
+        $models = [] === $asked ? [null] : $asked;
+        $runs = [
+            ...([] === $assistantCases ? [] : $this->bench->play($assistantCases, $models)),
+            ...([] === $formattedCases ? [] : $this->formatted->play($formattedCases, $models)),
+        ];
         $currency = $settings->exchange->reference ?? Currency::Usd;
 
         foreach ($runs as $run) {
@@ -214,7 +347,9 @@ final class BenchCommand extends Command
      */
     private static function words(mixed $value): array
     {
-        return \is_array($value) ? array_values(array_map(strval(...), array_filter($value, \is_scalar(...)))) : (\is_string($value) ? [$value] : []);
+        $value = \is_array($value) ? $value : [$value];
+
+        return array_values(array_filter(array_map(self::bound(...), $value), \is_string(...)));
     }
 
     private static function cell(string $text): string

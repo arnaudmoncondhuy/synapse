@@ -50,7 +50,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (`find_free_slots`), création d'image (`generate_image`), recherche sur internet qui ne reçoit
   que ses propres mots (`search_web`), relecture d'une pièce jointe que
   l'historique ne montre plus (`read_attachment`), sous-tâche confiée à un aide (`delegate`,
-  voir « Les aides ») ; un outil remet un fichier au modèle en
+  voir « Les aides »), question laissée pour plus tard, hors de la discussion (`leave_question`) ; un outil remet un fichier au modèle en
   répondant `Agent\ToolFiles` ; la recherche sur internet et la
   lecture de page se demandent au fournisseur (`Capability`).
 - **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation`,
@@ -81,10 +81,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (table `synapse_kept_word`) ou se tait, sous des bornes que le paquet tient (la nuit, l'écart entre
   deux regards, les mots du jour, le plafond de la personne, les mains prêtées). Chaque passage
   s'écrit au journal des initiatives (`synapse_initiative`). Voir « Les réveils ».
+- **Ce que l'application appelle elle-même** : le texte d'un PDF tiré sans IA (`FileText`), la
+  transcription d'un son (`Agent\Transcriber`), la file des questions laissées à la personne
+  (`Agent\QuestionQueue`), le recalcul unique après une rafale (`Bursts`), qui a fixé chaque champ
+  (`FieldOrigins`, `Agent\Authorship`) et le suivi des agents du serveur MCP
+  (`Bridge\Mcp\AgentWatch`). Voir « Ce que l'application appelle elle-même ».
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
   `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`, `Testing\InMemoryInitiatives`,
-  `Testing\InMemoryKeptWords`),
+  `Testing\InMemoryKeptWords`, `Testing\InMemoryQuestions`, `Testing\InMemoryBursts`,
+  `Testing\InMemoryMcpAgents`, et `Testing\TinyPdf` pour écrire un PDF d'essai),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
 ## Brancher le paquet
@@ -291,6 +297,22 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 
    Une application qui implémente elle-même `Initiatives` lui ajoute `since()`, `lastLooked()` et
    `lastSeen()`.
+
+   La 0.22 ajoute trois tables, dont seule une application qui s'en sert a besoin :
+   `synapse_question` (les questions laissées aux personnes), `synapse_burst` (les rafales en
+   cours) et `synapse_mcp_agent_address` (les adresses des agents du serveur MCP). Pour
+   PostgreSQL :
+
+   ```sql
+   CREATE TABLE synapse_question (account VARCHAR(190) NOT NULL, text TEXT NOT NULL, asked_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, choices JSON NOT NULL, subject VARCHAR(190) DEFAULT NULL, reason VARCHAR(300) DEFAULT NULL, later_until TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, answer TEXT DEFAULT NULL, closed_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, closed_as VARCHAR(16) DEFAULT NULL, closed_why VARCHAR(300) DEFAULT NULL, id UUID NOT NULL, PRIMARY KEY (id));
+   CREATE INDEX synapse_question_account_closed_at ON synapse_question (account, closed_at);
+   CREATE INDEX synapse_question_account_asked_at ON synapse_question (account, asked_at);
+   CREATE TABLE synapse_burst (ticket VARCHAR(64) NOT NULL, started_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, requested_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, burst_key VARCHAR(190) NOT NULL, PRIMARY KEY (burst_key));
+   CREATE TABLE synapse_mcp_agent_address (account VARCHAR(190) DEFAULT NULL, first_seen_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, last_seen_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, agent VARCHAR(190) NOT NULL, address VARCHAR(64) NOT NULL, PRIMARY KEY (agent, address));
+   CREATE INDEX synapse_mcp_agent_address_last_seen_at ON synapse_mcp_agent_address (last_seen_at);
+   ```
+
+   Une application qui implémente elle-même `Conversations` lui ajoute `findConversations()`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -990,6 +1012,26 @@ jouent pas (`%` et `_` sont des lettres) ; la casse suit la base — exacte en P
 mémoire. Les messages se rangent par moment d'écriture, puis par fil et par place. Une application
 qui implémente elle-même `Conversations` lui ajoute `findMessages()` et `replaceData()`.
 
+### Chercher des fils sur toutes les fiches
+
+`Chat::findConversations($compte, new ConversationQuery(...))` rend les fils du compte sur toutes
+ses fiches à la fois (`latest()` et `search()` n'en lisent qu'une) :
+
+```php
+$chat->findConversations($compte, new ConversationQuery(
+    threads: ThreadState::Kept,        // hors corbeille (défaut), Trashed, ou Any
+    subject: null,                     // ceux d'une fiche
+    withoutSubject: false,             // ou ceux sans fiche
+    trashedBefore: null,               // jetés avant ce moment (exclu)
+    purpose: null,                     // ceux d'un usage
+    mainFirst: true,                   // le fil principal d'abord
+    limit: 20,                         // au plus tant de fils
+));
+```
+
+Ils se rangent du plus récemment actif au plus ancien, puis par identifiant décroissant ; ceux de
+la corbeille (`Trashed`), du dernier jeté au premier.
+
 ### Ce qui change sous l'application
 
 Avec un répartiteur d'événements (celui de Symfony, `event_dispatcher`, s'il existe), `Chat`
@@ -1551,6 +1593,104 @@ avant de partir : elle ne part jamais en double. Une tâche prise puis interromp
 repart pas — une fois de moins plutôt qu'une fois de trop. Les passages manqués pendant un arrêt ne
 se rattrapent pas un à un : un seul passage, puis la grille reprend.
 
+## Ce que l'application appelle elle-même
+
+Six pièces que l'application branche là où elle en a besoin, hors de la discussion.
+
+### Le texte d'un fichier, sans IA
+
+`FileText::of($octets, $format)` rend le texte d'un PDF qui en porte, ou d'un fichier `text/*`
+(passé en UTF-8 s'il était en Windows-1252), nettoyé et coupé ; rien pour un PDF scanné ou un autre
+format. Le PDF se lit par `pdftotext` (poppler, avec `symfony/process`) dans un processus à part :
+sans l'environnement de l'application (aucune clé ne s'y lit), sous un compte sans droits quand le
+serveur tourne en root, borné en pages, en caractères et en secondes.
+
+```yaml
+synapse:
+    file_text:
+        pages: 30        # pages lues au plus
+        length: 30000    # caractères gardés au plus
+        seconds: 5       # durée la plus longue
+        chat: false      # vrai : un PDF joint à la discussion part au modèle en texte
+        # service: …     # un autre lecteur (FileText) à la place de pdftotext
+```
+
+Avec `chat: true`, un PDF joint à la discussion (fenêtre ou API) dont du texte se tire part au
+modèle en texte, sous son nom ; le fichier, lui, se garde tel quel avec le message.
+
+### La transcription d'un son
+
+`Agent\Transcriber::transcribe($audio, $contexte)` écrit mot pour mot ce que dit un vocal. L'appel
+passe par la porte sous l'usage que nomme `synapse.transcription_purpose` (un rôle de texte dont les
+besoins disent `audio`) : il se compte au journal et tombe sous les plafonds. Il rend un
+`Transcript` (texte, modèle, jetons), ou rien quand rien ne se comprend.
+
+### Les questions laissées à la personne
+
+`Agent\QuestionQueue` tient les questions posées hors de la discussion, à montrer quand la personne
+passe. Une seule attend à la fois par personne (`questions.open`), remises à plus tard comprises ;
+une question déjà posée (même aux accents, à la ponctuation ou aux petits mots près) ne se repose
+pas ; aucune ne demande un code ou un mot de passe ; elle tient en 500 caractères, avec deux à
+quatre réponses toutes faites ou aucune. Elle expire après `questions.expire_days` jours.
+
+```php
+$question = $queue->ask($compte, 'Le garage, c\'est celui de la rue Haute ?', ['Oui', 'Non'], subject: 'note:12', reason: 'Pour ranger la note.');
+$queue->shown($compte);              // celles à montrer maintenant
+$queue->answer($compte, $id, 'Oui'); // une seule fois, et seulement pour sa personne
+$queue->postpone($compte, $id, $demain);
+$queue->dismiss($compte, $id);
+$queue->withdraw($id, 'La note est faite.');
+```
+
+`ask()` lève `QuestionRefused` quand la question ne se pose pas, et dit pourquoi ; `refusal()` le
+dit sans poser. Ce que l'application pose seule se compte comme le geste `leave_question`, que les
+limites bornent (`ceilings.gestures.leave_question`). L'outil commun `leave_question` laisse
+l'assistant en poser une pour la personne de la réponse.
+
+### Le recalcul unique après une rafale
+
+Quand dix changements arrivent coup sur coup, `Bridge\Messenger\BurstDispatcher` fait faire le
+travail une seule fois, par le dernier message, après un temps de calme :
+
+```php
+$bursts->dispatch(new RecalculerLaJournee($compte), key: 'journee:'.$compte, seconds: 30, longest: 300);
+```
+
+Le message part vers un transport asynchrone qui sait attendre ; seul le dernier d'une même clé est
+traité. Une rafale qui dure plus de `longest` secondes laisse passer un message en route. Un
+message redonné après un échec passe toujours. Il faut ajouter le middleware au bus :
+
+```yaml
+framework:
+    messenger:
+        buses:
+            messenger.bus.default:
+                middleware:
+                    - ArnaudMoncondhuy\Synapse\Bridge\Messenger\BurstMiddleware
+```
+
+### Qui a fixé quoi
+
+`FieldOrigins` garde, champ par champ, qui l'a fixé : la personne (`SetBy::Person`), l'assistant
+(`SetBy::Assistant`) ou un service relié (`SetBy::Connector`). L'application la range où elle veut
+(`toArray()`, `fromArray()`), avec ses propres mots déjà en base. La règle,
+`mayWrite($champ, $qui, $vide)` : l'assistant n'écrit un champ que s'il l'a fixé lui-même, ou s'il
+est vide et que personne ne l'a fixé ; ce que la personne ou un service a fixé, même vide, il n'y
+touche pas. La personne et un service relié écrivent toujours.
+
+`Agent\Authorship::current()` dit qui agit : un service relié pendant un appel du serveur MCP,
+l'assistant pendant une réponse, la personne sinon. Un même outil sert donc les trois sans le
+savoir.
+
+### Les agents du serveur MCP
+
+À chaque appel du serveur MCP, `Bridge\Mcp\AgentWatch` note l'agent (le client OAuth du jeton, ou
+ce que dit un service `McpCallAgent` de l'application), son adresse et l'heure (table
+`synapse_mcp_agent_address`). `McpAgents::latest()` rend le dernier passage de chaque agent. Un
+agent connu qui appelle d'une adresse nouvelle prévient : un avertissement au journal, et le
+service `McpAgentAlerts` de l'application s'il existe (une notification). Son premier appel ne
+prévient pas. Une adresse s'oublie après `mcp_agents.days` jours sans passage (90 par défaut).
+
 ## Les consignes du serveur MCP
 
 Un agent lit à la connexion ce que le serveur dit de lui-même. L'application écrit son texte sous
@@ -1855,7 +1995,7 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
-| `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Présente quand `symfony/yaml` est installé. |
+| `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : les tâches posées par l'assistant, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots gardés dont l'heure est venue (`--reveil` pour un seul, `--force` sans attendre son heure, ni la journée, ni l'écart, ni du neuf) ; à lancer chaque minute, ou à intervalle régulier, par le planificateur du serveur. |
 | `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |
@@ -1888,6 +2028,27 @@ donc aux données. Un modèle nommé par `--modele` est le seul essayé, sans re
 s'il est servi dans la zone de l'usage. `reponse` demande un juge : l'usage que nomme
 `bench.judge_purpose` lit la réponse contre l'attendu. Chaque passage s'écrit au journal des
 appels ; le coût total s'affiche à la fin.
+
+Un cas peut aussi essayer un **appel à format fixe** de l'application, celui qui rend des champs
+(une note lue, un mail trié) plutôt qu'une réponse. L'application le déclare en implémentant
+`TrialCall` (`name()`, et `call($entree, $contexte)` qui rend les champs ou rien) ; le service est
+pris tout seul. Le cas nomme l'appel et ce qu'il reçoit, et juge chaque champ, sans IA :
+
+```yaml
+- nom: Une note datée
+  appel: read_note
+  entree: {text: "Rappeler le garage, le 2026-12-24"}
+  attendu:
+    champs:
+      title: {contient: [garage], sans: [rappeler]}
+      due: {au_plus: 2026-12-31, vide: false}
+      kind: appel      # égal à
+      place: ~         # vide
+```
+
+Un cas peut écrire l'appel lui-même à la place : `usage`, `consigne`, `message` et `format` (le
+schéma JSON de la réponse). Le contexte qu'il reçoit est en répétition, avec le modèle que nomme
+`--modele`.
 
 ## Les règles
 

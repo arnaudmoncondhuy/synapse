@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Oauth;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\TokenCallAgent;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
 use Psr\Http\Message\ServerRequestFactoryInterface;
@@ -27,7 +28,8 @@ use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPasspor
  *
  * Le compte du jeton devient celui de l'appel, comme une connexion au site : les outils gardent
  * les mêmes droits. Les portées accordées se posent sur le jeton de sécurité, sous {@see SCOPES} ;
- * un jeton dont aucune portée n'est connue n'ouvre rien.
+ * un jeton dont aucune portée n'est connue n'ouvre rien. Le client qui l'a obtenu s'y pose aussi,
+ * sous {@see TokenCallAgent::CLIENT} : c'est l'agent que suit le serveur MCP.
  *
  * Le refus est un 401 dont l'en-tête désigne les métadonnées de la ressource : c'est lui qui
  * dit au client où aller demander l'accord.
@@ -85,6 +87,8 @@ final class TokenAuthenticator extends AbstractAuthenticator
 
         $passport = new SelfValidatingPassport(new UserBadge($account, $this->users->loadUserByIdentifier(...)));
         $passport->setAttribute(self::SCOPES, $scopes);
+        $client = $checked->getAttribute('oauth_client_id');
+        $passport->setAttribute(TokenCallAgent::CLIENT, \is_string($client) ? $client : null);
 
         return $passport;
     }
@@ -93,6 +97,7 @@ final class TokenAuthenticator extends AbstractAuthenticator
     {
         $token = parent::createToken($passport, $firewallName);
         $token->setAttribute(self::SCOPES, $passport->getAttribute(self::SCOPES, []));
+        $token->setAttribute(TokenCallAgent::CLIENT, $passport->getAttribute(TokenCallAgent::CLIENT));
 
         return $token;
     }

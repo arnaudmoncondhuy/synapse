@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\Authorship;
+use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
+use ArnaudMoncondhuy\Synapse\Bursts;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallTraces;
@@ -17,10 +20,12 @@ use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\FileText;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\Initiatives;
 use ArnaudMoncondhuy\Synapse\KeptWords;
+use ArnaudMoncondhuy\Synapse\McpAgents;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
@@ -287,6 +292,12 @@ final class SynapseTestKernel extends Kernel
         if ($this->withClock) {
             $services->set(ClockInterface::class, MockClock::class)->args(['2026-03-04 10:00:00']);
         }
+
+        $services->alias('test.questions', QuestionQueue::class)->public();
+        $services->alias('test.bursts', Bursts::class)->public();
+        $services->alias('test.mcp_agents', McpAgents::class)->public();
+        $services->alias('test.file_text', FileText::class)->public();
+        $services->alias('test.authorship', Authorship::class)->public();
 
         if ($this->withPlatform) {
             $container->services()

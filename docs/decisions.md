@@ -318,6 +318,7 @@ Points ouverts, à trancher plus tard :
 | 18/12/2026 | Un cas du banc d'essai n'exécute jamais un outil qui n'est pas en lecture seule, même un outil sans trace dans l'application : il reste en attente et se compte comme appelé. | `AssistantTest::testInARehearsalNoToolThatLeavesATraceRunsEvenOneThatLeavesNoneInTheApplication` |
 | 18/12/2026 | Un modèle comparé au banc est seul essayé, sans repli, et jamais hors de la zone de l'usage. | `PaceSettingsTest::testAModelNamedByTheBenchIsTriedAloneAndOnlyInsideTheZoneOfThePurpose` |
 | 18/12/2026 | Un cas mal écrit arrête le banc avant tout appel, plutôt que de passer pour réussi. | `BundleTest::testABenchCaseWrittenWrongStopsTheBenchBeforeAnyCall` |
+| 21/12/2026 | **Le banc essaie aussi les appels à format fixe de l'application** (`TrialCall`, pris tout seul) : chacun se joue en répétition, avec le modèle comparé, et se juge champ par champ sans IA (égal, contient, sans, au plus, au moins, vide) ; un appel écrit dans le cas demande son format, un appel inconnu le dit. Dans le fichier, une date écrite sans guillemets reste une date. | `FormattedBenchTest::testAFixedFormatCallOfTheApplicationIsPlayedInRehearsalAndJudgedFieldByField`, `FormattedBenchTest::testACallWrittenInTheCaseAsksForItsFormatAndAnUnknownCallSaysSo`, `FormattedBenchTest::testTheBenchFileWritesAFixedFormatCaseWithItsFieldsDatesIncluded` |
 
 ## Le garde-fou de sortie
 
@@ -555,6 +556,38 @@ Points ouverts, à trancher plus tard :
   seul le PHP le fait.
 - La recherche des fils par leurs mots (`search`) ne lit pas les données jointes des messages
   rangés depuis la 0.20 : elles vivent hors du contenu.
+
+## Ce que l'application appelle elle-même (0.22)
+
+Repris de Jarvis le 21/12/2026 pour que toute application s'en serve. Ce sont ce que fait le code
+aujourd'hui, à revoir par Arnaud.
+
+| Date | Règle | Test |
+|---|---|---|
+| 21/12/2026 | **Le texte d'un PDF qui en porte se lit sur le serveur, sans IA** (`FileText`) ; un PDF scanné ou un format qui ne se lit pas ne rend rien, un fichier de texte se lit tel quel, nettoyé et coupé. | `FileTextTest::testAPdfThatCarriesTextIsReadOnTheServerWithoutAi`, `FileTextTest::testAScannedPdfOrAFormatThatIsNotReadGivesNoText`, `FileTextTest::testATextFileIsReadAsItIsTidiedAndCut`, `ApplicationServicesTest::testTheTextOfAFileIsReadByPdftotextUnlessTheApplicationNamesAnotherReader` |
+| 21/12/2026 | **Un PDF se lit hors de l'environnement de l'application et dans ses bornes** : aucune variable (donc aucune clé) ne passe au lecteur, qui tourne sous un compte sans droits quand le serveur est root, borné en pages, en caractères et en secondes. | `FileTextTest::testAPdfIsReadWithoutTheApplicationsEnvironmentAndWithinItsBounds` |
+| 21/12/2026 | Un PDF joint à la discussion part au modèle tel quel par défaut ; quand l'application le demande (`file_text.chat`), son texte part à la place, et le fichier se garde tel quel avec le message. | `FileTextTest::testAPdfJoinedToTheChatGoesToTheModelAsTextAndTheFileIsKept`, `ApplicationServicesTest::testAPdfJoinedToTheChatGoesToTheModelAsItIsByDefault`, `ApplicationServicesTest::testAPdfJoinedToTheChatIsReadOnTheServerWhenTheApplicationAsks` |
+| 21/12/2026 | **Un son s'écrit mot pour mot par la porte**, sous l'usage nommé pour la transcription : l'appel se compte au journal et tombe sous les plafonds ; un son où rien ne se comprend ne rend rien. L'usage nommé doit savoir écouter, sinon le paquet refuse de démarrer. | `TranscriptionTest::testASoundIsWrittenWordForWordThroughTheGatewayAndCountedUnderTheTranscriptionPurpose`, `TranscriptionTest::testASoundThatSaysNothingGivesNoTranscript`, `ApplicationServicesTest::testThePurposeThatTranscribesMustListen` |
+| 21/12/2026 | **Une seule question attend la personne à la fois** (réglable), remises à plus tard comprises. | `QuestionQueueTest::testOnlyOneQuestionWaitsForAPersonAtATimePostponedOnesIncluded` |
+| 21/12/2026 | Une question déjà posée ne se repose pas, même aux accents, à la ponctuation ou aux petits mots près. | `QuestionQueueTest::testAQuestionAlreadyAskedIsNotAskedAgainEvenWithOtherPunctuationAccentsOrSmallWords` |
+| 21/12/2026 | Une question ne demande jamais un code ou un mot de passe, et reste courte (500 caractères, deux à quatre réponses toutes faites ou aucune) ; ce qui la motive se garde secrets masqués. | `QuestionQueueTest::testAQuestionNeverAsksForASecretAndStaysShort` |
+| 21/12/2026 | Ce que l'application pose seule se compte comme le geste `leave_question`, que les limites bornent ; l'outil `leave_question` pose pour la personne de la réponse et ne se compte qu'une fois. | `QuestionQueueTest::testWhatTheApplicationAsksAloneCountsAsTheLeaveQuestionGestureThatTheSettingsBound`, `QuestionQueueTest::testTheLeaveQuestionToolAsksForThePersonOfTheAnswerWithoutCountingItTwice` |
+| 21/12/2026 | **Une réponse ferme la question une seule fois, et seulement pour sa personne.** | `QuestionQueueTest::testAnAnswerClosesTheQuestionOnceAndOnlyForItsPerson`, `ApplicationServicesTest::testAQuestionLeftToAPersonIsKeptInItsTableClosedOnceAndExpired` |
+| 21/12/2026 | Une question restée trop longtemps sans réponse expire (7 jours, réglables) ; celle qui n'a plus de raison d'être se retire, avec pourquoi. | `QuestionQueueTest::testAQuestionLeftTooLongExpiresAndOneThatHasNoMoreReasonIsWithdrawn` |
+| 21/12/2026 | **Une rafale de demandes fait le travail une seule fois, par sa dernière demande**, après un temps de calme ; une rafale qui dure trop laisse passer une demande en route. | `BurstsTest::testABurstOfRequestsDoesTheWorkOnceByItsLastRequest`, `BurstsTest::testABurstThatLastsTooLongLetsOneRequestThroughOnTheWay`, `ApplicationServicesTest::testTheBurstTableLetsOnlyTheLastRequestOfABurstThrough` |
+| 21/12/2026 | Dans le bus, seul le dernier message d'une rafale est traité ; un message redonné après un échec l'est toujours. | `BurstsTest::testOnlyTheLastMessageOfABurstIsHandledAndARetryAlwaysIs` |
+| 21/12/2026 | **L'assistant n'écrit jamais un champ que la personne ou un service relié a fixé, même vide** ; il écrit ce qu'il a fixé lui-même, et un champ vide que personne n'a fixé. | `FieldOriginsTest::testTheAssistantNeverWritesWhatThePersonOrAConnectorSetEvenEmpty` |
+| 21/12/2026 | Qui a fixé chaque champ se garde chez l'application, dans les mots qu'elle a déjà en base. | `FieldOriginsTest::testTheMapIsKeptByTheApplicationInTheWordsAlreadyStored` |
+| 21/12/2026 | **Qui agit : un service relié pendant un appel du serveur MCP, l'assistant pendant une réponse, la personne sinon** ; ce qu'écrit un outil appelé par MCP est fixé par un service relié. | `FieldOriginsTest::testWhoActsIsAConnectorDuringAnMcpCallTheAssistantDuringAnAnswerAndThePersonOtherwise`, `McpAgentsTest::testAnMcpCallIsFollowedAndWhatItsToolWritesIsSetByAConnector` |
+| 21/12/2026 | **Chaque agent du serveur MCP garde son dernier passage et ses adresses ; un agent connu qui appelle d'une adresse nouvelle prévient**, son premier appel non. Une adresse s'oublie après 90 jours sans passage (réglables). | `McpAgentsTest::testAKnownAgentThatCallsFromANewAddressAlertsAndItsFirstCallDoesNot`, `ApplicationServicesTest::testTheAddressesOfEachMcpAgentAreKeptInTheirTable` |
+| 21/12/2026 | **On cherche des fils dans toutes les fiches d'un compte, d'un seul appel** (`Chat::findConversations`, `ConversationQuery`) : hors corbeille (par défaut), à la corbeille ou tous ; d'une fiche ou sans fiche, jamais les deux ; jetés avant un moment (exclu) ; d'un usage ; le fil principal d'abord ; un nombre au plus. Ils se rangent du plus récemment actif au plus ancien, ceux de la corbeille du dernier jeté au premier, puis par identifiant décroissant. En mémoire comme dans la base, la réponse est la même. | `ConversationQueryTest::testTheThreadsOfAnAccountAreFoundAcrossAllItsSubjectsByEveryCriterion`, `ConversationQueryTest::testAThreadIsAboutOneSubjectOrNoneAndASearchFindsAtLeastOne`, `ConversationSearchTest::testTheThreadsOfAnAccountAreFoundInTheDatabaseAcrossAllItsSubjectsByEveryCriterion` |
+
+Points ouverts, à trancher plus tard :
+
+- La réserve pour l'urgent existait déjà (`ceilings.reserve`, `ceilings.urgent`) : rien n'est
+  ajouté.
+- Le texte d'un PDF demande `pdftotext` sur le serveur ; sans lui, rien ne se lit et le modèle
+  reçoit le document.
 
 ## Les tables
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
+use ArnaudMoncondhuy\Synapse\Agent\Authorship;
 use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
@@ -13,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\SetBy;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Mcp\Exception\ToolCallException;
@@ -36,7 +38,8 @@ use Symfony\Component\Uid\Uuid;
  * valeurs. Un relevé qui ne s'écrit pas ne casse jamais l'appel. Un refus qu'un outil écrit pour
  * le client ({@see ToolCallException}) lui parvient tel quel ; toute autre panne se dit par
  * {@see ToolFailure}. Le compte de l'appel est celui que l'application donne ({@see McpCallAccount}),
- * ou la personne du jeton.
+ * ou la personne du jeton. Ce que l'outil écrit est fixé par un service relié ({@see Authorship}),
+ * et l'agent qui appelle est suivi ({@see AgentWatch}).
  *
  * @internal
  */
@@ -61,6 +64,8 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ?SettingsStore $settings = null,
         private ?Features $features = null,
         private ?McpCallAccount $callAccount = null,
+        private ?Authorship $authorship = null,
+        private ?AgentWatch $watch = null,
     ) {
     }
 
@@ -68,6 +73,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
     {
         $start = hrtime(true);
         $outcome = McpCall::FAILED;
+        $this->watch?->seen($this->account());
 
         try {
             if (!$this->access->allows($this->name, $this->class)) {
@@ -97,7 +103,8 @@ final readonly class McpToolHandler implements ToolHandlerInterface
                 throw new ToolCallException($call);
             }
 
-            $result = $this->tools->execute($call)->getResult();
+            $tools = $this->tools;
+            $result = null === $this->authorship ? $tools->execute($call)->getResult() : $this->authorship->during(SetBy::Connector, static fn (): mixed => $tools->execute($call)->getResult());
             $outcome = McpCall::DONE;
 
             if ($result instanceof OutsideText) {

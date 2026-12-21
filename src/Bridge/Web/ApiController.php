@@ -16,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
@@ -70,6 +71,7 @@ final readonly class ApiController
         private LoggerInterface $logger = new NullLogger(),
         private ?Speaker $speaker = null,
         private ?Features $features = null,
+        private ?FileReading $reading = null,
     ) {
     }
 
@@ -158,7 +160,7 @@ final readonly class ApiController
             $body = $this->body($request);
             $subject = self::subjectOf(self::string($body, 'subject'));
             $text = trim(self::string($body, 'message'));
-            $contents = ChatController::attachments($request, audio: true);
+            $contents = ChatController::attachments($request, audio: true, reading: $this->reading);
 
             if (\is_string($contents)) {
                 throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, $contents);

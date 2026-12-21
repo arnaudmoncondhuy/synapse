@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Testing;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 
@@ -81,6 +82,11 @@ final class InMemoryConversations implements Conversations
         }
 
         return $query->ordered($found);
+    }
+
+    public function findConversations(?string $account, ConversationQuery $query): array
+    {
+        return $query->ordered(array_values(array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && $query->matches($conversation))));
     }
 
     public function replaceData(string $message, array $data): bool

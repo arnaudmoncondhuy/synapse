@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Conversation\ReadFile;
 use ArnaudMoncondhuy\Synapse\Feature;
@@ -110,6 +111,7 @@ final readonly class ChatController
         private ?Speaker $speaker = null,
         private ?Features $features = null,
         private ClockInterface $clock = new NativeClock(),
+        private ?FileReading $reading = null,
     ) {
     }
 
@@ -200,7 +202,7 @@ final readonly class ChatController
 
         $subject = self::subjectOf($request->request->getString('subject'));
         $text = trim($request->request->getString('message'));
-        $contents = self::attachments($request);
+        $contents = self::attachments($request, reading: $this->reading);
 
         if (\is_string($contents)) {
             return self::refused($contents);
@@ -537,13 +539,14 @@ final readonly class ChatController
 
     /**
      * Les fichiers envoyés (`files[]`), chacun avec le texte que l'application en a peut-être déjà
-     * lu (`read[]`, à la même place) : il part alors au modèle à la place du fichier.
+     * lu (`read[]`, à la même place) : il part alors au modèle à la place du fichier. Sans texte
+     * donné, un PDF est lu sur le serveur quand la discussion le demande (`$reading`).
      *
      * @param bool $audio les sons sont admis aussi
      *
      * @return list<ContentInterface>|string les pièces jointes, ou la phrase qui dit pourquoi elles sont refusées
      */
-    public static function attachments(Request $request, bool $audio = false): array|string
+    public static function attachments(Request $request, bool $audio = false, ?FileReading $reading = null): array|string
     {
         $accepted = $audio ? self::ACCEPTED + self::AUDIO : self::ACCEPTED;
         $read = $request->request->all('read');
@@ -566,7 +569,7 @@ final readonly class ChatController
             // Le chemin ne sert qu'à garder le nom du fichier tel que la personne l'a choisi.
             $content = new $class((string) file_get_contents($file->getPathname()), $format, $file->getClientOriginalName());
             $text = \is_string($read[$place] ?? null) ? trim($read[$place]) : '';
-            $contents[] = '' === $text ? $content : new ReadFile($content, $text);
+            $contents[] = '' !== $text ? new ReadFile($content, $text) : ($reading?->read($content) ?? $content);
         }
 
         return $contents;

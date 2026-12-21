@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
@@ -284,6 +285,17 @@ final readonly class Chat
     public function findMessages(?string $account, MessageQuery $query): array
     {
         return $this->conversations->findMessages($account, $query);
+    }
+
+    /**
+     * Les fils de ce compte qui répondent à la recherche, sur toutes ses fiches à la fois. Seuls les
+     * fils du compte sont lus.
+     *
+     * @return list<Conversation>
+     */
+    public function findConversations(?string $account, ConversationQuery $query): array
+    {
+        return $this->conversations->findConversations($account, $query);
     }
 
     public function now(): \DateTimeImmutable

@@ -746,7 +746,7 @@ final class BundleTest extends TestCase
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'research_purpose' => 'chat', 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
     }
 
     public function testTheMcpServerReceivesTheAssistantsToolsOnlyWhenTheApplicationAsks(): void

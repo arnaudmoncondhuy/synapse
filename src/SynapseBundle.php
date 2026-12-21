@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\Authorship;
 use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
+use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
+use ArnaudMoncondhuy\Synapse\Agent\Transcriber;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
+use ArnaudMoncondhuy\Synapse\Agent\Trial\FormattedBench;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
@@ -25,6 +29,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ReindexConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineBursts;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
@@ -33,10 +38,12 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineGestures;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineKeptWords;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpAgents;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineModelRests;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineQuestions;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineScheduledTasks;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineTaskPasses;
@@ -45,18 +52,23 @@ use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\AgentWatch;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\McpHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteServer;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\TokenCallAgent;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackgroundHandler;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\BurstDispatcher;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\BurstMiddleware;
 use ArnaudMoncondhuy\Synapse\Bridge\Messenger\MessengerAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConnectorCallbacks;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
+use ArnaudMoncondhuy\Synapse\Bridge\Poppler\PopplerFileText;
 use ArnaudMoncondhuy\Synapse\Bridge\Routing\RouterLinkCheck;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
@@ -75,6 +87,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
+use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
@@ -100,6 +113,7 @@ use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
 use ArnaudMoncondhuy\Synapse\Tool\GenerateImageTool;
 use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
+use ArnaudMoncondhuy\Synapse\Tool\LeaveQuestionTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\RememberTool;
@@ -162,7 +176,7 @@ final class SynapseBundle extends AbstractBundle
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
     /** Les outils du paquet qu'une application peut proposer au modèle. */
-    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web'];
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web', 'leave_question'];
 
     public const string HELPER_TAG = 'synapse.helper';
 
@@ -173,6 +187,8 @@ final class SynapseBundle extends AbstractBundle
     public const string TASK_SHOWCASE_TAG = 'synapse.task_showcase';
 
     public const string TASK_DELIVERY_TAG = 'synapse.task_delivery';
+
+    public const string TRIAL_CALL_TAG = 'synapse.trial_call';
 
     protected string $extensionAlias = 'synapse';
 
@@ -476,6 +492,45 @@ final class SynapseBundle extends AbstractBundle
                         ->scalarNode('passes')->info('Le service où se rangent les passages des tâches déclarées que le paquet fait passer (TaskPasses). Par défaut, la table du paquet.')->defaultValue('synapse.task_passes.doctrine')->end()
                     ->end()
                 ->end()
+                ->arrayNode('file_text')
+                    ->info('La lecture du texte des fichiers sur le serveur, sans IA (FileText) : un PDF par pdftotext (poppler, avec symfony/process), un fichier de texte tel quel.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('service')->info('Le service qui lit. Par défaut, pdftotext dans un processus à part, sans l\'environnement de l\'application.')->defaultValue('synapse.file_text.poppler')->cannotBeEmpty()->end()
+                        ->integerNode('pages')->info('Les pages d\'un PDF lues au plus.')->defaultValue(PopplerFileText::PAGES)->min(1)->end()
+                        ->integerNode('length')->info('Les caractères gardés au plus ; au-delà, le texte se coupe.')->defaultValue(PopplerFileText::LENGTH)->min(100)->end()
+                        ->integerNode('seconds')->info('Le plus long qu\'une lecture dure, en secondes.')->defaultValue(PopplerFileText::SECONDS)->min(1)->end()
+                        ->booleanNode('chat')->info('Si un PDF joint à la discussion se lit sur le serveur : son texte part alors au modèle à la place du document. Faux par défaut.')->defaultFalse()->end()
+                    ->end()
+                ->end()
+                ->scalarNode('transcription_purpose')
+                    ->info('La valeur de l\'usage qui écrit ce que dit un son (Agent\\Transcriber), d\'un rôle de texte, dont les besoins (NeedsAbilities) disent « audio ». Nul : pas de transcription.')
+                    ->defaultNull()
+                ->end()
+                ->arrayNode('questions')
+                    ->info('La file des questions laissées aux personnes hors de la discussion (Agent\\QuestionQueue, outil leave_question).')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('store')->info('Le service où elles se rangent (Questions). Par défaut, la table du paquet.')->defaultValue('synapse.questions.doctrine')->cannotBeEmpty()->end()
+                        ->integerNode('open')->info('Les questions ouvertes à la fois, au plus, par personne, remises à plus tard comprises.')->defaultValue(QuestionQueue::OPEN)->min(1)->end()
+                        ->integerNode('expire_days')->info('Les jours qu\'une question reste ouverte sans réponse.')->defaultValue(QuestionQueue::EXPIRE_DAYS)->min(1)->end()
+                    ->end()
+                ->end()
+                ->scalarNode('bursts')
+                    ->info('Le service où se tiennent les rafales, pour le recalcul unique après une rafale (Bursts). Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.bursts.doctrine')
+                    ->cannotBeEmpty()
+                ->end()
+                ->arrayNode('mcp_agents')
+                    ->info('Le suivi des agents qui appellent le serveur MCP : leur dernier passage et leurs adresses (Bridge\\Mcp\\AgentWatch).')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('store')->info('Le service où se gardent les passages (McpAgents). Par défaut, la table du paquet.')->defaultValue('synapse.mcp_agents.doctrine')->cannotBeEmpty()->end()
+                        ->scalarNode('agent')->info('Le service qui nomme l\'agent d\'une requête (McpCallAgent). Par défaut, le client OAuth du jeton, ou la personne du jeton.')->defaultNull()->end()
+                        ->scalarNode('alerts')->info('Le service qui prévient d\'une adresse nouvelle (McpAgentAlerts). Par défaut, le service déclaré sous le nom de l\'interface, s\'il existe ; sans lui, un avertissement au journal.')->defaultNull()->end()
+                        ->integerNode('days')->info('Combien de jours une adresse reste connue sans passage.')->defaultValue(AgentWatch::DAYS)->min(1)->end()
+                    ->end()
+                ->end()
                 ->arrayNode('working_hours')
                     ->info('Les heures où un rendez-vous peut se prendre, pour l\'outil find_free_slots.')
                     ->addDefaultsIfNotSet()
@@ -530,11 +585,11 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose']), ...self::researchPurposeFaults($config['purposes'], $config['research_purpose'])];
+        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose']), ...self::researchPurposeFaults($config['purposes'], $config['research_purpose']), ...self::transcriptionPurposeFaults($config['purposes'], $config['transcription_purpose'])];
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
@@ -711,7 +766,7 @@ final class SynapseBundle extends AbstractBundle
 
         if (class_exists(Yaml::class)) {
             $services->set('synapse.command.bench', BenchCommand::class)
-                ->args([service(Bench::class), service(SettingsStore::class), $config['purposes']])
+                ->args([service(Bench::class), service(SettingsStore::class), $config['purposes'], service(FormattedBench::class)])
                 ->tag('console.command');
         }
 
@@ -754,6 +809,7 @@ final class SynapseBundle extends AbstractBundle
             ->tag('console.command');
 
         $this->loadTasks($config, $services, $clock);
+        $this->loadApplicationServices($config, $services, $clock);
 
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class)])
@@ -778,10 +834,82 @@ final class SynapseBundle extends AbstractBundle
         $container->registerForAutoconfiguration(TaskRunner::class)->addTag(self::TASK_RUNNER_TAG);
         $container->registerForAutoconfiguration(TaskShowcase::class)->addTag(self::TASK_SHOWCASE_TAG);
         $container->registerForAutoconfiguration(TaskDelivery::class)->addTag(self::TASK_DELIVERY_TAG);
+        $container->registerForAutoconfiguration(TrialCall::class)->addTag(self::TRIAL_CALL_TAG);
         $container->addCompilerPass(new RefuseDelegateWithoutHelpersPass(self::HELPER_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
             $definition->addTag(self::TOOL_TAG);
         });
+    }
+
+    /**
+     * Les services que l'application appelle elle-même : le texte des fichiers, la transcription,
+     * la file des questions, les rafales, qui a fixé quoi, le suivi des agents MCP et le banc des
+     * appels à format fixe.
+     *
+     * @param array{purposes: string, common_tools: list<string>, mcp_server: bool, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     */
+    private function loadApplicationServices(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    {
+        $services->set('synapse.file_text.poppler', PopplerFileText::class)
+            ->args([$config['file_text']['pages'], $config['file_text']['length'], $config['file_text']['seconds'], service('logger')->nullOnInvalid()])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
+        $services->alias(FileText::class, $config['file_text']['service']);
+
+        if ($config['file_text']['chat']) {
+            $services->set(FileReading::class)->args([service(FileText::class)]);
+        }
+
+        if (null !== $config['transcription_purpose']) {
+            $services->set(Transcriber::class)
+                ->public()
+                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['transcription_purpose']])]);
+        }
+
+        $services->set('synapse.questions.doctrine', DoctrineQuestions::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(Questions::class, $config['questions']['store']);
+        $services->set(QuestionQueue::class)
+            ->args([service(Questions::class), $clock, service(GestureQuota::class), $config['questions']['open'], $config['questions']['expire_days']]);
+
+        if (\in_array(QuestionQueue::GESTURE, $config['common_tools'], true)) {
+            $services->set('synapse.tool.leave_question', LeaveQuestionTool::class)
+                ->args([service(QuestionQueue::class)])
+                ->tag(self::TOOL_TAG);
+        }
+
+        $services->set('synapse.bursts.doctrine', DoctrineBursts::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(Bursts::class, $config['bursts']);
+
+        if (interface_exists(MessageBusInterface::class)) {
+            $services->set(BurstMiddleware::class)->args([service(Bursts::class), $clock]);
+            $services->set(BurstDispatcher::class)->args([service(MessageBusInterface::class), service(Bursts::class), $clock]);
+        }
+
+        $services->set(Authorship::class)
+            ->args([service(RunScope::class)])
+            ->tag('kernel.reset', ['method' => 'reset']);
+
+        $services->set('synapse.mcp_agents.doctrine', DoctrineMcpAgents::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(McpAgents::class, $config['mcp_agents']['store']);
+
+        if ($config['mcp_server']) {
+            $services->set(AgentWatch::class)
+                ->args([
+                    service(McpAgents::class),
+                    service('request_stack'),
+                    $clock,
+                    null === $config['mcp_agents']['agent'] ? inline_service(TokenCallAgent::class)->args([service('security.token_storage')->nullOnInvalid()]) : service($config['mcp_agents']['agent']),
+                    null === $config['mcp_agents']['alerts'] ? service(McpAgentAlerts::class)->nullOnInvalid() : service($config['mcp_agents']['alerts']),
+                    $config['mcp_agents']['days'],
+                    service('logger')->nullOnInvalid(),
+                ])
+                ->tag('monolog.logger', ['channel' => 'synapse']);
+        }
+
+        $services->set(FormattedBench::class)
+            ->args([service(Gateway::class), service(CallLog::class), service(SettingsStore::class), tagged_iterator(self::TRIAL_CALL_TAG), $clock]);
     }
 
     /**
@@ -1095,6 +1223,8 @@ final class SynapseBundle extends AbstractBundle
                     service(SettingsStore::class),
                     service(Features::class),
                     service(McpCallAccount::class)->nullOnInvalid(),
+                    service(Authorship::class),
+                    service(AgentWatch::class),
                 ])
                 ->tag('mcp.loader');
 
@@ -1242,6 +1372,7 @@ final class SynapseBundle extends AbstractBundle
                 service(Speaker::class)->nullOnInvalid(),
                 service(Features::class),
                 service(UseApplicationClockPass::CLOCK),
+                service(FileReading::class)->nullOnInvalid(),
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
@@ -1258,6 +1389,7 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 service(Speaker::class)->nullOnInvalid(),
                 service(Features::class),
+                service(FileReading::class)->nullOnInvalid(),
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
@@ -1434,6 +1566,28 @@ final class SynapseBundle extends AbstractBundle
         }
 
         return Role::Voice === $purpose->role() ? [] : [\sprintf('L\'usage « %s », qui lit les réponses à voix haute, doit demander le rôle « voice ».', $value)];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function transcriptionPurposeFaults(mixed $purposes, ?string $value): array
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return [];
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return [\sprintf('synapse.transcription_purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes)];
+        }
+
+        if (!\in_array($purpose->role(), [Role::Light, Role::Standard, Role::Strong], true)) {
+            return [\sprintf('L\'usage « %s », qui écrit ce que dit un son, doit demander un rôle de texte : rapide, courant ou puissant.', $value)];
+        }
+
+        return $purpose instanceof NeedsAbilities && \in_array(NeedsAbilities::AUDIO, $purpose->needs(), true) ? [] : [\sprintf('L\'usage « %s », qui écrit ce que dit un son, doit dire dans ses besoins (NeedsAbilities) qu\'il écoute : « audio ».', $value)];
     }
 
     /**

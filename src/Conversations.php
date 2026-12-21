@@ -41,6 +41,16 @@ interface Conversations
     public function findMessages(?string $account, MessageQuery $query): array;
 
     /**
+     * Les fils d'un compte qui répondent à la recherche, sur toutes ses fiches à la fois, rangés
+     * comme elle le demande.
+     *
+     * @param string|null $account le compte à qui sont les fils ; nul, les fils sans compte
+     *
+     * @return list<Conversation>
+     */
+    public function findConversations(?string $account, ConversationQuery $query): array;
+
+    /**
      * Remplace les données jointes d'un message — vides, il n'en a plus —, sans le déplacer ni
      * toucher à son contenu, à ses pièces jointes ni aux autres messages du fil : une réponse peut
      * s'écrire dans le fil au même moment.
