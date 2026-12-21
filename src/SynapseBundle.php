@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
+use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
 use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
@@ -31,6 +32,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineGestures;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineKeptWords;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
@@ -154,6 +156,8 @@ final class SynapseBundle extends AbstractBundle
 
     public const string WAKE_TAG = 'synapse.wake';
 
+    public const string TWO_STAGE_WAKE_TAG = 'synapse.two_stage_wake';
+
     /** Le service de Vertex AI servi depuis la région de chaque modèle. */
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
@@ -265,6 +269,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('initiatives')
                     ->info('Le service où s\'inscrit chaque passage d\'un réveil (Initiatives). Par défaut, la table du paquet.')
                     ->defaultValue('synapse.initiatives.doctrine')
+                ->end()
+                ->scalarNode('kept_words')
+                    ->info('Le service où se gardent les mots qu\'un réveil à deux étages garde pour plus tard (KeptWords). Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.kept_words.doctrine')
                 ->end()
                 ->scalarNode('mcp_calls')
                     ->info('Le service où s\'inscrivent les appels reçus par le serveur MCP. Par défaut, la table du paquet.')
@@ -522,7 +530,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -712,10 +720,37 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(Initiatives::class, $config['initiatives']);
 
         $services->set(Waker::class)
-            ->args([service(Assistant::class), service(Initiatives::class), $clock, tagged_iterator(self::WAKE_TAG), service(Features::class), service('logger')->nullOnInvalid()]);
+            ->args([service(Assistant::class), service(Initiatives::class), $clock, tagged_iterator(self::WAKE_TAG), service(Features::class), service('logger')->nullOnInvalid(), service(ActsForAccount::class)->nullOnInvalid()]);
+
+        $services->set('synapse.kept_words.doctrine', DoctrineKeptWords::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(KeptWords::class, $config['kept_words']);
+
+        $services->set(TwoStageWaker::class)
+            ->public()
+            ->args([
+                service(Gateway::class),
+                service('synapse.ceilings'),
+                service(SettingsStore::class),
+                service('synapse.toolbox'),
+                service(ToolAccess::class),
+                service(RunScope::class),
+                service(Initiatives::class),
+                service(KeptWords::class),
+                $clock,
+                tagged_iterator(self::TWO_STAGE_WAKE_TAG),
+                service('synapse.tasks.timezone'),
+                service(Features::class),
+                service(GestureQuota::class),
+                service(Approvals::class)->nullOnInvalid(),
+                service(ToolChoices::class),
+                service(ActsForAccount::class)->nullOnInvalid(),
+                service('logger')->nullOnInvalid(),
+            ])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $services->set('synapse.command.wake', WakeCommand::class)
-            ->args([service(Waker::class)])
+            ->args([service(Waker::class), service(TwoStageWaker::class)])
             ->tag('console.command');
 
         $this->loadTasks($config, $services, $clock);
@@ -735,8 +770,9 @@ final class SynapseBundle extends AbstractBundle
             'synapse.tool.find_free_slots' => [BusyTimes::class],
             'synapse.tool.generate_image' => [ImageStore::class],
         ]), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
-        $container->addCompilerPass(new OfferWakesPass(self::WAKE_TAG));
+        $container->addCompilerPass(new OfferWakesPass(self::WAKE_TAG, self::TWO_STAGE_WAKE_TAG));
         $container->registerForAutoconfiguration(Wake::class)->addTag(self::WAKE_TAG);
+        $container->registerForAutoconfiguration(TwoStageWake::class)->addTag(self::TWO_STAGE_WAKE_TAG);
         $container->registerForAutoconfiguration(Helper::class)->addTag(self::HELPER_TAG);
         $container->registerForAutoconfiguration(TaskList::class)->addTag(self::TASK_LIST_TAG);
         $container->registerForAutoconfiguration(TaskRunner::class)->addTag(self::TASK_RUNNER_TAG);
@@ -794,6 +830,7 @@ final class SynapseBundle extends AbstractBundle
                 $tasks['instructions'],
                 tagged_iterator(self::TASK_DELIVERY_TAG),
                 service('logger')->nullOnInvalid(),
+                service(ActsForAccount::class)->nullOnInvalid(),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 

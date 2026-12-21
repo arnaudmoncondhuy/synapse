@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent\Wake;
 
+use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -43,6 +44,7 @@ final readonly class Waker
         private iterable $wakes,
         private ?Features $features = null,
         private ?LoggerInterface $logger = null,
+        private ?ActsForAccount $acting = null,
     ) {
     }
 
@@ -88,7 +90,7 @@ final readonly class Waker
                     continue;
                 }
 
-                $initiative = $this->pass($wake, $account, $now);
+                $initiative = null === $this->acting ? $this->pass($wake, $account, $now) : $this->acting->run($account, fn (): Initiative => $this->pass($wake, $account, $now));
                 $this->journal->add($initiative);
                 $done[] = $initiative;
             }

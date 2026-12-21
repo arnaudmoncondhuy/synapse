@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Schedule;
 
+use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -76,6 +77,7 @@ final readonly class DueTasks
         private string $instructions = '',
         private iterable $deliveries = [],
         private ?LoggerInterface $logger = null,
+        private ?ActsForAccount $acting = null,
     ) {
     }
 
@@ -134,7 +136,9 @@ final readonly class DueTasks
             return null;
         }
 
-        $initiative = $this->pass($task, $conversation, $now);
+        $initiative = null === $this->acting
+            ? $this->pass($task, $conversation, $now)
+            : $this->acting->run($task->account, fn (): Initiative => $this->pass($task, $conversation, $now));
         $this->journal->add($initiative);
         $this->scheduled->finish($task->id, $initiative->outcome);
 

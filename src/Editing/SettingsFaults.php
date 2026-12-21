@@ -175,6 +175,14 @@ final class SettingsFaults
             }
         }
 
+        $accounts = $document['ceilings']['accounts']['purposes'] ?? [];
+
+        foreach (\is_array($accounts) ? array_keys($accounts) : [] as $value) {
+            if (!\in_array((string) $value, $values, true)) {
+                $faults[] = \sprintf('Un plafond par personne vise l\'usage « %s », que l\'application ne déclare pas.', $value);
+            }
+        }
+
         return [...$faults, ...self::reserveFaults($document, $purposes)];
     }
 

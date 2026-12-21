@@ -35,9 +35,35 @@ final class InMemoryInitiatives implements Initiatives
 
     public function of(string $account, int $limit = 100): array
     {
-        $mine = array_values(array_filter($this->initiatives, static fn (Initiative $initiative): bool => $initiative->account === $account));
-        usort($mine, static fn (Initiative $a, Initiative $b): int => $b->at <=> $a->at);
+        return \array_slice($this->newestFirst(static fn (Initiative $initiative): bool => $initiative->account === $account), 0, max(1, $limit));
+    }
 
-        return \array_slice($mine, 0, max(1, $limit));
+    public function since(string $account, \DateTimeImmutable $since, ?string $wake = null): array
+    {
+        return $this->newestFirst(static fn (Initiative $initiative): bool => $initiative->account === $account && $initiative->at >= $since && (null === $wake || $initiative->wake === $wake));
+    }
+
+    public function lastLooked(string $wake, string $account): ?Initiative
+    {
+        return $this->newestFirst(static fn (Initiative $initiative): bool => $initiative->wake === $wake && $initiative->account === $account && $initiative->looked())[0] ?? null;
+    }
+
+    public function lastSeen(string $wake, string $account): ?Initiative
+    {
+        return $this->newestFirst(static fn (Initiative $initiative): bool => $initiative->wake === $wake && $initiative->account === $account && null !== $initiative->seen)[0] ?? null;
+    }
+
+    /**
+     * @param \Closure(Initiative): bool $keeps
+     *
+     * @return list<Initiative>
+     */
+    private function newestFirst(\Closure $keeps): array
+    {
+        $kept = array_values(array_filter($this->initiatives, $keeps));
+        $order = array_flip(array_map(static fn (Initiative $initiative): string => $initiative->id, $this->initiatives));
+        usort($kept, static fn (Initiative $a, Initiative $b): int => [$b->at, $order[$b->id]] <=> [$a->at, $order[$a->id]]);
+
+        return $kept;
     }
 }

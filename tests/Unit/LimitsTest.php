@@ -223,6 +223,33 @@ final class LimitsTest extends TestCase
         self::assertSame(1_000_000, Ceilings::moneyOf(new Money(1_000_000, Currency::Usd), $this->store->current()?->settings() ?? self::fail())?->micros);
     }
 
+    public function testEachPersonHasHerOwnDailyCeilingOverAllAndForEachPurpose(): void
+    {
+        $gateway = $this->gateway(['accounts' => ['daily' => 2.0, 'purposes' => ['chat' => 1.0]]]);
+        $anne = new CallContext(account: 'anne');
+        $gateway->ask(TestPurpose::Chat, 'Un', context: $anne);
+        $chat = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Deux', context: $anne));
+        $gateway->ask(TestPurpose::Sorting, 'Trois', context: $anne);
+        $all = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Quatre', context: $anne));
+        $gateway->ask(TestPurpose::Chat, 'Cinq', context: new CallContext(account: 'paul'));
+        $gateway->ask(TestPurpose::Chat, 'Six');
+
+        self::assertInstanceOf(CeilingReached::class, $chat);
+        self::assertSame('Le plafond du jour de l\'usage « chat » pour cette personne est atteint : 1.00 USD dépensés pour 1.00 USD permis.', $chat->getMessage());
+        self::assertInstanceOf(CeilingReached::class, $all);
+        self::assertSame('Le plafond du jour de cette personne est atteint : 2.00 USD dépensés pour 2.00 USD permis.', $all->getMessage());
+        self::assertCount(4, $this->client->getCalls(), 'les plafonds d\'une personne ne retiennent ni les autres, ni un appel sans personne');
+        self::assertInstanceOf(CeilingReached::class, $this->ceilings()->refusal(TestPurpose::Chat, null, 'paul'));
+        self::assertNull($this->ceilings()->refusal(TestPurpose::Sorting, 0.5, 'paul'));
+        self::assertContains('Un plafond par personne vise l\'usage « inconnu », que l\'application ne déclare pas.', SettingsFaults::of(self::document(['accounts' => ['purposes' => ['inconnu' => 1.0]]]), StagedTestPurpose::class, ['mock']));
+        self::assertSame(0.25, $this->settingsWith(['urgent' => 0.25])->urgentReserve()?->amount());
+        self::assertNull($this->settingsWith([])->urgentReserve());
+
+        $merged = MissingSettings::merge(self::document(['accounts' => ['purposes' => ['wake' => 0.5]], 'urgent' => 0.1]), self::document([]), [new SettingsVersion('v1', new \DateTimeImmutable(), 'console:import', null, self::document([]))]);
+        self::assertSame(['wake' => 0.5], $merged['document']['ceilings']['accounts']['purposes'], 'l\'import ajoute les plafonds par personne qui manquent');
+        self::assertSame(0.1, $merged['document']['ceilings']['urgent']);
+    }
+
     public function testImportingTheDeclarationAddsTheReserveAndTheGesturesThatAreMissing(): void
     {
         $current = self::document(['daily' => 3.0]);

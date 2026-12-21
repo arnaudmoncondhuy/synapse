@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Schedule;
 
+use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
@@ -88,6 +89,40 @@ final class DueTasksTest extends TestCase
         self::assertSame(ScheduledTaskState::Done, $this->tasks->find('t1')?->state);
         self::assertCount(1, $this->client->getCalls());
         self::assertCount(1, $this->journal->of('anne'));
+    }
+
+    public function testATaskPosedByTheAssistantPassesInTheContextOfItsAccount(): void
+    {
+        $acting = new class implements ActsForAccount {
+            /** @var list<string> */
+            public array $accounts = [];
+
+            public ?string $during = null;
+
+            public function run(string $account, callable $work): mixed
+            {
+                $this->accounts[] = $account;
+                $this->during = $account;
+
+                try {
+                    return $work();
+                } finally {
+                    $this->during = null;
+                }
+            }
+        };
+        $seen = [];
+        $due = $this->due(static function () use ($acting, &$seen): ResultInterface {
+            $seen[] = $acting->during;
+
+            return new TextResult('Le colis est arrivé.');
+        }, acting: $acting);
+        $this->tasks->add(self::task('t1', null));
+
+        $due->run();
+
+        self::assertSame(['anne'], $acting->accounts);
+        self::assertSame(['anne'], $seen, 'la réponse se fait dans le contexte de son compte');
     }
 
     public function testARepeatedTaskMovesToItsNextTimeAndSkipsTheMissedOnes(): void
@@ -197,7 +232,7 @@ final class DueTasksTest extends TestCase
     /**
      * @param \Closure(): ResultInterface $script
      */
-    private function due(\Closure $script, bool $withTool = false, ?TaskBook $book = null): DueTasks
+    private function due(\Closure $script, bool $withTool = false, ?TaskBook $book = null, ?ActsForAccount $acting = null): DueTasks
     {
         $this->client = new MockModelClient($script);
         $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
@@ -215,7 +250,7 @@ final class DueTasksTest extends TestCase
         $assistant = new Assistant($gateway, new Toolbox($tools), new PermissionToolAccess(), $settings, $log, $scope);
         $this->chat = new Chat($assistant, $this->conversations, $this->clock, TestPurpose::class);
 
-        return new DueTasks($this->tasks, $this->passes, $book ?? new TaskBook([], [], [], TestPurpose::class), $assistant, $this->chat, $this->conversations, $this->journal, $this->clock, new Timing($zone), TestPurpose::class);
+        return new DueTasks($this->tasks, $this->passes, $book ?? new TaskBook([], [], [], TestPurpose::class), $assistant, $this->chat, $this->conversations, $this->journal, $this->clock, new Timing($zone), TestPurpose::class, acting: $acting);
     }
 
     private static function task(string $id, ?string $every, ?\DateTimeImmutable $next = null, ?string $conversation = null): ScheduledTask

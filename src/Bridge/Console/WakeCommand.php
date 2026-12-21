@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
+use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
+use ArnaudMoncondhuy\Synapse\Initiative;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -13,14 +15,16 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Fait passer les réveils dont c'est l'heure. Elle se lance à intervalle régulier, par le
- * planificateur du serveur : chaque réveil dit lui-même quand c'est son heure.
+ * Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots
+ * gardés dont l'heure est venue. Elle se lance à intervalle régulier, par le planificateur du
+ * serveur : chaque réveil dit lui-même quand c'est son heure.
  */
 #[AsCommand(name: 'synapse:wake', description: 'Fait passer les réveils de l\'assistant dont c\'est l\'heure.')]
 final class WakeCommand extends Command
 {
     public function __construct(
         private readonly Waker $waker,
+        private readonly ?TwoStageWaker $twoStage = null,
     ) {
         parent::__construct();
     }
@@ -35,14 +39,23 @@ final class WakeCommand extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $only = $input->getOption('reveil');
+        $simple = $this->waker->names();
+        $staged = $this->twoStage?->names() ?? [];
+        $names = [...$simple, ...$staged];
 
-        if (\is_string($only) && !\in_array($only, $this->waker->names(), true)) {
-            $output->writeln(\sprintf('<error>Aucune initiative ne s\'appelle « %s ». Les initiatives : %s.</error>', $only, implode(', ', $this->waker->names()) ?: 'aucun'));
+        if (\is_string($only) && !\in_array($only, $names, true)) {
+            $output->writeln(\sprintf('<error>Aucune initiative ne s\'appelle « %s ». Les initiatives : %s.</error>', $only, implode(', ', $names) ?: 'aucun'));
 
             return Command::FAILURE;
         }
 
-        $initiatives = $this->waker->run(\is_string($only) ? $only : null, (bool) $input->getOption('force'));
+        $only = \is_string($only) ? $only : null;
+        $force = (bool) $input->getOption('force');
+        $initiatives = null === $only || \in_array($only, $simple, true) ? $this->waker->run($only, $force) : [];
+
+        if (null !== $this->twoStage && (null === $only || \in_array($only, $staged, true))) {
+            $initiatives = [...$initiatives, ...$this->twoStage->run($only, $force)];
+        }
 
         foreach ($initiatives as $initiative) {
             $output->writeln(\sprintf('%s  %s — %s%s', $initiative->outcome->label(), $initiative->wake, $initiative->account, null === $initiative->reason ? '' : ' : '.$initiative->reason));
@@ -50,6 +63,6 @@ final class WakeCommand extends Command
 
         $output->writeln(\sprintf('%d passage(s).', \count($initiatives)));
 
-        return [] === array_filter($initiatives, static fn ($initiative): bool => InitiativeOutcome::Failed === $initiative->outcome) ? Command::SUCCESS : Command::FAILURE;
+        return [] === array_filter($initiatives, static fn (Initiative $initiative): bool => InitiativeOutcome::Failed === $initiative->outcome) ? Command::SUCCESS : Command::FAILURE;
     }
 }

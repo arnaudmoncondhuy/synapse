@@ -58,6 +58,14 @@ final readonly class Fence
     }
 
     /**
+     * Vrai quand le texte porte un cadre, avec sa règle ou seulement ses marques.
+     */
+    public static function framed(string $text): bool
+    {
+        return self::marks($text) || 1 === preg_match('/--- début du texte reçu [0-9a-f]{12} ---/u', $text);
+    }
+
+    /**
      * Le texte nettoyé, entre les deux marques.
      */
     public function wrap(string $text): string

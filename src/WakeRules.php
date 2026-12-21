@@ -1,0 +1,53 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse;
+
+/**
+ * Les bornes d'un réveil à deux étages, que l'application règle : des valeurs de départ, à ajuster
+ * aux essais.
+ */
+final readonly class WakeRules
+{
+    /**
+     * @param int               $gap          les minutes au moins entre deux regards, sauf pour un moment qui passe tôt
+     * @param int               $words        les mots dits ou gardés par jour, au plus
+     * @param int               $waiting      les mots gardés qui attendent à la fois, au plus
+     * @param int               $reads        les outils de lecture ouverts en une réflexion, au plus
+     * @param int               $handCalls    les appels de chaque main prêtée en une réflexion, au plus
+     * @param int               $leadLength   la piste du premier tri passée à la réflexion, en caractères au plus
+     * @param int               $textLength   ce que l'assistant dit, en caractères au plus
+     * @param list<string>|null $tools        les seuls outils de lecture de la réflexion, par leur nom ; nul : tous ceux que la personne prête
+     * @param int               $triageTokens ce que le premier tri envoie au plus, pour l'estimer avant l'appel
+     * @param int               $stepTokens   ce qu'une étape de la réflexion envoie au moins, pour l'estimer avant l'appel
+     * @param int               $thinkTokens  ce que la réflexion entière envoie au plus, pour l'estimer avant de la commencer
+     * @param int               $maxTokens    ce que le modèle écrit au plus à chaque appel
+     */
+    public function __construct(
+        public int $gap = 20,
+        public int $words = 3,
+        public int $waiting = 2,
+        public int $reads = 6,
+        public int $handCalls = 3,
+        public int $leadLength = 300,
+        public int $textLength = 600,
+        public ?array $tools = null,
+        public int $triageTokens = 6000,
+        public int $stepTokens = 15000,
+        public int $thinkTokens = 40000,
+        public int $maxTokens = 4000,
+    ) {
+        foreach (['gap' => $gap, 'words' => $words, 'waiting' => $waiting, 'reads' => $reads, 'handCalls' => $handCalls] as $name => $value) {
+            if ($value < 0) {
+                throw new \InvalidArgumentException(\sprintf('La borne « %s » d\'un réveil ne peut pas être négative.', $name));
+            }
+        }
+
+        foreach (['leadLength' => $leadLength, 'textLength' => $textLength, 'triageTokens' => $triageTokens, 'stepTokens' => $stepTokens, 'thinkTokens' => $thinkTokens, 'maxTokens' => $maxTokens] as $name => $value) {
+            if ($value < 1) {
+                throw new \InvalidArgumentException(\sprintf('La borne « %s » d\'un réveil compte au moins 1.', $name));
+            }
+        }
+    }
+}

@@ -38,6 +38,29 @@ final class CeilingReached extends \RuntimeException
         return new self(\sprintf('Vous avez fait %d demandes à l\'assistant dans l\'heure, le plus que permettent les réglages. Réessayez un peu plus tard.', $limit));
     }
 
+    public static function account(Money $spent, Money $ceiling): self
+    {
+        return new self(\sprintf(
+            'Le plafond du jour de cette personne est atteint : %.2f %s dépensés pour %.2f %s permis.',
+            $spent->amount(),
+            $spent->currency->value,
+            $ceiling->amount(),
+            $ceiling->currency->value,
+        ));
+    }
+
+    public static function accountFor(Purpose $purpose, Money $spent, Money $ceiling): self
+    {
+        return new self(\sprintf(
+            'Le plafond du jour de l\'usage « %s » pour cette personne est atteint : %.2f %s dépensés pour %.2f %s permis.',
+            $purpose->value,
+            $spent->amount(),
+            $spent->currency->value,
+            $ceiling->amount(),
+            $ceiling->currency->value,
+        ));
+    }
+
     public static function dailyFor(Purpose $purpose, Money $spent, Money $ceiling): self
     {
         return new self(\sprintf(

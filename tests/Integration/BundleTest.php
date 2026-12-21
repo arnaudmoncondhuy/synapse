@@ -33,6 +33,11 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Initiative;
+use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
+use ArnaudMoncondhuy\Synapse\Initiatives;
+use ArnaudMoncondhuy\Synapse\KeptWord;
+use ArnaudMoncondhuy\Synapse\KeptWords;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\MissingReports;
@@ -54,6 +59,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
+use ArnaudMoncondhuy\Synapse\WakeGesture;
 use Doctrine\DBAL\Schema\Index;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
@@ -141,6 +147,41 @@ final class BundleTest extends TestCase
         self::assertSame('reponse-1', $taken->run());
         self::assertNull($held->take('cle-1', 'anne'), 'une seule prise');
         self::assertSame(0, (int) $manager->getConnection()->fetchOne('SELECT COUNT(*) FROM synapse_held_answer'));
+    }
+
+    public function testTheJournalKeepsWhatATwoStageWakeSawAndAKeptWordIsTakenOnlyOnceInTheDatabase(): void
+    {
+        $this->boot();
+        $journal = $this->service('test.initiatives', Initiatives::class);
+        $at = new \DateTimeImmutable('2026-12-18 10:00:00');
+        $kept = new Initiative('0193d6a0-0000-7000-8000-000000000001', 'veille', 'anne', $at, InitiativeOutcome::Kept, 'Prends le dossier 14.', 'Il sert demain.', 'reponse-1', 'quiet', true, 'Le dossier 14 attend.', false, WakeGesture::Keep, str_repeat('a', 64), ['J\'ai noté « le dossier ».']);
+        $glance = new Initiative('0193d6a0-0000-7000-8000-000000000002', 'veille', 'anne', $at->modify('+1 hour'), InitiativeOutcome::Unchanged, moment: 'opened', seen: str_repeat('a', 64));
+        $journal->add($kept);
+        $journal->add($glance);
+        $journal->add(new Initiative('0193d6a0-0000-7000-8000-000000000003', 'veille', 'paul', $at, InitiativeOutcome::Nothing));
+
+        self::assertEquals([$glance, $kept], $journal->since('anne', $at, 'veille'), 'tout ce qu\'un passage a vu se relit');
+        self::assertSame([], $journal->since('anne', $at->modify('+2 hours')));
+        self::assertEquals($kept, $journal->lastLooked('veille', 'anne'));
+        self::assertEquals($glance, $journal->lastSeen('veille', 'anne'));
+        self::assertNull($journal->lastLooked('veille', 'paul'));
+
+        $words = $this->service('test.kept_words', KeptWords::class);
+        $leaving = new KeptWord('0193d6a0-0000-7000-8000-000000000011', 'veille', 'anne', $kept->id, 'Prends le dossier 14.', $at, null, 'lieu-travail', 'note-7', $at->setTime(22, 0));
+        $timed = new KeptWord('0193d6a0-0000-7000-8000-000000000012', 'veille', 'anne', $kept->id, 'Le rendez-vous.', $at, $at->setTime(15, 0), null, null, $at->setTime(22, 0));
+        $words->keep($leaving);
+        $words->keep($timed);
+
+        self::assertEquals([$leaving], $words->leaving('anne', 'lieu-travail'));
+        self::assertEquals([$leaving, $timed], $words->waiting('anne'));
+        self::assertSame([], $words->due($at->setTime(14, 0)));
+        self::assertEquals([$timed], $words->due($at->setTime(15, 0)));
+        self::assertTrue($words->claim($leaving->id, $at->setTime(18, 0)));
+        self::assertFalse($words->claim($leaving->id, $at->setTime(18, 0)), 'un mot ne se prend qu\'une fois');
+        self::assertFalse($words->fall($leaving->id, $at->setTime(18, 0), 'trop tard'));
+        self::assertTrue($words->fall($timed->id, $at->setTime(15, 0), 'la note est faite'));
+        self::assertSame([], $words->waiting('anne'));
+        self::assertSame(['la note est faite', null], array_map(static fn (KeptWord $word): ?string => $word->fell, $words->since('anne', $at)));
     }
 
     public function testACallThroughTheGatewayIsWrittenToTheDatabase(): void

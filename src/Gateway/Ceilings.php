@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
@@ -16,9 +17,9 @@ use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Psr\Clock\ClockInterface;
 
 /**
- * Les plafonds de dépense par jour : un pour tous les usages, et un par usage qui en déclare ; la
- * réserve du plafond du jour, gardée pour certains usages ou étages ; et le frein d'une personne,
- * qui compte ses appels partis dans l'heure.
+ * Les plafonds de dépense par jour : un pour tous les usages, un par usage qui en déclare, et les
+ * mêmes pour chaque personne (`ceilings.accounts`) ; la réserve du plafond du jour, gardée pour
+ * certains usages ou étages ; et le frein d'une personne, qui compte ses appels partis dans l'heure.
  *
  * Le jour est celui du fuseau de l'horloge de l'application. Un plafond se compare à ce qui a
  * déjà été dépensé, plus ce que l'appel annonce pouvoir coûter au plus : sans estimation, l'appel
@@ -83,6 +84,51 @@ final readonly class Ceilings
                 throw CeilingReached::dailyFor($purpose, $spent, $ceiling);
             }
         }
+
+        if (null === $account) {
+            return;
+        }
+
+        $mine = $settings->accountDaily();
+
+        if (null !== $mine) {
+            $spent = $this->spentBy(null, $account, $reference);
+
+            if ($spent->plus($estimate)->isAtLeast($mine)) {
+                throw CeilingReached::account($spent, $mine);
+            }
+        }
+
+        $mine = $settings->accountCeilingFor($purpose);
+
+        if (null !== $mine) {
+            $spent = $this->spentBy($purpose, $account, $reference);
+
+            if ($spent->plus($estimate)->isAtLeast($mine)) {
+                throw CeilingReached::accountFor($purpose, $spent, $mine);
+            }
+        }
+    }
+
+    /**
+     * Le plafond qui refuserait maintenant un appel de cet usage, qui peut coûter au plus cette
+     * somme, ou nul quand il partirait. Rien ne s'écrit au journal.
+     *
+     * @param float|Money|null $estimate ce que l'appel peut coûter au plus ; un nombre se lit dans la monnaie des plafonds
+     *
+     * @throws NoSettings quand le paquet n'a pas de réglages
+     */
+    public function refusal(Purpose $purpose, float|Money|null $estimate = null, ?string $account = null, ?string $stage = null): ?CeilingReached
+    {
+        $settings = $this->current();
+
+        try {
+            $this->check($settings, $purpose, $account, self::moneyOf($estimate, $settings), $stage);
+        } catch (CeilingReached $refusal) {
+            return $refusal;
+        }
+
+        return null;
     }
 
     /**
@@ -96,15 +142,7 @@ final readonly class Ceilings
      */
     public function affords(Purpose $purpose, float|Money|null $estimate = null, ?string $account = null, ?string $stage = null): bool
     {
-        $settings = $this->current();
-
-        try {
-            $this->check($settings, $purpose, $account, self::moneyOf($estimate, $settings), $stage);
-        } catch (CeilingReached) {
-            return false;
-        }
-
-        return true;
+        return null === $this->refusal($purpose, $estimate, $account, $stage);
     }
 
     /**
@@ -121,6 +159,14 @@ final readonly class Ceilings
             return $this->log->spentSince($this->startOfDay(), $reference, $purpose);
         }
 
+        return $this->spentBy($purpose, $account, $reference);
+    }
+
+    /**
+     * Ce qu'une personne a dépensé aujourd'hui, pour un usage ou pour tous, dans cette monnaie.
+     */
+    private function spentBy(?Purpose $purpose, string $account, Currency $reference): Money
+    {
         $spent = Money::zero($reference);
         $offset = 0;
 

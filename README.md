@@ -16,9 +16,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   l'issue, les tokens par sorte, le coût dans la monnaie de la facture et dans celle des plafonds,
   le compte et l'objet concernés (des identifiants, jamais des noms ni des contenus).
 - **Les limites de dépense par jour**, pour toutes les tâches et par tâche (le plafond, dans les
-  réglages), comptées avec ce qu'un appel annonce pouvoir coûter (`Gateway::ESTIMATE`), et une
-  **réserve** du plafond du jour gardée pour certains usages ou étages (`ceilings.reserve`). Voir
-  « Les limites » plus bas.
+  réglages), et pour chaque personne (`ceilings.accounts`), comptées avec ce qu'un appel annonce
+  pouvoir coûter (`Gateway::ESTIMATE`, `Gateway::estimate()`), et une **réserve** du plafond du jour
+  gardée pour certains usages ou étages (`ceilings.reserve`). Voir « Les limites » plus bas.
 - **Les gestes comptés** : au plus tant de fois un geste par personne, sur le jour ou sur des heures
   glissantes (`ceilings.gestures`), pour les actions de l'assistant comme pour les gestes qu'une
   application fait sans lui (`GestureQuota`), dans la table `synapse_gesture`.
@@ -75,9 +75,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   peut avoir plusieurs étages (`StagedPurpose`, `Stage`), chacun à son niveau et avec sa réflexion,
   réglables un par un dans l'onglet « Niveaux ». L'assistant
   peut aussi se poser une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
+- **Les réveils** (`Wake`, `TwoStageWake`) : l'assistant regarde de lui-même pour une personne, aux
+  heures ou aux événements que l'application choisit. Un réveil à deux étages trie d'abord à peu de
+  frais, ne réfléchit que si cela vaut la peine, puis dit, demande, garde un mot pour plus tard
+  (table `synapse_kept_word`) ou se tait, sous des bornes que le paquet tient (la nuit, l'écart entre
+  deux regards, les mots du jour, le plafond de la personne, les mains prêtées). Chaque passage
+  s'écrit au journal des initiatives (`synapse_initiative`). Voir « Les réveils ».
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
-  `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`),
+  `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`, `Testing\InMemoryInitiatives`,
+  `Testing\InMemoryKeptWords`),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
 ## Brancher le paquet
@@ -262,6 +269,28 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    `bin/console synapse:conversations:reindex` (sans danger relancée, ou pendant que l'application
    tourne). Une application qui implémente elle-même `Conversations` lui ajoute `findMessages()` et
    `replaceData()`.
+
+   La 0.21 ajoute à `synapse_initiative` sept colonnes, toutes nul possible — `moment` (64),
+   `worth` et `urgent` (booléens), `triage` (500), `gesture` (16), `seen` (64) et `made` (JSON) —,
+   sans lesquelles aucun passage ne se lit plus ; et la table `synapse_kept_word`, où se gardent
+   les mots des réveils à deux étages, dont seule une application qui en déclare un a besoin. Pour
+   PostgreSQL :
+
+   ```sql
+   ALTER TABLE synapse_initiative ADD moment VARCHAR(64) DEFAULT NULL;
+   ALTER TABLE synapse_initiative ADD worth BOOLEAN DEFAULT NULL;
+   ALTER TABLE synapse_initiative ADD triage VARCHAR(500) DEFAULT NULL;
+   ALTER TABLE synapse_initiative ADD urgent BOOLEAN DEFAULT NULL;
+   ALTER TABLE synapse_initiative ADD gesture VARCHAR(16) DEFAULT NULL;
+   ALTER TABLE synapse_initiative ADD seen VARCHAR(64) DEFAULT NULL;
+   ALTER TABLE synapse_initiative ADD made JSON DEFAULT NULL;
+   CREATE TABLE synapse_kept_word (wake VARCHAR(64) NOT NULL, account VARCHAR(190) NOT NULL, initiative UUID NOT NULL, text TEXT NOT NULL, kept_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, ring_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, leaving VARCHAR(190) DEFAULT NULL, about VARCHAR(190) DEFAULT NULL, until_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, rung_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, fell_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, fell VARCHAR(500) DEFAULT NULL, id UUID NOT NULL, PRIMARY KEY (id));
+   CREATE INDEX synapse_kept_word_account_kept_at ON synapse_kept_word (account, kept_at);
+   CREATE INDEX synapse_kept_word_waiting ON synapse_kept_word (rung_at, fell_at, ring_at);
+   ```
+
+   Une application qui implémente elle-même `Initiatives` lui ajoute `since()`, `lastLooked()` et
+   `lastSeen()`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -521,6 +550,8 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
     "daily": 2.0,
     "purposes": {"note_care": 0.5},
     "reserve": {"amount": 0.4, "purposes": ["urgent"], "stages": {"wake": ["evening"]}},
+    "accounts": {"daily": 0.5, "purposes": {"wake": 0.2}},
+    "urgent": 0.05,
     "gestures": {"check_note": {"max": 3}, "write_note": {"max": 10, "hours": 24}},
     "person_hourly": 60
 }
@@ -534,6 +565,15 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
 - **La réserve.** `ceilings.reserve.amount` est gardé, sous le plafond du jour, pour les usages de
   `purposes` et les étages de `stages` : les autres s'arrêtent à `daily - amount`, eux vont jusqu'à
   `daily`. Sans plafond du jour, la réserve est refusée.
+- **Le plafond de chaque personne.** `ceilings.accounts.daily` borne ce qu'une seule personne
+  dépense par jour, tous usages ensemble, et `ceilings.accounts.purposes.<usage>` ce qu'elle dépense
+  pour un usage : chaque personne a le sien, et ce qu'une autre a dépensé n'y compte pas. Ils jouent
+  pour tout appel qui nomme son compte, ou dont l'application donne le compte (`ActingAccount`),
+  avec la même estimation que les autres plafonds. `Ceilings::refusal()` dit lequel refuserait un
+  appel (`CeilingReached`, ou nul), et `Gateway::estimate($purpose, $usage, $context)` ce que des
+  tokens coûteraient avec le modèle que l'appel prendrait. `ceilings.urgent` est ce qu'un réveil à
+  deux étages ordinaire laisse de chaque plafond à un réveil urgent (voir « Les réveils à deux
+  étages »).
 - **L'appel coupé.** Un appel parti puis coupé par le délai d'attente a pu être facturé : il
   s'écrit au journal comme interrompu, à son estimation, sinon au prix de tout ce qu'il pouvait
   écrire (son plafond d'écriture), et les plafonds le voient. Une connexion qui n'a pas abouti ne
@@ -1326,6 +1366,83 @@ migration), qu'il ait écrit, se soit tu, n'ait rien eu à regarder, ou ait ét�
 plafond. La personne relit les siens sur `/assistant/reveils`, et peut couper les réveils pour
 elle seule (fonction « Les réveils », offerte dès qu'un réveil existe).
 
+### Les réveils à deux étages
+
+Un réveil qui regarde souvent coûterait cher s'il réfléchissait à chaque fois. Un service de
+l'application qui implémente `TwoStageWake` (il se range seul, comme `Wake`) passe en deux temps,
+par `Agent\Wake\TwoStageWaker` :
+
+1. **Le premier tri**, à l'étage `triage` de son usage (`purpose()`, un `StagedPurpose` qui déclare
+   les étages `triage` et `thinking`) : sur le résumé de la situation (`situation()`, un
+   `WakeSituation` fait de lignes), le modèle répond seulement `worth`, `why` et `urgent`. Une
+   réponse illisible se redemande une fois.
+2. **La réflexion**, à l'étage `thinking`, seulement si le tri en vaut la peine : quelques outils de
+   lecture que la personne prête (`WakeRules::$reads`, `WakeRules::$tools`), les mains que
+   l'application prête, puis l'outil `decide`, qui choisit un geste (`WakeGesture`) : dire (`say`),
+   demander (`ask`, avec des `choices`), garder un mot pour plus tard (`keep`) ou rien (`nothing`).
+   Ce que le tri a vu lui arrive comme une piste à vérifier, masquée, aplatie et coupée
+   (`WakeRules::$leadLength`), jamais comme un ordre. Une situation qui porte `direct` va droit à
+   elle, sans tri.
+
+L'application dit le reste : pour qui il passe (`accounts()`), quand c'est son heure d'après son
+dernier regard (`due()`, qui rend un `WakeMoment` : un nom, une raison, `again` pour regarder une
+situation déjà vue, `early` pour passer la nuit), ses mots par étage (`instructions()`), les gestes
+qu'elle permet maintenant (`gestures()`), la journée de la personne (`day()`, un `WakeDay` : début,
+fin, nuit), ses bornes (`rules()`, un `WakeRules`) et la remise de ce qui est dit ou demandé
+(`deliver()`, qui reçoit un `WakeWord` et rend nul, ou la raison pour laquelle elle le retient).
+
+Le paquet tient les bornes, chacune écrite au journal quand elle joue :
+
+- **La nuit**, rien ne passe, sauf un moment `early`. Un mot dit la nuit ou avant le début de la
+  journée attend son début (`WakeWord::$ringAt`).
+- **L'écart** : deux regards pour une personne sont séparés de `WakeRules::$gap` minutes au moins.
+- **Rien de neuf** : une situation dont l'empreinte (`WakeSituation::$seen`, celle de ses lignes par
+  défaut) est celle du dernier regard ne repart pas au modèle ; le passage s'écrit « Rien de neuf »,
+  sans se répéter au journal tant que rien ne change. `held` retient le réveil sans appel, avec sa
+  raison, de même.
+- **Les mots du jour** : au plus `WakeRules::$words` mots dits ou gardés par jour ; au-delà, le geste
+  n'est plus proposé, et une réflexion qui le choisit quand même est retenue.
+- **Le plafond** : chaque étage s'estime avant son appel (`triageTokens`, `stepTokens`,
+  `thinkTokens`, au prix du modèle qui servirait) et ne part que sous les plafonds, ceux de la
+  personne compris. Un réveil ordinaire s'arrête en laissant `ceilings.urgent` à un réveil que le
+  tri dit urgent. Un tri arrêté par un plafond s'écrit une fois par jour, et ne compte pas comme un
+  regard.
+- **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web est retenu.
+
+Le réveil peut **prêter des mains** à la réflexion en implémentant aussi `LendsHands` : des
+`WakeHand`, des gestes qui agissent (écrire une note), présentés comme des outils. Chaque main sert
+au plus `WakeRules::$handCalls` fois par réflexion, et `ceilings.gestures.<nom>` fois par jour quand
+les réglages le disent ; elle n'est pas prêtée quand la personne l'a interdite ou veut être
+consultée, et ne fait plus rien après un texte venu du dehors (un cadre de `Fence` dans le résumé ou
+dans un outil lu, ou `WakeSituation::$outside`) sans accord. Ce qu'elle a fait (`HandResult::$done`)
+se dit à la personne : une réflexion qui agit sans rien dire le dit quand même, par
+`LendsHands::telling()`, tant qu'un mot est permis.
+
+Il peut **garder des mots** en implémentant aussi `KeepsWords` : la réflexion écrit le mot, et dit
+quand il sonnera, à une heure de la journée (`at`) ou au départ d'un lieu (`leaving`, dont
+`place()` rend la clé). Au plus `WakeRules::$waiting` mots attendent à la fois. Un mot gardé sonne
+une seule fois, sans que l'assistant se réveille (`KeepsWords::ring()`, qui reçoit ensemble ceux
+de la même personne) ; il tombe à la fin de la journée, quand ce dont il parle n'en a plus besoin
+(`about`, jugé par `about()` puis `falls()`), quand la personne part la nuit, ou quand elle a coupé
+les réveils. L'application signale les départs par `TwoStageWaker::left($compte, $lieu)`. Les mots
+se gardent dans la table `synapse_kept_word` ; une application qui les tient ailleurs nomme son
+service sous `synapse.kept_words` (interface `KeptWords`).
+
+`synapse:wake` fait passer les réveils à deux étages dont c'est l'heure, puis sonner les mots dont
+l'heure est venue (`TwoStageWaker::run()` et `ring()`). Un événement que l'application voit (un
+changement de lieu, des mails arrivés) réveille un réveil pour une seule personne par
+`TwoStageWaker::wake($reveil, $compte, new WakeMoment('arrivee', 'tu viens d\'arriver au travail'))`.
+
+Le journal des initiatives garde, pour chaque passage, son moment, le verdict du tri et sa raison,
+l'urgence, le geste choisi, l'empreinte de ce qu'il a vu et ce que les mains ont fait ; les issues
+y gagnent « A posé une question », « A gardé un mot », « Retenu » et « Rien de neuf ».
+`Initiatives::since($compte, $depuis, $reveil)` relit les passages d'une personne, du plus récent au
+plus ancien ; leur coût se lit par leur `run` dans le journal des appels (`CallLog::spentInRun()`).
+
+Hors de toute requête, rien ne dit à l'application pour qui elle travaille : un service qui
+implémente `ActsForAccount` (`run($compte, $travail)`) entoure chaque passage d'un réveil, simple ou
+à deux étages, chaque mot gardé qui sonne et chaque tâche posée par l'assistant.
+
 ### Les tâches
 
 Une tâche, c'est un usage (`Purpose`) vu depuis ce qui le lance. L'application déclare les siennes
@@ -1740,7 +1857,7 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : les tâches posées par l'assistant, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
-| `synapse:wake` | Fait passer les réveils dont c'est l'heure (`--reveil` pour un seul, `--force` sans attendre son heure) ; à lancer à intervalle régulier par le planificateur du serveur. |
+| `synapse:wake` | Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots gardés dont l'heure est venue (`--reveil` pour un seul, `--force` sans attendre son heure, ni la journée, ni l'écart, ni du neuf) ; à lancer chaque minute, ou à intervalle régulier, par le planificateur du serveur. |
 | `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre

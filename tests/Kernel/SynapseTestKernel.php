@@ -19,6 +19,8 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
+use ArnaudMoncondhuy\Synapse\Initiatives;
+use ArnaudMoncondhuy\Synapse\KeptWords;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
@@ -257,6 +259,8 @@ final class SynapseTestKernel extends Kernel
         }
 
         $services->alias('test.scheduled_tasks', ScheduledTasks::class)->public();
+        $services->alias('test.initiatives', Initiatives::class)->public();
+        $services->alias('test.kept_words', KeptWords::class)->public();
         $services->set(LookUpTool::class)->autoconfigure();
 
         if ($this->withChat) {

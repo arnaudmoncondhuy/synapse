@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des mots que les réveils gardent pour plus tard : chacun sonne une fois, à son heure
+    ou au départ de son lieu, ou tombe. Le paquet y écrit par la connexion, sans gestionnaire
+    d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\KeptWord" table="synapse_kept_word" read-only="true">
+        <indexes>
+            <index name="synapse_kept_word_account_kept_at" columns="account,kept_at"/>
+            <index name="synapse_kept_word_waiting" columns="rung_at,fell_at,ring_at"/>
+        </indexes>
+        <id name="id" type="guid" column="id"/>
+        <field name="wake" type="string" column="wake" length="64"/>
+        <field name="account" type="string" column="account" length="190"/>
+        <field name="initiative" type="guid" column="initiative"/>
+        <field name="text" type="text" column="text"/>
+        <field name="keptAt" type="datetime_immutable" column="kept_at"/>
+        <field name="ringAt" type="datetime_immutable" column="ring_at" nullable="true"/>
+        <field name="leaving" type="string" column="leaving" length="190" nullable="true"/>
+        <field name="about" type="string" column="about" length="190" nullable="true"/>
+        <field name="until" type="datetime_immutable" column="until_at"/>
+        <field name="rungAt" type="datetime_immutable" column="rung_at" nullable="true"/>
+        <field name="fellAt" type="datetime_immutable" column="fell_at" nullable="true"/>
+        <field name="fell" type="string" column="fell" length="500" nullable="true"/>
+    </entity>
+</doctrine-mapping>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Agent;
 
+use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
@@ -126,6 +127,26 @@ final class WakerTest extends TestCase
         self::assertSame(['bruno' => 'Le dossier 14 attend.'], $wake->delivered);
     }
 
+    public function testEachPassOfAWakeRunsInTheContextOfItsAccount(): void
+    {
+        $acting = new class implements ActsForAccount {
+            /** @var list<string> */
+            public array $accounts = [];
+
+            public function run(string $account, callable $work): mixed
+            {
+                $this->accounts[] = $account;
+
+                return $work();
+            }
+        };
+        $waker = $this->waker(new TestWake(), static fn (): ResultInterface => new TextResult('[rien]'), acting: $acting);
+
+        $waker->run();
+
+        self::assertSame(['anne', 'bruno'], $acting->accounts);
+    }
+
     public function testAWakeStoppedByACeilingIsJournaledAsBraked(): void
     {
         $this->settings->add(new SettingsVersion('v2', $this->clock->now(), 'test', null, self::document(['ceilings' => ['daily' => 0.0]])));
@@ -140,7 +161,7 @@ final class WakerTest extends TestCase
     /**
      * @param list<ResultInterface>|\Closure(): ResultInterface $script
      */
-    private function waker(TestWake $wake, array|\Closure $script, bool $defaultSettings = true): Waker
+    private function waker(TestWake $wake, array|\Closure $script, bool $defaultSettings = true, ?ActsForAccount $acting = null): Waker
     {
         $queue = $script;
         $this->client = new MockModelClient(static function () use (&$queue): ResultInterface {
@@ -158,7 +179,7 @@ final class WakerTest extends TestCase
         $gateway = new Gateway($this->settings, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $this->clock), $this->log, $this->clock);
         $assistant = new Assistant($gateway, new Toolbox([]), new PermissionToolAccess(), $this->settings, $this->log, new RunScope());
 
-        return new Waker($assistant, $this->journal, $this->clock, [$wake], new Features($this->settings, $this->choices));
+        return new Waker($assistant, $this->journal, $this->clock, [$wake], new Features($this->settings, $this->choices), acting: $acting);
     }
 
     /**

@@ -361,6 +361,22 @@ final readonly class Gateway
     }
 
     /**
+     * Ce que coûterait aujourd'hui cette consommation sur le modèle qui servirait l'appel
+     * ({@see self::routeFor()}), dans la monnaie des plafonds : de quoi estimer un appel avant de
+     * le faire. Nul quand le modèle n'a pas encore de prix.
+     *
+     * @throws NoSettings
+     * @throws NoAbleModel
+     */
+    public function estimate(Purpose $purpose, Usage $usage, CallContext $context = new CallContext()): ?Money
+    {
+        $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
+        $price = $this->routeFor($purpose, $context)->tariff->at($this->clock->now());
+
+        return null === $price ? null : $settings->exchange->toReference($price->cost($usage));
+    }
+
+    /**
      * Essaie un modèle, sans plafond ni repli, par une question d'un mot. L'essai se paie, et
      * s'écrit au journal sous l'usage « synapse:doctor ».
      *

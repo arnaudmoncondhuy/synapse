@@ -80,7 +80,7 @@ final readonly class Settings
          *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
-         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, gestures?: array<string, array{max: int, hours: ?int}>},
+         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, accounts?: array{daily?: float, purposes: array<string, float>}, urgent?: float, gestures?: array<string, array{max: int, hours: ?int}>},
          *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, quick_tools?: bool, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
@@ -646,6 +646,37 @@ final readonly class Settings
         $stages = \is_array($reserve['stages'][$value] ?? null) ? $reserve['stages'][$value] : [];
 
         return \in_array($value, $purposes, true) || (null !== $stage && \in_array($stage, $stages, true));
+    }
+
+    /**
+     * Ce qu'une seule personne dépense au plus par jour, tous usages ensemble, ou nul sans plafond.
+     */
+    public function accountDaily(): ?Money
+    {
+        $amount = $this->document['ceilings']['accounts']['daily'] ?? null;
+
+        return \is_float($amount) || \is_int($amount) ? Money::of((float) $amount, $this->exchange->reference) : null;
+    }
+
+    /**
+     * Ce qu'une seule personne dépense au plus par jour pour cet usage, ou nul sans plafond.
+     */
+    public function accountCeilingFor(Purpose $purpose): ?Money
+    {
+        $amount = $this->document['ceilings']['accounts']['purposes'][(string) $purpose->value] ?? null;
+
+        return \is_float($amount) || \is_int($amount) ? Money::of((float) $amount, $this->exchange->reference) : null;
+    }
+
+    /**
+     * Ce qu'un réveil ordinaire laisse de chaque plafond à la réflexion d'un réveil urgent, ou nul
+     * quand rien n'est gardé.
+     */
+    public function urgentReserve(): ?Money
+    {
+        $amount = $this->document['ceilings']['urgent'] ?? null;
+
+        return \is_float($amount) || \is_int($amount) ? Money::of((float) $amount, $this->exchange->reference) : null;
     }
 
     /**

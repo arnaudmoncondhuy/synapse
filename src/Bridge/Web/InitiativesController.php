@@ -83,10 +83,10 @@ final readonly class InitiativesController
                 'at' => $initiative->at,
                 'outcome' => $initiative->outcome->label(),
                 'tone' => match ($initiative->outcome) {
-                    InitiativeOutcome::Spoke => 'info',
+                    InitiativeOutcome::Spoke, InitiativeOutcome::Asked, InitiativeOutcome::Kept => 'info',
                     InitiativeOutcome::Braked => 'warning',
                     InitiativeOutcome::Failed => 'danger',
-                    InitiativeOutcome::Silent, InitiativeOutcome::Nothing => null,
+                    InitiativeOutcome::Silent, InitiativeOutcome::Held, InitiativeOutcome::Unchanged, InitiativeOutcome::Nothing => null,
                 },
                 'said' => $initiative->said,
                 'reason' => $initiative->reason,

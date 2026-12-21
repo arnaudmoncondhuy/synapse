@@ -19,5 +19,12 @@
         <field name="said" type="text" column="said" nullable="true"/>
         <field name="reason" type="string" column="reason" length="500" nullable="true"/>
         <field name="run" type="string" column="run" length="190" nullable="true"/>
+        <field name="moment" type="string" column="moment" length="64" nullable="true"/>
+        <field name="worth" type="boolean" column="worth" nullable="true"/>
+        <field name="triage" type="string" column="triage" length="500" nullable="true"/>
+        <field name="urgent" type="boolean" column="urgent" nullable="true"/>
+        <field name="gesture" type="string" column="gesture" length="16" nullable="true" enum-type="ArnaudMoncondhuy\Synapse\WakeGesture"/>
+        <field name="seen" type="string" column="seen" length="64" nullable="true"/>
+        <field name="made" type="json" column="made" nullable="true"/>
     </entity>
 </doctrine-mapping>
