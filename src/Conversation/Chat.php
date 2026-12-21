@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\FactCertainty;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Memories;
@@ -29,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
+use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
@@ -78,6 +80,8 @@ final readonly class Chat
     public const string MEMORY_HEADING = 'Ce qui a été retenu, et que tu dois prendre pour acquis :';
 
     public const string MEMORY_CONTRARY = 'Si la personne dit maintenant le contraire d\'une note, c\'est elle qui a raison : dis-le, et propose de retenir la nouvelle version. Ne propose pas de retenir ce qui est déjà noté.';
+
+    public const string MEMORY_NUANCE = 'Une note marquée « probablement », « peut-être » ou « à vérifier » n\'est pas sûre : ne la prends pas pour acquise, et vérifie-la quand elle compte.';
 
     public const string SUMMARY_HEADING = 'Résumé du début de la conversation, que tu ne vois plus :';
 
@@ -1412,9 +1416,17 @@ final readonly class Chat
         }
 
         $lines = [];
+        $nuanced = false;
 
         foreach ($this->memories->recall($conversation->account, $conversation->subject) as $memory) {
-            $lines[$memory->scope->value][] = '- '.str_replace("\n", ' ', $memory->text);
+            $doubt = match ($memory->certainty) {
+                FactCertainty::Sure => '',
+                FactCertainty::Probable => 'Probablement : ',
+                FactCertainty::Hypothesis => 'Peut-être : ',
+            };
+            $check = Reliability::Others === $memory->reliability ? ' (à vérifier)' : '';
+            $nuanced = $nuanced || '' !== $doubt || '' !== $check;
+            $lines[$memory->scope->value][] = '- '.$doubt.str_replace("\n", ' ', $memory->text).$check;
         }
 
         if ([] === $lines) {
@@ -1427,6 +1439,10 @@ final readonly class Chat
             if (isset($lines[$scope])) {
                 $blocks[] = $title."\n".implode("\n", $lines[$scope]);
             }
+        }
+
+        if ($nuanced) {
+            $blocks[] = self::MEMORY_NUANCE;
         }
 
         $blocks[] = self::MEMORY_CONTRARY;

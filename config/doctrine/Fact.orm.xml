@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des faits que l'assistant sait, et des notes de la mémoire simple, qui en sont un cas.
+    Rien ne s'y efface : un fait qui ne vaut plus se ferme. Le paquet y écrit par la connexion, sans
+    gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\Fact" table="synapse_fact" read-only="true">
+        <indexes>
+            <index name="synapse_fact_account" columns="account"/>
+            <index name="synapse_fact_subject" columns="subject"/>
+            <index name="synapse_fact_author" columns="author"/>
+        </indexes>
+        <id name="id" type="guid" column="id"/>
+        <field name="scope" type="string" column="scope" length="16"/>
+        <field name="account" type="string" column="account" length="190" nullable="true"/>
+        <field name="subject" type="string" column="subject" length="190" nullable="true"/>
+        <field name="statement" type="text" column="statement"/>
+        <field name="reasoning" type="text" column="reasoning"/>
+        <field name="certainty" type="string" column="certainty" length="16"/>
+        <field name="evidence" type="json" column="evidence"/>
+        <field name="origin" type="string" column="origin" length="16"/>
+        <field name="status" type="string" column="status" length="16"/>
+        <field name="author" type="string" column="author" length="190" nullable="true"/>
+        <field name="createdAt" type="datetime_immutable" column="created_at"/>
+        <field name="updatedAt" type="datetime_immutable" column="updated_at"/>
+        <field name="topic" type="string" column="topic" length="64" nullable="true"/>
+        <field name="closedAt" type="datetime_immutable" column="closed_at" nullable="true"/>
+        <field name="closedWhy" type="string" column="closed_why" length="500" nullable="true"/>
+        <field name="replacedBy" type="guid" column="replaced_by" nullable="true"/>
+        <field name="replaces" type="json" column="replaces"/>
+        <field name="heldBy" type="string" column="held_by" length="190" nullable="true"/>
+    </entity>
+</doctrine-mapping>

@@ -25,6 +25,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\MemoriesToFactsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReindexConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
@@ -33,6 +34,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineBursts;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFacts;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineGestures;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
@@ -40,7 +42,6 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineKeptWords;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpAgents;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
-use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineModelRests;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineQuestions;
@@ -48,6 +49,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineScheduledTasks;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineTaskPasses;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineToolChoices;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
@@ -105,6 +107,13 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
+use ArnaudMoncondhuy\Synapse\Memory\FactChunks;
+use ArnaudMoncondhuy\Synapse\Memory\FactRevision;
+use ArnaudMoncondhuy\Synapse\Memory\FactSources;
+use ArnaudMoncondhuy\Synapse\Memory\FactUpkeep;
+use ArnaudMoncondhuy\Synapse\Memory\MemoryIndex;
+use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
+use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
 use ArnaudMoncondhuy\Synapse\Schedule\DueTasks;
 use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
@@ -119,6 +128,7 @@ use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\RememberTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\Tool\ScheduleTaskTool;
+use ArnaudMoncondhuy\Synapse\Tool\SearchMemoryTool;
 use ArnaudMoncondhuy\Synapse\Tool\SearchWebTool;
 use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
 use League\Bundle\OAuth2ServerBundle\Event\AuthorizationRequestResolveEvent;
@@ -176,7 +186,7 @@ final class SynapseBundle extends AbstractBundle
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
     /** Les outils du paquet qu'une application peut proposer au modèle. */
-    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web', 'leave_question'];
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web', 'leave_question', 'search_memory'];
 
     public const string HELPER_TAG = 'synapse.helper';
 
@@ -246,8 +256,81 @@ final class SynapseBundle extends AbstractBundle
                     ->defaultNull()
                 ->end()
                 ->scalarNode('memories')
-                    ->info('Le service où se rangent les notes de l\'assistant, quand l\'outil remember est offert. Par défaut, la table du paquet.')
-                    ->defaultValue('synapse.memories.doctrine')
+                    ->info('Le service où se rangent les notes de l\'assistant, quand l\'outil remember est offert. Par défaut, les faits du paquet (synapse.facts.store).')
+                    ->defaultValue('synapse.memories.facts')
+                ->end()
+                ->arrayNode('facts')
+                    ->info('La mémoire à faits : ce que l\'assistant sait, chaque fait avec ses preuves, sa certitude et d\'où il vient.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('store')
+                            ->info('Le service où se rangent les faits (Facts). Par défaut, la table du paquet.')
+                            ->defaultValue('synapse.facts.doctrine')
+                        ->end()
+                        ->arrayNode('evidence_kinds')
+                            ->info('Les sortes de preuves de l\'application, par leur nom (« note », « mail ») : leur rang (person : la personne l\'a dit ; life : sa vie le montre ; others : d\'autres l\'écrivent), si elles désignent une source, et leur nom à l\'écran. Le paquet déclare déjà said, accepted et web.')
+                            ->useAttributeAsKey('name')
+                            ->arrayPrototype()
+                                ->children()
+                                    ->enumNode('rank')->values(['person', 'life', 'others'])->isRequired()->end()
+                                    ->booleanNode('source')->info('Vrai quand une preuve de cette sorte désigne sa source, que le résolveur revérifie.')->defaultFalse()->end()
+                                    ->scalarNode('label')->defaultNull()->end()
+                                ->end()
+                            ->end()
+                        ->end()
+                        ->scalarNode('resolver')
+                            ->info('Le service de l\'application qui revérifie une preuve à sa source et dit ce qui ne se confie plus (EvidenceResolver). Par défaut, le service déclaré sous le nom de l\'interface, s\'il existe ; sans lui, seules les preuves sans source et les adresses web se prennent.')
+                            ->defaultNull()
+                        ->end()
+                        ->arrayNode('revision')
+                            ->info('Les bornes d\'une révision des faits par le modèle (FactRevision).')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->integerNode('retained')->info('Le plus de faits neufs par révision.')->min(0)->defaultValue(5)->end()
+                                ->integerNode('changes')->info('Le plus de faits revus ou fermés par révision.')->min(0)->defaultValue(5)->end()
+                                ->integerNode('merged')->info('Le plus de faits fondus dans un autre par révision.')->min(0)->defaultValue(5)->end()
+                            ->end()
+                        ->end()
+                    ->end()
+                ->end()
+                ->arrayNode('memory')
+                    ->info('La mémoire où l\'on cherche par les mots et par le sens (outil search_memory) : des morceaux de ce que l\'application garde, et les faits.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('chunks')
+                            ->info('Le service où se rangent les morceaux (MemoryChunks). Par défaut, une table PostgreSQL avec pgvector, que l\'application crée par une migration (PostgresMemoryChunks::schema()).')
+                            ->defaultValue('synapse.memory_chunks.postgres')
+                        ->end()
+                        ->scalarNode('table')
+                            ->info('La table des morceaux dans PostgreSQL. Une application qui a déjà la sienne, aux mêmes colonnes, la nomme ici.')
+                            ->defaultValue(PostgresMemoryChunks::TABLE)
+                        ->end()
+                        ->scalarNode('text_search')
+                            ->info('La configuration de recherche plein texte de PostgreSQL qui remplit la colonne des mots : « simple », « french », « english », ou celle de l\'application (PostgresMemoryChunks::unaccented()).')
+                            ->defaultValue('simple')
+                        ->end()
+                        ->integerNode('dimensions')
+                            ->info('La longueur des empreintes de sens rangées.')
+                            ->min(16)->max(16000)
+                            ->defaultValue(3072)
+                        ->end()
+                        ->scalarNode('purpose')
+                            ->info('La valeur de l\'usage qui calcule les empreintes de sens, dont le rôle est « embedding ». Nul : la mémoire se cherche par les mots seuls.')
+                            ->defaultNull()
+                        ->end()
+                        ->scalarNode('sources')
+                            ->info('Le service de l\'application qui dit les sources de sa mémoire et les revérifie (MemorySources). Nul : les faits du paquet seuls.')
+                            ->defaultNull()
+                        ->end()
+                        ->scalarNode('favoured')
+                            ->info('Une sorte de source qui garde au moins une place sur trois dans les résultats, tant qu\'il en reste qui répondent. Nul : aucune.')
+                            ->defaultNull()
+                        ->end()
+                        ->scalarNode('timezone')
+                            ->info('Le fuseau des dates écrites dans les morceaux des faits et dans les résultats de search_memory.')
+                            ->defaultValue('Europe/Paris')
+                        ->end()
+                    ->end()
                 ->end()
                 ->scalarNode('feature_choices')
                     ->info('Le service où se rangent les interrupteurs des personnes, pour les fonctions laissées à leur choix. Par défaut, la table du paquet.')
@@ -585,7 +668,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -723,6 +806,7 @@ final class SynapseBundle extends AbstractBundle
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
 
+        $this->loadMemory($config, $services, $clock);
         $this->loadAgent($config, $services, $clock, $builder);
 
         if ($config['mcp_oauth']['enabled']) {
@@ -913,6 +997,99 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
+     * La mémoire à faits et la mémoire où l'on cherche : les sortes de preuves, l'endroit des faits,
+     * la mémoire simple posée dessus, la révision par le modèle, les morceaux, la recherche, et son
+     * outil quand l'application l'offre.
+     *
+     * @param array{purposes: string, common_tools: list<string>, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, sources: ?string, favoured: ?string, timezone: string}} $config
+     */
+    private function loadMemory(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
+    {
+        $facts = $config['facts'];
+        $memory = $config['memory'];
+
+        try {
+            EvidenceKinds::declared($facts['evidence_kinds']);
+            new \DateTimeZone($memory['timezone']);
+        } catch (\Exception $fault) {
+            throw new InvalidConfigurationException('La mémoire de synapse est mal déclarée : '.$fault->getMessage(), previous: $fault);
+        }
+
+        $fault = self::embeddingPurposeFault($config['purposes'], $memory['purpose']);
+
+        if (!PostgresMemoryChunks::isName($memory['table']) || !PostgresMemoryChunks::isName($memory['text_search'])) {
+            $fault = 'synapse.memory.table et synapse.memory.text_search s\'écrivent en lettres minuscules, chiffres et « _ ».';
+        }
+
+        if (null !== $fault) {
+            throw new InvalidConfigurationException($fault);
+        }
+
+        $services->set(EvidenceKinds::class)
+            ->factory([EvidenceKinds::class, 'declared'])
+            ->args([$facts['evidence_kinds']]);
+        $resolver = null === $facts['resolver'] ? service(EvidenceResolver::class)->nullOnInvalid() : service($facts['resolver']);
+
+        $services->set('synapse.facts.doctrine', DoctrineFacts::class)
+            ->args([service('doctrine.dbal.default_connection'), service(EvidenceKinds::class)]);
+        $services->alias(Facts::class, $facts['store']);
+
+        $services->set('synapse.memories.facts', FactMemories::class)
+            ->args([
+                service(Facts::class),
+                $resolver,
+                inline_service(\Closure::class)->factory([\Closure::class, 'fromCallable'])->args([[$clock, 'now']]),
+            ]);
+        $services->alias(FactMemories::class, 'synapse.memories.facts');
+        $services->alias('synapse.memories.doctrine', 'synapse.memories.facts');
+
+        $services->set(RevisionBounds::class)
+            ->args([$facts['revision']['retained'], $facts['revision']['changes'], $facts['revision']['merged']]);
+        $services->set(FactRevision::class)
+            ->args([service(Facts::class), service(EvidenceKinds::class), $clock, $resolver, service(GestureQuota::class), service(RevisionBounds::class)]);
+        $services->set(FactUpkeep::class)
+            ->args([service(Facts::class)]);
+        $services->set(FactChunks::class)
+            ->args([$memory['timezone']]);
+
+        $services->set('synapse.memory_chunks.postgres', PostgresMemoryChunks::class)
+            ->args([service('doctrine.dbal.default_connection'), $memory['table'], $memory['text_search']]);
+        $services->alias(MemoryChunks::class, $memory['chunks']);
+        $services->set('synapse.memory_sources.facts', FactSources::class);
+        $services->alias(MemorySources::class, $memory['sources'] ?? 'synapse.memory_sources.facts');
+
+        $purpose = static fn () => null === $memory['purpose'] ? null : inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$memory['purpose']]);
+
+        $services->set(MemoryIndex::class)
+            ->args([service(MemoryChunks::class), service(Gateway::class), $purpose(), $memory['dimensions'], service('logger')->nullOnInvalid()])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
+        $services->set(MemorySearch::class)
+            ->args([
+                service(MemoryChunks::class),
+                service(MemorySources::class),
+                service(Facts::class),
+                $clock,
+                service(Gateway::class),
+                $purpose(),
+                $memory['dimensions'],
+                $resolver,
+                $memory['favoured'],
+                service('logger')->nullOnInvalid(),
+            ])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        if (\in_array(SearchMemoryTool::NAME, $config['common_tools'], true)) {
+            $services->set('synapse.tool.search_memory', SearchMemoryTool::class)
+                ->args([service(MemorySearch::class), service(MemorySources::class), service(RunScope::class), $memory['timezone']])
+                ->tag(self::TOOL_TAG);
+        }
+
+        $services->set('synapse.command.memories_to_facts', MemoriesToFactsCommand::class)
+            ->args([service('doctrine.dbal.default_connection'), service(Facts::class), service('synapse.memories.facts')])
+            ->tag('console.command');
+    }
+
+    /**
      * Les tâches : le livre des tâches déclarées, l'endroit des tâches posées par l'assistant, son
      * outil quand l'application l'offre, et la commande qui passe ce qui est dû.
      *
@@ -1097,8 +1274,6 @@ final class SynapseBundle extends AbstractBundle
         }
 
         if (isset($offered[RememberTool::NAME])) {
-            $services->set('synapse.memories.doctrine', DoctrineMemories::class)
-                ->args([service('doctrine.dbal.default_connection')]);
             $services->alias(Memories::class, $config['memories']);
             $services->set('synapse.tool.remember', RememberTool::class)
                 ->args([service(Memories::class), service(RunScope::class), $clock])
@@ -1566,6 +1741,21 @@ final class SynapseBundle extends AbstractBundle
         }
 
         return Role::Voice === $purpose->role() ? [] : [\sprintf('L\'usage « %s », qui lit les réponses à voix haute, doit demander le rôle « voice ».', $value)];
+    }
+
+    private static function embeddingPurposeFault(mixed $purposes, ?string $value): ?string
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return null;
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return \sprintf('synapse.memory.purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes);
+        }
+
+        return Role::Embedding === $purpose->role() ? null : \sprintf('L\'usage « %s », qui calcule les empreintes de la mémoire, doit demander le rôle « embedding ».', $value);
     }
 
     /**

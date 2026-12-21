@@ -60,6 +60,12 @@ deptrac:
         - type: classLike
           value: '^ArnaudMoncondhuy\\Synapse\\Schedule\\.+$'
 
+    # ── Memory : la mémoire à faits, sa révision, et la mémoire où l'on cherche ─────────
+    - name: Memory
+      collectors:
+        - type: classLike
+          value: '^ArnaudMoncondhuy\\Synapse\\Memory\\.+$'
+
     # ── DependencyInjection : les refus au montage ───────────────────────────────────────
     - name: DependencyInjection
       collectors:
@@ -98,6 +104,12 @@ deptrac:
       - Contract
       - Gateway
       - Agent
+      - Memory
+
+    # La mémoire calcule ses empreintes par la porte, et compte les gestes qu'elle borne.
+    Memory:
+      - Contract
+      - Gateway
 
     # Un fil fait répondre l'assistant, et résume par la porte.
     Conversation:
@@ -128,6 +140,7 @@ deptrac:
       - Agent
       - Conversation
       - Schedule
+      - Memory
 
     Bundle:
       - Contract
@@ -138,6 +151,7 @@ deptrac:
       - Tool
       - Conversation
       - Schedule
+      - Memory
       - DependencyInjection
 
   # Aucune violation tolérée. Une dette figée ici cesse d'être visible.

@@ -48,7 +48,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Les outils communs** : fiches de méthode (`read_guide`), question à la personne
   (`ask_person`), signalement de ce qui manque (`report_missing`), créneaux libres
   (`find_free_slots`), création d'image (`generate_image`), recherche sur internet qui ne reçoit
-  que ses propres mots (`search_web`), relecture d'une pièce jointe que
+  que ses propres mots (`search_web`), recherche dans la mémoire (`search_memory`), relecture d'une pièce jointe que
   l'historique ne montre plus (`read_attachment`), sous-tâche confiée à un aide (`delegate`,
   voir « Les aides »), question laissée pour plus tard, hors de la discussion (`leave_question`) ; un outil remet un fichier au modèle en
   répondant `Agent\ToolFiles` ; la recherche sur internet et la
@@ -86,11 +86,19 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (`Agent\QuestionQueue`), le recalcul unique après une rafale (`Bursts`), qui a fixé chaque champ
   (`FieldOrigins`, `Agent\Authorship`) et le suivi des agents du serveur MCP
   (`Bridge\Mcp\AgentWatch`). Voir « Ce que l'application appelle elle-même ».
+- **La mémoire à faits** (`Fact`, `Facts`, table `synapse_fact`) : ce que l'assistant sait de la
+  personne, chaque fait avec ses preuves, sa certitude et sa fiabilité ; les sortes de preuves
+  déclarées par l'application ; un fait qui ne vaut plus se ferme, il ne s'efface pas ; la révision
+  bornée d'un verdict du modèle (`Memory\FactRevision`) ; la mémoire simple (`remember`) posée
+  dessus. Et **la mémoire où l'on cherche** par les mots et par le sens (`Memory\MemorySearch`,
+  outil `search_memory`), en mémoire pour les tests ou dans PostgreSQL avec pgvector. Voir « La
+  mémoire à faits ».
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
   `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`, `Testing\InMemoryInitiatives`,
   `Testing\InMemoryKeptWords`, `Testing\InMemoryQuestions`, `Testing\InMemoryBursts`,
-  `Testing\InMemoryMcpAgents`, et `Testing\TinyPdf` pour écrire un PDF d'essai),
+  `Testing\InMemoryMcpAgents`, `Testing\InMemoryFacts`, `Testing\InMemoryMemories`,
+  `Testing\InMemoryMemoryChunks`, et `Testing\TinyPdf` pour écrire un PDF d'essai),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
 ## Brancher le paquet
@@ -313,6 +321,26 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    ```
 
    Une application qui implémente elle-même `Conversations` lui ajoute `findConversations()`.
+
+   La 0.23 ajoute la table `synapse_fact`, où se rangent les faits et désormais les notes de la
+   mémoire simple ; sans elle, ni `remember` ni la page « Mémoire » ne marchent. Pour PostgreSQL
+   (vérifié sur PostgreSQL 18) :
+
+   ```sql
+   CREATE TABLE synapse_fact (scope VARCHAR(16) NOT NULL, account VARCHAR(190) DEFAULT NULL, subject VARCHAR(190) DEFAULT NULL, statement TEXT NOT NULL, reasoning TEXT NOT NULL, certainty VARCHAR(16) NOT NULL, evidence JSON NOT NULL, origin VARCHAR(16) NOT NULL, status VARCHAR(16) NOT NULL, author VARCHAR(190) DEFAULT NULL, created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, updated_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, topic VARCHAR(64) DEFAULT NULL, closed_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, closed_why VARCHAR(500) DEFAULT NULL, replaced_by UUID DEFAULT NULL, replaces JSON NOT NULL, held_by VARCHAR(190) DEFAULT NULL, id UUID NOT NULL, PRIMARY KEY (id));
+   CREATE INDEX synapse_fact_account ON synapse_fact (account);
+   CREATE INDEX synapse_fact_subject ON synapse_fact (subject);
+   CREATE INDEX synapse_fact_author ON synapse_fact (author);
+   ```
+
+   Les notes de l'ancienne table `synapse_memory` se reprennent ensuite, une fois, par
+   `bin/console synapse:memories:to-facts` (sous leurs identifiants ; sans danger relancée). La
+   table `synapse_memory` reste décrite à Doctrine, pour qu'aucune migration ne l'efface avant la
+   reprise ; elle ne sert plus. Une application qui implémente elle-même `Memories` n'a rien à
+   changer : `Memory` porte deux champs de plus, facultatifs (`certainty`, `reliability`). Un
+   identifiant de note doit désormais être un UUID (`remember` et la page « Mémoire » en donnent
+   déjà un). La table des morceaux où l'on cherche, elle, n'est pas décrite à Doctrine : voir « La
+   mémoire à faits ».
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1246,10 +1274,137 @@ compte 2 000 caractères au plus, et se range sans ses secrets.
 
 La personne voit ses notes sur `/assistant/memoire` (lien depuis sa page de consommation) : celles
 qui valent pour elle, et celles qu'elle a retenues pour un sujet. Elle en écrit à la main, et en
-efface ; une note ne se modifie pas, elle se réécrit. Personne ne voit ni n'efface les notes d'un
+oublie ; une note ne se modifie pas, elle se réécrit. Personne ne voit ni n'oublie les notes d'un
 autre. La mémoire est une fonction qui se coupe (`features.memory`) : coupée, l'assistant ne
-relit rien et ne propose rien. Les notes se rangent dans la table `synapse_memory`, créée par une
-migration de l'application (ou un autre service, par `synapse.memories`).
+relit rien et ne propose rien.
+
+Une note est un fait de la mémoire à faits (`FactMemories`, rangé dans `synapse_fact`) : écrite,
+c'est un fait de la personne, appuyé sur ses mots ; acceptée, un fait qu'elle a accepté. **Oublier
+une note la ferme, sans l'effacer** : elle ne se relit ni ne se montre plus, et son histoire se
+garde. Ce qu'une réponse relit, ce sont les faits du compte qui valent encore, ceux que
+l'application a retenus pour la personne compris : un fait seulement probable s'y lit
+« Probablement : », une piste « Peut-être : », un fait que seuls d'autres écrivent porte « (à
+vérifier) ». Un autre service se branche par `synapse.memories`.
+
+### La mémoire à faits
+
+Un fait (`Fact`) dit une chose sur la personne (ou sur un sujet), avec :
+
+- **ses preuves** (`Evidence`), une à dix sans compter les mots de la personne : chacune a une
+  sorte, un texte, et souvent la source qu'elle désigne (l'identifiant d'une note, d'un mail,
+  l'adresse d'une page) ;
+- **sa certitude** (`FactCertainty` : sûr, probable, piste) et **sa fiabilité**
+  (`Reliability`), celle de sa meilleure preuve : la personne l'a dit (`person`), sa vie le montre
+  (`life`), d'autres l'écrivent (`others`). Ce que seuls d'autres écrivent n'est jamais sûr ; un
+  fait n'est sûr que sur la parole de la personne ;
+- **d'où il vient** (`FactOrigin` : la personne ou l'assistant), **son état** (`FactStatus` :
+  actif, confirmé, écarté par la personne) et, s'il ne vaut plus, **sa fermeture** (date, raison,
+  fait dans lequel il est fondu). Un fait ne s'efface jamais : retiré, oublié ou réuni, il se ferme.
+
+L'application déclare ses sortes de preuves ; le paquet déclare déjà `said` (les mots de la
+personne), `accepted` (ce qu'elle a accepté) et `web` (une page, par son adresse) :
+
+```yaml
+synapse:
+    facts:
+        evidence_kinds:
+            note: { rank: life, source: true, label: 'Une note' }
+            habit: { rank: life }
+            answer: { rank: person }
+            mail: { rank: others, source: true }
+        resolver: App\Memory\Proofs        # EvidenceResolver ; par défaut, le service de ce nom d'interface
+        revision: { retained: 5, changes: 5, merged: 5 }
+```
+
+Le **résolveur** (`EvidenceResolver`) est le seul à connaître les sources : `resolve($account,
+EvidenceReference)` rend la preuve relue à sa source (son texte vient de la source, jamais du
+modèle), ou rien si elle n'existe pas ou n'est pas à ce compte ; `withholds($account, Evidence)` dit
+qu'une source ne se confie plus (une note devenue secrète) : le fait qui s'appuie dessus ne se relit
+plus, ne se montre plus et ne ressort pas d'une recherche. Sans résolveur, seules les preuves sans
+source et les pages se prennent.
+
+**La révision par le modèle** (`Memory\FactRevision::apply($account, RevisionVerdict, $read)`) :
+l'application écrit sa consigne, appelle le modèle, et lui donne son verdict — des faits à réunir
+(`MergeFacts`), à revoir ou fermer (`ReviseFact`, `CloseFact`), à retenir (`RetainFact`), à ranger
+sous un sujet (`FileFact`) — avec la phrase de chaque fait telle que le modèle l'a lue. Le code
+décide : bornes de `synapse.facts.revision`, preuves revérifiées, le modèle ne fait jamais parler la
+personne, un fait qu'elle a écrit ou confirmé se réécrit sans perdre ses mots et ne se ferme jamais,
+un fait qu'elle a écarté ne revient pas, une réunion qu'elle a écartée ne se refait pas. Les faits de
+la personne réécrits se comptent comme le geste `facts_person_changes`, à borner sous
+`ceilings.gestures` (par exemple `{"max": 5, "hours": 24}`). Le résultat (`RevisionOutcome`) dit ce
+qui a été retenu, revu, fermé, réuni, rangé, et pourquoi le reste a été refusé.
+
+Les gestes de la personne sont des méthodes du fait (`confirmed`, `rejected`, `corrected`,
+`restored`, `closed`), rangé ensuite par `Facts::save`. `Memory\FactUpkeep` retire d'un coup le
+texte d'une source effacée pour de bon de toutes les preuves, faits fermés compris.
+
+**Reprendre sa propre table de faits.** Les identifiants de faits sont des UUID choisis par
+l'application : sa migration recopie sa table dans `synapse_fact` sous les mêmes identifiants,
+faits fermés et écartés compris. Pour une table comme celle de Jarvis (preuves en JSON
+`{kind, text, note, url?, mail?, proved?}`, compte en UUID), vérifié sur PostgreSQL 18 :
+
+```sql
+INSERT INTO synapse_fact (id, scope, account, subject, author, statement, reasoning, certainty, evidence, origin, status,
+    created_at, updated_at, topic, closed_at, closed_why, replaced_by, replaces, held_by)
+SELECT f.id, 'person', f.account_id::text, NULL, f.account_id::text, f.statement, f.reasoning, f.certainty,
+    COALESCE((SELECT json_agg(json_strip_nulls(json_build_object('kind', e->>'kind', 'text', e->>'text',
+        'source', COALESCE(e->>'url', e->>'mail', e->>'note'), 'proved', e->>'proved')))
+        FROM json_array_elements(f.evidence) e), '[]'::json),
+    f.origin, f.status, f.created_at, f.updated_at, f.topic, f.closed_at, f.closed_why, f.replaced_by, f.replaces,
+    CASE WHEN f.by_connector THEN 'connector' END
+FROM fact f
+ON CONFLICT (id) DO NOTHING;
+```
+
+Les valeurs de certitude (`sure`, `probable`, `hypothesis`), d'état (`active`, `confirmed`,
+`rejected`) et d'origine (`human`, `ai`) sont celles de Jarvis.
+
+### Chercher dans la mémoire
+
+La mémoire où l'on cherche est faite de **morceaux** (`MemoryChunk`) de ce que l'application garde
+— une note, un mail, un message — et des faits (`Memory\FactChunks`). L'application les range par
+`Memory\MemoryIndex::refresh($account, $chunks)` (sa nuit, ses changements) : seul ce qui a changé
+se refait et se paie, ce qui n'existe plus s'oublie, puis les empreintes qui manquent se calculent
+par la porte, comptées et plafonnées. Un morceau ne porte jamais de secret (`Memory\ChunkText::safe`).
+
+`Memory\MemorySearch` cherche par les mots et par le sens à la fois, chaque classement fusionné par
+ses places, et **revérifie chaque résultat à sa source** avant de le rendre ; l'outil
+`search_memory` l'offre au modèle :
+
+```yaml
+synapse:
+    common_tools: [search_memory]
+    memory:
+        purpose: memory              # l'usage des empreintes, au rôle « embedding » ; sans, par les mots seuls
+        sources: App\Memory\Sources  # MemorySources ; sans, les faits du paquet seuls
+        chunks: synapse.memory_chunks.postgres
+        table: synapse_memory_chunk
+        text_search: french          # la configuration de recherche plein texte de PostgreSQL
+        dimensions: 3072
+        favoured: fact               # une place sur trois pour une sorte, quand elle répond
+        timezone: Europe/Paris
+```
+
+Les **sources** (`MemorySources`) disent leurs noms, ce que la personne peut lire, ce qui se montre
+encore (`shown`) et ce qui vient d'autres (`outside` : rendu au modèle comme un texte du dehors). Les
+faits du paquet (sorte `fact`, que l'application nomme dans `labels()` pour qu'ils se cherchent) se revérifient par le paquet lui-même. Une recherche qui contient un
+secret ne part pas chez le fournisseur des empreintes ; un fournisseur en panne laisse chercher par
+les mots seuls.
+
+Les morceaux vivent dans PostgreSQL avec pgvector (0.7 au moins) — `Bridge\Doctrine\PostgresMemoryChunks`
+— ou en mémoire pour les tests (`Testing\InMemoryMemoryChunks`, mêmes règles). Doctrine ne connaît
+ni les empreintes ni la recherche plein texte : la table n'est pas décrite à Doctrine, l'application
+la crée par sa migration avec ce que rend `PostgresMemoryChunks::schema($table, $textSearch,
+$dimensions, $accountType)`, et l'écarte de la comparaison des schémas
+(`doctrine.dbal.schema_filter: '~^(?!synapse_memory_chunk$)~'`). Une configuration qui ne tient pas
+compte des accents se crée par `PostgresMemoryChunks::unaccented('mon_fr', 'french')`.
+
+**Garder sa propre table de morceaux.** Une application qui a déjà sa table, aux mêmes colonnes
+(`id`, `account_id`, `source`, `source_id`, `part`, `happened_at`, `title`, `text`, `digest`,
+`by_sense`, `words`, `embedding`, `model`, `kept_at`, unicité sur `account_id, source, source_id,
+part`), la nomme et garde ses empreintes : l'empreinte de contenu d'un morceau est la même que celle
+de Jarvis, rien ne se recalcule. Pour Jarvis : `table: memory_chunk`, `text_search: jarvis_fr`,
+`dimensions: 3072`, `chunks: synapse.memory_chunks.postgres`.
 
 ### Les fonctions qui se coupent
 
@@ -1998,6 +2153,7 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : les tâches posées par l'assistant, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots gardés dont l'heure est venue (`--reveil` pour un seul, `--force` sans attendre son heure, ni la journée, ni l'écart, ni du neuf) ; à lancer chaque minute, ou à intervalle régulier, par le planificateur du serveur. |
+| `synapse:memories:to-facts` | Reprend les notes de l'ancienne table `synapse_memory` dans `synapse_fact`, sous leurs identifiants ; relancée, elle ne refait rien, et l'ancienne table reste. |
 | `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre

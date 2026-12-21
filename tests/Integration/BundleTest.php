@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
@@ -30,6 +31,10 @@ use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\EvidenceKinds;
+use ArnaudMoncondhuy\Synapse\FactMemories;
+use ArnaudMoncondhuy\Synapse\FactOrigin;
+use ArnaudMoncondhuy\Synapse\Facts;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
@@ -38,6 +43,13 @@ use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
 use ArnaudMoncondhuy\Synapse\Initiatives;
 use ArnaudMoncondhuy\Synapse\KeptWord;
 use ArnaudMoncondhuy\Synapse\KeptWords;
+use ArnaudMoncondhuy\Synapse\Memory;
+use ArnaudMoncondhuy\Synapse\Memory\FactRevision;
+use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
+use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
+use ArnaudMoncondhuy\Synapse\MemoryChunks;
+use ArnaudMoncondhuy\Synapse\MemoryOrigin;
+use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\MissingReports;
@@ -45,11 +57,13 @@ use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
+use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
@@ -746,7 +760,7 @@ final class BundleTest extends TestCase
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'research_purpose' => 'chat', 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_memory', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
     }
 
     public function testTheMcpServerReceivesTheAssistantsToolsOnlyWhenTheApplicationAsks(): void
@@ -1037,6 +1051,95 @@ final class BundleTest extends TestCase
         $kept->replaceFrom($id, 0, [new ConversationMessage(Uuid::v7()->toRfc4122(), $id, 0, $encoded[0], $encoded[1], $now)]);
 
         return $id;
+    }
+
+    public function testForgettingANoteThroughThePackageClosesItsFactInTheTableWithoutErasingIt(): void
+    {
+        $connection = $this->boot(new SynapseTestKernel(['common_tools' => ['remember']]))->getConnection();
+        $memories = $this->service('test.fact_memories', FactMemories::class);
+        $id = Uuid::v7()->toRfc4122();
+
+        $memories->add(new Memory($id, MemoryScope::Person, 'anne', null, 'Préfère le tutoiement.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable('2026-12-01 10:00')));
+        self::assertTrue($memories->forget($id, 'anne'));
+
+        $row = $connection->fetchAssociative('SELECT statement, origin, status, evidence, closed_at, closed_why FROM synapse_fact WHERE id = ?', [$id]);
+        self::assertIsArray($row);
+        self::assertSame('Préfère le tutoiement.', $row['statement']);
+        self::assertSame('human', $row['origin']);
+        self::assertNotNull($row['closed_at']);
+        self::assertSame(FactMemories::FORGOTTEN, $row['closed_why']);
+        self::assertSame([['kind' => 'said', 'text' => 'Préfère le tutoiement.']], json_decode((string) $row['evidence'], true));
+        self::assertSame([], $memories->of('anne'));
+    }
+
+    public function testTheOldNotesAreTakenIntoTheFactsUnderTheirIdsAndTakingThemAgainDoesNothing(): void
+    {
+        $connection = $this->boot(new SynapseTestKernel(['common_tools' => ['remember']]))->getConnection();
+        $kept = '0193f1a0-0000-7000-8000-00000000AAAA';
+        $connection->insert('synapse_memory', ['id' => $kept, 'scope' => 'person', 'account' => 'anne', 'subject' => null, 'text' => 'Signe « A. ».', 'origin' => 'typed', 'author' => 'anne', 'at' => new \DateTimeImmutable('2026-12-01 10:00')], ['at' => Types::DATETIME_IMMUTABLE]);
+        $connection->insert('synapse_memory', ['id' => 'note-ancienne', 'scope' => 'subject', 'account' => null, 'subject' => 'dossier-7', 'text' => 'Le client ne répond que le matin.', 'origin' => 'accepted', 'author' => 'anne', 'at' => new \DateTimeImmutable('2026-12-02 10:00')], ['at' => Types::DATETIME_IMMUTABLE]);
+
+        $first = $this->command('synapse:memories:to-facts');
+        self::assertSame(Command::SUCCESS, $first->execute([]));
+        self::assertStringContainsString('2 note(s) reprise(s), 0 déjà reprise(s)', $first->getDisplay());
+
+        $facts = $this->service('test.facts', Facts::class);
+        $fact = $facts->get(strtolower($kept));
+        self::assertNotNull($fact, 'une note se reprend sous son identifiant');
+        self::assertSame(FactOrigin::Person, $fact->origin);
+        self::assertSame('2026-12-01 10:00', $fact->createdAt->format('Y-m-d H:i'));
+        self::assertSame(['Le client ne répond que le matin.'], array_map(static fn (Memory $memory): string => $memory->text, $this->service('test.fact_memories', FactMemories::class)->recall(null, 'dossier-7')));
+        self::assertSame(MemoryOrigin::Accepted, $this->service('test.fact_memories', FactMemories::class)->recall(null, 'dossier-7')[0]->origin);
+
+        $again = $this->command('synapse:memories:to-facts');
+        self::assertSame(Command::SUCCESS, $again->execute([]));
+        self::assertStringContainsString('0 note(s) reprise(s), 2 déjà reprise(s)', $again->getDisplay());
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM synapse_memory'), 'l\'ancienne table n\'est pas vidée');
+    }
+
+    public function testTheMemoryIsWiredFromTheConfigurationAndSearchedThroughThePackage(): void
+    {
+        $this->boot(new SynapseTestKernel([
+            'purposes' => EmbeddingPurpose::class,
+            'common_tools' => ['search_memory'],
+            'facts' => ['evidence_kinds' => ['note' => ['rank' => 'life', 'source' => true, 'label' => 'Une note']], 'revision' => ['retained' => 2]],
+            'memory' => ['purpose' => 'memory', 'text_search' => 'french', 'dimensions' => 768, 'favoured' => 'fact'],
+        ]));
+
+        self::assertInstanceOf(PostgresMemoryChunks::class, $this->service('test.memory_chunks', MemoryChunks::class));
+        self::assertSame(['look_up', 'search_memory'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+
+        $search = $this->service('test.memory_search', MemorySearch::class);
+        self::assertSame(['fact'], $search->allowed(null), 'sans sources de l\'application, les faits du paquet seuls');
+        self::assertSame(768, new \ReflectionProperty($search, 'dimensions')->getValue($search));
+        self::assertSame(EmbeddingPurpose::Memory, new \ReflectionProperty($search, 'purpose')->getValue($search));
+
+        $revision = $this->service('test.fact_revision', FactRevision::class);
+        $bounds = new \ReflectionProperty($revision, 'bounds')->getValue($revision);
+        self::assertInstanceOf(RevisionBounds::class, $bounds);
+        self::assertSame(2, $bounds->retained);
+        $kinds = new \ReflectionProperty($revision, 'kinds')->getValue($revision);
+        self::assertInstanceOf(EvidenceKinds::class, $kinds);
+        self::assertSame(Reliability::Life, $kinds->find('note')?->rank);
+    }
+
+    public function testTheMemoryRefusesToStartWhenItIsDeclaredWrong(): void
+    {
+        foreach ([
+            [['purposes' => EmbeddingPurpose::class, 'memory' => ['purpose' => 'sorting']], 'doit demander le rôle « embedding »'],
+            [['memory' => ['table' => 'memory; DROP TABLE x']], 'lettres minuscules'],
+            [['facts' => ['evidence_kinds' => ['web' => ['rank' => 'life']]]], 'web'],
+            [['memory' => ['timezone' => 'Lune/Mer']], 'mal déclarée'],
+        ] as [$config, $expected]) {
+            $this->kernel = new SynapseTestKernel($config);
+
+            try {
+                $this->kernel->boot();
+                self::fail('la mémoire mal déclarée ne doit pas démarrer');
+            } catch (InvalidConfigurationException $refusal) {
+                self::assertStringContainsString($expected, $refusal->getMessage());
+            }
+        }
     }
 
     private function boot(?SynapseTestKernel $kernel = null): EntityManagerInterface

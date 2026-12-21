@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Une note que l'assistant relit à chaque réponse et prend pour acquise.
+ * Une note que l'assistant relit à chaque réponse et prend pour acquise : un fait de la mémoire
+ * ({@see Fact}) vu par la mémoire simple, avec sa certitude et d'où il vient.
  *
  * Une note pour la personne porte son compte et pas de sujet ; une note pour un sujet porte le
  * sujet, et le compte de qui l'a retenue reste dans l'auteur.
@@ -26,6 +27,8 @@ final readonly class Memory
         public MemoryOrigin $origin,
         public ?string $author,
         public \DateTimeImmutable $at,
+        public FactCertainty $certainty = FactCertainty::Sure,
+        public Reliability $reliability = Reliability::Person,
     ) {
         if (MemoryScope::Person === $scope && (null === $account || null !== $subject)) {
             throw new \InvalidArgumentException('Une note pour la personne porte son compte, et aucun sujet.');

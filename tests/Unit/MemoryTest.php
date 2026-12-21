@@ -13,12 +13,18 @@ use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Evidence;
+use ArnaudMoncondhuy\Synapse\Fact;
+use ArnaudMoncondhuy\Synapse\FactCertainty;
+use ArnaudMoncondhuy\Synapse\FactMemories;
+use ArnaudMoncondhuy\Synapse\FactOrigin;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Memory;
 use ArnaudMoncondhuy\Synapse\MemoryOrigin;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
+use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
@@ -49,6 +55,16 @@ use Symfony\Component\DependencyInjection\ServiceLocator;
 
 final class MemoryTest extends TestCase
 {
+    private const string M1 = '0193f1a0-0000-7000-8000-000000000001';
+
+    private const string M2 = '0193f1a0-0000-7000-8000-000000000002';
+
+    private const string MINE = '0193f1a0-0000-7000-8000-00000000000a';
+
+    private const string KEPT = '0193f1a0-0000-7000-8000-00000000000b';
+
+    private const string PAUL = '0193f1a0-0000-7000-8000-00000000000c';
+
     private InMemoryConversations $conversations;
 
     private InMemoryMemories $memories;
@@ -100,8 +116,8 @@ final class MemoryTest extends TestCase
 
     public function testANoteForASubjectIsReadInEveryThreadOnThatSubjectAndOnlyThere(): void
     {
-        $this->memories->add(new Memory('m1', MemoryScope::Subject, null, 'dossier-7', 'Le client ne répond que le matin.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
-        $this->memories->add(new Memory('m2', MemoryScope::Person, 'anne', null, 'Anne signe « A. ».', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
+        $this->memories->add(new Memory(self::M1, MemoryScope::Subject, null, 'dossier-7', 'Le client ne répond que le matin.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
+        $this->memories->add(new Memory(self::M2, MemoryScope::Person, 'anne', null, 'Anne signe « A. ».', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
         $chat = $this->chat([new TextResult('Oui.'), new TextResult('Non.')]);
 
         self::drain($chat->say($chat->open(TestPurpose::Chat, 'paul', 'dossier-7'), 'On l\'appelle ?'));
@@ -115,7 +131,7 @@ final class MemoryTest extends TestCase
 
     public function testWhenMemoryIsOffTheAssistantNeitherReadsNorProposesNotes(): void
     {
-        $this->memories->add(new Memory('m1', MemoryScope::Person, 'anne', null, 'Préfère le tutoiement.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
+        $this->memories->add(new Memory(self::M1, MemoryScope::Person, 'anne', null, 'Préfère le tutoiement.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
         $chat = $this->chat([new TextResult('Bonjour.')], ['memory' => 'off']);
 
         self::drain($chat->say($chat->open(TestPurpose::Chat, 'anne'), 'Bonjour'));
@@ -134,14 +150,60 @@ final class MemoryTest extends TestCase
     public function testAPersonForgetsHerNotesAndThoseSheKeptForASubjectButNoOtherOne(): void
     {
         $at = new \DateTimeImmutable();
-        $this->memories->add(new Memory('mine', MemoryScope::Person, 'anne', null, 'À moi.', MemoryOrigin::Typed, 'anne', $at));
-        $this->memories->add(new Memory('kept', MemoryScope::Subject, null, 'dossier-7', 'Retenue par Anne.', MemoryOrigin::Accepted, 'anne', $at));
-        $this->memories->add(new Memory('paul', MemoryScope::Person, 'paul', null, 'À Paul.', MemoryOrigin::Typed, 'paul', $at));
+        $this->memories->add(new Memory(self::MINE, MemoryScope::Person, 'anne', null, 'À moi.', MemoryOrigin::Typed, 'anne', $at));
+        $this->memories->add(new Memory(self::KEPT, MemoryScope::Subject, null, 'dossier-7', 'Retenue par Anne.', MemoryOrigin::Accepted, 'anne', $at));
+        $this->memories->add(new Memory(self::PAUL, MemoryScope::Person, 'paul', null, 'À Paul.', MemoryOrigin::Typed, 'paul', $at));
 
-        self::assertFalse($this->memories->forget('paul', 'anne'));
-        self::assertTrue($this->memories->forget('kept', 'anne'));
-        self::assertTrue($this->memories->forget('mine', 'anne'));
+        self::assertFalse($this->memories->forget(self::PAUL, 'anne'));
+        self::assertTrue($this->memories->forget(self::KEPT, 'anne'));
+        self::assertTrue($this->memories->forget(self::MINE, 'anne'));
+        self::assertFalse($this->memories->forget(self::MINE, 'anne'), 'une note oubliée ne s\'oublie pas deux fois');
+        self::assertSame([], $this->memories->of('anne'));
         self::assertCount(1, $this->memories->of('paul'));
+    }
+
+    public function testForgettingANoteClosesItsFactWithoutErasingIt(): void
+    {
+        $this->memories->add(new Memory(self::MINE, MemoryScope::Person, 'anne', null, 'À moi.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable('2026-12-01')));
+
+        self::assertTrue($this->memories->forget(strtoupper(self::MINE), 'anne'), 'un identifiant se reconnaît quelle que soit sa casse');
+
+        $fact = $this->memories->facts()->get(self::MINE);
+        self::assertNotNull($fact, 'oublier ferme, n\'efface pas');
+        self::assertTrue($fact->isClosed());
+        self::assertSame(FactMemories::FORGOTTEN, $fact->closedWhy);
+        self::assertSame('À moi.', $fact->statement);
+        self::assertSame([], $this->memories->recall('anne', null), 'une note oubliée ne se relit plus');
+    }
+
+    public function testAFactThatIsOnlyProbableOrToCheckIsReadAgainWithItsDoubt(): void
+    {
+        $at = new \DateTimeImmutable('2026-12-01');
+        $facts = $this->memories->facts();
+        $facts->save(Fact::retained(self::M1, MemoryScope::Person, 'anne', null, null, 'Travaille à Rouen le mardi.', 'Vu dans ses lieux.', FactCertainty::Probable, [new Evidence('place', 'Rouen, le mardi', null, Reliability::Life)], FactOrigin::Assistant, $at));
+        $facts->save(Fact::retained(self::M2, MemoryScope::Person, 'anne', null, null, 'Son club joue le samedi.', 'Lu sur le site du club.', FactCertainty::Sure, [new Evidence('web', 'Le club joue le samedi.', 'https://club.example/agenda', Reliability::Others)], FactOrigin::Assistant, $at));
+        $facts->save(Fact::retained(self::MINE, MemoryScope::Person, 'anne', null, 'anne', 'Préfère le tutoiement.', 'Écrite par la personne.', FactCertainty::Sure, [Evidence::said('Préfère le tutoiement.')], FactOrigin::Person, $at));
+        $chat = $this->chat([new TextResult('Bonjour.')]);
+
+        self::drain($chat->say($chat->open(TestPurpose::Chat, 'anne'), 'Bonjour'));
+
+        $sent = self::sent($this->client->getCalls()[0]);
+        self::assertStringContainsString('- Probablement : Travaille à Rouen le mardi.', $sent);
+        self::assertStringContainsString('- Probablement : Son club joue le samedi. (à vérifier)', $sent, 'ce que d\'autres écrivent n\'est jamais sûr');
+        self::assertStringContainsString('- Préfère le tutoiement.', $sent);
+        self::assertStringContainsString(Chat::MEMORY_NUANCE, $sent);
+    }
+
+    public function testNotesThatAreAllSureAreReadAgainAsBefore(): void
+    {
+        $this->memories->add(new Memory(self::MINE, MemoryScope::Person, 'anne', null, 'Préfère le tutoiement.', MemoryOrigin::Typed, 'anne', new \DateTimeImmutable()));
+        $chat = $this->chat([new TextResult('Bonjour.')]);
+
+        self::drain($chat->say($chat->open(TestPurpose::Chat, 'anne'), 'Bonjour'));
+
+        $sent = self::sent($this->client->getCalls()[0]);
+        self::assertStringContainsString('- Préfère le tutoiement.', $sent);
+        self::assertStringNotContainsString(Chat::MEMORY_NUANCE, $sent);
     }
 
     /**

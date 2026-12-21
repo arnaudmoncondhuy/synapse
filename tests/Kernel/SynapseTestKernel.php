@@ -19,6 +19,8 @@ use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\FactMemories;
+use ArnaudMoncondhuy\Synapse\Facts;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\FileText;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
@@ -27,6 +29,9 @@ use ArnaudMoncondhuy\Synapse\Initiatives;
 use ArnaudMoncondhuy\Synapse\KeptWords;
 use ArnaudMoncondhuy\Synapse\McpAgents;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\Memory\FactRevision;
+use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
+use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
@@ -266,6 +271,11 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.scheduled_tasks', ScheduledTasks::class)->public();
         $services->alias('test.initiatives', Initiatives::class)->public();
         $services->alias('test.kept_words', KeptWords::class)->public();
+        $services->alias('test.facts', Facts::class)->public();
+        $services->alias('test.fact_memories', FactMemories::class)->public();
+        $services->alias('test.fact_revision', FactRevision::class)->public();
+        $services->alias('test.memory_search', MemorySearch::class)->public();
+        $services->alias('test.memory_chunks', MemoryChunks::class)->public();
         $services->set(LookUpTool::class)->autoconfigure();
 
         if ($this->withChat) {
