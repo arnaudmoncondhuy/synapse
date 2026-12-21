@@ -63,7 +63,7 @@ final class SettingsSchema
             ->end();
 
         $roles = $root->arrayNode('roles')
-            ->info('Quel modèle tient chaque rôle, et combien il réfléchit.')
+            ->info('Les préréglages de départ — rapide, courant, puissant — et l\'image, la voix, les empreintes : quel modèle tient chacun, et combien il réfléchit.')
             ->children();
 
         foreach (Role::cases() as $role) {
@@ -81,6 +81,24 @@ final class SettingsSchema
         }
 
         $roles->end()->end();
+
+        $root
+            ->arrayNode('presets')
+                ->info('Les préréglages de texte que l\'application ajoute à ceux de départ (light, standard, strong), sous le nom qu\'elle choisit : un nom lisible, un modèle, ses secours et sa réflexion. Une tâche ou un étage les nomme (preset).')
+                ->useAttributeAsKey('name')
+                ->normalizeKeys(false)
+                ->arrayPrototype()
+                    ->children()
+                        ->scalarNode('label')->info('Ce qu\'on lit à l\'écran : « Rapide, chez Google ».')->isRequired()->cannotBeEmpty()->end()
+                        ->scalarNode('model')->info('Le nom du modèle, déclaré sous models.')->isRequired()->cannotBeEmpty()->end()
+                        ->arrayNode('fallbacks')
+                            ->info('Les modèles essayés ensuite, dans l\'ordre, quand le fournisseur ne peut pas servir le précédent.')
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
+                        ->enumNode('thinking')->info('Combien le modèle réfléchit avant de répondre. Nul : le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
+                    ->end()
+                ->end()
+            ->end();
 
         $root
             ->arrayNode('models')
@@ -153,6 +171,7 @@ final class SettingsSchema
                 ->normalizeKeys(false)
                 ->arrayPrototype()
                     ->children()
+                        ->scalarNode('preset')->info('Le préréglage dont les modèles servent cet usage, à la place de celui que le code demande : un préréglage de l\'application, déclaré sous presets. Nul : celui du code.')->defaultNull()->end()
                         ->scalarNode('model')->info('Le modèle de cet usage, déclaré sous models, à la place de celui de son rôle. Nul : celui du rôle.')->defaultNull()->end()
                         ->arrayNode('fallbacks')
                             ->info('Les replis de ce modèle, dans l\'ordre. Seulement avec model.')
@@ -160,6 +179,7 @@ final class SettingsSchema
                         ->end()
                         ->enumNode('thinking')->info('Combien le modèle réfléchit pour cet usage. Nul : comme son rôle, ou, avec model, le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
                         ->integerNode('rounds')->info('Les allers-retours d\'outils d\'une réponse de cet usage. Nul : le réglage commun.')->min(1)->defaultNull()->end()
+                        ->integerNode('searches')->info('Combien de recherches sur internet une réponse de cet usage fait au plus, quand le fournisseur sait les compter (Claude). Nul : à son idée.')->min(1)->defaultNull()->end()
                         ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->defaultNull()->end()
                         ->enumNode('quick')->info('Le rôle d\'un passage rapide : il répond d\'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de l\'usage dès qu\'il faut un outil ou une vraie réflexion. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
                         ->arrayNode('stages')
@@ -168,7 +188,8 @@ final class SettingsSchema
                             ->normalizeKeys(false)
                             ->arrayPrototype()
                                 ->children()
-                                    ->enumNode('role')->info('Le niveau dont le modèle sert cet étage. Nul : celui que l\'application déclare pour lui, sinon celui de l\'usage.')->values([...$roleNames, null])->defaultNull()->end()
+                                    ->enumNode('role')->info('Le préréglage de départ dont le modèle sert cet étage. Nul : celui que l\'application déclare pour lui, sinon celui de l\'usage.')->values([...$roleNames, null])->defaultNull()->end()
+                                    ->scalarNode('preset')->info('Le préréglage de l\'application dont le modèle sert cet étage, déclaré sous presets, à la place de son préréglage de départ. Nul : le préréglage de départ.')->defaultNull()->end()
                                     ->scalarNode('model')->info('Le modèle de cet étage, déclaré sous models, à la place de celui de son niveau. Nul : celui du niveau.')->defaultNull()->end()
                                     ->arrayNode('fallbacks')
                                         ->info('Les replis de ce modèle, dans l\'ordre. Seulement avec model.')
@@ -192,6 +213,20 @@ final class SettingsSchema
                         ->scalarNode('label')->info('Ce que la personne lit : « Rapide », « Précise ».')->isRequired()->cannotBeEmpty()->end()
                         ->enumNode('role')->info('Le rôle dont le modèle répond à cette allure.')->values($roleNames)->isRequired()->end()
                         ->enumNode('quick')->info('Le rôle d\'un passage rapide pour cette allure, comme sous purposes. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
+                    ->end()
+                ->end()
+            ->end();
+
+        $root
+            ->arrayNode('set_aside')
+                ->info('La mise de côté d\'un modèle qui échoue de suite par la faute de son fournisseur (accès refusé, quota, panne, injoignable, introuvable) : la porte passe à ses secours le temps d\'une pause, qui s\'allonge à chaque nouvel échec ; à la fin, un seul appel le réessaie, et une réussite efface le compte.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->integerNode('after')->info('Combien d\'échecs de suite le mettent de côté.')->min(1)->defaultValue(3)->end()
+                    ->arrayNode('minutes')
+                        ->info('La durée de chaque pause, en minutes : la première, puis celle après un nouvel échec, et ainsi de suite ; la dernière vaut pour toutes les suivantes.')
+                        ->integerPrototype()->min(1)->end()
+                        ->defaultValue([5, 15, 60, 240])
                     ->end()
                 ->end()
             ->end();

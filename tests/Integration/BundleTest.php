@@ -20,14 +20,17 @@ use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -106,6 +109,29 @@ final class BundleTest extends TestCase
         self::assertSame(0, $log->spentSince(new \DateTimeImmutable('today'), Currency::Usd, TestPurpose::Chat)->micros);
     }
 
+    public function testTheFailuresOfAModelAreCountedInTheDatabaseAndASingleCallRetriesItAfterItsPause(): void
+    {
+        $this->boot();
+        $rests = $this->service('test.model_rests', ModelRests::class);
+        $at = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $pause = static fn (int $failures): ?\DateInterval => $failures >= 2 ? new \DateInterval('PT5M') : null;
+
+        self::assertNull($rests->failed('lent', ProviderFailure::Unavailable, $at, $pause)->until);
+        $rest = $rests->failed('lent', ProviderFailure::Denied, $at, $pause);
+
+        self::assertSame(2, $rest->failures);
+        self::assertEquals($rest, $rests->all()['lent']);
+        self::assertFalse($rests->claimTrial('lent', $at, $at->modify('+2 minutes')), 'la pause court encore');
+        self::assertTrue($rests->claimTrial('lent', $at->modify('+5 minutes'), $at->modify('+7 minutes')));
+        self::assertFalse($rests->claimTrial('lent', $at->modify('+5 minutes'), $at->modify('+7 minutes')), 'un seul appel le réessaie');
+
+        $rests->release('lent', $at->modify('+6 minutes'));
+        self::assertEquals($at->modify('+6 minutes'), $rests->all()['lent']->until);
+
+        $rests->succeeded('lent');
+        self::assertSame([], $rests->all());
+    }
+
     public function testNoCallLeavesBeforeSettingsAreSaved(): void
     {
         $this->boot();
@@ -171,7 +197,7 @@ final class BundleTest extends TestCase
             $this->editor()->save($broken, 'compte-8');
             self::fail('L\'enregistrement doit être refusé.');
         } catch (SettingsRejected $refusal) {
-            self::assertStringContainsString('« research » demande le rôle « strong »', implode("\n", $refusal->faults));
+            self::assertStringContainsString('« research » demande le préréglage « strong »', implode("\n", $refusal->faults));
         }
 
         self::assertSame($kept->id, $this->service('test.settings_store', SettingsStore::class)->current()?->id);
@@ -201,7 +227,7 @@ final class BundleTest extends TestCase
 
         file_put_contents($file, '{"roles": {}}');
         self::assertSame(Command::FAILURE, $import->execute(['file' => $file]));
-        self::assertStringContainsString('demande le rôle', $import->getDisplay());
+        self::assertStringContainsString('demande le préréglage', $import->getDisplay());
     }
 
     public function testAnImportIfEmptyGivesTheFirstSettingsAndNeverOverwritesLaterOnes(): void
@@ -223,6 +249,59 @@ final class BundleTest extends TestCase
         self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--author' => 'deploy', '--if-empty' => true]));
         self::assertStringContainsString('rien n\'est importé', $import->getDisplay());
         self::assertSame('compte-7', $store->current()?->author);
+    }
+
+    public function testAnImportAddMissingBringsWhatTheFileAddsKeepsWhatWasSetOnTheScreenAndSaysIt(): void
+    {
+        $this->boot();
+        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        file_put_contents($file, json_encode(SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
+        $import = $this->command('synapse:settings:import');
+        $store = $this->service('test.settings_store', SettingsStore::class);
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]), 'sans réglage, le fichier entier');
+        $edited = $store->current()->document ?? [];
+        $edited['ceilings']['daily'] = 9.0;
+        $this->editor()->save($edited, 'compte-7');
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]));
+        self::assertStringContainsString('Rien ne manque', $import->getDisplay());
+        self::assertSame('compte-7', $store->current()?->author, 'aucune version n\'est créée');
+
+        $grown = SynapseTestKernel::settings();
+        $grown['presets'] = ['econome' => ['label' => 'Économe', 'model' => 'scripted-light']];
+        $grown['purposes'] = ['chat' => ['preset' => 'econome']];
+        file_put_contents($file, json_encode($grown, \JSON_THROW_ON_ERROR));
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]));
+        self::assertStringContainsString('+ presets.econome', $import->getDisplay());
+        $current = $store->current();
+        self::assertSame(9.0, $current->document['ceilings']['daily'], 'le plafond réglé à l\'écran reste');
+        self::assertSame('econome', $current->document['purposes']['chat']['preset']);
+        self::assertStringStartsWith(MissingSettings::NOTE, (string) $current->note);
+    }
+
+    public function testTheDeclarationCheckFailsOnAnythingThatDoesNotGoWithTheCode(): void
+    {
+        $this->boot();
+        $file = sys_get_temp_dir().'/synapse-test/declaration.json';
+        $declaration = SynapseTestKernel::settings();
+        $declaration['purposes'] = ['sorting' => [], 'chat' => [], 'research' => []];
+        file_put_contents($file, json_encode($declaration, \JSON_THROW_ON_ERROR));
+        $check = $this->command('synapse:declaration:check');
+
+        self::assertSame(Command::SUCCESS, $check->execute(['file' => $file]), $check->getDisplay());
+
+        $declaration['purposes'] = ['sorting' => [], 'chat' => ['preset' => 'absent'], 'inconnu' => []];
+        $declaration['tools'] = ['action_inconnue' => 'off'];
+        file_put_contents($file, json_encode($declaration, \JSON_THROW_ON_ERROR));
+
+        self::assertSame(Command::FAILURE, $check->execute(['file' => $file]));
+        $display = $check->getDisplay();
+        self::assertStringContainsString('L\'usage « research » du code manque à la déclaration', $display);
+        self::assertStringContainsString('l\'usage « inconnu », que l\'application ne déclare pas', $display);
+        self::assertStringContainsString('le préréglage « absent », que les réglages ne déclarent pas', $display);
+        self::assertStringContainsString('l\'action « action_inconnue », que l\'application ne propose pas', $display);
     }
 
     public function testTheDoctorTriesEveryModelForRealOnlyWhenAskedLive(): void

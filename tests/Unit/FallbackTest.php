@@ -9,12 +9,14 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\RegionalPlatform;
+use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryModelRests;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use PHPUnit\Framework\TestCase;
@@ -120,6 +122,102 @@ final class FallbackTest extends TestCase
         self::assertSame([ProviderFailure::NotFound, ProviderFailure::Unavailable], array_map(static fn (array $attempt): ProviderFailure => $attempt['failure'], $failure->attempts));
     }
 
+    public function testAModelThatFailsSeveralTimesInARowIsSetAsideAndItsFallbackServesWithoutTryingIt(): void
+    {
+        $rests = new InMemoryModelRests();
+        $gateway = $this->gateway(['first' => static fn () => throw new RuntimeException('Unexpected response code 503: "…"')], rests: $rests);
+
+        foreach (range(1, 3) as $call) {
+            $gateway->ask(TestPurpose::Chat, 'Bonjour');
+        }
+        $this->asked = [];
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['second@eu'], $this->asked, 'le modèle mis de côté n\'est pas essayé');
+        self::assertSame(3, $rests->all()['first']->failures);
+        self::assertEquals(new \DateTimeImmutable('2026-12-17 10:05:00'), $rests->all()['first']->until);
+        self::assertCount(7, $this->log->records(), 'chaque appel parti reste au journal');
+    }
+
+    public function testAnAccessRefusedSeveralTimesInARowSetsTheModelAsideToo(): void
+    {
+        $rests = new InMemoryModelRests();
+        $gateway = $this->gateway(['first' => static fn () => throw new RuntimeException('Permission denied', 403)], rests: $rests, setAside: ['after' => 2]);
+
+        foreach (range(1, 2) as $call) {
+            self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour'));
+        }
+        $result = $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame('réponse de second', $result->getContent());
+        self::assertSame(ProviderFailure::Denied, $rests->all()['first']->reason);
+    }
+
+    public function testAtTheEndOfItsPauseASingleCallRetriesTheModelAndASuccessClearsItsCount(): void
+    {
+        $rests = new InMemoryModelRests();
+        $provider = new \ArrayObject(['failing' => true]);
+        $gateway = $this->gateway(['first' => static function () use ($provider): void {
+            if (true === $provider['failing']) {
+                throw new RateLimitExceededException();
+            }
+        }], rests: $rests, setAside: ['after' => 1, 'minutes' => [5, 15]]);
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+        $this->clock->modify('+6 minutes');
+        $this->asked = [];
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['first@eu', 'second@eu'], $this->asked, 'la pause finie, l\'appel le réessaie');
+        self::assertEquals(new \DateTimeImmutable('2026-12-17 10:21:00'), $rests->all()['first']->until, 'un nouvel échec allonge la pause');
+
+        $this->clock->modify('+16 minutes');
+        $provider['failing'] = false;
+        $this->asked = [];
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+
+        self::assertSame(['first@eu'], $this->asked);
+        self::assertSame([], $rests->all(), 'une réussite efface le compte');
+    }
+
+    public function testWhileOneCallRetriesASetAsideModelTheOthersStillSkipIt(): void
+    {
+        $rests = new InMemoryModelRests();
+        $at = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $rests->failed('first', ProviderFailure::Unavailable, $at->modify('-10 minutes'), static fn (): \DateInterval => new \DateInterval('PT5M'));
+
+        self::assertTrue($rests->claimTrial('first', $at, $at->modify('+2 minutes')));
+        self::assertFalse($rests->claimTrial('first', $at, $at->modify('+2 minutes')), 'un seul appel le réessaie');
+    }
+
+    public function testASetAsideModelWithoutAnyFallbackIsTriedAnyway(): void
+    {
+        $rests = new InMemoryModelRests();
+        $provider = new \ArrayObject(['failing' => true]);
+        $gateway = $this->gateway(['first' => static function () use ($provider): void {
+            if (true === $provider['failing']) {
+                throw new RateLimitExceededException();
+            }
+        }], rests: $rests, setAside: ['after' => 1]);
+
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Trie'));
+        $provider['failing'] = false;
+        $this->asked = [];
+        $gateway->ask(TestPurpose::Sorting, 'Trie');
+
+        self::assertSame(['first@eu'], $this->asked);
+    }
+
+    public function testAMalformedCallDoesNotCountAsAFailureOfTheModel(): void
+    {
+        $rests = new InMemoryModelRests();
+        $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('Mauvaise demande')], rests: $rests, setAside: ['after' => 1]);
+
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour'));
+
+        self::assertSame([], $rests->all());
+    }
+
     public function testARetiredModelIsNeverTriedAndItsFallbackServesInstead(): void
     {
         $gateway = $this->gateway([], models: ['first' => ['retires' => '2026-12-17']]);
@@ -181,11 +279,12 @@ final class FallbackTest extends TestCase
     }
 
     /**
-     * @param array<string, \Closure(): never>                        $failures par modèle chez le fournisseur
+     * @param array<string, \Closure(): void>                         $failures par modèle chez le fournisseur
      * @param array<string, array<string, mixed>>                     $models   ce qui change dans la déclaration de chaque modèle
      * @param array{default: string, purposes: array<string, string>} $zones
+     * @param array{after?: int, minutes?: list<int>}                 $setAside
      */
-    private function gateway(array $failures, array $models = [], array $zones = ['default' => 'eu', 'purposes' => []]): Gateway
+    private function gateway(array $failures, array $models = [], array $zones = ['default' => 'eu', 'purposes' => []], ?ModelRests $rests = null, array $setAside = []): Gateway
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
         $store = new InMemorySettingsStore();
@@ -200,6 +299,7 @@ final class FallbackTest extends TestCase
                 'first' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['first'] ?? []),
                 'second' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['second'] ?? []),
             ],
+            'set_aside' => $setAside,
         ])));
 
         $regional = new class($this->platformFor(...)) implements RegionalPlatform {
@@ -222,10 +322,11 @@ final class FallbackTest extends TestCase
             new Ceilings($this->log, $this->clock),
             $this->log,
             $this->clock,
+            rests: $rests,
         );
     }
 
-    /** @var array<string, \Closure(): never> */
+    /** @var array<string, \Closure(): void> */
     private array $failures = [];
 
     private function platformFor(string $region): PlatformInterface

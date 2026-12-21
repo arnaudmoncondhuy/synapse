@@ -214,7 +214,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    suivante refait de même : la 0.8 ajoute ainsi la colonne `stage` à `synapse_model_call`, sans
    laquelle un appel qui nomme un étage ne peut pas s'écrire au journal. La 0.9 ne change aucune
    table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient. La
-   0.10 et la 0.11 non plus.
+   0.10 et la 0.11 non plus. La 0.12 ajoute la table `synapse_model_rest`, où la porte compte les
+   échecs de suite de chaque modèle.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -287,6 +288,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    - **Les modèles ouverts.** Sur `synapse.platform.vertexai`, un nom « éditeur/modèle »
      (`openai/gpt-oss-120b-maas`) passe par la porte compatible OpenAI de la région, avec la
      famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
+   - **Les recherches.** `purposes.<usage>.searches` borne les recherches sur internet d'une
+     réponse de cet usage, quand le fournisseur sait les compter (Claude) ; l'option
+     `Gateway::MAX_SEARCHES` d'un appel passe avant.
+   - **La mise de côté.** `set_aside.after` (3 par défaut) dit après combien d'échecs de suite
+     chez son fournisseur un modèle est mis de côté, `set_aside.minutes` (`[5, 15, 60, 240]` par
+     défaut) la pause de chaque nouvel échec, la dernière servant ensuite (voir « Les préréglages »).
 
 5. Appeler la porte :
 
@@ -370,6 +377,81 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 
 7. Composer lit le paquet sur GitHub par son API, limitée à 60 requêtes par heure sans jeton : en
    cas de refus, lui donner un jeton le temps d'une commande (`COMPOSER_AUTH`).
+
+## Les préréglages
+
+Un **préréglage** est ce qu'une tâche demande à la place d'un modèle : un nom lisible, un modèle,
+ses secours et sa réflexion. Rapide, courant et puissant sont les trois préréglages de départ, sous
+`roles` (`light`, `standard`, `strong`) ; l'image, la voix et les empreintes restent à part, sous
+`roles` aussi. Une application ajoute les siens sous `presets` :
+
+```json
+"presets": {
+    "econome": {"label": "Économe, chez Google", "model": "flash-eu", "fallbacks": ["claude"], "thinking": "low"}
+}
+```
+
+Un nom de préréglage s'écrit en minuscules, chiffres, `_`, `-` ou `.`, et ne reprend pas celui d'un
+préréglage de départ. Une tâche le nomme dans le code, en implémentant `PresetPurpose` (sa méthode
+`preset()` rend le nom, ou nul), et un étage par `new Stage('reflechir', Role::Strong, preset:
+'econome')` ; `role()` et le `Role` de l'étage servent quand la déclaration ne connaît pas ce
+préréglage. Les réglages le changent sous `purposes.<usage>.preset` et
+`purposes.<usage>.stages.<étage>.preset`, qui passent avant le code. Des réglages d'avant, sans
+`presets`, servent comme avant. `Settings::presetOf()` dit quel préréglage de l'application sert
+une tâche ou un étage, `Settings::startingPresetOf()` lequel des préréglages de départ
+(`levelOf()`, son ancien nom, reste pour l'instant).
+
+**La mise de côté.** Après plusieurs échecs de suite d'un modèle chez son fournisseur — accès
+refusé, quota, panne, injoignable, modèle introuvable, jamais un refus de contenu —, la porte le
+saute et passe à ses secours, pendant une pause qui s'allonge à chaque nouvel échec ; à la fin de
+la pause, un seul appel le réessaie, et une réussite efface son compte. Chaque appel parti reste
+au journal. Un modèle mis de côté sans autre choix est essayé quand même. Le compte vit dans la
+table `synapse_model_rest`, partagée entre les requêtes et les processus qui durent (une migration
+de l'application la crée) ; `model_rests` nomme un autre service. Les pages « Aperçu » et
+« Préréglages » montrent chaque modèle mis de côté (« claude-haiku-5-5 mis de côté jusqu'à 11 h 10
+après 6 échecs de suite »), avec un bouton « Réessayer maintenant ».
+
+**Plus d'outil.** L'option `Gateway::NO_MORE_TOOLS => true` d'un appel interdit au modèle d'appeler
+un outil pour cette réponse, ses outils restant déclarés : `tool_choice: {type: none}` chez Claude,
+`tool_config.functionCallingConfig.mode = NONE` chez Gemini, `tool_choice: none` pour une porte
+compatible OpenAI.
+
+**Les secours qui savent moins.** Un secours qui ne sait pas faire, d'après le catalogue, ce que
+fait le modèle de son préréglage, ou ce dont une tâche de ce préréglage a besoin
+(`NeedsAbilities`), se signale : à côté de lui dans l'onglet « Préréglages », parmi les
+avertissements après chaque enregistrement, et à l'importation. Ce n'est qu'un avertissement ; un
+modèle absent du catalogue ne se juge pas.
+
+## La déclaration de l'application
+
+Ce qu'une application déclare à Synapse tient en un fichier JSON de réglages, livré avec son code
+et nommé sous `synapse.declaration` : ses préréglages, le préréglage de chaque usage et de chaque
+étage, ses limites (`ceilings`, `rounds`, `purposes.<usage>.searches`), le réglage de ses actions
+(`tools`), ses modèles et leurs prix. Le fichier YAML du paquet ne garde que le branchement : les
+plateformes, les outils communs (`common_tools`), les services. Chaque usage du code s'y écrit sous
+`purposes`, même vide (`"chat": {}`).
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    declaration: '%kernel.project_dir%/config/synapse/settings.json'
+```
+
+- `synapse:declaration:check` juge le fichier contre le code et sort en erreur sur la moindre
+  faute : un usage du code absent de la déclaration, ou l'inverse ; un préréglage que le code ou
+  les réglages nomment sans qu'il soit déclaré ; un préréglage dont un modèle n'est pas déclaré ;
+  une action réglée que l'application ne propose pas ; et tout ce qui empêcherait le fichier de
+  s'enregistrer. Les secours qui savent moins s'impriment en avertissement. À mettre dans les
+  contrôles d'avant l'envoi.
+- `synapse:settings:import --add-missing` est la mise en ligne : il applique la déclaration à la
+  version en cours sans rien écraser de ce qui a été réglé à l'écran, et ne crée une version que si
+  quelque chose s'ajoute, en disant quoi. La règle : une clé du fichier s'ajoute quand la version en
+  cours ne l'a pas, ou la laisse nulle, et qu'aucune version passée ne lui a donné de valeur — ce
+  qu'on a retiré à la main ne revient pas ; une valeur déjà là ne change jamais, sauf les secours
+  d'un préréglage ou d'une tâche, qui s'allongent quand le fichier garde le même modèle, commence
+  par les mêmes secours, et que seules des importations ont changé cette liste. Une importation se
+  reconnaît à son auteur, qui commence par `console:` (celui que la commande donne quand
+  `--author` n'est pas dit).
 
 ## Les outils
 
@@ -872,7 +954,7 @@ Une tâche, c'est un usage (`Purpose`) vu depuis ce qui le lance. L'application 
 dans un service qui implémente `TaskList` (il se range seul) ; l'onglet « Tâches » des pages de
 suivi les montre, avec leur prochain passage, leurs tours, le niveau et le modèle que les réglages
 leur donnent (« modèle propre » quand la tâche en nomme un) — pour une tâche à étages, chaque étage
-dans l'ordre, « Répondre vite · niveau rapide · modèle, puis Avec les outils · niveau courant ·
+dans l'ordre, « Répondre vite · préréglage rapide · modèle, puis Avec les outils · préréglage courant ·
 modèle » —, et leurs appels et leur dépense sur sept jours. Une tâche prend le titre et les besoins de son usage (`LabelledPurpose`,
 `NeedsAbilities`) ; plusieurs tâches peuvent servir le même usage, sous des noms différents, et
 partagent alors ses chiffres de la semaine.
@@ -1090,13 +1172,16 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf 
 - **les actions** : chaque outil de l'assistant tel que le modèle le lit — sa description, ses paramètres,
   l'autorisation qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
   (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
-- **les niveaux** : qui fait quoi — le modèle, son modèle de secours et l'effort de réflexion de
-  chaque niveau de texte (rapide, courant, puissant), de l'image, de la voix et des empreintes
+- **les préréglages** : les modèles qui échouent et ceux mis de côté, avec « Réessayer
+  maintenant », puis qui fait quoi — le modèle, son modèle de secours (et ce qu'il sait de moins)
+  et l'effort de réflexion de chaque préréglage de texte (rapide, courant, puissant, puis ceux de
+  l'application), de l'image, de la voix et des empreintes
   (sans effort de réflexion, qu'un modèle d'empreintes n'a pas), puis, à part, de
   chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
   ses choix ne laissent prendre qu'un modèle qui sait les remplir ; une tâche à étages a, sous sa
   ligne, une ligne par étage, qui dit ce que l'application prévoit pour lui et laisse lui choisir
-  un autre niveau, un autre modèle ou une autre réflexion. Une tâche ne se voit proposer que des
+  un autre préréglage, un autre modèle ou une autre réflexion ; une tâche de texte peut prendre un
+  préréglage de l'application. Une tâche ne se voit proposer que des
   modèles de sa sorte : une tâche de voix des modèles de voix, une tâche qui nomme un modèle
   d'empreintes des modèles d'empreintes, et un niveau de texte jamais ni l'un ni l'autre ; le
   niveau « empreintes » et ses tâches ne proposent que les modèles d'empreintes du catalogue, pas
@@ -1193,7 +1278,8 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants. |
+| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants ; avec `--add-missing`, n'ajoute que ce qui manque à la version en cours (voir « La déclaration de l'application »). Imprime les avertissements des réglages enregistrés. |
+| `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |

@@ -18,6 +18,7 @@ use ArnaudMoncondhuy\Synapse\EmbeddingText;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
+use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\Money;
@@ -26,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\NoAbleModel;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
+use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ResearchFinding;
@@ -81,6 +83,11 @@ use Symfony\Component\Uid\Uuid;
  * modèle de secours qui sait, sinon du premier modèle des réglages qui sait et produit la même
  * chose. Un modèle dont le catalogue ne connaît pas les compétences est cru capable. Un modèle
  * forcé par le contexte n'est jamais remplacé.
+ *
+ * Un modèle qui échoue de suite par la faute de son fournisseur est mis de côté, d'après les
+ * réglages : il est sauté au profit de ses secours pendant une pause qui s'allonge à chaque nouvel
+ * échec, puis un seul appel le réessaie. Une réussite efface son compte. Un modèle de côté sans
+ * autre choix est essayé quand même.
  */
 final readonly class Gateway
 {
@@ -110,9 +117,19 @@ final readonly class Gateway
 
     /**
      * L'option d'un appel qui borne ses recherches sur internet, quand le fournisseur sait les
-     * compter (Claude) ; un autre cherche à son idée.
+     * compter (Claude) ; un autre cherche à son idée. Sans elle, la borne de l'usage dans les
+     * réglages (`purposes.<usage>.searches`) s'applique.
      */
     public const string MAX_SEARCHES = 'synapse_max_searches';
+
+    /**
+     * L'option d'un appel qui interdit au modèle d'appeler un outil pour cette réponse, les outils
+     * restant déclarés : il doit répondre avec ce qu'il a.
+     */
+    public const string NO_MORE_TOOLS = 'synapse_no_more_tools';
+
+    /** Combien de temps l'appel qui réessaie un modèle mis de côté le garde pour lui seul. */
+    private const string TRIAL_HOLD = 'PT2M';
 
     /** Les outils du fournisseur qui cherchent sur internet, sous leur nom chez Gemini et chez Claude. */
     private const array SEARCH_TOOLS = ['google_search', 'web_search'];
@@ -129,6 +146,7 @@ final readonly class Gateway
         private ?Features $features = null,
         private ?FoundSources $found = null,
         private ?PrivateNames $privateNames = null,
+        private ?ModelRests $rests = null,
     ) {
     }
 
@@ -306,7 +324,7 @@ final readonly class Gateway
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
         if ([] === $routes) {
-            throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
+            throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
         return $this->ableRoutes($purpose, $routes, $settings, $context, quiet: true)[0];
@@ -372,13 +390,13 @@ final readonly class Gateway
     private function attempt(Purpose $purpose, CallContext $context, \Closure $call): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->levelOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
+        $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->startingPresetOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
         $this->guard($purpose, $routes[0] ?? $first, $settings, $context);
 
         if ([] === $routes) {
-            throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
+            throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
         return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context), $context, $settings, $call);
@@ -415,10 +433,14 @@ final readonly class Gateway
     private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call): mixed
     {
         $attempts = [];
+        $routes = $this->awake($purpose, $routes);
 
         foreach ($routes as $index => $route) {
             try {
-                return $call($this->callOn($purpose, $route, $settings, $context));
+                $result = $call($this->callOn($purpose, $route, $settings, $context));
+                $this->recovered($route);
+
+                return $result;
             } catch (ArrivedAnswer $arrived) {
                 throw $arrived->getPrevious() ?? $arrived;
             } catch (\Throwable $failure) {
@@ -429,6 +451,7 @@ final readonly class Gateway
                 }
 
                 $attempts[] = ['model' => $route->model, 'region' => $route->region, 'failure' => $reason];
+                $this->failedOn($route, $reason, $settings);
 
                 if (!$reason->triesNext() || $index === array_key_last($routes)) {
                     throw ModelUnavailable::after($attempts, $failure);
@@ -446,6 +469,74 @@ final readonly class Gateway
     }
 
     /**
+     * Les modèles de la liste qui ne sont pas mis de côté, dans l'ordre. Un modèle dont la pause est
+     * finie n'y reste que pour l'appel qui obtient de le réessayer. Quand tous sont de côté, la liste
+     * entière revient : mieux vaut un essai de plus que pas d'appel du tout.
+     *
+     * @param non-empty-list<ModelRoute> $routes
+     *
+     * @return non-empty-list<ModelRoute>
+     */
+    private function awake(Purpose $purpose, array $routes): array
+    {
+        if (null === $this->rests) {
+            return $routes;
+        }
+
+        try {
+            $rests = $this->rests->all();
+        } catch (\Throwable $failure) {
+            $this->logger->warning('Les modèles mis de côté n\'ont pas pu être lus ({error}) : tous sont essayés.', ['error' => $failure->getMessage()]);
+
+            return $routes;
+        }
+
+        $now = $this->clock->now();
+        $awake = [];
+
+        foreach ($routes as $route) {
+            $rest = $rests[self::restName($route)] ?? null;
+
+            if (null === $rest || null === $rest->until) {
+                $awake[] = $route;
+            } elseif (!$rest->restsAt($now) && $this->rests->claimTrial(self::restName($route), $now, $now->add(new \DateInterval(self::TRIAL_HOLD)))) {
+                $awake[] = $route;
+            } else {
+                $this->logger->info('Le modèle {model} est mis de côté après {failures} échecs de suite : il est sauté pour l\'usage {purpose}.', [
+                    'model' => $route->model,
+                    'failures' => $rest->failures,
+                    'purpose' => $purpose->value,
+                ]);
+            }
+        }
+
+        return [] === $awake ? $routes : $awake;
+    }
+
+    private function recovered(ModelRoute $route): void
+    {
+        try {
+            $this->rests?->succeeded(self::restName($route));
+        } catch (\Throwable $failure) {
+            $this->logger->warning('La réussite du modèle {model} n\'a pas pu effacer ses échecs ({error}).', ['model' => $route->model, 'error' => $failure->getMessage()]);
+        }
+    }
+
+    private function failedOn(ModelRoute $route, ProviderFailure $reason, Settings $settings): void
+    {
+        try {
+            $this->rests?->failed(self::restName($route), $reason, $this->clock->now(), $settings->setAsideFor(...));
+        } catch (\Throwable $failure) {
+            $this->logger->warning('L\'échec du modèle {model} n\'a pas pu être compté ({error}).', ['model' => $route->model, 'error' => $failure->getMessage()]);
+        }
+    }
+
+    private static function restName(ModelRoute $route): string
+    {
+        return '' === $route->name ? $route->model : $route->name;
+    }
+
+    /**
      * Les modèles que les réglages donnent à la tâche pour des empreintes, dans l'ordre, sans ceux
      * qui ne sont pas des modèles d'empreintes du catalogue.
      *
@@ -459,7 +550,7 @@ final readonly class Gateway
         $routes = $settings->routesFor($purpose, $this->clock->now(), model: $context->model, stage: $context->stage);
 
         if ([] === $routes) {
-            $level = (null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? $purpose->role();
+            $level = (null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? $purpose->role();
 
             throw null === $settings->routeFor($purpose, $context->stage) ? NoSettings::forRole($level, $purpose) : NoSettings::noRouteLeft($level, $purpose, $settings->zoneFor($purpose));
         }
@@ -675,11 +766,11 @@ final readonly class Gateway
     {
         $role = match (true) {
             $context->quick => $settings->quickFor($purpose, $context->pace),
-            null !== $context->stage => $settings->levelOf($purpose, $context->stage),
+            null !== $context->stage => $settings->startingPresetOf($purpose, $context->stage),
             default => null === $context->pace ? null : $settings->pace($context->pace)?->role,
         };
 
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role);
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose));
     }
 
     private static function reasonOf(\Throwable $failure): string
@@ -708,6 +799,10 @@ final readonly class Gateway
 
         $options = FamilyDialect::canonicalOptions($options);
 
+        if (null !== $call->searches && !\array_key_exists(self::MAX_SEARCHES, $options)) {
+            $options[self::MAX_SEARCHES] = $call->searches;
+        }
+
         try {
             $settings = array_replace_recursive(
                 FamilyDialect::defaultOptions($route->family),
@@ -717,7 +812,7 @@ final readonly class Gateway
 
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
-            $final = self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options)));
+            $final = self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options))));
             $this->tracer?->begin($call->draft, $prepared, $final);
 
             return $platform->invoke($route->model, $prepared, $final);
@@ -782,6 +877,19 @@ final readonly class Gateway
         }
 
         return $final;
+    }
+
+    /**
+     * @param array<string, mixed> $final
+     *
+     * @return array<string, mixed>
+     */
+    private static function withoutMoreTools(Family $family, array $final): array
+    {
+        $none = true === ($final[self::NO_MORE_TOOLS] ?? null);
+        unset($final[self::NO_MORE_TOOLS]);
+
+        return $none ? array_replace($final, FamilyDialect::noToolOptions($family)) : $final;
     }
 
     /**

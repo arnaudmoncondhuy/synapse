@@ -5,6 +5,10 @@
 {% block synapse_admin %}
     {{ include('@Synapse/admin/_faults.html.twig', {faults: faults, warnings: warnings}, with_context = false) }}
 
+    {% if rests is not empty %}
+        {{ include('@Synapse/admin/_rests.html.twig', {rests: rests, synapse_token: synapse_token, back: 'overview'}, with_context = false) }}
+    {% endif %}
+
     {% if failing is not empty %}
         <div class="app-alert" data-tone="danger" role="alert">
             {% for purpose in failing %}

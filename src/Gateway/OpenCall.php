@@ -26,6 +26,7 @@ final readonly class OpenCall
         public int $startedNs,
         public TraceDraft $draft = new TraceDraft(),
         public ?Role $role = null,
+        public ?int $searches = null,
     ) {
     }
 }

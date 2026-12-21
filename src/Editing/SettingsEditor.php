@@ -70,7 +70,7 @@ final readonly class SettingsEditor
 
     /**
      * Ce qu'il faut savoir des réglages en vigueur sans qu'ils cessent de servir : un modèle
-     * bientôt retiré, par exemple.
+     * bientôt retiré, ou un modèle de secours qui ne sait pas faire ce que fait celui qu'il remplace.
      *
      * @return list<string>
      */
@@ -78,7 +78,13 @@ final readonly class SettingsEditor
     {
         $current = $this->store->current();
 
-        return null === $current ? [] : SettingsFaults::warnings(SettingsSchema::normalize($current->document), $this->clock->now());
+        if (null === $current) {
+            return [];
+        }
+
+        $document = SettingsSchema::normalize($current->document);
+
+        return [...SettingsFaults::warnings($document, $this->clock->now()), ...FallbackGaps::warnings($document, $this->purposes)];
     }
 
     /**

@@ -150,7 +150,7 @@ final class EmbeddingsTest extends TestCase
 
         $faults = SettingsFaults::of(SettingsSchema::normalize($document), EmbeddingPurpose::class, ['vertex']);
 
-        self::assertContains('Pour le niveau « empreintes », le modèle « niveau-rapide » n\'est pas un modèle d\'empreintes du catalogue : il ne rendrait pas d\'empreintes.', $faults);
+        self::assertContains('Pour le préréglage « empreintes », le modèle « niveau-rapide » n\'est pas un modèle d\'empreintes du catalogue : il ne rendrait pas d\'empreintes.', $faults);
         self::assertContains('Pour la tâche « memory », le modèle « niveau-rapide » n\'est pas un modèle d\'empreintes du catalogue : il ne rendrait pas d\'empreintes.', $faults);
         self::assertSame([], SettingsFaults::of(SettingsSchema::normalize($this->document()), EmbeddingPurpose::class, ['vertex']));
         self::assertSame(3072, KnownModels::find('gemini-embedding-2')?->dimensions);

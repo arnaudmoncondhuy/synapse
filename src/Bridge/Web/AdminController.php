@@ -212,6 +212,24 @@ final readonly class AdminController
         return new RedirectResponse($this->urls->generate('synapse_admin_tasks', ['arretee' => 1]), Response::HTTP_SEE_OTHER);
     }
 
+    /**
+     * Met fin tout de suite à la pause d'un modèle mis de côté : le prochain appel le réessaie.
+     */
+    public function retryModel(Request $request): Response
+    {
+        $this->guard();
+        $this->checkToken($request);
+        $model = trim($request->request->getString('model'));
+
+        if ('' !== $model) {
+            $this->screen->retryModel($model);
+        }
+
+        $back = $request->request->getString('back');
+
+        return new RedirectResponse($this->urls->generate('overview' === $back ? 'synapse_admin' : 'synapse_admin_settings', ['reessaye' => $model]), Response::HTTP_SEE_OTHER);
+    }
+
     public function settings(Request $request, string $section = 'models'): Response
     {
         $this->guard();
@@ -266,7 +284,7 @@ final readonly class AdminController
     private function toggleAnswer(array $document, array $usedBy, string $id): JsonResponse
     {
         if ([] !== $usedBy) {
-            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Niveaux ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Préréglages ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         try {

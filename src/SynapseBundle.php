@@ -14,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
 use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\CheckDeclarationCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
@@ -29,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineModelRests;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineScheduledTasks;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineTaskPasses;
@@ -163,6 +165,10 @@ final class SynapseBundle extends AbstractBundle
                     ->isRequired()
                     ->cannotBeEmpty()
                 ->end()
+                ->scalarNode('declaration')
+                    ->info('Le fichier JSON où l\'application déclare à Synapse ses préréglages, le préréglage de chaque usage et de chaque étage, ses limites et ses actions : synapse:declaration:check le juge contre le code, synapse:settings:import --add-missing l\'applique. Par exemple « %kernel.project_dir%/config/synapse/settings.json ». Aucun par défaut.')
+                    ->defaultNull()
+                ->end()
                 ->arrayNode('platforms')
                     ->info('Les identifiants des services de plateforme Symfony AI que les réglages peuvent nommer, par exemple « ai.platform.anthropic ».')
                     ->scalarPrototype()->cannotBeEmpty()->end()
@@ -190,6 +196,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('missing_reports')
                     ->info('Le service où se rangent les signalements de ce qui a manqué au modèle. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.missing_reports.doctrine')
+                ->end()
+                ->scalarNode('model_rests')
+                    ->info('Le service où la porte compte les échecs de suite de chaque modèle et note ceux qu\'elle met de côté. Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.model_rests.doctrine')
                 ->end()
                 ->scalarNode('referenced_files')
                     ->info('Le service de l\'application qui laisse citer ses fichiers dans une discussion (ReferencedFiles) : le fichier reste chez elle, et elle le rouvre à chaque réponse. Aucun par défaut.')
@@ -445,7 +455,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -549,8 +559,13 @@ final class SynapseBundle extends AbstractBundle
                 service(Features::class),
                 service(FoundSources::class),
                 service(PrivateNames::class)->nullOnInvalid(),
+                service(ModelRests::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set('synapse.model_rests.doctrine', DoctrineModelRests::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(ModelRests::class, $config['model_rests']);
 
         $services->set(FoundSources::class)->tag('kernel.reset', ['method' => 'reset']);
         $services->set(CallPatience::class);
@@ -574,6 +589,10 @@ final class SynapseBundle extends AbstractBundle
 
         $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
         $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
+
+        $services->set('synapse.command.declaration_check', CheckDeclarationCommand::class)
+            ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox')->nullOnInvalid()])
+            ->tag('console.command');
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
             ->args([service(SettingsEditor::class), service(SettingsStore::class)])
@@ -1131,6 +1150,7 @@ final class SynapseBundle extends AbstractBundle
                 service(ToolPlaces::class),
                 service(Features::class),
                 service(PurposeNames::class),
+                service(ModelRests::class),
             ]);
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);

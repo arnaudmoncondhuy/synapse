@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Pace;
+use ArnaudMoncondhuy\Synapse\PresetPurpose;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Stage;
@@ -37,21 +38,39 @@ final class SettingsFaults
      */
     public static function of(array $document, string $purposes, array $platforms, array $regional = [], ?\DateTimeImmutable $today = null): array
     {
-        $faults = [];
-
-        /** @var array<string, array{model: string, fallbacks?: list<string>, thinking: ?string}> $roles */
-        $roles = $document['roles'];
-        /** @var array<string, array{platform: string, family: string, region: ?string, retires?: ?string, prices: list<array{since: string, currency: string}>}> $models */
+        /** @var array<string, array{model: string, fallbacks?: list<string>, thinking: ?string}> $builtIn */
+        $builtIn = $document['roles'];
+        /** @var array<string, array{label: string, model: string, fallbacks?: list<string>, thinking: ?string}> $presets */
+        $presets = $document['presets'] ?? [];
+        /** @var array<string, array{platform: string, family: string, region: ?string, retires?: ?string, prices: list<array{since: string, currency: string}>, model?: ?string}> $models */
         $models = $document['models'];
+        $faults = self::presetFaults($presets, $models);
+        $roles = $builtIn + array_diff_key($presets, array_flip(array_map(static fn (Role $role): string => $role->value, Role::cases())));
 
-        /** @var array<string, array{model: ?string, fallbacks: list<string>, thinking: ?string}> $own */
+        /** @var array<string, array{preset?: ?string, model: ?string, fallbacks: list<string>, thinking: ?string, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<string>, thinking: ?string}>}> $own */
         $own = $document['purposes'] ?? [];
 
+        foreach ($own as $value => $settings) {
+            $preset = $settings['preset'] ?? null;
+
+            if (\is_string($preset) && '' !== $preset && !isset($presets[$preset])) {
+                $faults[] = \sprintf('L\'usage « %s » nomme le préréglage « %s », que les réglages ne déclarent pas sous presets.', $value, $preset);
+            }
+
+            foreach ($settings['stages'] ?? [] as $stage => $at) {
+                $preset = $at['preset'] ?? null;
+
+                if (\is_string($preset) && '' !== $preset && !isset($presets[$preset])) {
+                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » nomme le préréglage « %s », que les réglages ne déclarent pas sous presets.', $stage, $value, $preset);
+                }
+            }
+        }
+
         foreach ($purposes::cases() as $case) {
-            $role = $case->role()->value;
+            $role = self::presetOf($case, $own, $presets) ?? $case->role()->value;
 
             if (!isset($roles[$role]) && null === self::ownModel($own, $case)) {
-                $faults[] = \sprintf('L\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $case->value, $role);
+                $faults[] = \sprintf('L\'usage « %s » demande le préréglage « %s », qu\'aucun modèle ne tient.', $case->value, $role);
             }
         }
 
@@ -60,13 +79,13 @@ final class SettingsFaults
 
         foreach ($paces as $key => $pace) {
             if (null !== ($pace['quick'] ?? null) && !isset($roles[$pace['quick']])) {
-                $faults[] = \sprintf('Le passage rapide de l\'allure « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $key, $pace['quick']);
+                $faults[] = \sprintf('Le passage rapide de l\'allure « %s » demande le préréglage « %s », qu\'aucun modèle ne tient.', $key, $pace['quick']);
             }
         }
 
         foreach ($document['purposes'] ?? [] as $value => $settings) {
             if (\is_array($settings) && \is_string($settings['quick'] ?? null) && !isset($roles[$settings['quick']])) {
-                $faults[] = \sprintf('Le passage rapide de l\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $value, $settings['quick']);
+                $faults[] = \sprintf('Le passage rapide de l\'usage « %s » demande le préréglage « %s », qu\'aucun modèle ne tient.', $value, $settings['quick']);
             }
         }
 
@@ -76,7 +95,7 @@ final class SettingsFaults
             }
 
             if (!isset($roles[$pace['role']])) {
-                $faults[] = \sprintf('L\'allure « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $key, $pace['role']);
+                $faults[] = \sprintf('L\'allure « %s » demande le préréglage « %s », qu\'aucun modèle ne tient.', $key, $pace['role']);
             }
         }
 
@@ -85,12 +104,12 @@ final class SettingsFaults
 
             foreach (array_unique($chain) as $name) {
                 if (!isset($models[$name])) {
-                    $faults[] = \sprintf('Le rôle « %s » nomme le modèle « %s », qui n\'est pas déclaré.', $role, $name);
+                    $faults[] = \sprintf('Le préréglage « %s » nomme le modèle « %s », qui n\'est pas déclaré.', $role, $name);
                 }
             }
 
             if (\count(array_unique($chain)) !== \count($chain)) {
-                $faults[] = \sprintf('Le rôle « %s » nomme deux fois le même modèle parmi ses replis.', $role);
+                $faults[] = \sprintf('Le préréglage « %s » nomme deux fois le même modèle parmi ses replis.', $role);
             }
         }
 
@@ -280,7 +299,7 @@ final class SettingsFaults
      */
     private static function embeddingFaults(string $purposes, array $roles, array $own, array $models): array
     {
-        $chains = isset($roles[Role::Embedding->value]) ? ['le niveau « empreintes »' => self::chain($roles[Role::Embedding->value])] : [];
+        $chains = isset($roles[Role::Embedding->value]) ? ['le préréglage « empreintes »' => self::chain($roles[Role::Embedding->value])] : [];
 
         foreach ($purposes::cases() as $case) {
             if (Role::Embedding === $case->role() && null !== self::ownModel($own, $case)) {
@@ -322,9 +341,72 @@ final class SettingsFaults
             return self::chain($own[(string) $case->value]);
         }
 
-        $role = $case->role()->value;
+        $role = self::presetOf($case, $own, $roles) ?? $case->role()->value;
 
         return isset($roles[$role]) ? self::chain($roles[$role]) : [];
+    }
+
+    /**
+     * Le préréglage de l'application qui sert cet usage : celui des réglages, sinon celui du code,
+     * quand il est déclaré.
+     *
+     * @param array<array-key, mixed> $own
+     * @param array<array-key, mixed> $presets
+     */
+    private static function presetOf(Purpose $case, array $own, array $presets): ?string
+    {
+        $set = \is_array($own[(string) $case->value] ?? null) ? ($own[(string) $case->value]['preset'] ?? null) : null;
+        $preset = \is_string($set) && '' !== $set ? $set : ($case instanceof PresetPurpose ? $case->preset() : null);
+
+        return null !== $preset && isset($presets[$preset]) && null === Role::tryFrom($preset) ? $preset : null;
+    }
+
+    /**
+     * Un préréglage de l'application a un nom à lui, et ne nomme que des modèles de texte déclarés.
+     *
+     * @param array<string, array{label: string, model: string, fallbacks?: list<string>}> $presets
+     * @param array<string, array{model?: ?string}>                                        $models
+     *
+     * @return list<string>
+     */
+    private static function presetFaults(array $presets, array $models): array
+    {
+        $faults = [];
+
+        foreach ($presets as $name => $preset) {
+            if (null !== Role::tryFrom((string) $name)) {
+                $faults[] = \sprintf('Le préréglage « %s » porte le nom d\'un préréglage de départ : en choisir un autre.', $name);
+
+                continue;
+            }
+
+            if (1 !== preg_match('/^[a-z0-9][a-z0-9_.-]{0,31}$/', (string) $name)) {
+                $faults[] = \sprintf('Le nom du préréglage « %s » s\'écrit en minuscules, chiffres, points, tirets ou soulignés, 32 signes au plus.', $name);
+            }
+
+            $chain = self::chain($preset);
+
+            foreach (array_unique($chain) as $model) {
+                if (!isset($models[$model])) {
+                    $faults[] = \sprintf('Le préréglage « %s » nomme le modèle « %s », qui n\'est pas déclaré.', $name, $model);
+
+                    continue;
+                }
+
+                $id = \is_string($models[$model]['model'] ?? null) && '' !== $models[$model]['model'] ? $models[$model]['model'] : $model;
+                $kind = KnownModels::find($id)?->kind;
+
+                if (null !== $kind && KnownModel::TEXT !== $kind) {
+                    $faults[] = \sprintf('Le préréglage « %s » nomme le modèle « %s », qui ne rend pas de texte.', $name, $model);
+                }
+            }
+
+            if (\count(array_unique($chain)) !== \count($chain)) {
+                $faults[] = \sprintf('Le préréglage « %s » nomme deux fois le même modèle parmi ses replis.', $name);
+            }
+        }
+
+        return $faults;
     }
 
     /**
@@ -374,8 +456,8 @@ final class SettingsFaults
      * Les modèles qu'un appel de chaque étage de cet usage peut essayer, dans l'ordre, sous le nom
      * qui le dit : les siens, sinon ceux de son niveau, sinon ceux de l'usage.
      *
-     * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                        $roles
-     * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, model: ?string, fallbacks: list<string>}>}> $own
+     * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                                          $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<string>}>}> $own
      *
      * @return array<string, list<string>>
      */
@@ -385,7 +467,8 @@ final class SettingsFaults
 
         foreach (Stage::of($case) as $stage) {
             $set = $own[(string) $case->value]['stages'][$stage->name] ?? null;
-            $role = \is_string($set['role'] ?? null) ? $set['role'] : $stage->role?->value;
+            $code = null !== $stage->preset && isset($roles[$stage->preset]) ? $stage->preset : $stage->role?->value;
+            $role = \is_string($set['preset'] ?? null) && isset($roles[$set['preset']]) ? $set['preset'] : (\is_string($set['role'] ?? null) ? $set['role'] : $code);
             $who = \sprintf('l\'étage « %s » de l\'usage « %s »', $stage->name, $case->value);
 
             $chains[$who] = match (true) {
@@ -402,10 +485,10 @@ final class SettingsFaults
      * Ce qu'un étage règle doit viser un étage déclaré, un niveau tenu et des modèles déclarés ;
      * chaque étage doit trouver un modèle.
      *
-     * @param class-string<Purpose>                                                                                                                                                   $purposes
-     * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                                           $roles
-     * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, model: ?string, fallbacks: list<string>, thinking: ?string}>}> $own
-     * @param array<string, array{family?: string}>                                                                                                                                   $models
+     * @param class-string<Purpose>                                                                                                                                                                     $purposes
+     * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                                                             $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<string>, thinking: ?string}>}> $own
+     * @param array<string, array{family?: string}>                                                                                                                                                     $models
      *
      * @return list<string>
      */
@@ -450,10 +533,11 @@ final class SettingsFaults
         foreach ($purposes::cases() as $case) {
             foreach (Stage::of($case) as $stage) {
                 $set = $own[(string) $case->value]['stages'][$stage->name] ?? null;
-                $role = \is_string($set['role'] ?? null) ? $set['role'] : $stage->role?->value;
+                $code = null !== $stage->preset && isset($roles[$stage->preset]) ? null : $stage->role?->value;
+                $role = \is_string($set['preset'] ?? null) && '' !== $set['preset'] ? null : (\is_string($set['role'] ?? null) ? $set['role'] : $code);
 
                 if (null !== $role && !isset($roles[$role]) && (null === ($set['model'] ?? null) || '' === $set['model'])) {
-                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande le rôle « %s », qu\'aucun modèle ne tient.', $stage->name, $case->value, $role);
+                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande le préréglage « %s », qu\'aucun modèle ne tient.', $stage->name, $case->value, $role);
                 }
             }
         }
@@ -477,7 +561,7 @@ final class SettingsFaults
         $settings = [];
 
         foreach ($roles as $role => $chain) {
-            $settings['le rôle « '.$role.' »'] = $chain;
+            $settings['le préréglage « '.$role.' »'] = $chain;
         }
 
         foreach ($own as $value => $purpose) {
@@ -539,8 +623,8 @@ final class SettingsFaults
 
         foreach ($purposes::cases() as $case) {
             $zone = DataZone::from($zones['purposes'][(string) $case->value] ?? $zones['default']);
-            $role = $case->role()->value;
-            $owner = null === self::ownModel($own, $case) ? \sprintf('de son rôle « %s »', $role) : 'qu\'il nomme';
+            $role = self::presetOf($case, $own, $roles) ?? $case->role()->value;
+            $owner = null === self::ownModel($own, $case) ? \sprintf('de son préréglage « %s »', $role) : 'qu\'il nomme';
 
             $chains = [$owner => self::chainOf($case, $roles, $own)];
 
@@ -585,7 +669,7 @@ final class SettingsFaults
         $chains = [];
 
         foreach ($purposes::cases() as $case) {
-            $key = null === self::ownModel($own, $case) ? 'du rôle « '.$case->role()->value.' »' : 'de l\'usage « '.$case->value.' »';
+            $key = null === self::ownModel($own, $case) ? 'du préréglage « '.$case->role()->value.' »' : 'de l\'usage « '.$case->value.' »';
             $chains[$key] = self::chainOf($case, $roles, $own);
 
             foreach (self::stageChainsOf($case, $roles, $own) as $who => $chain) {

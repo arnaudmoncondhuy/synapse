@@ -73,8 +73,8 @@ final class StagesTest extends TestCase
         self::assertSame(['rapide', Thinking::Low], self::of($settings->routeFor(StagedTestPurpose::Care, 'effort-1')), 'la réflexion déclarée passe avant celle du niveau');
         self::assertSame(['courant', Thinking::Low], self::of($settings->routeFor(StagedTestPurpose::Care, 'effort-2')));
         self::assertSame(['puissant', Thinking::Medium], self::of($settings->routeFor(StagedTestPurpose::Care, 'effort-3')));
-        self::assertSame(Role::Strong, $settings->levelOf(StagedTestPurpose::Care, 'effort-3'));
-        self::assertSame(Role::Light, $settings->levelOf(StagedTestPurpose::Care, 'effort-1'), 'un étage sans niveau prend celui de la tâche');
+        self::assertSame(Role::Strong, $settings->startingPresetOf(StagedTestPurpose::Care, 'effort-3'));
+        self::assertSame(Role::Light, $settings->startingPresetOf(StagedTestPurpose::Care, 'effort-1'), 'un étage sans niveau prend celui de la tâche');
     }
 
     public function testTheSettingsChangeTheLevelTheModelOrTheThinkingOfAStage(): void
@@ -88,7 +88,7 @@ final class StagesTest extends TestCase
         self::assertSame(['rapide', Thinking::Medium], self::of($settings->routeFor(StagedTestPurpose::Care, 'effort-1')));
         self::assertSame(['puissant', Thinking::Low], self::of($settings->routeFor(StagedTestPurpose::Care, 'effort-2')), 'un autre niveau, la réflexion déclarée reste');
         self::assertSame(['autre', Thinking::Medium], self::of($settings->routeFor(StagedTestPurpose::Care, 'effort-3')));
-        self::assertNull($settings->levelOf(StagedTestPurpose::Care, 'effort-3'), 'un étage qui nomme son modèle n\'a pas de niveau');
+        self::assertNull($settings->startingPresetOf(StagedTestPurpose::Care, 'effort-3'), 'un étage qui nomme son modèle n\'a pas de niveau');
         self::assertSame(['autre', 'puissant'], array_map(static fn (ModelRoute $route): string => $route->name, $settings->routesFor(StagedTestPurpose::Care, $this->clock->now(), stage: 'effort-3')), 'avec ses replis');
         self::assertSame(['rapide', Thinking::High], self::of($settings->routeFor(StagedTestPurpose::Care)), 'la tâche hors étage garde ses propres réglages');
         self::assertContains('autre', $settings->usedModels(), 'un modèle d\'étage sert encore');
@@ -168,7 +168,7 @@ final class StagesTest extends TestCase
         self::assertStringContainsString('l\'étage « inconnu » de l\'usage « chat », qu\'il ne déclare pas', $faults);
         self::assertStringContainsString('L\'étage « tools » de l\'usage « chat » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
         self::assertStringContainsString('L\'étage « tools » de l\'usage « chat » nomme deux fois le même modèle', $faults);
-        self::assertStringContainsString('L\'étage « effort-3 » de l\'usage « note_care » demande le rôle « strong », qu\'aucun modèle ne tient', $faults);
+        self::assertStringContainsString('L\'étage « effort-3 » de l\'usage « note_care » demande le préréglage « strong », qu\'aucun modèle ne tient', $faults);
     }
 
     public function testATaskThatDeclaresTwoStagesOfTheSameNameStopsTheApplicationFromStarting(): void

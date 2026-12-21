@@ -16,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Editing\FallbackGaps;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
@@ -26,9 +27,11 @@ use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReport;
 use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\PresetPurpose;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
@@ -121,6 +124,7 @@ final readonly class AdminScreen
         private ToolPlaces $places = new ToolPlaces(),
         private ?Features $features = null,
         private PurposeNames $names = new PurposeNames(),
+        private ?ModelRests $rests = null,
     ) {
     }
 
@@ -186,7 +190,56 @@ final readonly class AdminScreen
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
             'missing' => array_map(self::missingRow(...), $this->missing->latest(10)),
+            'rests' => $this->restRows(),
         ];
+    }
+
+    /**
+     * Les modèles qui échouent de suite, ceux qui sont mis de côté d'abord, chacun dit en une phrase.
+     *
+     * @return list<array{model: string, failures: int, resting: bool, text: string}>
+     */
+    public function restRows(): array
+    {
+        try {
+            $rests = $this->rests?->all() ?? [];
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $now = $this->clock->now();
+        $rows = [];
+
+        foreach ($rests as $rest) {
+            $resting = $rest->restsAt($now);
+            $rows[] = [
+                'model' => $rest->model,
+                'failures' => $rest->failures,
+                'resting' => $resting,
+                'text' => $resting && null !== $rest->until
+                    ? \sprintf('%s mis de côté jusqu\'à %s après %d %s de suite (%s)', $rest->model, self::momentOf($rest->until, $now), $rest->failures, 1 === $rest->failures ? 'échec' : 'échecs', $rest->reason->describe())
+                    : \sprintf('%s : %d %s de suite, le dernier à %s (%s)', $rest->model, $rest->failures, 1 === $rest->failures ? 'échec' : 'échecs', self::momentOf($rest->lastFailedAt, $now), $rest->reason->describe()),
+            ];
+        }
+
+        usort($rows, static fn (array $a, array $b): int => [$b['resting'], $a['model']] <=> [$a['resting'], $b['model']]);
+
+        return $rows;
+    }
+
+    /**
+     * Rend tout de suite un modèle mis de côté : le prochain appel le réessaie.
+     */
+    public function retryModel(string $model): void
+    {
+        $this->rests?->release($model, $this->clock->now());
+    }
+
+    private static function momentOf(\DateTimeImmutable $moment, \DateTimeImmutable $now): string
+    {
+        $moment = $moment->setTimezone($now->getTimezone());
+
+        return $moment->format('Y-m-d') === $now->format('Y-m-d') ? $moment->format('G \\h i') : $moment->format('d/m à G \\h i');
     }
 
     /** À partir de combien d'échecs sur sept jours une tâche peut être signalée en panne. */
@@ -435,7 +488,7 @@ final readonly class AdminScreen
             Outcome::Interrupted->value => 'la réponse s\'est arrêtée en route',
             Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
             Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
-            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce niveau, dans l\'onglet « Niveaux »',
+            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce préréglage, dans l\'onglet « Préréglages »',
             'NotNormalizableValueException' => 'la réponse du fournisseur n\'avait pas la forme attendue et n\'a pas pu être lue',
             default => 'une erreur imprévue',
         };
@@ -684,32 +737,46 @@ final readonly class AdminScreen
         $models = $document['models'] ?? [];
         /** @var array<string, array{model?: string, fallbacks?: list<string>, thinking?: ?string}> $roles */
         $roles = $document['roles'] ?? [];
-        /** @var array<string, array{model?: ?string, fallbacks?: list<string>, thinking?: ?string, rounds?: ?int, answer?: ?float}> $own */
+        /** @var array<string, array{preset?: ?string, model?: ?string, fallbacks?: list<string>, thinking?: ?string, rounds?: ?int, answer?: ?float}> $own */
         $own = $document['purposes'] ?? [];
         /** @var array{daily?: ?float, answer?: ?float, purposes?: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int} $ceilings */
         $ceilings = $document['ceilings'] ?? [];
         $currency = \is_string($document['currency'] ?? null) ? $document['currency'] : Currency::Usd->value;
         $needed = array_values(array_unique(array_map(static fn (Purpose $purpose): string => $purpose->role()->value, $this->purposes::cases())));
         $shownRoles = array_values(array_filter(array_map(static fn (Role $role): string => $role->value, Role::cases()), static fn (string $role): bool => isset($roles[$role]) || \in_array($role, $needed, true)));
+        /** @var array<string, array{label?: string, model?: string, fallbacks?: list<string>, thinking?: ?string}> $presets */
+        $presets = \is_array($document['presets'] ?? null) ? $document['presets'] : [];
+        $gaps = null === $current ? [] : FallbackGaps::of($document, $this->purposes);
+        $resting = array_column(array_filter($this->restRows(), static fn (array $row): bool => $row['resting']), 'text', 'model');
+        $row = static fn (string $name, array $preset, string $label, string $short, bool $own): array => [
+            'value' => $name,
+            'label' => $label,
+            'short' => $short,
+            'kind' => $own ? KnownModel::TEXT : self::kindOfRole($name),
+            'preset' => $own,
+            'model' => $preset['model'] ?? null,
+            'fallbacks' => $preset['fallbacks'] ?? [],
+            'fallback' => $preset['fallbacks'][0] ?? null,
+            'thinking' => $preset['thinking'] ?? null,
+            'gaps' => $gaps[$name][$preset['fallbacks'][0] ?? ''] ?? [],
+            'resting' => array_values(array_intersect_key($resting, array_flip(array_filter([$preset['model'] ?? null, ...$preset['fallbacks'] ?? []], \is_string(...))))),
+        ];
 
         return [
             'version' => null === $current ? null : self::versionRow($current, $current),
             'currency' => $currency,
-            'roles' => array_map(static fn (string $role): array => [
-                'value' => $role,
-                'label' => self::ROLES[$role],
-                'short' => self::SHORT_ROLES[$role],
-                'kind' => self::kindOfRole($role),
-                'model' => $roles[$role]['model'] ?? null,
-                'fallbacks' => $roles[$role]['fallbacks'] ?? [],
-                'fallback' => $roles[$role]['fallbacks'][0] ?? null,
-                'thinking' => $roles[$role]['thinking'] ?? null,
-            ], $shownRoles),
+            'roles' => [
+                ...array_map(static fn (string $role): array => $row($role, $roles[$role] ?? [], self::ROLES[$role], self::SHORT_ROLES[$role], false), $shownRoles),
+                ...array_map(static fn (string $name, array $preset): array => $row((string) $name, $preset, (string) ($preset['label'] ?? $name), (string) ($preset['label'] ?? $name), true), array_keys($presets), $presets),
+            ],
+            'rests' => $this->restRows(),
             'purposes' => array_map(static fn (Purpose $purpose): array => [
                 'value' => (string) $purpose->value,
                 'role' => self::ROLES[$purpose->role()->value],
                 'kind' => self::kindOfPurpose($purpose, $own, $models),
-                'stages' => self::stageRows($purpose, $own),
+                'stages' => self::stageRows($purpose, $own, $presets),
+                'preset' => \is_string($own[(string) $purpose->value]['preset'] ?? null) ? $own[(string) $purpose->value]['preset'] : null,
+                'declared_preset' => $purpose instanceof PresetPurpose && null !== $purpose->preset() && isset($presets[$purpose->preset()]) ? (string) ($presets[$purpose->preset()]['label'] ?? $purpose->preset()) : null,
                 'model' => $own[(string) $purpose->value]['model'] ?? null,
                 'fallbacks' => $own[(string) $purpose->value]['fallbacks'] ?? [],
                 'fallback' => $own[(string) $purpose->value]['fallbacks'][0] ?? null,
@@ -782,6 +849,17 @@ final readonly class AdminScreen
             $document['roles'][$role] = ['model' => $text($fields['model']), 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
         }
 
+        foreach (\is_array($form['presets'] ?? null) ? $form['presets'] : [] as $preset => $fields) {
+            if (!\is_array($fields) || null === $text($fields['model'] ?? null) || !\is_array($document['presets'][$preset] ?? null)) {
+                continue;
+            }
+
+            /** @var array<string, mixed> $kept */
+            $kept = self::withFallback($document['presets'][$preset], $fields, $text($fields['model']), $text);
+
+            $document['presets'][$preset] = ['model' => $text($fields['model']), 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
+        }
+
         foreach (\is_array($form['purposes'] ?? null) ? $form['purposes'] : [] as $purpose => $fields) {
             if (!\is_array($fields)) {
                 continue;
@@ -794,6 +872,10 @@ final readonly class AdminScreen
 
             $own = ['model' => $model, 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
 
+            if (\array_key_exists('preset', $fields)) {
+                $own['preset'] = $text($fields['preset']);
+            }
+
             foreach (\is_array($fields['stages'] ?? null) ? $fields['stages'] : [] as $stage => $at) {
                 if (!\is_array($at)) {
                     continue;
@@ -803,9 +885,11 @@ final readonly class AdminScreen
                 $was = \is_array($own['stages'][$stage] ?? null) ? $own['stages'][$stage] : [];
                 $stageModel = $text($at['model'] ?? null);
                 $was = self::withFallback($was, $at, $stageModel, $text);
-                $entry = ['role' => $text($at['role'] ?? null), 'model' => $stageModel, 'thinking' => $text($at['thinking'] ?? null)] + $was;
+                $level = $text($at['role'] ?? null);
+                $starting = null === $level || null !== Role::tryFrom($level);
+                $entry = ['role' => $starting ? $level : null, 'preset' => $starting ? null : $level, 'model' => $stageModel, 'thinking' => $text($at['thinking'] ?? null)] + $was;
 
-                if (null === $entry['role'] && null === $entry['model'] && null === $entry['thinking'] && [] === ($entry['fallbacks'] ?? [])) {
+                if (null === $entry['role'] && null === $entry['preset'] && null === $entry['model'] && null === $entry['thinking'] && [] === ($entry['fallbacks'] ?? [])) {
                     unset($own['stages'][$stage]);
                 } else {
                     $own['stages'][$stage] = $entry;
@@ -816,7 +900,7 @@ final readonly class AdminScreen
                 unset($own['stages']);
             }
 
-            if (null === $own['model'] && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null) && [] === ($own['fallbacks'] ?? []) && !isset($own['stages'])) {
+            if (null === $own['model'] && null === ($own['preset'] ?? null) && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null) && [] === ($own['fallbacks'] ?? []) && !isset($own['stages'])) {
                 unset($document['purposes'][$purpose]);
             } else {
                 $document['purposes'][$purpose] = $own;
@@ -1101,10 +1185,11 @@ final readonly class AdminScreen
      * en changent.
      *
      * @param array<array-key, mixed> $own
+     * @param array<array-key, mixed> $presets
      *
-     * @return list<array{name: string, title: string, declared_level: string, declared_thinking: ?string, role: ?string, model: ?string, thinking: ?string, fallbacks: list<string>}>
+     * @return list<array{name: string, title: string, declared_preset: string, declared_thinking: ?string, role: ?string, model: ?string, thinking: ?string, fallbacks: list<string>}>
      */
-    private static function stageRows(Purpose $purpose, array $own): array
+    private static function stageRows(Purpose $purpose, array $own, array $presets = []): array
     {
         $rows = [];
         $set = \is_array($own[(string) $purpose->value] ?? null) && \is_array($own[(string) $purpose->value]['stages'] ?? null) ? $own[(string) $purpose->value]['stages'] : [];
@@ -1116,9 +1201,13 @@ final readonly class AdminScreen
             $rows[] = [
                 'name' => $stage->name,
                 'title' => $stage->title(),
-                'declared_level' => null === $stage->role ? 'le niveau de la tâche' : 'niveau '.self::SHORT_ROLES[$stage->role->value],
+                'declared_preset' => match (true) {
+                    null !== $stage->preset && isset($presets[$stage->preset]) => 'préréglage '.(\is_array($presets[$stage->preset]) && \is_string($presets[$stage->preset]['label'] ?? null) ? $presets[$stage->preset]['label'] : $stage->preset),
+                    null === $stage->role => 'le préréglage de la tâche',
+                    default => 'préréglage '.self::SHORT_ROLES[$stage->role->value],
+                },
                 'declared_thinking' => null === $stage->thinking ? null : self::THINKING[$stage->thinking->value],
-                'role' => $text('role'),
+                'role' => $text('preset') ?? $text('role'),
                 'model' => $text('model'),
                 'thinking' => $text('thinking'),
                 'fallbacks' => array_values(array_filter(\is_array($mine['fallbacks'] ?? null) ? $mine['fallbacks'] : [], \is_string(...))),

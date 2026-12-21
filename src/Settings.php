@@ -33,6 +33,9 @@ final readonly class Settings
      * @param array<string, Role>                                      $quick         par valeur d'usage, le rôle de son passage rapide
      * @param array<string, array<string, non-empty-list<ModelRoute>>> $stageRoutes   par valeur d'usage puis par étage, quand l'étage a son propre modèle
      * @param array<string, array<string, Role>>                       $stageRoles    par valeur d'usage puis par étage, quand les réglages changent son niveau
+     * @param array<string, string>                                    $ownPresets    par valeur d'usage, le préréglage de l'application qui le sert
+     * @param array<string, array<string, string>>                     $stagePresets  par valeur d'usage puis par étage, le préréglage de l'application qui le sert
+     * @param array<string, string>                                    $presets       par nom, le nom lisible de chaque préréglage de l'application
      * @param array<string, array<string, Thinking>>                   $stageThinking par valeur d'usage puis par étage, quand les réglages changent sa réflexion
      */
     private function __construct(
@@ -56,6 +59,9 @@ final readonly class Settings
         private array $stageRoutes = [],
         private array $stageRoles = [],
         private array $stageThinking = [],
+        private array $ownPresets = [],
+        private array $stagePresets = [],
+        private array $presets = [],
     ) {
     }
 
@@ -68,11 +74,12 @@ final readonly class Settings
          *     currency: string,
          *     exchange_rates: array<string, float>,
          *     roles: array<string, array{model: non-empty-string, fallbacks?: list<non-empty-string>, thinking: ?string}>,
+         *     presets?: array<string, array{label: string, model: non-empty-string, fallbacks?: list<non-empty-string>, thinking: ?string}>,
          *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int},
-         *     purposes?: array<string, array{model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, stages?: array<string, array{role: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
+         *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
          *     paces?: array<string, array{label: string, role: string, quick?: ?string}>,
@@ -89,6 +96,23 @@ final readonly class Settings
             );
         }
 
+        $presets = [];
+
+        foreach ($document['presets'] ?? [] as $name => $preset) {
+            if (isset($routes[$name]) || null !== Role::tryFrom((string) $name)) {
+                continue;
+            }
+
+            $thinking = null === $preset['thinking'] ? null : Thinking::from($preset['thinking']);
+            $routes[$name] = array_map(
+                static fn (string $model): ModelRoute => self::routeOf($model, $document['models'][$model], $thinking),
+                [$preset['model'], ...$preset['fallbacks'] ?? []],
+            );
+            $presets[(string) $name] = $preset['label'];
+        }
+
+        $ownPresets = [];
+        $stagePresets = [];
         $ownRoutes = [];
         $ownThinking = [];
         $ownRounds = [];
@@ -107,6 +131,10 @@ final readonly class Settings
                     );
                 }
 
+                if (\is_string($at['preset'] ?? null) && isset($presets[$at['preset']])) {
+                    $stagePresets[$purpose][$stage] = $at['preset'];
+                }
+
                 if (null !== $role = Role::tryFrom((string) $at['role'])) {
                     $stageRoles[$purpose][$stage] = $role;
                 }
@@ -114,6 +142,10 @@ final readonly class Settings
                 if (null !== $at['thinking']) {
                     $stageThinking[$purpose][$stage] = Thinking::from($at['thinking']);
                 }
+            }
+
+            if (\is_string($own['preset'] ?? null) && isset($presets[$own['preset']])) {
+                $ownPresets[$purpose] = $own['preset'];
             }
 
             if (null !== $role = Role::tryFrom((string) ($own['quick'] ?? ''))) {
@@ -164,6 +196,9 @@ final readonly class Settings
             $stageRoutes,
             $stageRoles,
             $stageThinking,
+            $ownPresets,
+            $stagePresets,
+            $presets,
         );
     }
 
@@ -238,30 +273,107 @@ final readonly class Settings
     }
 
     /**
-     * Le niveau dont les modèles servent cet usage, ou cet étage ; nul quand les réglages lui
-     * nomment son propre modèle. Un étage sans niveau prend celui de l'usage.
+     * L'ancien nom de {@see startingPresetOf()}.
+     *
+     * @deprecated depuis 0.12 : {@see startingPresetOf()}
+     */
+    public function levelOf(Purpose $purpose, ?string $stage = null): ?Role
+    {
+        return $this->startingPresetOf($purpose, $stage);
+    }
+
+    /**
+     * Le préréglage de départ dont les modèles servent cet usage, ou cet étage ; nul quand les
+     * réglages lui nomment son propre modèle, ou qu'un préréglage de l'application le sert
+     * ({@see presetOf()}). Un étage sans préréglage prend celui de l'usage.
      *
      * @throws \InvalidArgumentException quand l'usage ne déclare pas cet étage
      */
-    public function levelOf(Purpose $purpose, ?string $stage = null): ?Role
+    public function startingPresetOf(Purpose $purpose, ?string $stage = null): ?Role
     {
         $value = (string) $purpose->value;
 
         if (null !== $stage) {
             $declared = Stage::named($purpose, $stage);
 
-            if (isset($this->stageRoutes[$value][$stage])) {
+            if (isset($this->stageRoutes[$value][$stage]) || isset($this->stagePresets[$value][$stage])) {
                 return null;
             }
 
-            $role = $this->stageRoles[$value][$stage] ?? $declared->role;
+            $role = $this->stageRoles[$value][$stage] ?? (null === $this->codePreset($declared) ? $declared->role : null);
 
             if (null !== $role) {
                 return $role;
             }
+
+            if (null !== $this->codePreset($declared)) {
+                return null;
+            }
         }
 
-        return isset($this->ownRoutes[$value]) ? null : $purpose->role();
+        return isset($this->ownRoutes[$value]) || null !== $this->presetOf($purpose) ? null : $purpose->role();
+    }
+
+    /**
+     * Le préréglage de l'application qui sert cet usage, ou cet étage : celui que les réglages
+     * nomment, sinon celui que le code déclare ({@see PresetPurpose}) quand les réglages le
+     * déclarent ; nul sinon.
+     */
+    public function presetOf(Purpose $purpose, ?string $stage = null): ?string
+    {
+        $value = (string) $purpose->value;
+
+        if (null !== $stage) {
+            Stage::named($purpose, $stage);
+
+            if (isset($this->stageRoutes[$value][$stage])) {
+                return null;
+            }
+
+            if (isset($this->stagePresets[$value][$stage])) {
+                return $this->stagePresets[$value][$stage];
+            }
+
+            if (isset($this->stageRoles[$value][$stage])) {
+                return null;
+            }
+
+            $declared = Stage::named($purpose, $stage);
+
+            if (null !== $this->codePreset($declared)) {
+                return $this->codePreset($declared);
+            }
+
+            if (null !== $declared->role) {
+                return null;
+            }
+        }
+
+        if (isset($this->ownRoutes[$value])) {
+            return null;
+        }
+
+        $preset = $this->ownPresets[$value] ?? ($purpose instanceof PresetPurpose ? $purpose->preset() : null);
+
+        return null !== $preset && isset($this->presets[$preset]) ? $preset : null;
+    }
+
+    /**
+     * Le préréglage que le code donne à cet étage, quand les réglages le déclarent.
+     */
+    private function codePreset(Stage $stage): ?string
+    {
+        return null !== $stage->preset && isset($this->presets[$stage->preset]) ? $stage->preset : null;
+    }
+
+    /**
+     * Les préréglages que l'application ajoute, par nom, avec leur nom lisible.
+     *
+     * @return array<string, string>
+     */
+    public function presets(): array
+    {
+        return $this->presets;
     }
 
     /**
@@ -311,6 +423,17 @@ final readonly class Settings
     /**
      * Combien d'allers-retours d'outils une réponse de cet usage peut faire.
      */
+    /**
+     * Combien de recherches sur internet une réponse de cet usage fait au plus ; nul : à l'idée du
+     * fournisseur.
+     */
+    public function searchesFor(Purpose $purpose): ?int
+    {
+        $own = $this->document['purposes'][(string) $purpose->value] ?? null;
+
+        return \is_array($own) && \is_int($own['searches'] ?? null) ? $own['searches'] : null;
+    }
+
     public function roundsFor(Purpose $purpose): int
     {
         return $this->ownRounds[(string) $purpose->value] ?? $this->rounds;
@@ -335,7 +458,8 @@ final readonly class Settings
             return $this->ownRoutes[$value];
         }
 
-        $chain = $this->routes[$purpose->role()->value] ?? [];
+        $preset = $this->presetOf($purpose);
+        $chain = $this->routes[$preset ?? $purpose->role()->value] ?? [];
         $thinking = $this->ownThinking[$value] ?? null;
 
         return null === $thinking ? $chain : array_map(static fn (ModelRoute $route): ModelRoute => $route->thinking($thinking), $chain);
@@ -349,10 +473,14 @@ final readonly class Settings
         $declared = Stage::named($purpose, $stage);
         $value = (string) $purpose->value;
         $thinking = $this->stageThinking[$value][$stage] ?? $declared->thinking;
-        $role = $this->stageRoles[$value][$stage] ?? $declared->role;
+        $set = $this->stageRoles[$value][$stage] ?? null;
+        $code = null === $set ? $this->codePreset($declared) : null;
+        $role = $set ?? $declared->role;
 
         $chain = match (true) {
             isset($this->stageRoutes[$value][$stage]) => $this->stageRoutes[$value][$stage],
+            isset($this->stagePresets[$value][$stage]) => $this->routes[$this->stagePresets[$value][$stage]] ?? [],
+            null !== $code => $this->routes[$code] ?? [],
             null !== $role => $this->routes[$role->value] ?? [],
             null !== $pace => $this->routes[$pace->role->value] ?? [],
             default => $this->chainOf($purpose),
@@ -440,6 +568,36 @@ final readonly class Settings
         $chosen = null === $pace ? null : $this->pace($pace);
 
         return null === $chosen ? $this->quick[(string) $purpose->value] ?? null : $chosen->quick;
+    }
+
+    /**
+     * Après combien d'échecs de suite un modèle est mis de côté.
+     */
+    public function setAsideAfter(): int
+    {
+        $after = $this->document['set_aside']['after'] ?? null;
+
+        return \is_int($after) && $after > 0 ? $after : 3;
+    }
+
+    /**
+     * La durée de la pause d'un modèle qui en est à tant d'échecs de suite, ou nulle quand il n'en
+     * est pas encore à être mis de côté : la première pause, puis la suivante à chaque nouvel échec,
+     * la dernière valant pour toutes les suivantes.
+     */
+    public function setAsideFor(int $failures): ?\DateInterval
+    {
+        $after = $this->setAsideAfter();
+
+        if ($failures < $after) {
+            return null;
+        }
+
+        $minutes = $this->document['set_aside']['minutes'] ?? null;
+        $minutes = \is_array($minutes) && [] !== $minutes ? array_values(array_filter($minutes, \is_int(...))) : [5, 15, 60, 240];
+        $chosen = $minutes[min($failures - $after, \count($minutes) - 1)] ?? 5;
+
+        return new \DateInterval('PT'.max(1, $chosen).'M');
     }
 
     /**

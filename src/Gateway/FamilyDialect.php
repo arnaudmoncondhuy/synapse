@@ -94,6 +94,22 @@ final class FamilyDialect
     }
 
     /**
+     * Les réglages qui interdisent au modèle d'appeler un outil, les outils restant déclarés. Pour
+     * Gemini, la clé `tool_config` est celle que les deux ponts posent à la racine de la demande,
+     * où l'API de Gemini comme Vertex la lisent.
+     *
+     * @return array<string, mixed>
+     */
+    public static function noToolOptions(Family $family): array
+    {
+        return match ($family) {
+            Family::Claude => ['tool_choice' => ['type' => 'none']],
+            Family::Gemini => ['tool_config' => ['functionCallingConfig' => ['mode' => 'NONE']]],
+            Family::OpenAi => ['tool_choice' => 'none'],
+        };
+    }
+
+    /**
      * Le relevé du fournisseur, rangé en comptes disjoints.
      *
      * Gemini compte les tokens servis par le cache dans l'entrée ; Claude les compte à côté, en

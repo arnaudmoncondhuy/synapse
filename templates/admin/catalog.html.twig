@@ -1,6 +1,6 @@
 {% extends '@Synapse/admin/_frame.html.twig' %}
 
-{% block synapse_intro %}<p class="app-muted">Tous les modèles des fournisseurs branchés : ce qu'ils savent faire et ce qu'ils coûtent. Un modèle activé peut être choisi dans l'onglet « Niveaux » ; un modèle désactivé sort des choix.</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">Tous les modèles des fournisseurs branchés : ce qu'ils savent faire et ce qu'ils coûtent. Un modèle activé peut être choisi dans l'onglet « Préréglages » ; un modèle désactivé sort des choix.</p>{% endblock %}
 
 {% macro sort(label, key, filter, sort, direction) %}
     {% set next = sort == key and direction == 'asc' ? 'desc' : 'asc' %}
@@ -13,7 +13,7 @@
     {% endif %}
 
     {% if refused is defined %}
-        <p class="app-alert" data-tone="warning">« {{ refused.model }} » ne peut pas être désactivé : il sert encore à {{ refused.by|join(', ') }}. Changez d'abord ce choix dans l'onglet « Niveaux ».</p>
+        <p class="app-alert" data-tone="warning">« {{ refused.model }} » ne peut pas être désactivé : il sert encore à {{ refused.by|join(', ') }}. Changez d'abord ce choix dans l'onglet « Préréglages ».</p>
     {% endif %}
 
     {% if rejected is defined and rejected is not empty %}
@@ -134,7 +134,7 @@
                                     {% for key, value in filter|filter((value, key) => key != 'sait' and value != '') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% for ability in filter.sait %}<input type="hidden" name="sait[]" value="{{ ability }}">{% endfor %}
                                     {% if sort %}<input type="hidden" name="tri" value="{{ sort }}"><input type="hidden" name="sens" value="{{ direction }}">{% endif %}
                                     {% set locked = row.active and row.used_by is not empty %}
-                                    {% set tip = locked ? 'Activé, sert à ' ~ row.used_by|join(', ') ~ ' : changez ce choix dans l\'onglet « Niveaux » pour le désactiver' : (row.active ? 'Activé : cliquer pour le désactiver' : 'Désactivé : cliquer pour l\'activer') %}
+                                    {% set tip = locked ? 'Activé, sert à ' ~ row.used_by|join(', ') ~ ' : changez ce choix dans l\'onglet « Préréglages » pour le désactiver' : (row.active ? 'Activé : cliquer pour le désactiver' : 'Désactivé : cliquer pour l\'activer') %}
                                     <label class="app-check" data-variant="switch" data-synapse-model-switch-target="label" data-tooltip="{{ tip }}">
                                         <input type="checkbox"{% if row.active %} checked{% endif %}{% if locked %} disabled{% endif %} aria-label="{{ locked ? row.label ~ ' : ' ~ tip : (row.active ? 'Désactiver' : 'Activer') ~ ' ' ~ row.label }}" data-synapse-model-switch-target="input" data-action="change->synapse-model-switch#toggle">
                                     </label>

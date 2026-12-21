@@ -1,0 +1,30 @@
+{#
+    Les modèles qui échouent de suite chez leur fournisseur, ceux que la porte met de côté d'abord,
+    chacun avec de quoi le réessayer tout de suite.
+
+    Reçoit :
+      rests           les lignes : model, failures, resting, text
+      synapse_token   le jeton des formulaires du suivi
+      back            la page où revenir : overview, ou les préréglages
+#}
+<section class="app-card" data-slot="rests">
+    <div>
+        <h2 class="app-card-title">Modèles qui échouent</h2>
+        <p class="app-card-meta">Après plusieurs échecs de suite chez son fournisseur, un modèle est mis de côté : ses secours répondent à sa place, et un seul appel le réessaie à la fin de sa pause. Une réussite efface son compte.</p>
+    </div>
+    <ul class="app-stack">
+        {% for rest in rests %}
+            <li class="synapse-toolbar" data-spread data-model="{{ rest.model }}">
+                <span>{% if rest.resting %}<span class="app-badge" data-tone="warning">mis de côté</span> {% endif %}{{ rest.text }}</span>
+                {% if rest.resting %}
+                    <form method="post" action="{{ path('synapse_admin_model_retry') }}">
+                        <input type="hidden" name="_token" value="{{ synapse_token }}">
+                        <input type="hidden" name="model" value="{{ rest.model }}">
+                        <input type="hidden" name="back" value="{{ back ?? 'settings' }}">
+                        <button class="app-btn" data-variant="subtle" data-size="sm" type="submit">Réessayer maintenant</button>
+                    </form>
+                {% endif %}
+            </li>
+        {% endfor %}
+    </ul>
+</section>

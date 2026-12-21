@@ -19,7 +19,7 @@
     {% endfor %}
 {% endmacro %}
 
-{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les niveaux de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les préréglages de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set posted = form ?? null %}
@@ -44,13 +44,17 @@
         </div>
     </div>
 
+    {% if section == 'models' and rests is not empty %}
+        {{ include('@Synapse/admin/_rests.html.twig', {rests: rests, synapse_token: synapse_token}, with_context = false) }}
+    {% endif %}
+
     <form class="app-stack" method="post" action="{{ path(save_route) }}" data-controller="unsaved" data-unsaved-question-value="Les réglages changés ne sont pas enregistrés. Quitter quand même ?">
         <input type="hidden" name="_token" value="{{ synapse_token }}">
         <p class="app-alert" data-tone="warning" hidden data-unsaved-target="notice">Des réglages ont changé et ne sont pas encore enregistrés.</p>
 
         {% if section == 'models' %}
         {% set groups = [
-            {title: 'Modèles de texte', meta: 'L\'application demande un niveau de puissance : rapide, courant ou puissant. Choisissez le modèle qui tient chaque niveau. Le modèle de secours prend le relais quand le fournisseur ne peut pas répondre.', head: 'Niveau', rows: roles|filter(r => r.kind == 'text')},
+            {title: 'Préréglages de texte', meta: 'Chaque tâche de l\'application demande un préréglage : rapide, courant, puissant, ou un de ceux que l\'application ajoute. Choisissez le modèle qui tient chaque préréglage. Le modèle de secours prend le relais quand le fournisseur ne peut pas répondre, ou quand le modèle est mis de côté après plusieurs échecs de suite.', head: 'Préréglage', rows: roles|filter(r => r.kind == 'text')},
             {title: roles|filter(r => r.kind == 'embedding') is empty ? 'Images et voix' : 'Images, voix et empreintes', meta: 'Un modèle d\'image dessine, un modèle de voix lit à voix haute' ~ (roles|filter(r => r.kind == 'embedding') is empty ? '' : ', un modèle d\'empreintes rend la suite de nombres qui dit le sens d\'un texte, pour chercher par le sens') ~ '. Chacun a son propre modèle.', head: 'Type', rows: roles|filter(r => r.kind != 'text')},
         ] %}
         {% for group in groups %}{% if group.rows is not empty %}
@@ -64,26 +68,28 @@
                     <thead><tr><th scope="col">{{ group.head }}</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th></tr></thead>
                     <tbody>
                         {% for role in group.rows %}
-                            {% set chosen = posted ? (posted.roles[role.value].model ?? '') : role.model %}
-                            {% set level = posted ? (posted.roles[role.value].thinking ?? '') : role.thinking %}
-                            <tr>
-                                <td data-label="{{ group.head }}">{{ role.short }}</td>
+                            {% set root = role.preset ? 'presets' : 'roles' %}
+                            {% set chosen = posted ? (posted[root][role.value].model ?? '') : role.model %}
+                            {% set level = posted ? (posted[root][role.value].thinking ?? '') : role.thinking %}
+                            <tr data-preset="{{ role.value }}">
+                                <td data-label="{{ group.head }}">{{ role.short }}{% if role.preset %} <code class="app-muted">{{ role.value }}</code>{% endif %}{% for text in role.resting %}<br><span class="app-badge" data-tone="warning">{{ text }}</span>{% endfor %}</td>
                                 <td data-label="Modèle">
-                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][model]" aria-label="Modèle : {{ role.label }}">
+                                    <div class="app-field" data-size="sm"><select name="{{ root }}[{{ role.value }}][model]" aria-label="Modèle : {{ role.label }}">
                                         {% if not chosen %}<option value="">— à choisir —</option>{% endif %}
                                         {{ _self.models(model_groups[role.kind], chosen) }}
                                     </select></div>
                                 </td>
                                 <td data-label="Modèle de secours">
-                                    {% set backup = posted ? (posted.roles[role.value].fallback ?? '') : role.fallback %}
-                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][fallback]" aria-label="Modèle de secours : {{ role.label }}">
+                                    {% set backup = posted ? (posted[root][role.value].fallback ?? '') : role.fallback %}
+                                    <div class="app-field" data-size="sm"><select name="{{ root }}[{{ role.value }}][fallback]" aria-label="Modèle de secours : {{ role.label }}">
                                         <option value="">aucun</option>
                                         {{ _self.models(model_groups[role.kind], backup) }}
                                     </select></div>
+                                    {% for gap in role.gaps %}<p class="app-muted" data-slot="gap">{{ gap }}</p>{% endfor %}
                                 </td>
                                 <td data-label="Effort de réflexion">
                                     {% if role.kind == 'embedding' %}<span class="app-muted">—</span>{% else %}
-                                    <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][thinking]" aria-label="Effort de réflexion : {{ role.label }}">
+                                    <div class="app-field" data-size="sm"><select name="{{ root }}[{{ role.value }}][thinking]" aria-label="Effort de réflexion : {{ role.label }}">
                                         <option value="">au choix du modèle</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
@@ -100,7 +106,7 @@
         <details class="app-card"{% if posted or purposes|filter(p => p.model or p.fallback or p.thinking or p.stages is not empty)|length > 0 %} open{% endif %}>
             <summary><strong>Les tâches</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
             <div>
-                <p class="app-card-meta">Une tâche prend le modèle de son niveau ou de son type, sauf si on en nomme un autre ici. Une tâche à plusieurs étages en a une ligne par étage : chacun suit ce que l'application a prévu pour lui, sauf si on lui donne ici un autre niveau, un autre modèle ou une autre réflexion. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
+                <p class="app-card-meta">Une tâche prend le modèle de son préréglage ou de son type, sauf si on lui en nomme un autre ici. Une tâche à plusieurs étages en a une ligne par étage : chacun suit ce que l'application a prévu pour lui, sauf si on lui donne ici un autre préréglage, un autre modèle ou une autre réflexion. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
             </div>
             <div class="app-table-wrap">
                 <table class="app-table synapse-purposes" data-stack="labels">
@@ -113,7 +119,13 @@
                                 <td data-label="Tâche">{{ usage.name(purpose.value) }}{% if purpose.needs is not empty %}
                                     <span class="synapse-needs"><span class="app-muted">a besoin de :</span>{% for need in purpose.needs %} <span class="app-badge synapse-need">{% if ability_icons[need] is defined %}{{ include('@Synapse/chat/elements/_icon.html.twig', {name: ability_icons[need]}, with_context = false) }} {% endif %}{{ ability_labels[need] ?? need }}</span>{% endfor %}</span>
                                 {% endif %}</td>
-                                <td data-label="Type">{{ purpose.role }}</td>
+                                <td data-label="Type">{% set own_presets = roles|filter(r => r.preset) %}{% if purpose.kind == 'text' and own_presets is not empty %}
+                                    {% set chosen_preset = posted ? (posted.purposes[purpose.value].preset ?? '') : purpose.preset %}
+                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][preset]" aria-label="Préréglage de la tâche {{ purpose.value|synapse_purpose }}">
+                                        <option value="">comme prévu : {{ purpose.declared_preset ?? purpose.role }}</option>
+                                        {% for preset in own_presets %}<option value="{{ preset.value }}"{% if preset.value == chosen_preset %} selected{% endif %}>préréglage {{ preset.short }}</option>{% endfor %}
+                                    </select></div>
+                                {% else %}{{ purpose.declared_preset ?? purpose.role }}{% endif %}</td>
                                 <td data-label="Modèle">
                                     <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
@@ -151,16 +163,16 @@
                                 {% set stage_model = posted ? (posted_stage.model ?? '') : stage.model %}
                                 {% set stage_thinking = posted ? (posted_stage.thinking ?? '') : stage.thinking %}
                                 <tr class="synapse-stage-row" data-stage="{{ purpose.value }}/{{ stage.name }}">
-                                    <td data-label="Étage"><span class="app-muted">Étage {{ loop.index }} :</span> {{ stage.title }} <code class="app-muted">{{ stage.name }}</code><br><span class="app-muted" data-slot="planned">prévu : {{ stage.declared_level }}{% if stage.declared_thinking %}, réflexion {{ stage.declared_thinking }}{% endif %}</span></td>
-                                    <td data-label="Niveau">
-                                        <div class="app-field" data-size="sm"><select name="{{ field }}[role]" aria-label="Niveau de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
+                                    <td data-label="Étage"><span class="app-muted">Étage {{ loop.index }} :</span> {{ stage.title }} <code class="app-muted">{{ stage.name }}</code><br><span class="app-muted" data-slot="planned">prévu : {{ stage.declared_preset }}{% if stage.declared_thinking %}, réflexion {{ stage.declared_thinking }}{% endif %}</span></td>
+                                    <td data-label="Préréglage">
+                                        <div class="app-field" data-size="sm"><select name="{{ field }}[role]" aria-label="Préréglage de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
                                             <option value="">comme prévu</option>
-                                            {% for role in roles|filter(r => r.kind == purpose.kind) %}<option value="{{ role.value }}"{% if role.value == stage_role %} selected{% endif %}>niveau {{ role.short }}</option>{% endfor %}
+                                            {% for role in roles|filter(r => r.kind == purpose.kind) %}<option value="{{ role.value }}"{% if role.value == stage_role %} selected{% endif %}>préréglage {{ role.short }}</option>{% endfor %}
                                         </select></div>
                                     </td>
                                     <td data-label="Modèle">
                                         <div class="app-field" data-size="sm"><select name="{{ field }}[model]" aria-label="Modèle de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
-                                            <option value="">selon son niveau</option>
+                                            <option value="">selon son préréglage</option>
                                             {{ _self.models(model_groups[purpose.kind], stage_model, purpose.needs, ability_labels) }}
                                         </select></div>
                                     </td>

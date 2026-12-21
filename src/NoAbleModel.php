@@ -24,7 +24,7 @@ final class NoAbleModel extends \RuntimeException
     public static function forPurpose(Purpose $purpose, array $needs): self
     {
         return new self(\sprintf(
-            'Aucun modèle des réglages ne sait faire ce dont la tâche « %s » a besoin (%s) : en ajouter un qui le sait, ou le choisir pour cette tâche dans l\'onglet « Niveaux ».',
+            'Aucun modèle des réglages ne sait faire ce dont la tâche « %s » a besoin (%s) : en ajouter un qui le sait, ou le choisir pour cette tâche dans l\'onglet « Préréglages ».',
             $purpose->value,
             implode(', ', $needs),
         ), $needs);
@@ -49,7 +49,7 @@ final class NoAbleModel extends \RuntimeException
     public static function forEmbeddings(Purpose $purpose, string $model): self
     {
         return new self(\sprintf(
-            'La tâche « %s » demande des empreintes, mais « %s », le modèle que les réglages lui donnent, n\'en rend pas : choisir un modèle d\'empreintes du catalogue pour le niveau « empreintes » ou pour cette tâche, dans l\'onglet « Niveaux ».',
+            'La tâche « %s » demande des empreintes, mais « %s », le modèle que les réglages lui donnent, n\'en rend pas : choisir un modèle d\'empreintes du catalogue pour le préréglage « empreintes » ou pour cette tâche, dans l\'onglet « Préréglages ».',
             $purpose->value,
             $model,
         ), ['rend des empreintes']);

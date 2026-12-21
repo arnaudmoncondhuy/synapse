@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Un étage d'une tâche : une étape qui appelle le modèle à son propre niveau, et parfois avec sa
- * propre réflexion. La discussion qui répond d'abord vite, puis passe la main au niveau courant qui
- * a les outils, a deux étages.
+ * Un étage d'une tâche : une étape qui appelle le modèle de son propre préréglage, et parfois avec
+ * sa propre réflexion. La discussion qui répond d'abord vite, puis passe la main au préréglage
+ * courant qui a les outils, a deux étages.
  *
  * L'application déclare les étages d'un usage par {@see StagedPurpose} ; les réglages peuvent
- * changer le niveau, le modèle et la réflexion de chacun (`purposes.<usage>.stages.<étage>`), et un
- * appel nomme le sien par `CallContext::$stage`.
+ * changer le préréglage, le modèle et la réflexion de chacun (`purposes.<usage>.stages.<étage>`), et
+ * un appel nomme le sien par `CallContext::$stage`.
  */
 final readonly class Stage
 {
@@ -19,15 +19,17 @@ final readonly class Stage
 
     /**
      * @param string        $name     son nom stable, celui des réglages et du journal : des minuscules, des chiffres, « - », « _ » ou « . »
-     * @param Role|null     $role     le niveau dont le modèle le sert ; nul : le modèle de la tâche, celui de son niveau ou le sien
+     * @param Role|null     $role     le préréglage de départ dont le modèle le sert ; nul : le modèle de la tâche, celui de son préréglage ou le sien
      * @param Thinking|null $thinking sa réflexion ; nulle : celle du modèle qui le sert
      * @param string|null   $label    son nom lisible : « Répondre vite », « Avec les outils »
+     * @param string|null   $preset   le préréglage de l'application qui le sert, déclaré sous `presets` ; il passe avant `$role`, qui sert quand les réglages ne le déclarent pas
      */
     public function __construct(
         public string $name,
         public ?Role $role = null,
         public ?Thinking $thinking = null,
         public ?string $label = null,
+        public ?string $preset = null,
     ) {
         if (1 !== preg_match('/^[a-z0-9][a-z0-9_.-]*$/', $name) || \strlen($name) > self::NAME_LENGTH) {
             throw new \InvalidArgumentException(\sprintf('Le nom d\'un étage, « %s », s\'écrit en minuscules, chiffres, « - », « _ » ou « . », en %d caractères au plus.', $name, self::NAME_LENGTH));

@@ -170,13 +170,13 @@ final readonly class TasksScreen
     }
 
     /**
-     * Le niveau et le modèle de la tâche d'après les réglages.
+     * Le préréglage et le modèle de la tâche d'après les réglages.
      *
      * @param array<array-key, mixed> $own
      *
      * Une tâche à étages ({@see StagedPurpose}) les donne chacun, dans l'ordre où ils servent
      *
-     * @return array{level: string, model: ?string, model_name: ?string, own: bool, thinking: ?string, stages: list<array{name: string, title: string, level: string, model: ?string, model_name: ?string, own: bool, thinking: ?string}>}
+     * @return array{preset: string, model: ?string, model_name: ?string, own: bool, thinking: ?string, stages: list<array{name: string, title: string, preset: string, model: ?string, model_name: ?string, own: bool, thinking: ?string}>}
      */
     private function model(Purpose $purpose, ?Settings $settings, array $own): array
     {
@@ -187,21 +187,24 @@ final readonly class TasksScreen
 
         foreach (Stage::of($purpose) as $stage) {
             $at = $settings?->routeFor($purpose, $stage->name);
-            $level = null === $settings ? ($stage->role ?? $purpose->role()) : $settings->levelOf($purpose, $stage->name);
+            $preset = $settings?->presetOf($purpose, $stage->name);
+            $level = null !== $preset ? null : (null === $settings ? ($stage->role ?? $purpose->role()) : $settings->startingPresetOf($purpose, $stage->name));
 
             $stages[] = [
                 'name' => $stage->name,
                 'title' => $stage->title(),
-                'level' => null === $level ? '' : AdminScreen::SHORT_ROLES[$level->value],
+                'preset' => null !== $preset ? ($settings->presets()[$preset] ?? $preset) : (null === $level ? '' : AdminScreen::SHORT_ROLES[$level->value]),
                 'model' => $at?->model,
                 'model_name' => $at?->name,
-                'own' => null === $level,
+                'own' => null === $level && null === $preset,
                 'thinking' => null === $at?->thinking ? null : AdminScreen::THINKING[$at->thinking->value],
             ];
         }
 
+        $preset = $settings?->presetOf($purpose);
+
         return [
-            'level' => AdminScreen::SHORT_ROLES[$purpose->role()->value],
+            'preset' => null !== $preset ? ($settings->presets()[$preset] ?? $preset) : AdminScreen::SHORT_ROLES[$purpose->role()->value],
             'model' => $route?->model,
             'model_name' => $route?->name,
             'own' => $ownModel,

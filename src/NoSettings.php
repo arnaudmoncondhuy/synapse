@@ -17,13 +17,13 @@ final class NoSettings extends \RuntimeException
 
     public static function forRole(Role $role, Purpose $purpose): self
     {
-        return new self(\sprintf('Les réglages ne disent pas quel modèle tient le rôle « %s », que demande l\'usage « %s ».', $role->value, $purpose->value));
+        return new self(\sprintf('Les réglages ne disent pas quel modèle tient le préréglage « %s », que demande l\'usage « %s ».', $role->value, $purpose->value));
     }
 
     public static function noRouteLeft(Role $role, Purpose $purpose, DataZone $zone): self
     {
         return new self(\sprintf(
-            'Aucun modèle du rôle « %s » ne peut servir l\'usage « %s » : ils sont retirés par leur fournisseur%s.',
+            'Aucun modèle du préréglage « %s » ne peut servir l\'usage « %s » : ils sont retirés par leur fournisseur%s.',
             $role->value,
             $purpose->value,
             DataZone::Europe === $zone ? ', ou servis hors d\'Europe alors que cet usage y garde ses données' : '',

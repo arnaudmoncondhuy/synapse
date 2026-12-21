@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -220,6 +221,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.tool_places', ToolPlaces::class)->public();
         $services->alias('test.mcp_calls', McpCalls::class)->public();
         $services->alias('test.missing_reports', MissingReports::class)->public();
+        $services->alias('test.model_rests', ModelRests::class)->public();
         $services->alias('test.chat', Chat::class)->public();
         $services->alias('test.conversations', Conversations::class)->public();
         $services->alias('test.scheduled_tasks', ScheduledTasks::class)->public();

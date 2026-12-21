@@ -123,7 +123,7 @@ final class AbilityNeedsTest extends TestCase
         self::assertInstanceOf(NoAbleModel::class, $failure);
         self::assertSame(['écoute l\'audio'], $failure->needs);
         self::assertStringContainsString('« listen »', $failure->getMessage());
-        self::assertStringContainsString('« Niveaux »', $failure->getMessage());
+        self::assertStringContainsString('« Préréglages »', $failure->getMessage());
         self::assertSame([], $this->asked);
         self::assertSame([], $this->log->records(), 'un appel qui ne part pas ne s\'écrit pas au journal');
     }

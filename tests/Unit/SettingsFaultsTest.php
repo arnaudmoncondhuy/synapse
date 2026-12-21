@@ -21,7 +21,7 @@ final class SettingsFaultsTest extends TestCase
         $config = self::config();
         unset($config['roles']['strong']);
 
-        self::assertStringContainsString('« research » demande le rôle « strong »', implode("\n", self::faultsOf($config)));
+        self::assertStringContainsString('« research » demande le préréglage « strong »', implode("\n", self::faultsOf($config)));
     }
 
     public function testARoleMustNameADeclaredModel(): void
@@ -100,7 +100,7 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('L\'usage « chat » garde ses données en Europe, et le modèle « gemini » de son rôle « standard » est servi depuis « global »', $faults);
+        self::assertStringContainsString('L\'usage « chat » garde ses données en Europe, et le modèle « gemini » de son préréglage « standard » est servi depuis « global »', $faults);
         self::assertStringNotContainsString('« gemini-eu »', $faults);
         self::assertStringNotContainsString('« sorting »', $faults);
     }
@@ -113,7 +113,7 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('L\'allure « rapide » demande le rôle « light », qu\'aucun modèle ne tient.', $faults);
+        self::assertStringContainsString('L\'allure « rapide » demande le préréglage « light », qu\'aucun modèle ne tient.', $faults);
         self::assertStringContainsString('compte plus de 32 octets', $faults);
     }
 
@@ -126,8 +126,8 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('Le passage rapide de l\'usage « chat » demande le rôle « light »', $faults);
-        self::assertStringContainsString('Le passage rapide de l\'allure « auto » demande le rôle « light »', $faults);
+        self::assertStringContainsString('Le passage rapide de l\'usage « chat » demande le préréglage « light »', $faults);
+        self::assertStringContainsString('Le passage rapide de l\'allure « auto » demande le préréglage « light »', $faults);
     }
 
     public function testARegionNobodySaidIsNotEurope(): void
@@ -135,7 +135,7 @@ final class SettingsFaultsTest extends TestCase
         $config = self::config();
         $config['zones'] = ['default' => 'eu', 'purposes' => []];
 
-        self::assertStringContainsString('le modèle « claude » de son rôle « strong » est servi depuis une région non dite', implode("\n", self::faultsOf($config)));
+        self::assertStringContainsString('le modèle « claude » de son préréglage « strong » est servi depuis une région non dite', implode("\n", self::faultsOf($config)));
     }
 
     public function testAZoneMustAimAtADeclaredPurpose(): void
@@ -153,8 +153,8 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('Le rôle « light » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
-        self::assertStringContainsString('Le rôle « light » nomme deux fois le même modèle', $faults);
+        self::assertStringContainsString('Le préréglage « light » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
+        self::assertStringContainsString('Le préréglage « light » nomme deux fois le même modèle', $faults);
     }
 
     public function testAModelOfARegionalPlatformMustSayItsRegion(): void
@@ -176,7 +176,7 @@ final class SettingsFaultsTest extends TestCase
 
         $config['roles']['strong']['fallbacks'] = [];
 
-        self::assertStringContainsString('Tous les modèles du rôle « strong » sont retirés', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], [], new \DateTimeImmutable('2026-12-17'))));
+        self::assertStringContainsString('Tous les modèles du préréglage « strong » sont retirés', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], [], new \DateTimeImmutable('2026-12-17'))));
     }
 
     public function testAModelRetiringWithinAMonthIsAnnouncedAndARetiredOneIsToldToLeave(): void

@@ -36,6 +36,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\Anthropic\Factory as AnthropicFactory;
+use Symfony\AI\Platform\Bridge\Generic\Factory as OpenFactory;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Message;
@@ -54,6 +55,8 @@ use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\AI\Platform\Tool\ExecutionReference;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -211,6 +214,71 @@ final class GatewayTest extends TestCase
         self::assertSame(['type' => 'object', 'properties' => ['titre' => ['type' => 'string']], 'required' => ['titre']], $generation['responseSchema']);
         self::assertSame(1200, $generation['maxOutputTokens']);
         self::assertSame([], array_intersect_key($gemini, ['response_format' => true, 'max_tokens' => true, PlatformOptions::MAX_OUTPUT_TOKENS => true]), 'rien que Vertex AI ne lirait pas');
+    }
+
+    public function testTheSearchBoundOfATaskInTheSettingsAppliesWhenTheCallSaysNone(): void
+    {
+        $bodies = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
+            $bodies[] = json_decode((string) ($options['body'] ?? '{}'), true);
+
+            return new JsonMockResponse(['id' => 'm', 'type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]);
+        });
+        $gateway = $this->gatewayToTheProviders($http, ['research' => ['searches' => 2]]);
+
+        $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Le prix du pain')), capabilities: [Capability::WebSearch]);
+        $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Le prix du pain')), [Gateway::MAX_SEARCHES => 5], capabilities: [Capability::WebSearch]);
+
+        self::assertSame([2, 5], array_map(static fn (array $body): mixed => $body['tools'][0]['max_uses'] ?? null, $bodies), 'la borne de l\'appel passe avant celle des réglages');
+    }
+
+    public function testNoMoreToolsKeepsTheToolsDeclaredAndForbidsClaudeToCallThem(): void
+    {
+        $body = $this->bodyWithoutMoreTools(TestPurpose::Research, null);
+
+        self::assertSame(['type' => 'none'], $body['tool_choice']);
+        self::assertSame('lire_la_note', $body['tools'][0]['name']);
+    }
+
+    public function testNoMoreToolsKeepsTheToolsDeclaredAndForbidsGeminiToCallThem(): void
+    {
+        $body = $this->bodyWithoutMoreTools(TestPurpose::Sorting, null);
+
+        self::assertSame(['functionCallingConfig' => ['mode' => 'NONE']], $body['tool_config']);
+        self::assertSame('lire_la_note', $body['tools'][0]['functionDeclarations'][0]['name']);
+    }
+
+    public function testNoMoreToolsKeepsTheToolsDeclaredAndForbidsAnOpenAiModelToCallThem(): void
+    {
+        $body = $this->bodyWithoutMoreTools(TestPurpose::Sorting, 'open');
+
+        self::assertSame('none', $body['tool_choice']);
+        self::assertSame('lire_la_note', $body['tools'][0]['function']['name']);
+    }
+
+    /**
+     * @return array<string, mixed> ce qui partirait chez le fournisseur
+     */
+    private function bodyWithoutMoreTools(TestPurpose $purpose, ?string $model): array
+    {
+        $bodies = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
+            $bodies[] = json_decode((string) ($options['body'] ?? '{}'), true);
+
+            return new JsonMockResponse(match (true) {
+                str_contains($url, 'anthropic') => ['id' => 'm', 'type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]],
+                str_contains($url, 'open.test') => ['id' => 'c', 'object' => 'chat.completion', 'choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => 'ok'], 'finish_reason' => 'stop']], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]],
+                default => ['candidates' => [['content' => ['parts' => [['text' => 'ok']]], 'finishReason' => 'STOP']], 'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1]],
+            });
+        });
+        $tool = new Tool(new ExecutionReference(self::class), 'lire_la_note', 'Lit une note.', ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'description' => 'La note.']], 'required' => ['id'], 'additionalProperties' => false]);
+
+        $this->gatewayToTheProviders($http)->ask($purpose, new MessageBag(Message::ofUser('Résume.')), ['tools' => [$tool], Gateway::NO_MORE_TOOLS => true], new CallContext(model: $model));
+
+        self::assertCount(1, $bodies);
+        self::assertArrayNotHasKey(Gateway::NO_MORE_TOOLS, $bodies[0]);
+
+        return $bodies[0];
     }
 
     public function testACostInAnotherCurrencyIsAlsoWrittenInTheReferenceCurrency(): void
@@ -606,8 +674,10 @@ final class GatewayTest extends TestCase
     /**
      * Une porte branchée sur les vrais ponts de Claude et de Vertex AI, dont seul le client HTTP
      * est simulé : ce qu'il reçoit est ce qui partirait chez le fournisseur.
+     *
+     * @param array<string, mixed> $purposes
      */
-    private function gatewayToTheProviders(MockHttpClient $http): Gateway
+    private function gatewayToTheProviders(MockHttpClient $http, array $purposes = []): Gateway
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]];
         $store = new InMemorySettingsStore();
@@ -622,7 +692,9 @@ final class GatewayTest extends TestCase
             'models' => [
                 'gemini' => ['model' => 'gemini-test', 'platform' => 'vertex', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price],
                 'claude' => ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => $price],
+                'open' => ['model' => 'open-test', 'platform' => 'open', 'family' => 'openai', 'prices' => $price],
             ],
+            'purposes' => $purposes,
         ])));
 
         return new Gateway(
@@ -630,6 +702,7 @@ final class GatewayTest extends TestCase
             new ServiceLocator([
                 'anthropic' => static fn (): PlatformInterface => AnthropicFactory::createPlatform('clé-test', $http),
                 'vertex' => static fn (): VertexPlatforms => new VertexPlatforms('projet-test', $http),
+                'open' => static fn (): PlatformInterface => OpenFactory::createPlatform('https://open.test', 'cle-test', $http),
             ]),
             new Ceilings($this->log, $this->clock),
             $this->log,

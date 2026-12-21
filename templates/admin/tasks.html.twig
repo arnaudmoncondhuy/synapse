@@ -3,8 +3,8 @@
     l'assistant a posées lui-même.
 
     Attendus :
-      declared        les tâches déclarées : name, value, title, named, about, needs, triggers, turns, runner, last_pass, sample, level, model, model_name, own, thinking, stages (name, title, level, model, model_name, own, thinking), calls, failed, spent
-      undeclared      les tâches de l'application qu'aucune déclaration ne décrit : value, title, level, model, model_name, own, calls, spent
+      declared        les tâches déclarées : name, value, title, named, about, needs, triggers, turns, runner, last_pass, sample, preset, model, model_name, own, thinking, stages (name, title, preset, model, model_name, own, thinking), calls, failed, spent
+      undeclared      les tâches de l'application qu'aucune déclaration ne décrit : value, title, preset, model, model_name, own, calls, spent
       faults          ce que les déclarations ont de faux
       posed           les tâches posées par l'assistant : id, title, instruction, account, conversation, subject, repeat, next, created, last, outcome, passes, state, tone, active, stopped
       offered         vrai quand l'assistant peut poser des tâches
@@ -91,11 +91,11 @@
                                     {% if task.stages is not empty %}
                                         <ol class="synapse-stages">
                                             {% for stage in task.stages %}
-                                                <li data-stage="{{ stage.name }}">{% if not loop.first %}<span class="app-muted">puis </span>{% endif %}<strong>{{ stage.title }}</strong> <span class="app-muted">·</span> {% if stage.own %}modèle propre{% else %}niveau {{ stage.level }}{% endif %} <span class="app-muted">·</span> {% if stage.model %}{{ stage.model }}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}{% if stage.thinking %} <span class="app-muted">· réflexion {{ stage.thinking }}</span>{% endif %}</li>
+                                                <li data-stage="{{ stage.name }}">{% if not loop.first %}<span class="app-muted">puis </span>{% endif %}<strong>{{ stage.title }}</strong> <span class="app-muted">·</span> {% if stage.own %}modèle propre{% else %}préréglage {{ stage.preset }}{% endif %} <span class="app-muted">·</span> {% if stage.model %}{{ stage.model }}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}{% if stage.thinking %} <span class="app-muted">· réflexion {{ stage.thinking }}</span>{% endif %}</li>
                                             {% endfor %}
                                         </ol>
                                     {% elseif task.model %}{{ task.model }}{% if task.model_name and task.model_name != task.model %} <span class="app-muted">(« {{ task.model_name }} » dans les réglages)</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
-                                    {% if task.stages is empty %}<br><span class="app-muted">{% if task.own %}modèle propre{% else %}niveau {{ task.level }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>{% endif %}
+                                    {% if task.stages is empty %}<br><span class="app-muted">{% if task.own %}modèle propre{% else %}préréglage {{ task.preset }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>{% endif %}
                                 </td>
                                 <td class="synapse-nowrap" data-slot="aside" data-numeric>
                                     {% if task.calls %}<a href="{{ path('synapse_admin_calls', {usage: task.value}) }}">{{ task.calls }} {{ task.calls > 1 ? 'appels' : 'appel' }}</a><br>{{ task.spent }}{% else %}aucun appel{% endif %}
