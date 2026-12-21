@@ -59,6 +59,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\LimitCards;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
@@ -1168,6 +1169,7 @@ final class SynapseBundle extends AbstractBundle
                 service(Features::class),
                 service(PurposeNames::class),
                 $scheduling,
+                service(LimitCards::class),
             ])
             ->tag('controller.service_arguments');
     }
@@ -1207,7 +1209,10 @@ final class SynapseBundle extends AbstractBundle
                 service(PurposeNames::class),
                 service(ModelRests::class),
                 service(GestureQuota::class),
+                service(LimitCards::class),
             ]);
+        $services->set(LimitCards::class)
+            ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class)]);
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
         $services->set(AdminController::class)

@@ -1,0 +1,23 @@
+{#
+    Une limite en carte : son nom court, la part déjà prise, une barre qui passe à l'orange puis au
+    rouge, et ce qui dit sa fenêtre. Ouvrable, elle porte le bouton de sa fenêtre : un crayon quand
+    la limite se règle à l'écran, un œil pour la lire seulement.
+
+    Attendus :
+      card  key, name, gauge (percent, tone, ou nul), used, reset, field (nul quand elle ne se règle pas ici), title
+      open  vrai pour montrer le bouton de sa fenêtre
+#}
+{% set id = 'synapse-limit-' ~ card.key|replace({'_': '-'}) %}
+<div class="app-card synapse-limit" data-limit="{{ card.key }}">
+    <div class="synapse-limit-head">
+        <span class="synapse-limit-name" id="{{ id }}-name">{{ card.name }}</span>
+        <span class="app-muted app-tabular-nums" data-slot="used">{{ card.used }}</span>
+        {% if open %}
+            <button type="button" class="app-btn" data-variant="ghost" data-size="sm" data-icon data-action="dialog#open" data-dialog-id-param="{{ id }}" aria-label="{{ card.field ? 'Modifier' : 'Détail' }} : {{ card.title }}" title="{{ card.field ? 'Modifier' : 'Détail' }}">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: card.field ? 'pencil' : 'eye'}, with_context = false) }}</button>
+        {% endif %}
+    </div>
+    {% if card.gauge %}
+        <div class="app-progress" data-tone="{{ card.gauge.tone }}" style="--app-progress: {{ card.gauge.percent }}%" role="progressbar" aria-labelledby="{{ id }}-name" aria-valuenow="{{ card.gauge.percent }}" aria-valuemin="0" aria-valuemax="100"></div>
+    {% endif %}
+    <p class="app-muted synapse-limit-reset" data-slot="reset">{{ card.reset }}</p>
+</div>

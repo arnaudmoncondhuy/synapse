@@ -102,6 +102,19 @@ final readonly class KnownModel
     }
 
     /**
+     * Le nom du modèle en un mot, pour une ligne qui n'a pas la place du nom entier : sans le nom
+     * de sa famille, sans son numéro de version ni ce qui suit une virgule ou une parenthèse
+     * (« Claude Haiku 5.5 » devient « Haiku », « Gemini 3.5 Flash-Lite » devient « Flash-Lite »).
+     */
+    public function shortLabel(): string
+    {
+        $words = preg_split('/\s+/u', trim((string) preg_replace('/\s*[,(].*$/u', '', $this->label))) ?: [];
+        $kept = array_values(array_filter($words, fn (string $word): bool => 1 !== preg_match('/^\d+(\.\d+)*$/', $word) && strtolower($word) !== $this->family));
+
+        return [] === $kept ? $this->label : implode(' ', $kept);
+    }
+
+    /**
      * L'entrée des réglages pour ce modèle servi par la plateforme donnée.
      *
      * @return array<string, mixed>

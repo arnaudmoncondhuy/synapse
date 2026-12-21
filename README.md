@@ -227,7 +227,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    n'est pas le principal) et la contrainte d'unicité `synapse_conversation_account_main` sur
    `account, main`, sans lesquelles aucun fil ne se lit plus non plus ; le son gardé d'une réponse
    se range dans `synapse_conversation_attachment`, sans colonne nouvelle. Une application qui
-   implémente elle-même `Conversations` lui ajoute `main()` et `message()`.
+   implémente elle-même `Conversations` lui ajoute `main()` et `message()`. La 0.16 ne change aucune
+   table.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

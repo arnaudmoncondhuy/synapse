@@ -19,6 +19,43 @@
     {% endfor %}
 {% endmacro %}
 
+{#
+    La fenêtre d'une limite : ce qu'elle limite au juste, et, quand elle se règle à l'écran, son
+    champ, enregistré comme une nouvelle version des réglages. Refusée, elle se montre ouverte, avec
+    ce qui a été écrit.
+#}
+{% macro limit_dialog(card, field, posted, token, save_route) %}
+    {% set id = 'synapse-limit-' ~ card.key|replace({'_': '-'}) %}
+    {% set refused = card.field and posted and posted[card.field] is defined %}
+    <dialog class="app-modal" id="{{ id }}" data-dialog-target="dialog" aria-labelledby="{{ id }}-title"{% if refused %} open{% endif %}>
+        <form class="app-stack" method="post" action="{{ path(save_route) }}">
+            <div class="app-modal-header">
+                <h3 id="{{ id }}-title">{{ card.title }}</h3>
+                <button type="button" class="app-btn" data-variant="ghost" data-size="sm" data-icon data-action="dialog#close" aria-label="Fermer">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'x'}, with_context = false) }}</button>
+            </div>
+            {% for line in card.detail %}<p class="app-muted" data-slot="detail">{{ line }}</p>{% endfor %}
+            {% if card.field %}
+                <input type="hidden" name="_token" value="{{ token }}">
+                <div class="app-field">
+                    <label class="app-field-label" for="{{ id }}-field">La limite</label>
+                    <span class="synapse-unit" style="--synapse-unit-chars: {{ field.unit|length }}"><input id="{{ id }}-field" name="{{ card.field }}" inputmode="{{ field.money ? 'decimal' : 'numeric' }}" value="{{ refused ? posted[card.field] : field.value }}" placeholder="pas de limite" aria-describedby="{{ id }}-hint"><span class="synapse-unit-label">{{ field.unit }}</span></span>
+                    <span class="app-field-hint" id="{{ id }}-hint">Vide : pas de limite.</span>
+                </div>
+                <div class="app-field">
+                    <label class="app-field-label" for="{{ id }}-note">Pourquoi ce changement <span class="app-muted">(facultatif)</span></label>
+                    <input id="{{ id }}-note" name="note" maxlength="500" value="{{ refused ? posted.note ?? '' : '' }}">
+                </div>
+                <div class="app-modal-footer">
+                    <button type="button" class="app-btn" data-variant="subtle" data-action="dialog#close">Annuler</button>
+                    <button class="app-btn" type="submit">Enregistrer</button>
+                </div>
+            {% else %}
+                <div class="app-modal-footer"><button type="button" class="app-btn" data-variant="subtle" data-action="dialog#close">Fermer</button></div>
+            {% endif %}
+        </form>
+    </dialog>
+{% endmacro %}
+
 {% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les préréglages de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
@@ -48,6 +85,31 @@
         {{ include('@Synapse/admin/_rests.html.twig', {rests: rests, synapse_token: synapse_token}, with_context = false) }}
     {% endif %}
 
+    {% if section == 'limits' %}
+    {% set fields = {
+        daily: {value: daily is null ? '' : daily|replace({'.': ','}), unit: currency, money: true},
+        answer: {value: answer is null ? '' : answer|replace({'.': ','}), unit: currency, money: true},
+        person_hourly: {value: person_hourly, unit: 'par heure', money: false},
+        mcp_per_minute: {value: mcp_per_minute, unit: 'par minute', money: false},
+    } %}
+    <div class="app-stack synapse-limits" data-controller="dialog">
+        {% if limits is null %}
+            <p class="app-muted">Aucun réglage n'est encore enregistré : aucune limite ne s'applique.</p>
+        {% else %}
+            {% if limits.forecast %}<p class="app-alert" data-tone="warning" role="status" data-slot="forecast">{{ limits.forecast }}</p>{% endif %}
+            {% for group in limits.groups %}
+                <section class="app-stack synapse-limit-group">
+                    <h2 class="app-card-title">{{ group.title }}</h2>
+                    <div class="app-grid" data-cols="2">
+                        {% for card in group.cards %}{{ include('@Synapse/admin/_limit_card.html.twig', {card: card, open: true}, with_context = false) }}{% endfor %}
+                    </div>
+                </section>
+            {% endfor %}
+            <p class="app-muted synapse-limits-foot">{{ zone == 'Europe' ? 'Les données restent en Europe par défaut.' : 'Les données sont traitées là où le fournisseur le décide, n\'importe où dans le monde.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
+            {% for group in limits.groups %}{% for card in group.cards %}{{ _self.limit_dialog(card, fields[card.field] ?? null, posted, synapse_token, save_route) }}{% endfor %}{% endfor %}
+        {% endif %}
+    </div>
+    {% else %}
     <form class="app-stack" method="post" action="{{ path(save_route) }}" data-controller="unsaved" data-unsaved-question-value="Les réglages changés ne sont pas enregistrés. Quitter quand même ?">
         <input type="hidden" name="_token" value="{{ synapse_token }}">
         <p class="app-alert" data-tone="warning" hidden data-unsaved-target="notice">Des réglages ont changé et ne sont pas encore enregistrés.</p>
@@ -192,63 +254,6 @@
             </div>
         </details>
 
-        {% elseif section == 'limits' %}
-        <section class="app-card">
-            <div>
-                <h2 class="app-card-title">Les limites de dépense</h2>
-                <p class="app-card-meta">Vide : pas de limite. Un appel qui dépasserait la limite ne part pas.</p>
-            </div>
-            <div class="app-grid" data-cols="2">
-                <div class="app-field synapse-short">
-                    <label class="app-field-label" for="synapse-daily">Par jour, toutes tâches confondues</label>
-                    <span class="synapse-unit" style="--synapse-unit-chars: {{ currency|length }}"><input id="synapse-daily" name="daily" inputmode="decimal" value="{{ posted ? posted.daily ?? '' : (daily is null ? '' : daily|replace({'.': ','})) }}" placeholder="aucun"><span class="synapse-unit-label">{{ currency }}</span></span>
-                </div>
-                <div class="app-field synapse-short">
-                    <label class="app-field-label" for="synapse-answer">Par réponse, tous ses appels compris</label>
-                    <span class="synapse-unit" style="--synapse-unit-chars: {{ currency|length }}"><input id="synapse-answer" name="answer" inputmode="decimal" value="{{ posted ? posted.answer ?? '' : (answer is null ? '' : answer|replace({'.': ','})) }}" placeholder="aucun"><span class="synapse-unit-label">{{ currency }}</span></span>
-                </div>
-            </div>
-            <p class="app-muted">Une réponse fait au plus {{ rounds }} allers-retours avec les actions de l'assistant. {{ zone == 'Europe' ? 'Par défaut, les données restent en Europe.' : 'Par défaut, les données sont traitées là où le fournisseur le décide, n\'importe où dans le monde.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
-        </section>
-
-        {% if taken %}
-        <section class="app-card">
-            <div>
-                <h2 class="app-card-title">Pris aujourd'hui</h2>
-                <p class="app-card-meta">Ce que chaque limite a déjà pris. La réserve, les plafonds par tâche et les gestes comptés se règlent dans la déclaration de l'application ou dans le document des réglages.</p>
-            </div>
-            <ul class="app-stack">
-                <li>Dépense du jour : {{ taken.spent|number_format(2, ',', ' ') }} {{ taken.currency }}{% if taken.daily is not null %} sur {{ taken.daily|number_format(2, ',', ' ') }} {{ taken.currency }}{% else %}, sans plafond{% endif %}.</li>
-                {% if taken.reserve is not null %}
-                    <li>Réserve : {{ taken.reserve|number_format(2, ',', ' ') }} {{ taken.currency }} gardés pour {{ taken.reserved_for is empty ? 'aucune tâche' : taken.reserved_for|join(', ') }} ; les autres tâches s'arrêtent à {{ taken.open|number_format(2, ',', ' ') }} {{ taken.currency }}.</li>
-                {% endif %}
-                {% for row in taken.purposes %}
-                    <li>{{ row.name }} : {{ row.spent|number_format(2, ',', ' ') }} {{ taken.currency }} sur {{ row.ceiling|number_format(2, ',', ' ') }} {{ taken.currency }}.</li>
-                {% endfor %}
-                {% for row in taken.gestures %}
-                    <li><code>{{ row.gesture }}</code> : au plus {{ row.max }} fois {{ row.window }} par personne ; {{ row.taken }} fait{{ row.taken > 1 ? 's' : '' }}{% if row.people|length > 1 or (row.people|length == 1 and row.people|keys|first != '') %} ({% for account, made in row.people %}{{ account == '' ? 'sans compte' : account }} : {{ made }}{{ loop.last ? '' : ', ' }}{% endfor %}){% endif %}.</li>
-                {% endfor %}
-            </ul>
-        </section>
-        {% endif %}
-
-        <section class="app-card">
-            <div>
-                <h2 class="app-card-title">Les limites d'utilisation</h2>
-                <p class="app-card-meta">Combien de demandes une même personne peut faire. Vide : pas de limite. Une demande refusée ne compte pas.</p>
-            </div>
-            <div class="app-grid" data-cols="2">
-                <div class="app-field synapse-short">
-                    <label class="app-field-label" for="synapse-person-hourly">Demandes à l'assistant, par personne</label>
-                    <span class="synapse-unit" style="--synapse-unit-chars: 9"><input id="synapse-person-hourly" name="person_hourly" inputmode="numeric" value="{{ posted ? posted.person_hourly ?? '' : person_hourly }}" placeholder="aucun"><span class="synapse-unit-label">par heure</span></span>
-                </div>
-                <div class="app-field synapse-short">
-                    <label class="app-field-label" for="synapse-mcp-per-minute">Appels d'un outil externe, par personne</label>
-                    <span class="synapse-unit" style="--synapse-unit-chars: 10"><input id="synapse-mcp-per-minute" name="mcp_per_minute" inputmode="numeric" value="{{ posted ? posted.mcp_per_minute ?? '' : mcp_per_minute }}" placeholder="aucun"><span class="synapse-unit-label">par minute</span></span>
-                </div>
-            </div>
-        </section>
-
         {% else %}
         <section class="app-card">
             <div>
@@ -320,4 +325,5 @@
             <button class="app-btn" type="submit">Enregistrer</button>
         </div>
     </form>
+    {% endif %}
 {% endblock %}

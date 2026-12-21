@@ -222,6 +222,108 @@ pre.synapse-code {
     cursor: help;
 }
 
+/* Les tâches de l'application : une ligne chacune, son nom, quand elle passe, son modèle et sa
+   semaine ; le reste se lit en l'ouvrant. Quand elle passe se coupe au bout de sa colonne, en
+   entier au survol et dans le repli. */
+.synapse-tasks {
+    display: grid;
+    gap: var(--app-space-xs);
+}
+
+.synapse-tasks > .app-accordion > summary {
+    padding-block: var(--app-space-md);
+    font-weight: inherit;
+}
+
+.synapse-task-row {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(12rem, 20rem) minmax(0, 1fr) 9rem 11rem;
+    gap: var(--app-space-xs) var(--app-space-lg);
+    align-items: baseline;
+}
+
+.synapse-task-when {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.synapse-task-week {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 40rem) {
+    .synapse-task-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .synapse-task-row > * {
+        grid-column: 1 / -1;
+    }
+
+    .synapse-task-when {
+        white-space: normal;
+    }
+
+    .synapse-task-week {
+        text-align: start;
+    }
+}
+
+/* Les limites, en cartes simples : un nom et la part prise sur une ligne, une barre fine, puis ce
+   qui dit sa fenêtre. Le détail s'ouvre dans une fenêtre. */
+.synapse-limits {
+    --app-stack-gap: var(--app-space-xl);
+}
+
+.synapse-limit-group {
+    --app-stack-gap: var(--app-space-md);
+}
+
+.synapse-limit {
+    gap: var(--app-space-sm);
+    padding: var(--app-space-lg) var(--app-card-padding);
+}
+
+.synapse-limit-head {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-sm);
+}
+
+.synapse-limit-name {
+    flex: 1;
+    min-width: 0;
+    font-weight: var(--app-weight-semibold);
+}
+
+.synapse-limit-head .app-btn {
+    margin-block: calc(var(--app-space-xs) * -1);
+}
+
+.synapse-limit .app-progress {
+    height: var(--app-space-sm);
+}
+
+.synapse-limit-reset {
+    margin: 0;
+    font-size: var(--app-text-sm);
+}
+
+.synapse-limit .synapse-icon,
+.synapse-limits .app-modal .synapse-icon {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+}
+
+.synapse-limits-foot {
+    font-size: var(--app-text-sm);
+}
+
 /* Les étages d'une tâche, l'un sous l'autre, dans l'ordre où ils servent. */
 .synapse-stages {
     margin: 0;

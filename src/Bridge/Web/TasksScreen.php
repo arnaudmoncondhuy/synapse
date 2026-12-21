@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
 use ArnaudMoncondhuy\Synapse\LabelledPurpose;
 use ArnaudMoncondhuy\Synapse\Money;
@@ -114,6 +115,8 @@ final readonly class TasksScreen
         $last = $runner ? $this->passes->last($task->name) : null;
         $sample = $this->book->sampleOf($task);
         $purpose = $task->purpose;
+        $triggers = array_map(fn (Trigger $trigger): array => $this->triggerRow($trigger, $runner, $now), $task->triggers);
+        $model = $this->model($purpose, $settings, $own);
 
         return [
             'name' => $task->name,
@@ -122,7 +125,9 @@ final readonly class TasksScreen
             'named' => $task->title() !== (string) $purpose->value,
             'about' => $task->about,
             'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
-            'triggers' => array_map(fn (Trigger $trigger): array => $this->triggerRow($trigger, $runner, $now), $task->triggers),
+            'triggers' => $triggers,
+            'when' => array_values(array_unique(array_column($triggers, 'short'))),
+            'model_short' => self::shortModels($model),
             'turns' => $this->turns($task->turns, $purpose, $settings),
             'runner' => $runner,
             'last_pass' => null === $last ? null : ['at' => $this->timing->moment($last->slot, $now), 'succeeded' => $last->succeeded],
@@ -134,7 +139,46 @@ final readonly class TasksScreen
                 'last_sent' => $sample->lastSent,
                 'last_sent_at' => null === $sample->lastSentAt ? null : $this->timing->moment($sample->lastSentAt, $now),
             ],
-        ] + $this->model($purpose, $settings, $own) + $this->spent($week, (string) $purpose->value);
+        ] + $model + $this->spent($week, (string) $purpose->value);
+    }
+
+    /**
+     * Le modèle de la tâche en un mot, ou ceux de ses étages dans l'ordre où ils servent
+     * (« Haiku → Sonnet ») ; deux étages de suite au même modèle n'en font qu'un.
+     *
+     * @param array{model: ?string, stages: list<array{model: ?string}>} $model
+     */
+    private static function shortModels(array $model): ?string
+    {
+        $ids = [] === $model['stages'] ? [$model['model']] : array_column($model['stages'], 'model');
+        $names = [];
+
+        foreach ($ids as $id) {
+            if (null === $id || '' === $id) {
+                continue;
+            }
+
+            $name = KnownModels::find($id)?->shortLabel() ?? $id;
+
+            if (end($names) !== $name) {
+                $names[] = $name;
+            }
+        }
+
+        return [] === $names ? null : implode(' → ', $names);
+    }
+
+    /**
+     * Ce qui lance la tâche en quelques mots : l'heure d'une horloge sans le détail de ses minutes
+     * (« toutes les 15 min »), la première proposition de la phrase d'un événement.
+     */
+    private static function shortTrigger(Trigger $trigger, ?string $text): string
+    {
+        if (null !== $text) {
+            return (string) preg_replace(['/, aux minutes .*$/u', '/ minutes\b/u'], ['', ' min'], $text);
+        }
+
+        return trim((string) preg_replace('/\s*[,(:;].*$/u', '', (string) $trigger->sentence));
     }
 
     /**
@@ -143,11 +187,13 @@ final readonly class TasksScreen
     private function triggerRow(Trigger $trigger, bool $runner, \DateTimeImmutable $now): array
     {
         $next = $trigger->isClock() ? $this->timing->next($trigger, $now) : null;
+        $text = TriggerKind::Clock === $trigger->kind ? $this->timing->describe($trigger) : null;
 
         return [
             'kind' => $trigger->kind->value,
             'kind_label' => $trigger->kind->label(),
-            'text' => TriggerKind::Clock === $trigger->kind ? $this->timing->describe($trigger) : null,
+            'text' => $text,
+            'short' => self::shortTrigger($trigger, $text),
             'cron' => $trigger->cron,
             'every' => $trigger->every,
             'event' => $trigger->event,

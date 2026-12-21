@@ -20,8 +20,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Twig\Environment;
 
 /**
- * Ce que la personne a consommé : sa dépense sur la période, jour par jour et par usage, et sa
- * part de la dépense de toute l'application. Elle ne voit que ses propres appels ; ceux des autres
+ * Ce que la personne a consommé : ses limites du moment, sa dépense sur la période, jour par jour
+ * et par usage, et sa part de la dépense de toute l'application. Elle ne voit que ses propres appels ; ceux des autres
  * ne comptent que dans le total.
  *
  * Une application sans comptes n'a pas cette page.
@@ -44,6 +44,7 @@ final readonly class UsageController
         private ?Features $features = null,
         private PurposeNames $names = new PurposeNames(),
         private bool $scheduling = false,
+        private ?LimitCards $limits = null,
     ) {
     }
 
@@ -84,6 +85,7 @@ final readonly class UsageController
             'synapse_layout' => $this->layout,
             'memory' => $this->memory,
             'wakes' => $this->scheduling || \in_array(Feature::Wakes, $this->features?->offered() ?? [], true),
+            'limits' => $this->limits?->of($account) ?? ['forecast' => null, 'cards' => []],
             'periods' => self::PERIODS,
             'period' => $period,
             'since' => $since->format('d/m/Y'),

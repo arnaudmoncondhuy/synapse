@@ -6,6 +6,7 @@
       synapse_layout  le gabarit de l'application que la page étend
       memory          vrai quand l'application offre la mémoire de l'assistant
       wakes           vrai quand l'application a des réveils
+      limits          ses limites du moment : forecast (la phrase de prévision, ou nulle) et cards (voir _limit_card)
       periods         les périodes proposées, par leur valeur ; period, celle qui est montrée
       since, until    le premier et le dernier jour de la période
       spent, calls    sa dépense et son nombre d'appels
@@ -17,6 +18,11 @@
 
 {% block title %}Ma consommation{% endblock %}
 
+{% block stylesheets %}
+    {{ parent() }}
+    <link rel="stylesheet" href="{{ asset('bundles/synapse/admin.css') }}">
+{% endblock %}
+
 {% block body %}
     <div class="app-stack">
         <div>
@@ -26,6 +32,16 @@
             {% if memory %}<p><a href="{{ path('synapse_chat_memory') }}">Mémoire</a> : les notes que l'assistant relit à chaque réponse.</p>{% endif %}
             {% if wakes %}<p><a href="{{ path('synapse_chat_initiatives') }}">Ce que l'assistant a fait de lui-même</a> : chaque passage de ses initiatives.</p>{% endif %}
         </div>
+
+        {% if limits.cards is not empty %}
+            <section class="app-stack synapse-limits" data-slot="limits">
+                <h2 class="app-card-title">Vos limites</h2>
+                {% if limits.forecast %}<p class="app-alert" data-tone="warning" role="status" data-slot="forecast">{{ limits.forecast }}</p>{% endif %}
+                <div class="app-grid" data-cols="2">
+                    {% for card in limits.cards %}{{ include('@Synapse/admin/_limit_card.html.twig', {card: card, open: false}, with_context = false) }}{% endfor %}
+                </div>
+            </section>
+        {% endif %}
 
         <form method="get" data-controller="autosubmit">
             <div class="app-segmented" role="radiogroup" aria-label="Période">

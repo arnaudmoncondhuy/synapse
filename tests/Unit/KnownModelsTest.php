@@ -32,6 +32,21 @@ final class KnownModelsTest extends TestCase
         }
     }
 
+    public function testTheShortLabelOfAModelIsItsNameWithoutItsFamilyNorItsVersion(): void
+    {
+        $short = static fn (string $id): ?string => KnownModels::find($id)?->shortLabel();
+
+        self::assertSame('Haiku', $short('claude-haiku-5-5'));
+        self::assertSame('Sonnet', $short('claude-sonnet-5-5'));
+        self::assertSame('Flash-Lite', $short('gemini-3.5-flash-lite'));
+        self::assertSame('Pro', $short('gemini-3.1-pro-preview'));
+        self::assertSame('Nano Banana', $short('gemini-nano-banana-3'));
+
+        foreach (KnownModels::all() as $model) {
+            self::assertNotSame('', $model->shortLabel(), $model->id);
+        }
+    }
+
     public function testEveryClaudeModelSaysHowItTurnsItsThinkingDownAndSonnetFivePointFiveRefusesDisabled(): void
     {
         $forms = [KnownModel::THINKING_DISABLED, KnownModel::THINKING_BETWEEN_TOOLS, KnownModel::THINKING_ALWAYS, KnownModel::THINKING_BUDGET];

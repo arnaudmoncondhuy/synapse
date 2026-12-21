@@ -252,7 +252,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame(2_500_000, $current->settings()->daily?->micros);
     }
 
-    public function testTheLimitsPageShowsWhatEachLimitHasTakenTodayAndTheReserve(): void
+    public function testEachLimitIsAShortCardWithItsShareUsedAndItsResetAndItsExactValueInItsWindow(): void
     {
         $settings = SynapseTestKernel::settings();
         $settings['ceilings'] = ['daily' => 1.5, 'reserve' => ['amount' => 0.5, 'purposes' => ['chat']], 'purposes' => ['sorting' => 0.8], 'gestures' => ['check_note' => ['max' => 3], 'write_note' => ['max' => 10, 'hours' => 24]]];
@@ -261,15 +261,91 @@ final class AdminPagesTest extends TestCase
         $this->service(GestureQuota::class, GestureQuota::class)->record('check_note', 'anne');
 
         $this->browser->request('GET', '/ia/reglages/limites');
-        $limits = $this->content();
 
-        self::assertStringContainsString('Pris aujourd\'hui', $limits);
-        self::assertStringContainsString('Dépense du jour : 0,30 USD sur 1,50 USD', $limits);
-        self::assertStringContainsString('Réserve : 0,50 USD gardés pour', $limits);
-        self::assertStringContainsString('les autres tâches s\'arrêtent à 1,00 USD', $limits);
-        self::assertStringContainsString('0,30 USD sur 0,80 USD', $limits);
-        self::assertStringContainsString('<code>check_note</code> : au plus 3 fois par jour par personne ; 1 fait (anne : 1)', $limits);
-        self::assertStringContainsString('<code>write_note</code> : au plus 10 fois en 24 heures par personne ; 0 fait', $limits);
+        $crawler = $this->browser->getCrawler();
+        $text = static fn ($node): string => trim((string) preg_replace('/\s+/u', ' ', $node->text()));
+        self::assertSame(['Dépense', 'Par personne'], $crawler->filter('.synapse-limit-group > h2')->each($text), 'deux titres au plus');
+        $card = static fn (string $key): array => [$text($crawler->filter('[data-limit="'.$key.'"] .synapse-limit-name')), $text($crawler->filter('[data-limit="'.$key.'"] [data-slot="used"]')), $text($crawler->filter('[data-limit="'.$key.'"] [data-slot="reset"]'))];
+        self::assertSame(['Toute l\'application', '20 % utilisés', 'Réinitialisation à minuit'], $card('daily'));
+        self::assertSame(['sorting', '38 % utilisés', 'Réinitialisation à minuit'], $card('purpose-sorting'), 'le plafond d\'une tâche est une carte à jauge');
+        self::assertSame(['Chaque réponse', 'pas de limite', 'Vaut pour chaque réponse'], $card('answer'), 'une limite vide se lit « pas de limite »');
+        self::assertCount(0, $crawler->filter('[data-limit="answer"] [role="progressbar"]'), 'sans mesure, pas de barre');
+        self::assertSame(['Appels au modèle', 'pas de limite', 'Sur la dernière heure'], $card('person_hourly'));
+        self::assertSame(['Outils par MCP', 'pas de limite', 'Sur la dernière minute'], $card('mcp_per_minute'));
+        self::assertSame(['Check note', '33 % utilisés', 'Réinitialisation à minuit'], $card('gesture-check_note'), 'un geste se lit par la personne qui en a fait le plus');
+        self::assertSame(['Write note', '0 % utilisés', 'Sur les dernières 24 h'], $card('gesture-write_note'));
+        self::assertStringNotContainsString('USD', $text($crawler->filter('.synapse-limit-group')), 'pas de montant dans les cartes');
+
+        $daily = $text($crawler->filter('dialog#synapse-limit-daily'));
+        foreach (['0,30 USD sur 1,50 USD aujourd\'hui', 'Le jour des limites recommence à minuit ('.date_default_timezone_get().')', 'Réserve : 0,50 USD gardés pour', 'les autres tâches s\'arrêtent à 1,00 USD'] as $expected) {
+            self::assertStringContainsString($expected, $daily, 'la valeur exacte et la portée vont dans la fenêtre');
+        }
+        self::assertStringContainsString('0,30 USD sur 0,80 USD aujourd\'hui', $text($crawler->filter('dialog#synapse-limit-purpose-sorting')));
+        self::assertStringContainsString('anne : 1', $text($crawler->filter('dialog#synapse-limit-gesture-check-note')));
+        foreach (['purpose-sorting', 'gesture-check_note', 'gesture-write_note'] as $key) {
+            self::assertStringStartsWith('Détail : ', (string) $crawler->filter('[data-limit="'.$key.'"] button')->attr('aria-label'), 'sans crayon : '.$key);
+            self::assertCount(0, $crawler->filter('dialog#synapse-limit-'.str_replace('_', '-', $key).' input'));
+        }
+    }
+
+    public function testAGaugeTurnsOrangeThenRedAsItsLimitComesNear(): void
+    {
+        foreach ([[300_000, 'accent'], [1_100_000, 'warning'], [1_400_000, 'danger']] as [$spent, $tone]) {
+            $settings = SynapseTestKernel::settings();
+            $settings['ceilings'] = ['daily' => 1.5];
+            $this->boot(settings: $settings);
+            $this->record('sorting', 'scripted-light', Outcome::Answered, $spent);
+
+            $this->browser->request('GET', '/ia/reglages/limites');
+
+            self::assertSame($tone, $this->browser->getCrawler()->filter('[data-limit="daily"] [role="progressbar"]')->attr('data-tone'), $spent.' micros sur 1,50 USD');
+        }
+    }
+
+    public function testEachLimitSetOnScreenHasAPencilThatOpensItsOwnWindowAndSavesItAsANewVersionWithoutTouchingTheOthers(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['ceilings'] = ['daily' => 1.5, 'person_hourly' => 20];
+        $this->boot(settings: $settings);
+        $before = \count($this->store()->history());
+
+        $this->browser->request('GET', '/ia/reglages/limites');
+        $crawler = $this->browser->getCrawler();
+        self::assertCount(0, $crawler->filter('.synapse-limits input:not([type="hidden"])')->reduce(static fn ($input): bool => null === $input->closest('dialog')), 'aucun champ dans la page elle-même');
+        foreach (['daily' => 'synapse-limit-daily', 'answer' => 'synapse-limit-answer', 'person_hourly' => 'synapse-limit-person-hourly', 'mcp_per_minute' => 'synapse-limit-mcp-per-minute'] as $limit => $id) {
+            $pencil = $crawler->filter('[data-limit="'.$limit.'"] button[data-action="dialog#open"]');
+            self::assertCount(1, $pencil, 'un crayon par limite : '.$limit);
+            self::assertStringStartsWith('Modifier : ', (string) $pencil->attr('aria-label'));
+            self::assertSame($id, $pencil->attr('data-dialog-id-param'));
+            $dialog = $crawler->filter('dialog#'.$id);
+            self::assertNull($dialog->attr('open'), 'la fenêtre s\'ouvre au crayon');
+            self::assertCount(1, $dialog->filter('form input[name="'.$limit.'"]'), 'sa fenêtre ne porte que sa limite');
+            self::assertCount(1, $dialog->filter('form input[name="note"]'));
+            self::assertCount(1, $dialog->filter('button[type="submit"]:contains("Enregistrer")'));
+            self::assertCount(1, $dialog->filter('button[data-action="dialog#close"]:contains("Annuler")'));
+        }
+        self::assertStringContainsString('allers-retours', $crawler->filter('dialog#synapse-limit-answer')->text(), 'l\'explication passe dans la fenêtre de sa limite');
+        self::assertStringContainsString('En vigueur : la version du', $this->content());
+        self::assertCount(1, $crawler->filter('a[href="/ia/reglages/versions"]'));
+
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'answer' => '0,2', 'note' => 'Une réponse au plus 20 centimes']);
+
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/limites?enregistre=1'));
+        $current = $this->store()->current();
+        self::assertCount($before + 1, $this->store()->history(), 'l\'enregistrement fait une version');
+        self::assertSame('Une réponse au plus 20 centimes', $current?->note);
+        self::assertSame(0.2, $current->document['ceilings']['answer']);
+        self::assertSame(1.5, $current->document['ceilings']['daily'], 'les autres limites restent');
+        self::assertSame(20, $current->document['ceilings']['person_hourly']);
+
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'person_hourly' => '']);
+        self::assertNull($this->store()->current()?->document['ceilings']['person_hourly'], 'vide : pas de limite');
+
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'daily' => 'beaucoup']);
+        self::assertSame(422, $this->statusCode());
+        $refused = $this->browser->getCrawler()->filter('dialog#synapse-limit-daily');
+        self::assertNotNull($refused->attr('open'), 'la fenêtre refusée reste ouverte');
+        self::assertSame('beaucoup', $refused->filter('input[name="daily"]')->attr('value'));
     }
 
     public function testTheSettingsAreSplitIntoModelsLimitsAndFeaturesTabsAndEachShowsOnlyItsOwn(): void
@@ -287,8 +363,7 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/reglages/limites');
         $limits = $this->content();
-        self::assertStringContainsString('Les limites de dépense', $limits);
-        self::assertStringContainsString('Les limites d\'utilisation', $limits);
+        self::assertSame(['Dépense', 'Par personne'], $this->browser->getCrawler()->filter('.synapse-limit-group > h2')->each(static fn ($title): string => trim($title->text())));
         self::assertStringNotContainsString('Les freins', $limits);
         self::assertStringNotContainsString('Les plafonds', $limits);
         self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="roles"]'));
@@ -912,6 +987,56 @@ final class AdminPagesTest extends TestCase
             self::assertStringContainsString($expected, $chat);
         }
         self::assertMatchesRegularExpression('/Pas encore déclarées\s*:\s*research/', $this->content());
+    }
+
+    public function testEachTaskIsOneShortLineThatOpensOnItsDetail(): void
+    {
+        $this->boot(tasks: true);
+        $this->editor()->save(['purposes' => ['sorting' => ['model' => 'scripted-strong']]] + SynapseTestKernel::settings(), 'compte-7');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 250_000);
+
+        $this->browser->request('GET', '/ia/taches');
+
+        $crawler = $this->browser->getCrawler();
+        self::assertCount(0, $crawler->filter('table.synapse-tasks'), 'les tâches de l\'application ne sont plus un tableau');
+        $tasks = $crawler->filter('details.app-accordion[data-task]');
+        self::assertCount(2, $tasks, 'une ligne repliable par tâche');
+        self::assertCount(0, $crawler->filter('details[data-task][open]'), 'chaque tâche s\'ouvre fermée');
+
+        $line = static fn (string $task, string $slot): string => trim((string) preg_replace('/\s+/u', ' ', $crawler->filter('[data-task="'.$task.'"] > summary [data-slot="'.$slot.'"]')->text()));
+        self::assertSame('Tri des notes', $line('sorting', 'title'));
+        self::assertSame('chaque jour à 0 h 05', $line('sorting', 'when'), 'quand elle passe, en mots, sans le nom de la commande');
+        self::assertSame('scripted-strong-5-5', $line('sorting', 'model'), 'un modèle absent du catalogue garde son nom');
+        self::assertSame('1 appel · 0,25 USD', $line('sorting', 'week'));
+        self::assertSame('quand la personne écrit une note', $line('chat', 'when'));
+        self::assertSame('aucun appel', $line('chat', 'week'));
+
+        $summary = $crawler->filter('[data-task="sorting"] > summary')->text();
+        foreach (['app:notes:lire', '5 0 * * *', 'prochain passage', 'Range chaque note qui arrive.', 'préréglage', 'Ce qu\'elle envoie'] as $folded) {
+            self::assertStringNotContainsString($folded, $summary, 'le détail reste dans le repli : '.$folded);
+        }
+
+        $detail = $crawler->filter('[data-task="sorting"] > [data-slot="detail"]')->text();
+        foreach (['Range chaque note qui arrive.', 'Un seul appel', 'Horloge', 'prochain passage demain à 0 h 05', 'app:notes:lire', '5 0 * * *', 'modèle propre', 'scripted-strong', '1 appel', '0,25 USD'] as $expected) {
+            self::assertStringContainsString($expected, $detail);
+        }
+        self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] details.app-accordion > summary:contains("Ce qu\'elle envoie")'), '« Ce qu\'elle envoie » se replie dans le détail');
+        self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] a[href*="usage=sorting"]'), 'ses appels s\'ouvrent depuis le repli');
+    }
+
+    public function testTheLineOfAStagedTaskNamesTheModelOfEachStageInOrderAndItsClockInFewWords(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class], tasks: StagedTestTasks::class);
+        $this->editor()->save(['purposes' => ['note_care' => ['stages' => ['effort-2' => ['role' => 'strong']]]]] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('GET', '/ia/taches');
+
+        $crawler = $this->browser->getCrawler();
+        $line = static fn (string $task, string $slot): string => trim((string) preg_replace('/\s+/u', ' ', $crawler->filter('[data-task="'.$task.'"] > summary [data-slot="'.$slot.'"]')->text()));
+        self::assertSame('scripted-light → scripted-strong-5-5', $line('note_care', 'model'), 'deux étages de suite au même modèle n\'en font qu\'un');
+        self::assertSame('toutes les 5 min', $line('wake', 'when'));
+        self::assertCount(0, $crawler->filter('[data-task="note_care"] > summary [data-stage]'), 'le détail des étages reste dans le repli');
+        self::assertCount(3, $crawler->filter('[data-task="note_care"] > [data-slot="detail"] [data-stage]'));
     }
 
     public function testTheTasksTabShowsEachStageOfATaskWithItsLevelItsModelAndItsThinking(): void

@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Outcome;
@@ -92,6 +93,28 @@ final class ChatPagesTest extends TestCase
         self::assertSame(['0,040 USD', '2', '40 %'], $stats, 'sa dépense, ses appels, sa part des 0,10 USD de tous');
         self::assertStringContainsString('de 0,10 USD pour toute l\'application', $this->content());
         self::assertSame(['chat', 'research'], $this->browser->getCrawler()->filter('tbody td[data-slot="title"]')->each(static fn ($cell): string => $cell->text()), 'seulement ses usages à elle');
+    }
+
+    public function testAPersonSeesHerOwnLimitsAsSimpleCardsWithoutAnythingToChange(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['ceilings'] = ['daily' => 1.0, 'person_hourly' => 10, 'gestures' => ['check_note' => ['max' => 4]]];
+        $this->service('test.editor', SettingsEditor::class)->save($settings, 'compte-7');
+        $log = $this->service('test.call_log', CallLog::class);
+        foreach ([['anne', 1], ['anne', 1], ['paul', 5]] as [$account, $times]) {
+            for ($i = 0; $i < $times; ++$i) {
+                $log->record(new CallRecord(Uuid::v7()->toRfc4122(), 'chat', Role::Standard, 'claude-test', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, 10_000, Currency::Usd, 10_000, Currency::Usd, null, $account, null, null));
+            }
+        }
+        $this->service(GestureQuota::class, GestureQuota::class)->record('check_note', 'anne');
+
+        $this->browser->request('GET', '/assistant/consommation');
+
+        $crawler = $this->browser->getCrawler()->filter('[data-slot="limits"]');
+        $cards = $crawler->filter('.synapse-limit')->each(static fn ($card): string => trim((string) preg_replace('/\s+/u', ' ', $card->text())));
+        self::assertSame(['Vos demandes 20 % utilisés Sur la dernière heure', 'Check note 25 % utilisés Réinitialisation à minuit', 'Toute l\'application 7 % utilisés Réinitialisation à minuit'], $cards, 'ses demandes et ses gestes à elle, et la limite de toute l\'application');
+        self::assertCount(0, $crawler->filter('button, input, dialog'), 'elle les voit sans pouvoir les changer');
+        self::assertStringNotContainsString('USD', $crawler->text(), 'aucun montant de l\'application');
     }
 
     public function testAPersonWhoHasNotCalledTheAssistantYetSeesHerSpendingPage(): void
