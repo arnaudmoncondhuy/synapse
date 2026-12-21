@@ -19,6 +19,9 @@
         },
         "image": {
             "model": "gemini-image"
+        },
+        "embedding": {
+            "model": "gemini-empreintes"
         }
     },
     "models": {
@@ -82,6 +85,20 @@
                     "currency": "USD",
                     "input": 0.5,
                     "output": 60.0
+                }
+            ]
+        },
+        "gemini-empreintes": {
+            "model": "gemini-embedding-2",
+            "platform": "demo.platform",
+            "family": "gemini",
+            "region": "global",
+            "prices": [
+                {
+                    "since": "2026-01-01",
+                    "currency": "USD",
+                    "input": 0.2,
+                    "output": 0.0
                 }
             ]
         }

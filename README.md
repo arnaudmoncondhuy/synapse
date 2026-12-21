@@ -9,7 +9,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 
 ## Ce que le paquet fournit
 
-- **La porte unique** : `ask()` pour une réponse entière, `stream()` pour une réponse en direct.
+- **La porte unique** : `ask()` pour une réponse entière, `stream()` pour une réponse en direct,
+  `embed()` pour les empreintes d'un texte (chercher par le sens), comptées et plafonnées comme le
+  reste.
 - **Le journal des appels** (`synapse_model_call`) : l'usage, le modèle, la zone, la durée,
   l'issue, les tokens par sorte, le coût dans la monnaie de la facture et dans celle des plafonds,
   le compte et l'objet concernés (des identifiants, jamais des noms ni des contenus).
@@ -208,7 +210,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 3. Créer les tables par une migration de l'application (`doctrine:migrations:diff`), et vérifier
    qu'elle ne crée que les tables `synapse_*`. Une application qui passe d'une version à la
    suivante refait de même : la 0.8 ajoute ainsi la colonne `stage` à `synapse_model_call`, sans
-   laquelle un appel qui nomme un étage ne peut pas s'écrire au journal.
+   laquelle un appel qui nomme un étage ne peut pas s'écrire au journal. La 0.9 ne change aucune
+   table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -272,6 +275,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
      niveau, et l'allure du fil) ; sa réflexion, de son `thinking`, sinon de celle qu'il déclare,
      sinon de celle de ce modèle. Un étage que l'application ne déclare pas, un niveau que personne
      ne tient ou un modèle non déclaré empêchent d'enregistrer.
+   - **Les empreintes.** Le niveau « empreintes » se règle sous `roles.embedding`, avec un modèle
+     d'empreintes du catalogue :
+     `"roles": {"embedding": {"model": "empreintes"}}`, `"models": {"empreintes": {"model": "gemini-embedding-2", "platform": "synapse.platform.vertexai", "family": "gemini", "region": "global", "prices": [{"since": "2026-01-01", "currency": "USD", "input": 0.20, "output": 0}]}}`.
+     La page de prix de Google ne donne Gemini Embedding que depuis `global` (`synapse:doctor --live`
+     dit si une autre région le sert) : une tâche qui garde ses données en Europe doit alors se
+     nommer sous `zones.purposes` avec `any` pour s'en servir.
    - **Les modèles ouverts.** Sur `synapse.platform.vertexai`, un nom « éditeur/modèle »
      (`openai/gpt-oss-120b-maas`) passe par la porte compatible OpenAI de la région, avec la
      famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
@@ -300,6 +309,43 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    ```php
    $agent->call($messages, [GatewayPlatform::PURPOSE => AiPurpose::Chat, GatewayPlatform::CONTEXT => $context, 'stream' => true]);
    ```
+
+   **Les empreintes** — la suite de nombres qui dit le sens d'un texte, pour chercher par le sens —
+   passent aussi par la porte :
+
+   ```php
+   use ArnaudMoncondhuy\Synapse\{CallContext, EmbeddingTask, EmbeddingText};
+
+   // Des morceaux à ranger, chacun avec le titre de son document s'il en a un.
+   $documents = $gateway->embed(AiPurpose::Memory, [new EmbeddingText($texte, $titre), 'un texte sans titre'], EmbeddingTask::Document, 3072, new CallContext(account: $userId));
+   // Une recherche (jamais de titre).
+   $query = $gateway->embed(AiPurpose::Memory, [$recherche], EmbeddingTask::Query, 3072);
+
+   $query->vectors[0];      // list<float>, une empreinte par texte, dans l'ordre reçu
+   $query->model;           // « gemini-embedding-2 », à garder avec chaque empreinte
+   $query->tokens;          // comptés par le fournisseur, sinon estimés à un pour quatre caractères
+   $query->cost;            // Money, dans la monnaie de la facture ; referenceCost dans celle des plafonds
+   ```
+
+   Le modèle vient des réglages : le modèle propre de la tâche (`purposes.<usage>.model`), sinon
+   celui de son niveau — `Role::Embedding`, le niveau « empreintes » (`roles.embedding`), pour une
+   tâche qui le demande —, et seulement un modèle d'empreintes du catalogue
+   (`KnownModel::EMBEDDING`) : un autre est sauté au profit de son modèle de secours, sinon l'appel
+   lève `NoAbleModel` sans partir, et un tel modèle ne s'enregistre pas pour le niveau
+   « empreintes ». La longueur attendue (`3072` ci-dessus, facultative) est vérifiée : une
+   empreinte d'une autre longueur lève `EmbeddingMismatch`, et la réponse arrivée se paie ; une
+   longueur plus courte que celle du modèle lui est demandée, une plus longue est refusée avant le
+   départ. Au-delà de ce que le fournisseur accepte en un appel (50 textes chez Vertex AI), la
+   porte découpe : chaque appel passe les plafonds (jour, tâche, personne), s'écrit au journal et
+   se paie, et tous sont servis par le modèle qui a servi le premier, pour que les empreintes
+   rendues ensemble se comparent. La zone des données, les replis et les pannes qui disent leur
+   cause (`ModelUnavailable`) sont ceux des autres appels. Les préfixes de tâche que demande
+   Gemini Embedding (« title: … | text: … », « task: search result | query: … ») sont écrits par
+   la plateforme (`Bridge\Google\VertexEmbeddings`, par `batchEmbedContents`) : l'application ne
+   les écrit plus. Une autre plateforme reçoit la liste des textes et les options
+   `Gateway::EMBEDDING_TASK`, `Gateway::EMBEDDING_TITLES` et `Gateway::EMBEDDING_DIMENSIONS`, et dit
+   sa taille de lot en implémentant `Gateway\BatchesEmbeddings`. Rien de secret n'y est masqué
+   d'office : une empreinte se protège comme le texte dont elle vient.
 
    Le client HTTP de Vertex se choisit sous `synapse.vertex.http_client`, pour régler ses délais
    ou garder copie des échanges. La limite d'écriture d'une réponse se donne, pour toutes les
@@ -940,7 +986,8 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf 
   fournisseur, avec le nom des réglages quand il diffère), son effort de réflexion, la zone de ses
   données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce que
   l'assistant n'a pas pu faire ;
-- **les appels** : le journal, filtré par tâche, par modèle, par résultat, par personne ou par jour ; un
+- **les appels** : le journal, filtré par tâche, par modèle, par résultat, par personne ou par jour —
+  les appels d'empreintes compris, chacun avec ses tokens envoyés et son coût ; un
   appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; un appel qui sert
   un étage de sa tâche le dit à côté d'elle ; chaque appel montre
   ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
@@ -956,13 +1003,16 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf 
   l'autorisation qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
   (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
 - **les niveaux** : qui fait quoi — le modèle, son modèle de secours et l'effort de réflexion de
-  chaque niveau de texte (rapide, courant, puissant), de l'image et de la voix, puis, à part, de
+  chaque niveau de texte (rapide, courant, puissant), de l'image, de la voix et des empreintes
+  (sans effort de réflexion, qu'un modèle d'empreintes n'a pas), puis, à part, de
   chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
   ses choix ne laissent prendre qu'un modèle qui sait les remplir ; une tâche à étages a, sous sa
   ligne, une ligne par étage, qui dit ce que l'application prévoit pour lui et laisse lui choisir
   un autre niveau, un autre modèle ou une autre réflexion. Une tâche ne se voit proposer que des
   modèles de sa sorte : une tâche de voix des modèles de voix, une tâche qui nomme un modèle
-  d'empreintes des modèles d'empreintes, et un niveau de texte jamais ni l'un ni l'autre ; un
+  d'empreintes des modèles d'empreintes, et un niveau de texte jamais ni l'un ni l'autre ; le
+  niveau « empreintes » et ses tâches ne proposent que les modèles d'empreintes du catalogue, pas
+  même un modèle qu'il ne connaît pas ; un
   modèle déjà choisi reste toujours dans sa liste, pour qu'enregistrer la page ne l'efface jamais ;
 - **les tâches** : ce qui lance chaque tâche que l'application déclare, son prochain passage, ses
   tours, son modèle (chaque étage, pour une tâche qui en a) et sa semaine, puis les tâches que l'assistant a posées, qu'un bouton arrête

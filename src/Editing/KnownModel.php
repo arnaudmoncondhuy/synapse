@@ -44,15 +44,16 @@ final readonly class KnownModel
     ];
 
     /**
-     * @param non-empty-string                                                                      $id        le nom du modèle, tel que le fournisseur le connaît
-     * @param 'anthropic'|'google'                                                                  $maker     qui l'a fait
-     * @param 'claude'|'gemini'                                                                     $family    la famille de ses réglages
-     * @param self::TEXT|self::IMAGE|self::VOICE|self::EMBEDDING                                    $kind      ce qu'il produit
-     * @param non-empty-list<array{since: string, input: float, output: float, cache_read?: float}> $prices    en USD par million de tokens
-     * @param ?string                                                                               $note      ce qu'un prix ne dit pas
-     * @param list<string>                                                                          $abilities les clés de ABILITIES que le modèle sait faire ; vide : on ne sait pas
-     * @param ?int                                                                                  $context   le nombre de tokens qu'on peut lui envoyer d'un coup, quand on le sait
-     * @param ?string                                                                               $retires   le jour (AAAA-MM-JJ) où le fournisseur le retire, quand il l'a annoncé
+     * @param non-empty-string                                                                      $id         le nom du modèle, tel que le fournisseur le connaît
+     * @param 'anthropic'|'google'                                                                  $maker      qui l'a fait
+     * @param 'claude'|'gemini'                                                                     $family     la famille de ses réglages
+     * @param self::TEXT|self::IMAGE|self::VOICE|self::EMBEDDING                                    $kind       ce qu'il produit
+     * @param non-empty-list<array{since: string, input: float, output: float, cache_read?: float}> $prices     en USD par million de tokens
+     * @param ?string                                                                               $note       ce qu'un prix ne dit pas
+     * @param list<string>                                                                          $abilities  les clés de ABILITIES que le modèle sait faire ; vide : on ne sait pas
+     * @param ?int                                                                                  $context    le nombre de tokens qu'on peut lui envoyer d'un coup, quand on le sait
+     * @param ?string                                                                               $retires    le jour (AAAA-MM-JJ) où le fournisseur le retire, quand il l'a annoncé
+     * @param ?positive-int                                                                         $dimensions la longueur des empreintes d'un modèle d'empreintes, quand on la sait
      */
     public function __construct(
         public string $id,
@@ -65,6 +66,7 @@ final readonly class KnownModel
         public array $abilities = [],
         public ?int $context = null,
         public ?string $retires = null,
+        public ?int $dimensions = null,
     ) {
     }
 

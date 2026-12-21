@@ -19,12 +19,15 @@ enum DemoPurpose: string implements LabelledPurpose, NeedsAbilities, StagedPurpo
 
     case Image = 'assistant.image';
 
+    case Search = 'atelier.recherche';
+
     public function role(): Role
     {
         return match ($this) {
             self::Chat => Role::Standard,
             self::Voice => Role::Voice,
             self::Image => Role::Image,
+            self::Search => Role::Embedding,
         };
     }
 
@@ -34,6 +37,7 @@ enum DemoPurpose: string implements LabelledPurpose, NeedsAbilities, StagedPurpo
             self::Chat => 'Répondre dans la discussion',
             self::Voice => 'Lire à voix haute',
             self::Image => 'Dessiner une image',
+            self::Search => 'Chercher une réparation par le sens',
         };
     }
 

@@ -9,10 +9,26 @@
             <p class="app-muted">Quatre réparations inventées pour la démonstration. Chacune a son assistant, qui ne parle que d'elle.</p>
         </div>
 
+        <form class="app-field" method="get" action="{{ path('demo_repairs') }}" role="search">
+            <label class="app-field-label" for="demo-sens">Chercher par le sens</label>
+            <div class="app-row">
+                <input id="demo-sens" name="sens" type="search" value="{{ sought }}" placeholder="par exemple : la machine qui fuit" aria-describedby="demo-sens-hint" style="flex: 1">
+                <button class="app-btn" type="submit">Chercher</button>
+                {% if sought %}<a class="app-btn" data-variant="subtle" href="{{ path('demo_repairs') }}">Effacer</a>{% endif %}
+            </div>
+            <span class="app-field-hint" id="demo-sens-hint">Les réparations se rangent de la plus proche à la plus lointaine, même sans les mêmes mots. Chaque recherche fait deux appels, comptés dans les pages de suivi.</span>
+        </form>
+
+        {% if failure %}
+            <p class="app-alert" data-tone="warning" role="status">La recherche par le sens n'a pas pu se faire : {{ failure }}</p>
+        {% elseif scores is not empty %}
+            <p class="app-muted" role="status">Rangées par le sens de « {{ sought }} », d'après les empreintes de {{ model }}.</p>
+        {% endif %}
+
         <div class="app-table-wrap">
             <table class="app-table">
                 <thead>
-                    <tr><th scope="col">Référence</th><th scope="col">Appareil</th><th scope="col">Client</th><th scope="col">Ouverte le</th><th scope="col">État</th></tr>
+                    <tr><th scope="col">Référence</th><th scope="col">Appareil</th><th scope="col">Client</th><th scope="col">Ouverte le</th><th scope="col">État</th>{% if scores is not empty %}<th scope="col" data-numeric>Proximité</th>{% endif %}</tr>
                 </thead>
                 <tbody>
                     {% for reference, repair in repairs %}
@@ -22,6 +38,7 @@
                             <td>{{ repair.client }}, {{ repair.ville }}</td>
                             <td class="app-tabular-nums">{{ repair.ouvert }}</td>
                             <td><span class="app-badge" data-variant="dot" data-tone="{{ repair.ton }}">{{ repair.etat }}</span></td>
+                            {% if scores is not empty %}<td class="app-tabular-nums" data-numeric>{{ (scores[reference] * 100)|round }} %</td>{% endif %}
                         </tr>
                     {% endfor %}
                 </tbody>

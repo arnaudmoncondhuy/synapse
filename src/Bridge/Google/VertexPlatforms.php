@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Google;
 
+use ArnaudMoncondhuy\Synapse\Gateway\BatchesEmbeddings;
 use ArnaudMoncondhuy\Synapse\Gateway\RegionalPlatform;
 use Symfony\AI\Platform\Bridge\Generic\Factory as OpenFactory;
 use Symfony\AI\Platform\Bridge\VertexAi\Factory;
+use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
+use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
+use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\Provider;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -17,9 +22,11 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  *
  * Une plateforme se prépare par région, à la première demande, avec le client qui porte le jeton
  * du compte de service. Les modèles ouverts de la région (un nom « éditeur/modèle ») passent par
- * sa porte compatible OpenAI, quand le paquet symfony/ai-generic-platform est installé.
+ * sa porte compatible OpenAI, quand le paquet symfony/ai-generic-platform est installé. Les modèles
+ * d'empreintes passent par `batchEmbedContents` ({@see VertexEmbeddings}), {@see VertexEmbeddings::BATCH}
+ * textes au plus par appel.
  */
-final class VertexPlatforms implements RegionalPlatform
+final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings
 {
     /** @var array<string, PlatformInterface> */
     private array $platforms = [];
@@ -47,6 +54,24 @@ final class VertexPlatforms implements RegionalPlatform
                 eventDispatcher: $this->events,
             ),
             new LazyPlatform(fn (): PlatformInterface => $this->openIn($region)),
+            new LazyPlatform(fn (): PlatformInterface => $this->embeddingsIn($region)),
+        );
+    }
+
+    public function embeddingBatch(string $model): int
+    {
+        return VertexEmbeddings::BATCH;
+    }
+
+    /**
+     * @param non-empty-string $region
+     */
+    private function embeddingsIn(string $region): PlatformInterface
+    {
+        return new Platform(
+            [new Provider('vertexai-embeddings', [new VertexEmbeddings($this->httpClient, $region, $this->projectId)], [new VertexEmbeddingsConverter()], new FallbackModelCatalog(), null, $this->events)],
+            new CatalogBasedModelRouter(),
+            $this->events,
         );
     }
 

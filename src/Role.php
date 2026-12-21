@@ -26,4 +26,7 @@ enum Role: string
 
     /** Parler : un modèle qui lit un texte à voix haute. */
     case Voice = 'voice';
+
+    /** Rendre des empreintes : la suite de nombres qui dit le sens d'un texte, pour chercher par le sens. */
+    case Embedding = 'embedding';
 }

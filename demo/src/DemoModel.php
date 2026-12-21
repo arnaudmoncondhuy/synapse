@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
@@ -15,12 +16,16 @@ use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\VectorResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\AI\Platform\Vector\Vector;
 
 /**
  * Un faux modèle, qui répond mot à mot et sans rien coûter.
+ *
+ * Il rend aussi de fausses empreintes, faites des mots de chaque texte.
  *
  * Il suit un petit scénario : un message qui parle d'une réparation la lui fait lire, et un
  * message qui demande de la classer lui fait proposer le geste ; tout autre message reçoit une
@@ -50,6 +55,14 @@ final class DemoModel
     public static function create(): Platform
     {
         $client = new MockModelClient(static function ($model, $payload, array $options): ResultInterface {
+            if (isset($options[Gateway::EMBEDDING_TASK])) {
+                $texts = array_map(strval(...), \is_array($payload) ? array_values($payload) : [$payload]);
+                $vectors = new VectorResult(array_map(static fn (string $text): Vector => new Vector(self::sense($text)), $texts));
+                $vectors->getMetadata()->add('token_usage', new TokenUsage(promptTokens: intdiv(array_sum(array_map(mb_strlen(...), $texts)), 4) + 1));
+
+                return $vectors;
+            }
+
             $usage = new TokenUsage(promptTokens: 1200, completionTokens: 180);
 
             if (['TEXT', 'IMAGE'] === ($options['generationConfig']['responseModalities'] ?? null)) {
@@ -99,6 +112,34 @@ final class DemoModel
             [new Provider('demo', [$client], [new MockResultConverter()], new FallbackModelCatalog())],
             new CatalogBasedModelRouter(),
         );
+    }
+
+    /**
+     * Une fausse empreinte de 3 072 nombres : chaque mot de plus de trois lettres, sans accent et
+     * réduit à ses cinq premières lettres, ajoute un à une case. Deux textes qui partagent des mots
+     * se ressemblent donc, comme deux textes qui parlent de la même chose avec un vrai modèle.
+     *
+     * @return non-empty-list<float>
+     */
+    private static function sense(string $text): array
+    {
+        $vector = array_fill(0, 3072, 0.0);
+        $plain = strtolower((string) iconv('UTF-8', 'ASCII//TRANSLIT', $text));
+
+        foreach (preg_split('/[^a-z]+/', $plain, -1, \PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            if (\strlen($word) > 3) {
+                ++$vector[crc32(substr($word, 0, 5)) % 3072];
+            }
+        }
+
+        $length = sqrt(array_sum(array_map(static fn (float $value): float => $value * $value, $vector))) ?: 1.0;
+        $sense = [];
+
+        foreach ($vector as $value) {
+            $sense[] = $value / $length;
+        }
+
+        return $sense;
     }
 
     /**

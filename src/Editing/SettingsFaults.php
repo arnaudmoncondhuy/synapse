@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Stage;
 
 /**
@@ -93,6 +94,7 @@ final class SettingsFaults
             }
         }
 
+        $faults = [...$faults, ...self::embeddingFaults($purposes, $roles, $own, $models)];
         $faults = [...$faults, ...self::purposeFaults($purposes, $own, $models), ...self::thinkingFaults($roles, $own, $models)];
         $faults = [...$faults, ...self::stageFaults($purposes, $roles, $own, $models)];
         $faults = [...$faults, ...self::zoneFaults($document, $purposes, $roles, $models)];
@@ -263,6 +265,46 @@ final class SettingsFaults
         $model = $own[(string) $case->value]['model'] ?? null;
 
         return null === $model || '' === $model ? null : $model;
+    }
+
+    /**
+     * Le niveau « empreintes », et une tâche de ce niveau qui nomme son propre modèle, ne nomment que
+     * des modèles d'empreintes du catalogue : un autre ne rendrait pas d'empreintes.
+     *
+     * @param class-string<Purpose>                                         $purposes
+     * @param array<string, array{model: string, fallbacks?: list<string>}> $roles
+     * @param array<string, array{model: ?string, fallbacks: list<string>}> $own
+     * @param array<string, array{model?: ?string}>                         $models
+     *
+     * @return list<string>
+     */
+    private static function embeddingFaults(string $purposes, array $roles, array $own, array $models): array
+    {
+        $chains = isset($roles[Role::Embedding->value]) ? ['le niveau « empreintes »' => self::chain($roles[Role::Embedding->value])] : [];
+
+        foreach ($purposes::cases() as $case) {
+            if (Role::Embedding === $case->role() && null !== self::ownModel($own, $case)) {
+                $chains[\sprintf('la tâche « %s »', $case->value)] = self::chain($own[(string) $case->value]);
+            }
+        }
+
+        $faults = [];
+
+        foreach ($chains as $who => $chain) {
+            foreach (array_unique($chain) as $name) {
+                if (!isset($models[$name])) {
+                    continue;
+                }
+
+                $id = \is_string($models[$name]['model'] ?? null) && '' !== $models[$name]['model'] ? $models[$name]['model'] : $name;
+
+                if (KnownModel::EMBEDDING !== KnownModels::find($id)?->kind) {
+                    $faults[] = \sprintf('Pour %s, le modèle « %s » n\'est pas un modèle d\'empreintes du catalogue : il ne rendrait pas d\'empreintes.', $who, $name);
+                }
+            }
+        }
+
+        return $faults;
     }
 
     /**

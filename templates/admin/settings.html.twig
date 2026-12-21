@@ -19,7 +19,7 @@
     {% endfor %}
 {% endmacro %}
 
-{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les niveaux de texte, l'image, la voix, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les niveaux de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set posted = form ?? null %}
@@ -51,7 +51,7 @@
         {% if section == 'models' %}
         {% set groups = [
             {title: 'Modèles de texte', meta: 'L\'application demande un niveau de puissance : rapide, courant ou puissant. Choisissez le modèle qui tient chaque niveau. Le modèle de secours prend le relais quand le fournisseur ne peut pas répondre.', head: 'Niveau', rows: roles|filter(r => r.kind == 'text')},
-            {title: 'Images et voix', meta: 'Un modèle d\'image dessine, un modèle de voix lit à voix haute. Chacun a son propre modèle.', head: 'Type', rows: roles|filter(r => r.kind != 'text')},
+            {title: roles|filter(r => r.kind == 'embedding') is empty ? 'Images et voix' : 'Images, voix et empreintes', meta: 'Un modèle d\'image dessine, un modèle de voix lit à voix haute' ~ (roles|filter(r => r.kind == 'embedding') is empty ? '' : ', un modèle d\'empreintes rend la suite de nombres qui dit le sens d\'un texte, pour chercher par le sens') ~ '. Chacun a son propre modèle.', head: 'Type', rows: roles|filter(r => r.kind != 'text')},
         ] %}
         {% for group in groups %}{% if group.rows is not empty %}
         <section class="app-card">
@@ -82,10 +82,12 @@
                                     </select></div>
                                 </td>
                                 <td data-label="Effort de réflexion">
+                                    {% if role.kind == 'embedding' %}<span class="app-muted">—</span>{% else %}
                                     <div class="app-field" data-size="sm"><select name="roles[{{ role.value }}][thinking]" aria-label="Effort de réflexion : {{ role.label }}">
                                         <option value="">au choix du modèle</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
+                                    {% endif %}
                                 </td>
                             </tr>
                         {% endfor %}
@@ -126,10 +128,12 @@
                                     </select></div>
                                 </td>
                                 <td data-label="Effort de réflexion">
+                                    {% if purpose.kind == 'embedding' %}<span class="app-muted">—</span>{% else %}
                                     <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                     </select></div>
+                                    {% endif %}
                                 </td>
                                 <td data-label="Autres réglages" class="app-muted">
                                     {%- set extras = [] -%}

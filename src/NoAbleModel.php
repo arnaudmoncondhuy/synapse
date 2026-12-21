@@ -42,4 +42,16 @@ final class NoAbleModel extends \RuntimeException
             implode(', ', $needs),
         ), $needs);
     }
+
+    /**
+     * Les modèles que les réglages donnent à cette tâche ne rendent pas d'empreintes.
+     */
+    public static function forEmbeddings(Purpose $purpose, string $model): self
+    {
+        return new self(\sprintf(
+            'La tâche « %s » demande des empreintes, mais « %s », le modèle que les réglages lui donnent, n\'en rend pas : choisir un modèle d\'empreintes du catalogue pour le niveau « empreintes » ou pour cette tâche, dans l\'onglet « Niveaux ».',
+            $purpose->value,
+            $model,
+        ), ['rend des empreintes']);
+    }
 }

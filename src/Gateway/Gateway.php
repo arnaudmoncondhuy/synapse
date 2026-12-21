@@ -11,6 +11,10 @@ use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
+use ArnaudMoncondhuy\Synapse\EmbeddingMismatch;
+use ArnaudMoncondhuy\Synapse\EmbeddingResult;
+use ArnaudMoncondhuy\Synapse\EmbeddingTask;
+use ArnaudMoncondhuy\Synapse\EmbeddingText;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
@@ -47,6 +51,8 @@ use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\StreamResult;
+use Symfony\AI\Platform\Result\VectorResult;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -73,6 +79,18 @@ use Symfony\Component\Uid\Uuid;
  */
 final readonly class Gateway
 {
+    /** Ce qu'un appel d'empreintes dit au fournisseur : un morceau à ranger ou une recherche ({@see EmbeddingTask}). */
+    public const string EMBEDDING_TASK = 'synapse_embedding_task';
+
+    /** Le titre de chaque texte d'un appel d'empreintes, dans l'ordre des textes, nul quand il n'en a pas. */
+    public const string EMBEDDING_TITLES = 'synapse_embedding_titles';
+
+    /** La longueur d'empreinte demandée, quand elle n'est pas celle du modèle. */
+    public const string EMBEDDING_DIMENSIONS = 'synapse_embedding_dimensions';
+
+    /** Combien de textes partent en un appel d'empreintes, quand la plateforme ne le dit pas. */
+    public const int EMBEDDING_BATCH = 50;
+
     public function __construct(
         private SettingsStore $settings,
         private ContainerInterface $platforms,
@@ -173,11 +191,72 @@ final readonly class Gateway
             }
 
             $result->addListener(new StreamRecorder(
-                fn (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) => $this->close($call, $outcome, $usage, $error, $tally?->searched()),
+                function (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) use ($call, $tally): void {
+                    $this->close($call, $outcome, $usage, $error, $tally?->searched());
+                },
             ));
 
             return $result;
         });
+    }
+
+    /**
+     * Les empreintes de ces textes, dans l'ordre reçu : la suite de nombres qui dit le sens de
+     * chacun, pour chercher par le sens.
+     *
+     * Le modèle est celui des réglages de la tâche — son propre modèle, sinon celui de son niveau,
+     * « empreintes » pour une tâche qui le demande —, et seulement un modèle d'empreintes du
+     * catalogue : un modèle qui n'en rend pas est sauté au profit de son modèle de secours. Au-delà
+     * de ce que le fournisseur accepte en un appel, la porte découpe : chaque appel passe les
+     * plafonds, s'écrit au journal et se paie, et tous sont faits par le modèle qui a servi le
+     * premier, pour que les empreintes rendues ensemble se comparent. Les préfixes, titres et types
+     * de tâche que demande un modèle sont l'affaire de sa plateforme.
+     *
+     * @param non-empty-list<string|EmbeddingText> $texts      un titre ne se donne qu'aux morceaux à ranger
+     * @param ?int                                 $dimensions la longueur qu'attend l'application, positive : une autre est refusée
+     *
+     * @throws CeilingReached    quand un plafond est atteint ; cet appel n'est pas parti, ceux d'avant sont payés
+     * @throws NoSettings        quand aucun réglage ne dit quel modèle sert la tâche ; rien n'est parti
+     * @throws NoAbleModel       quand aucun modèle permis ne rend d'empreintes ; rien n'est parti
+     * @throws ModelUnavailable  quand aucun modèle n'a pu servir l'appel
+     * @throws EmbeddingMismatch quand le fournisseur n'a pas rendu une empreinte de la bonne longueur par texte
+     */
+    public function embed(Purpose $purpose, array $texts, EmbeddingTask $task = EmbeddingTask::Document, ?int $dimensions = null, CallContext $context = new CallContext()): EmbeddingResult
+    {
+        $items = self::embeddingTexts($texts, $task);
+
+        if (null !== $dimensions && $dimensions < 1) {
+            throw new \InvalidArgumentException('La longueur attendue d\'une empreinte est un nombre positif.');
+        }
+
+        $context = new CallContext($context->account, $context->subject, $context->run, $context->conversation, model: $context->model, rehearsal: $context->rehearsal, background: $context->background, stage: $context->stage);
+        $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
+        $routes = $this->embeddingRoutes($purpose, $settings, $context);
+        $served = null;
+        $vectors = [];
+        $tokens = 0;
+        $cost = null;
+        $reference = null;
+        $calls = 0;
+
+        foreach (array_chunk($items, $this->batchOf($routes[0])) as $chunk) {
+            $this->guard($purpose, $served ?? $routes[0], $settings, $context);
+
+            /** @var array{0: ModelRoute, 1: array{vectors: list<list<float>>, tokens: int, cost: Money, reference: Money}} $done */
+            $done = $this->across($purpose, null === $served ? $routes : [$served], $context, $settings, fn (OpenCall $call): array => [$call->route, $this->embedOn($call, $chunk, $task, $dimensions)]);
+            [$served, $part] = $done;
+            $vectors = [...$vectors, ...$part['vectors']];
+            $tokens += $part['tokens'];
+            $cost = null === $cost ? $part['cost'] : $cost->plus($part['cost']);
+            $reference = null === $reference ? $part['reference'] : $reference->plus($part['reference']);
+            ++$calls;
+        }
+
+        if ([] === $vectors) {
+            throw new \LogicException('Aucune empreinte n\'a été rendue.');
+        }
+
+        return new EmbeddingResult($vectors, $served->model, $served->name, $tokens, $cost, $reference, $calls);
     }
 
     /**
@@ -215,6 +294,16 @@ final readonly class Gateway
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $route = $settings->model($model) ?? throw new \InvalidArgumentException(\sprintf('Aucun modèle « %s » n\'est déclaré dans les réglages.', $model));
         $call = $this->callOn(Probing::Doctor, $route, $settings, new CallContext());
+
+        if (KnownModel::EMBEDDING === KnownModels::find($route->model)?->kind) {
+            try {
+                $this->embedOn($call, [new EmbeddingText('ok')], EmbeddingTask::Query, null);
+            } catch (\Throwable $failure) {
+                return self::reasonOf($failure instanceof ArrivedAnswer ? $failure->getPrevious() ?? $failure : $failure);
+            }
+
+            return null;
+        }
 
         try {
             $deferred = $this->send($call, new MessageBag(Message::ofUser('Réponds seulement : ok')), ['stream' => false], []);
@@ -255,20 +344,45 @@ final readonly class Gateway
         $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->levelOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
-        try {
-            $this->ceilings->check($settings, $purpose, $context->account);
-        } catch (CeilingReached $refusal) {
-            $this->close($this->callOn($purpose, $routes[0] ?? $first, $settings, $context), Outcome::Refused, null, $refusal);
-
-            throw $refusal;
-        }
+        $this->guard($purpose, $routes[0] ?? $first, $settings, $context);
 
         if ([] === $routes) {
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
-        $routes = $this->ableRoutes($purpose, $routes, $settings, $context);
+        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context), $context, $settings, $call);
+    }
 
+    /**
+     * Vérifie les plafonds avant qu'un appel parte ; un refus s'écrit au journal, sur ce modèle.
+     *
+     * @throws CeilingReached
+     */
+    private function guard(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): void
+    {
+        try {
+            $this->ceilings->check($settings, $purpose, $context->account);
+        } catch (CeilingReached $refusal) {
+            $this->close($this->callOn($purpose, $route, $settings, $context), Outcome::Refused, null, $refusal);
+
+            throw $refusal;
+        }
+    }
+
+    /**
+     * Fait l'appel sur chacun de ces modèles, dans l'ordre, jusqu'au premier qui le sert.
+     *
+     * @template T
+     *
+     * @param non-empty-list<ModelRoute> $routes
+     * @param \Closure(OpenCall): T      $call
+     *
+     * @return T
+     *
+     * @throws ModelUnavailable
+     */
+    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call): mixed
+    {
         $attempts = [];
 
         foreach ($routes as $index => $route) {
@@ -298,6 +412,157 @@ final readonly class Gateway
         }
 
         throw new \LogicException('Aucun modèle n\'a été essayé.');
+    }
+
+    /**
+     * Les modèles que les réglages donnent à la tâche pour des empreintes, dans l'ordre, sans ceux
+     * qui ne sont pas des modèles d'empreintes du catalogue.
+     *
+     * @return non-empty-list<ModelRoute>
+     *
+     * @throws NoSettings
+     * @throws NoAbleModel
+     */
+    private function embeddingRoutes(Purpose $purpose, Settings $settings, CallContext $context): array
+    {
+        $routes = $settings->routesFor($purpose, $this->clock->now(), model: $context->model, stage: $context->stage);
+
+        if ([] === $routes) {
+            $level = (null === $context->stage ? null : $settings->levelOf($purpose, $context->stage)) ?? $purpose->role();
+
+            throw null === $settings->routeFor($purpose, $context->stage) ? NoSettings::forRole($level, $purpose) : NoSettings::noRouteLeft($level, $purpose, $settings->zoneFor($purpose));
+        }
+
+        $able = array_values(array_filter($routes, static fn (ModelRoute $route): bool => KnownModel::EMBEDDING === KnownModels::find($route->model)?->kind));
+
+        if ([] === $able) {
+            throw NoAbleModel::forEmbeddings($purpose, $routes[0]->name);
+        }
+
+        if ($able[0] !== $routes[0]) {
+            $this->logger->warning('Le modèle {model} ne rend pas d\'empreintes : {replacement} sert l\'usage {purpose} à sa place.', [
+                'model' => $routes[0]->model,
+                'purpose' => $purpose->value,
+                'replacement' => $able[0]->model,
+            ]);
+        }
+
+        return $able;
+    }
+
+    /**
+     * @return positive-int
+     */
+    private function batchOf(ModelRoute $route): int
+    {
+        $platform = $this->platforms->has($route->platform) ? $this->platforms->get($route->platform) : null;
+
+        return $platform instanceof BatchesEmbeddings ? max(1, $platform->embeddingBatch($route->model)) : self::EMBEDDING_BATCH;
+    }
+
+    /**
+     * Un appel d'empreintes à un modèle, écrit au journal quelle que soit son issue.
+     *
+     * @param non-empty-list<EmbeddingText> $texts
+     *
+     * @return array{vectors: list<list<float>>, tokens: int, cost: Money, reference: Money}
+     */
+    private function embedOn(OpenCall $call, array $texts, EmbeddingTask $task, ?int $dimensions): array
+    {
+        $route = $call->route;
+        $native = KnownModels::find($route->model)?->dimensions;
+
+        if (null !== $dimensions && null !== $native && $dimensions > $native) {
+            throw new \InvalidArgumentException(\sprintf('Le modèle « %s » rend des empreintes d\'au plus %d nombres : %d sont demandés.', $route->model, $native, $dimensions));
+        }
+
+        $input = array_map(static fn (EmbeddingText $text): string => $text->text, $texts);
+        $options = [self::EMBEDDING_TASK => $task->value, self::EMBEDDING_TITLES => array_map(static fn (EmbeddingText $text): ?string => $text->title, $texts)];
+
+        if (null !== $dimensions && $dimensions !== $native) {
+            $options[self::EMBEDDING_DIMENSIONS] = $dimensions;
+        }
+
+        try {
+            $platform = $this->platformOf($route);
+            $this->tracer?->begin($call->draft, $input, $options);
+            $deferred = $platform->invoke($route->model, $input, $options);
+        } catch (\Throwable $failure) {
+            $this->close($call, Outcome::Failed, null, $failure);
+
+            throw $failure;
+        }
+
+        try {
+            $result = $deferred->getResult();
+        } catch (\Throwable $failure) {
+            $usage = $this->usageOfUnreadable($deferred, $options);
+            $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
+
+            throw null === $usage ? $failure : new ArrivedAnswer($failure);
+        }
+
+        $reported = $result->getMetadata()->get('token_usage');
+        $usage = $reported instanceof TokenUsageInterface && ($reported->getPromptTokens() ?? 0) > 0
+            ? $reported
+            : new TokenUsage(promptTokens: intdiv(array_sum(array_map(mb_strlen(...), $input)), 4) + 1);
+        $vectors = $result instanceof VectorResult ? array_values(array_map(static fn ($vector): array => array_map(floatval(...), $vector->getData()), $result->getContent())) : [];
+        $mismatch = match (true) {
+            \count($vectors) !== \count($input) => EmbeddingMismatch::count($route->model, \count($input), \count($vectors)),
+            default => self::lengthMismatch($route->model, $vectors, $dimensions ?? $native),
+        };
+
+        if (null !== $mismatch) {
+            $this->close($call, Outcome::Unreadable, $usage, $mismatch);
+
+            throw new ArrivedAnswer($mismatch);
+        }
+
+        [$cost, $reference] = $this->close($call, Outcome::Answered, $usage, null);
+
+        return ['vectors' => $vectors, 'tokens' => $usage->getPromptTokens() ?? 0, 'cost' => $cost, 'reference' => $reference];
+    }
+
+    /**
+     * @param list<list<float>> $vectors
+     */
+    private static function lengthMismatch(string $model, array $vectors, ?int $expected): ?EmbeddingMismatch
+    {
+        $expected ??= \count($vectors[0] ?? []);
+
+        foreach ($vectors as $vector) {
+            if (\count($vector) !== $expected || 0 === $expected) {
+                return EmbeddingMismatch::length($model, $expected, \count($vector));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<array-key, mixed> $texts
+     *
+     * @return non-empty-list<EmbeddingText>
+     */
+    private static function embeddingTexts(array $texts, EmbeddingTask $task): array
+    {
+        $items = [];
+
+        foreach ($texts as $text) {
+            $item = match (true) {
+                $text instanceof EmbeddingText => $text,
+                \is_string($text) => new EmbeddingText($text),
+                default => throw new \InvalidArgumentException('Une empreinte se demande pour un texte, ou un EmbeddingText.'),
+            };
+
+            if (EmbeddingTask::Query === $task && null !== $item->title) {
+                throw new \InvalidArgumentException('Une recherche n\'a pas de titre : seuls les morceaux à ranger en portent un.');
+            }
+
+            $items[] = $item;
+        }
+
+        return [] === $items ? throw new \InvalidArgumentException('Il faut au moins un texte pour demander des empreintes.') : $items;
     }
 
     /**
@@ -351,6 +616,7 @@ final readonly class Gateway
         $kind = match ($purpose->role()) {
             Role::Image => KnownModel::IMAGE,
             Role::Voice => KnownModel::VOICE,
+            Role::Embedding => KnownModel::EMBEDDING,
             default => KnownModel::TEXT,
         };
         $tried = array_map(static fn (ModelRoute $route): string => $route->name, $routes);
@@ -418,20 +684,7 @@ final readonly class Gateway
                 FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities, $route->voice),
             );
 
-            $platform = $this->platforms->get($route->platform);
-
-            if ($platform instanceof RegionalPlatform) {
-                $region = $route->region;
-
-                if (null === $region || '' === $region) {
-                    throw new \LogicException(\sprintf('Le modèle « %s » passe par une plateforme régionale sans dire sa région.', $route->name));
-                }
-
-                $platform = $platform->in($region);
-            }
-
-            \assert($platform instanceof PlatformInterface);
-
+            $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
             $final = array_replace_recursive($settings, $options);
             $this->tracer?->begin($call->draft, $prepared, $final);
@@ -442,6 +695,25 @@ final readonly class Gateway
 
             throw $failure;
         }
+    }
+
+    private function platformOf(ModelRoute $route): PlatformInterface
+    {
+        $platform = $this->platforms->get($route->platform);
+
+        if ($platform instanceof RegionalPlatform) {
+            $region = $route->region;
+
+            if (null === $region || '' === $region) {
+                throw new \LogicException(\sprintf('Le modèle « %s » passe par une plateforme régionale sans dire sa région.', $route->name));
+            }
+
+            $platform = $platform->in($region);
+        }
+
+        \assert($platform instanceof PlatformInterface);
+
+        return $platform;
     }
 
     /**
@@ -542,8 +814,10 @@ final readonly class Gateway
 
     /**
      * @param array<mixed>|null $raw la réponse brute entière, ou ce qu'un flux en a relevé
+     *
+     * @return array{0: Money, 1: Money} ce que l'appel a coûté, dans la monnaie de sa facture puis dans celle des plafonds
      */
-    private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null): void
+    private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null): array
     {
         $route = $call->route;
         $usage = null === $reported || !$outcome->isBilled()
@@ -579,6 +853,8 @@ final readonly class Gateway
         }
 
         $this->tracer?->finish($id, $call->draft, $outcome, $raw);
+
+        return [$cost, $reference];
     }
 
     private function recordOf(string $id, OpenCall $call, Outcome $outcome, Usage $usage, Money $cost, Money $reference, ?\Throwable $error): CallRecord

@@ -23,6 +23,7 @@ final class DemoTasks implements TaskList, TaskShowcase
         yield new Task(DemoPurpose::Chat, [Trigger::cron('*/5 * * * *', 'synapse:wake', 'le réveil du matin regarde les réparations dès 7 h')], Turns::rounds(), name: 'reveil.matin', label: 'Réveil du matin', about: 'Regarde les réparations en cours et n\'écrit que si l\'une attend.');
         yield new Task(DemoPurpose::Voice, [Trigger::event('bouton Écouter', 'quand la personne fait lire une réponse')], Turns::one());
         yield new Task(DemoPurpose::Image, [Trigger::event('generate_image', 'quand l\'assistant dessine pendant une réponse')], Turns::one());
+        yield new Task(DemoPurpose::Search, [Trigger::event('recherche des réparations', 'quand la personne cherche une réparation par le sens')], Turns::upTo(2), about: 'Rend l\'empreinte de chaque fiche de réparation et celle de la recherche, pour ranger les fiches de la plus proche à la plus lointaine.');
     }
 
     public function show(Task $task): ?TaskSample

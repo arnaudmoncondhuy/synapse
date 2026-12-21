@@ -72,6 +72,7 @@ final readonly class AdminScreen
         'strong' => 'texte puissant',
         'image' => 'image',
         'voice' => 'voix',
+        'embedding' => 'empreintes',
     ];
 
     /** Le nom court de chaque niveau ou type, sous le titre de son groupe. */
@@ -81,6 +82,7 @@ final readonly class AdminScreen
         'strong' => 'puissant',
         'image' => 'image',
         'voice' => 'voix',
+        'embedding' => 'empreintes',
     ];
 
     public const array THINKING = [
@@ -1131,6 +1133,7 @@ final readonly class AdminScreen
         return match ($role) {
             Role::Image->value => KnownModel::IMAGE,
             Role::Voice->value => KnownModel::VOICE,
+            Role::Embedding->value => KnownModel::EMBEDDING,
             default => KnownModel::TEXT,
         };
     }
@@ -1139,7 +1142,8 @@ final readonly class AdminScreen
 
     /**
      * Les modèles des réglages, pour chaque sorte de modèle, rangés par fournisseur : un niveau ne
-     * propose que les modèles qui produisent ce qu'il demande, et ceux dont on ne sait rien.
+     * propose que les modèles qui produisent ce qu'il demande, et ceux dont on ne sait rien — sauf
+     * pour les empreintes, que seul un modèle d'empreintes du catalogue rend.
      *
      * @param array<string, array<string, mixed>> $models
      *
@@ -1157,7 +1161,7 @@ final readonly class AdminScreen
             $entry = ['name' => (string) $name, 'label' => self::modelLabel((string) $name, $id), 'abilities' => $known->abilities ?? []];
 
             foreach (array_keys($groups) as $each) {
-                if (null === $kind || $kind === $each) {
+                if ($kind === $each || (null === $kind && KnownModel::EMBEDDING !== $each)) {
                     $groups[$each][$maker][] = $entry;
                 }
             }

@@ -56,6 +56,7 @@ final class KnownModels
         'gemini-3-pro-image' => 65536,
         'gemini-nano-banana-3' => 131072,
         'gemini-nano-banana-2.1' => 131072,
+        'gemini-embedding-2' => 8192,
     ];
 
     /** Le jour où le fournisseur retire le modèle, quand il l'a annoncé. */
@@ -108,7 +109,7 @@ final class KnownModels
             self::gemini('gemini-nano-banana-2.1', 'Gemini Nano Banana 2.1', KnownModel::IMAGE, 1.50, 30.0, 0.15, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
             self::gemini('gemini-3.8-flash-tts', 'Gemini 3.8 Flash, voix', KnownModel::VOICE, 1.0, 18.0, null, [], self::FULL_PRICE),
             self::gemini('gemini-3.8-flash-lite-tts', 'Gemini 3.8 Flash-Lite, voix', KnownModel::VOICE, 1.0, 12.0, null, [], self::FULL_PRICE),
-            self::gemini('gemini-embedding-2', 'Gemini Embedding 2, empreintes', KnownModel::EMBEDDING, 0.20, 0.0, null, [], 'Il ne rédige rien : il rend l\'empreinte d\'un texte, pour chercher par le sens. Seule la lecture se paie.'),
+            self::embedding('gemini-embedding-2', 'Gemini Embedding 2 (préversion), empreintes', 0.20, 3072, 'Il ne rédige rien : il rend l\'empreinte d\'un texte, pour chercher par le sens. Seul l\'envoi se paie : ce prix vaut pour le texte (une image se paie 0,45 USD, l\'audio 6,50 USD, la vidéo 12 USD par million de tokens).'),
         ];
     }
 
@@ -150,6 +151,15 @@ final class KnownModels
     private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, ?string $note = null): KnownModel
     {
         return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null);
+    }
+
+    /**
+     * @param non-empty-string $id
+     * @param positive-int     $dimensions
+     */
+    private static function embedding(string $id, string $label, float $input, int $dimensions, string $note): KnownModel
+    {
+        return new KnownModel($id, $label, 'google', 'gemini', KnownModel::EMBEDDING, [['since' => '2026-01-01', 'input' => $input, 'output' => 0.0]], $note, [], self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, $dimensions);
     }
 
     /**

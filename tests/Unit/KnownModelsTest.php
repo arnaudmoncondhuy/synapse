@@ -32,6 +32,17 @@ final class KnownModelsTest extends TestCase
         }
     }
 
+    public function testTheEmbeddingModelOfGeminiCostsWhatTheVertexAiPricePageSays(): void
+    {
+        $model = KnownModels::find('gemini-embedding-2');
+
+        self::assertSame(KnownModel::EMBEDDING, $model?->kind);
+        self::assertSame(0.20, $model->prices[0]['input']);
+        self::assertSame(0.0, $model->prices[0]['output']);
+        self::assertSame(3072, $model->dimensions);
+        self::assertSame('google', $model->maker);
+    }
+
     public function testTheEntryForTheSettingsCarriesTheModelNameThePlatformTheFamilyAndTheUsdPrices(): void
     {
         $entry = KnownModels::find('claude-haiku-5-5')?->entry('app.anthropic');

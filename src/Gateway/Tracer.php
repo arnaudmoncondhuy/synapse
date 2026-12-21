@@ -124,6 +124,12 @@ final class Tracer implements ResetInterface
             }
         } elseif (\is_string($input)) {
             $messages[] = ['role' => 'user', 'text' => self::clean($input), 'files' => 0, 'tool' => null];
+        } elseif (\is_array($input)) {
+            foreach ($input as $text) {
+                if (\is_string($text)) {
+                    $messages[] = ['role' => 'user', 'text' => self::clean($text), 'files' => 0, 'tool' => null];
+                }
+            }
         }
 
         [$answer, $toolCalls] = self::answerOf($draft);

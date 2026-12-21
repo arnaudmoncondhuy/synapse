@@ -25,6 +25,8 @@ use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
@@ -934,6 +936,36 @@ final class AdminPagesTest extends TestCase
         self::assertSame('gemini-embedding-2', $purposes['memory']['model'] ?? null);
     }
 
+    public function testTheEmbeddingLevelOffersOnlyEmbeddingModelsAndItsCallsAreShownInTheCallsSpendingAndTasksTabs(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['empreintes'] = ['model' => 'gemini-embedding-2', 'platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 0.2, 'output' => 0.0]]];
+        $settings['roles']['embedding'] = ['model' => 'empreintes'];
+        $this->boot(synapse: ['purposes' => EmbeddingPurpose::class], tasks: EmbeddingTestTasks::class, settings: $settings);
+        $this->log()->record(new CallRecord(Uuid::v7()->toRfc4122(), 'memory', Role::Embedding, 'gemini-embedding-2', 'global', new \DateTimeImmutable(), 300, Outcome::Answered, 2_500_000, 0, 0, 0, 0, 0, 500_000, Currency::Usd, 500_000, Currency::Usd, null, null, null, null));
+
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        $offered = $crawler->filter('select[name="roles[embedding][model]"] option')->each(static fn ($option): string => (string) $option->attr('value'));
+        self::assertSame(['empreintes'], $offered, 'le niveau « empreintes » ne propose que des modèles d\'empreintes');
+        self::assertNotContains('empreintes', $crawler->filter('select[name="roles[light][model]"] option')->each(static fn ($option): string => (string) $option->attr('value')));
+        self::assertStringContainsString('Images, voix et empreintes', $crawler->text());
+        self::assertCount(0, $crawler->filter('select[name="roles[embedding][thinking]"]'), 'un modèle d\'empreintes ne réfléchit pas');
+
+        $this->browser->request('GET', '/ia/appels');
+        $row = $this->browser->getCrawler()->filter('tbody tr')->first()->text();
+        self::assertStringContainsString('gemini-embedding-2', $row);
+        self::assertStringContainsString('0,50', $row);
+
+        $this->browser->request('GET', '/ia/depenses');
+        self::assertStringContainsString('memory', $this->browser->getCrawler()->text());
+
+        $this->browser->request('GET', '/ia/taches');
+        $task = $this->browser->getCrawler()->filter('[data-task="memory"]')->text();
+        self::assertStringContainsString('gemini-embedding-2', $task);
+        self::assertStringContainsString('niveau empreintes', $task);
+    }
+
     public function testTheCallLogSaysWhichStageOfItsTaskACallServed(): void
     {
         $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
@@ -973,20 +1005,21 @@ final class AdminPagesTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed>|null   $admin   la configuration des pages ; nulle, elles sont ouvertes
-     * @param array<string, mixed>        $traces  la configuration des traces
-     * @param bool                        $debug   le mode développement
-     * @param array<string, mixed>        $synapse le reste de la configuration du paquet
-     * @param bool|class-string<TaskList> $tasks   vrai pour que l'application déclare ses tâches d'essai, ou la liste de ses tâches
+     * @param array<string, mixed>|null   $admin    la configuration des pages ; nulle, elles sont ouvertes
+     * @param array<string, mixed>        $traces   la configuration des traces
+     * @param bool                        $debug    le mode développement
+     * @param array<string, mixed>        $synapse  le reste de la configuration du paquet
+     * @param bool|class-string<TaskList> $tasks    vrai pour que l'application déclare ses tâches d'essai, ou la liste de ses tâches
+     * @param array<string, mixed>|null   $settings les premiers réglages ; nuls, ceux de l'essai
      */
-    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool|string $tasks = false): void
+    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool|string $tasks = false, ?array $settings = null): void
     {
         $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug, withTasks: $tasks);
         $this->kernel->boot();
 
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);
         new SchemaTool($manager)->createSchema($manager->getMetadataFactory()->getAllMetadata());
-        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        $this->editor()->save($settings ?? SynapseTestKernel::settings(), 'compte-7');
         $this->browser = $this->service('test.client', KernelBrowser::class);
         $this->browser->disableReboot();
     }
