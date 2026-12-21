@@ -18,6 +18,7 @@ final readonly class ApprovalQuestion
      * @param bool                 $outside   la réponse a déjà lu un texte venu du dehors
      * @param bool                 $usual     ce que le paquet ferait de lui-même : vrai quand l'appel attendrait l'accord
      * @param CallContext          $context   la réponse : sa personne, son sujet, son fil
+     * @param string|null          $server    le serveur MCP distant qui sert l'outil ; nul pour un outil de l'application
      */
     public function __construct(
         public string $tool,
@@ -28,6 +29,7 @@ final readonly class ApprovalQuestion
         public bool $outside,
         public bool $usual,
         public CallContext $context,
+        public ?string $server = null,
     ) {
     }
 }

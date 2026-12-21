@@ -11,12 +11,12 @@ use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\LendsRights;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Result\ToolCall;
-use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\AI\Platform\Tool\Tool;
 
 /**
@@ -33,7 +33,9 @@ use Symfony\AI\Platform\Tool\Tool;
  * atteinte pour la personne : le modèle l'apprend, et la réponse continue. Quand l'application
  * décide des accords ({@see Approvals}), sa réponse remplace celle du paquet, sauf pendant une
  * répétition. Une réponse faite hors de la requête de la personne (`CallContext::$away`) prend
- * ses droits du compte, tels que l'application les prête.
+ * ses droits du compte, tels que l'application les prête. Un outil d'un serveur MCP distant
+ * ({@see RemoteTool}) est permis par son nom ou par celui de son serveur ({@see ToolPlaces::server()}),
+ * et attend l'accord de la personne tant que son serveur ne l'annonce pas en lecture seule.
  */
 final class GuardedToolbox implements ToolboxInterface
 {
@@ -89,11 +91,25 @@ final class GuardedToolbox implements ToolboxInterface
     {
         return array_values(array_map(ContextArguments::hidden(...), array_filter(
             $this->inner->getTools(),
-            fn (Tool $tool): bool => (null === $this->only || \in_array($tool->getName(), $this->only, true))
+            fn (Tool $tool): bool => $this->permitted($tool)
                 && $this->allows($tool)
                 && $this->featureAllows($tool->getReference()->getClass())
                 && (null === $this->features || $this->features->toolOn($tool->getName())),
         )));
+    }
+
+    /**
+     * Si la réponse permet cet outil : par son nom, ou, pour un outil distant, par son serveur.
+     */
+    private function permitted(Tool $tool): bool
+    {
+        if (null === $this->only || \in_array($tool->getName(), $this->only, true)) {
+            return true;
+        }
+
+        $server = RemoteTool::serverOf($tool);
+
+        return null !== $server && \in_array(ToolPlaces::server($server), $this->only, true);
     }
 
     /**
@@ -129,19 +145,21 @@ final class GuardedToolbox implements ToolboxInterface
 
     public function execute(ToolCall $toolCall): ToolResult
     {
-        $class = $this->classOf($toolCall);
+        $tool = $this->toolOf($toolCall);
 
-        if (null === $class) {
+        if (null === $tool) {
             throw ToolNotFoundException::notFoundForToolCall($toolCall);
         }
 
+        $class = $tool->getReference()->getClass();
+        $server = RemoteTool::serverOf($tool);
         $gesture = is_subclass_of($class, Gesture::class);
-        $readOnly = $this->readOnly($toolCall);
+        $readOnly = $tool->isReadOnly();
         $outsideAsks = $this->outside && !$readOnly && !is_subclass_of($class, LeavesNoTrace::class);
-        $asks = $gesture || $outsideAsks;
+        $asks = $gesture || $outsideAsks || (null !== $server && !$readOnly);
 
         if (null !== $this->approvals) {
-            $asks = $this->approvals->needed(new ApprovalQuestion($toolCall->getName(), $toolCall->getArguments(), $class, $gesture, $readOnly, $this->outside, $asks, $this->context ?? new CallContext()));
+            $asks = $this->approvals->needed(new ApprovalQuestion($toolCall->getName(), $toolCall->getArguments(), $class, $gesture, $readOnly, $this->outside, $asks, $this->context ?? new CallContext(), $server));
         }
 
         if (($asks || (true === $this->context?->rehearsal && !$readOnly)) && !isset($this->approved[$toolCall->getId()])) {
@@ -151,14 +169,14 @@ final class GuardedToolbox implements ToolboxInterface
 
             $this->pending[] = new PendingGesture($toolCall, match (true) {
                 $gesture => $class::describe($toolCall->getArguments()),
-                $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($toolCall, $class), self::readableArguments($toolCall)),
-                default => \sprintf(self::ASKED_GESTURE, $this->labelOf($toolCall, $class), self::readableArguments($toolCall)),
+                $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($tool), self::readableArguments($toolCall)),
+                default => \sprintf(self::ASKED_GESTURE, $this->labelOf($tool), self::readableArguments($toolCall)),
             });
 
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);
         }
 
-        $imposed = ContextArguments::imposed($toolCall, $this->referenceOf($toolCall), $this->context);
+        $imposed = ContextArguments::imposed($toolCall, $tool->getReference(), $this->context);
 
         if (\is_string($imposed)) {
             return new ToolResult($toolCall, $imposed);
@@ -258,46 +276,30 @@ final class GuardedToolbox implements ToolboxInterface
         return $this->made;
     }
 
-    private function classOf(ToolCall $toolCall): ?string
+    private function toolOf(ToolCall $toolCall): ?Tool
     {
         foreach ($this->getTools() as $tool) {
             if ($tool->getName() === $toolCall->getName()) {
-                return $tool->getReference()->getClass();
+                return $tool;
             }
         }
 
         return null;
     }
 
-    private function referenceOf(ToolCall $toolCall): ExecutionReference
+    private function labelOf(Tool $tool): string
     {
-        foreach ($this->getTools() as $tool) {
-            if ($tool->getName() === $toolCall->getName()) {
-                return $tool->getReference();
-            }
+        $class = $tool->getReference()->getClass();
+
+        if (null !== RemoteTool::serverOf($tool)) {
+            return RemoteTool::labelOf($tool);
         }
 
-        throw ToolNotFoundException::notFoundForToolCall($toolCall);
-    }
-
-    private function readOnly(ToolCall $toolCall): bool
-    {
-        foreach ($this->getTools() as $tool) {
-            if ($tool->getName() === $toolCall->getName()) {
-                return $tool->isReadOnly();
-            }
-        }
-
-        return false;
-    }
-
-    private function labelOf(ToolCall $toolCall, string $class): string
-    {
         if (is_subclass_of($class, Labeled::class)) {
             return $class::label();
         }
 
-        return ucfirst(str_replace(['_', '-'], ' ', $toolCall->getName()));
+        return ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
     }
 
     private static function readableArguments(ToolCall $toolCall): string

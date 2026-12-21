@@ -249,6 +249,27 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Seules les adresses de retour admises s'inscrivent et reçoivent un code, comparées au caractère près ; les inscriptions sont limitées par adresse IP ; une demande sans PKCE est refusée. | `OauthTest::testOnlyAClientReturningToAnAdmittedAddressRegistersAndItsSecretIsKeptHashed`, `OauthTest::testRegistrationsFromOneAddressAreBraked`, `OauthTest::testADemandWithoutPkceOrReturningElsewhereIsRefusedWithoutAScreen` |
 | 18/12/2026 | Les consignes du serveur MCP finissent toujours par la liste des fiches de méthode, puis par les protections, quel que soit le texte de l'application. | `ServerInstructionsTest::testAnAgentReadsAtConnectionTheApplicationTextThenItsGuidesThenTheSafeguards` |
 | 18/12/2026 | Un jeton n'ouvre que les portées que l'application reconnaît ; sans portée reconnue, il n'ouvre rien. Une seule portée par défaut, « mcp », qui donne les droits de la personne : à revoir par Arnaud. | `OauthTest::testAValidTokenOpensTheAccountOfThePersonWithOnlyTheScopesTheApplicationKnows` |
+| 21/12/2026 | Le serveur MCP de l'application est servi par `symfony/mcp-bundle` 0.15 et `mcp/sdk` 0.9, et lu par le client MCP du paquet : Synapse s'aligne sur la version que le bundle accepte (vérifié sur Packagist le 21/12 : 1.0.0-BETA1 et 0.15 demandent `mcp/sdk` ^0.9 ; seule la branche de développement accepte la 0.10). | `McpServerTest::testTheToolsOfTheAssistantAreServedByTheMcpBundleAndReadByTheMcpClientOfThePackage` |
+| 21/12/2026 | Un refus qu'un outil écrit pour le client du serveur MCP lui parvient tel quel ; le compte d'un appel MCP est celui que l'application donne, à défaut la personne du jeton, pour l'outil comme pour le relevé et la limite. | `ToolAccessTest::testARefusalAToolWritesForTheClientReachesItAsWrittenAndTheApplicationNamesTheAccountOfTheCall` |
+| 21/12/2026 | Les consignes du serveur MCP et les fiches de méthode prennent les mots que l'application remplace et la précision qu'elle ajoute après la liste des fiches ; l'en-tête d'une fiche dit quand l'ouvrir. | `ServerInstructionsTest::testTheApplicationNamesTheAssistantInTheInstructionsAndTheGuidesWhoseHeaderSaysWhenToOpenThem` |
+
+## Les serveurs MCP distants
+
+| Date | Règle | Test |
+|---|---|---|
+| 21/12/2026 | **L'assistant se sert des outils d'un serveur MCP que l'application déclare** (Arnaud : « que Jarvis puisse aussi se connecter à des serveurs MCP ») : leurs schémas repris tels quels, derrière le préfixe du serveur, et ce qu'ils rendent traité comme un texte venu du dehors — un geste qui suit attend l'accord. L'application ouvre le serveur pour chaque personne par ses en-têtes (`McpServerCredentials`) ; le paquet ne garde aucun secret, et une personne pour qui elle ne l'ouvre pas n'en voit aucun outil. | `RemoteMcpToolsTest::testTheToolsOfARemoteServerReachTheModelWithTheirSchemaAndWhatTheyReturnIsATextFromOutside`, `RemoteMcpToolsTest::testAPersonTheApplicationDoesNotOpenTheServerForSeesNoneOfItsTools` |
+| 21/12/2026 | Un outil distant que son serveur n'annonce pas en lecture seule attend l'accord de la personne ; l'application peut en décider autrement par `Approvals`, qui sait de quel serveur il vient. | `RemoteMcpToolsTest::testARemoteToolItsServerDoesNotAnnounceAsReadOnlyWaitsForTheAccordUnlessTheApplicationDecidesOtherwise` |
+| 21/12/2026 | Un serveur distant en panne n'a plus d'outils, le temps de réessayer (30 s), avec un avertissement au journal ; la réponse continue sans lui, et un appel qui échoue se dit au modèle en une phrase, sans le détail. Sa liste d'outils se garde peu de temps, par personne. | `RemoteMcpToolsTest::testAServerThatDoesNotAnswerLeavesItsToolsOutWithAWarningAndTheAnswerGoesOn`, `RemoteMcpToolsTest::testACallThatFailsIsToldToTheModelInASentenceWithoutItsTechnicalDetail`, `RemoteMcpToolsTest::testTheListOfToolsIsKeptForAShortTimeAndForEachAccount` |
+| 21/12/2026 | Les outils d'un serveur distant demandent le droit que l'application déclare pour ce serveur, sont permis à un endroit par le nom du serveur, et ne sont jamais redonnés par le serveur MCP de l'application. Une déclaration mal formée empêche l'application de démarrer. | `RemoteMcpToolsTest::testRemoteToolsArePermittedByTheirServerAndAskTheRightOfTheirServer`, `RemoteMcpToolsTest::testTheToolsOfARemoteServerAreNeverServedAgainByTheApplicationsMcpServer`, `BundleTest::testARemoteMcpServerIsDeclaredWithItsRightAndItsPlacesAndAMalformedOneStopsTheApplication` |
+| 21/12/2026 | Chaque appel à un serveur distant s'inscrit au relevé des appels MCP avec son serveur, et ne compte pas dans la limite par minute du serveur de l'application. | `AdminPagesTest::testACallTheAssistantMadeToARemoteServerIsListedWithItsServerAndDoesNotBrakeThePersonOnTheApplicationsServer` |
+
+Points ouverts, à trancher plus tard :
+
+- Le client ne parle que le HTTP « streamable » en POST (réponse JSON ou flux) : pas de flux
+  ouvert par GET pour les notifications du serveur, ni de demande du serveur au client
+  (échantillonnage, élicitation) ; un serveur qui en a besoin pour répondre ne répond pas.
+- L'OAuth vers un serveur distant (inscription, jeton renouvelé) reste à l'application, qui donne
+  le jeton par ses en-têtes ; le paquet ne fait pas la danse OAuth lui-même.
 
 ## L'API des applications
 

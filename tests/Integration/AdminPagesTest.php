@@ -955,6 +955,20 @@ final class AdminPagesTest extends TestCase
         self::assertSame(['18/12/2026 09:30', 'look_up', 'claire@example.test', 'name', '42 ms', 'refusé : droit manquant'], $row->filter('td')->each(static fn ($cell): string => trim($cell->text())));
     }
 
+    public function testACallTheAssistantMadeToARemoteServerIsListedWithItsServerAndDoesNotBrakeThePersonOnTheApplicationsServer(): void
+    {
+        $this->boot();
+        $calls = $this->service('test.mcp_calls', McpCalls::class);
+        $calls->add(new McpCall('01a2889f-6a6f-7838-935d-722c4c55f801', new \DateTimeImmutable('-10 seconds'), 'read_month', 'claire@example.test', ['month'], 120, McpCall::DONE, 'budget'));
+        $calls->add(new McpCall('01a2889f-6a6f-7838-935d-722c4c55f802', new \DateTimeImmutable('-5 seconds'), 'look_up', 'claire@example.test', ['name'], 42, McpCall::DONE));
+
+        self::assertSame(1, $calls->countSince('claire@example.test', new \DateTimeImmutable('-1 minute')), 'seuls les appels reçus freinent');
+        self::assertSame(['budget', null], array_map(static fn (McpCall $call): ?string => $call->server, array_reverse($calls->latest())));
+
+        $this->browser->request('GET', '/ia/outils');
+        self::assertStringContainsString('vers budget read_month', preg_replace('/\s+/', ' ', $this->browser->getCrawler()->filter('table')->last()->text()) ?? '');
+    }
+
     public function testWithoutDeclaredTasksTheTasksTabSaysSoSimply(): void
     {
         $this->boot();

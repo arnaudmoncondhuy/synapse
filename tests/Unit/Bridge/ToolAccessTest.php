@@ -14,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureChoice;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCall;
+use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
@@ -22,14 +23,15 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\RecallTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\RefusingTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\UndeclaredTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
-use Mcp\Server\Capability\Registry;
-use Mcp\Server\Capability\Registry\ReferenceHandler;
-use Mcp\Server\Exception\ToolCallException;
+use Mcp\Capability\Registry;
+use Mcp\Capability\Registry\ReferenceHandler;
+use Mcp\Exception\ToolCallException;
 use Mcp\Server\Session\InMemorySessionStore;
 use Mcp\Server\Session\Session;
 use PHPUnit\Framework\TestCase;
@@ -172,6 +174,30 @@ final class ToolAccessTest extends TestCase
         self::assertStringContainsString('panne interne', $told[0]);
         self::assertStringNotContainsString('SQLSTATE', $told[0]);
         self::assertSame('Rien n\'a été fait : aucune fiche ne s\'appelle « Zoé ».', $told[1]);
+    }
+
+    public function testARefusalAToolWritesForTheClientReachesItAsWrittenAndTheApplicationNamesTheAccountOfTheCall(): void
+    {
+        $calls = self::calls();
+        $tool = new RefusingTool();
+        $account = new class implements McpCallAccount {
+            public function account(): string
+            {
+                return 'compte-7';
+            }
+        };
+        $registry = new Registry();
+        new ToolboxMcpLoader(new Toolbox([$tool]), new PermissionToolAccess(), calls: $calls, tokens: new TokenStorage(), callAccount: $account)->load($registry);
+
+        try {
+            new ReferenceHandler()->handle($registry->getTool('keep_fact'), ['fact' => 'x', '_session' => new Session(new InMemorySessionStore())]);
+            self::fail('l\'outil refuse');
+        } catch (ToolCallException $refusal) {
+            self::assertSame('Cette clé ne fait que lire : elle ne retient aucun fait.', $refusal->getMessage());
+        }
+
+        self::assertSame(['compte-7'], $tool->accounts, 'l\'outil reçoit le compte que l\'application donne');
+        self::assertSame('compte-7', $calls->kept[0]->account, 'le relevé garde ce compte, pas celui du jeton');
     }
 
     public function testAnMcpCallChecksTheRightAgainWhenItIsMade(): void

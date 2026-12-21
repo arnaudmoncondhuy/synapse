@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\CallLog;
@@ -718,6 +719,34 @@ final class BundleTest extends TestCase
                 self::assertStringContainsString($expected, $refusal->getMessage());
             }
         }
+    }
+
+    public function testARemoteMcpServerIsDeclaredWithItsRightAndItsPlacesAndAMalformedOneStopsTheApplication(): void
+    {
+        $budget = ['url' => 'https://budget.example/mcp', 'permission' => 'anyone', 'places' => ['assistant']];
+
+        foreach ([
+            [['mcp_clients' => ['Budget' => $budget]], 'un serveur se nomme en lettres minuscules'],
+            [['mcp_clients' => ['budget' => ['url' => 'ftp://budget.example'] + $budget]], 'son adresse doit commencer par https://'],
+            [['mcp_clients' => ['budget' => $budget, 'budget_maison' => ['prefix' => 'budget_m'] + $budget]], 'se confondent'],
+            [['mcp_clients' => ['budget' => ['places' => ['mcp']] + $budget]], 'ne se redonnent pas au serveur MCP'],
+            [['tool_places' => ['look_up' => ['assistant']], 'mcp_clients' => ['budget' => ['places' => []] + $budget]], 'n\'est placé nulle part'],
+        ] as [$synapse, $expected]) {
+            $this->kernel = new SynapseTestKernel($synapse);
+
+            try {
+                $this->kernel->boot();
+                self::fail('L\'application ne doit pas démarrer.');
+            } catch (InvalidConfigurationException $refusal) {
+                self::assertStringContainsString($expected, $refusal->getMessage());
+            }
+        }
+
+        $this->kernel = new SynapseTestKernel(['tool_places' => ['look_up' => ['assistant']], 'mcp_clients' => ['budget' => $budget]]);
+        $this->kernel->boot();
+
+        self::assertInstanceOf(RemoteMcpToolbox::class, $this->service('test.toolbox', ToolboxInterface::class));
+        self::assertSame(['look_up', 'server:budget'], $this->service('test.tool_places', ToolPlaces::class)->in('assistant'));
     }
 
     public function testEveryToolIsPlacedSomewhereAndEveryPlacedNameIsATool(): void

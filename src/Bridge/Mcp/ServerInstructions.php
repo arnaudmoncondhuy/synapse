@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
 use ArnaudMoncondhuy\Synapse\Safeguards;
+use ArnaudMoncondhuy\Synapse\ServerWording;
 use Mcp\Server\Builder;
 
 /**
  * Les consignes que lit un agent en se connectant au serveur MCP : le texte de l'application,
- * puis la liste des fiches de méthode avec ce qui dit quand les ouvrir, puis les protections.
+ * puis la liste des fiches de méthode avec ce qui dit quand les ouvrir, la précision de
+ * l'application, puis les protections. Les mots que l'application remplace
+ * ({@see ServerWording}) le sont dans son texte comme dans la liste.
  *
  * L'application fait passer la fabrique de son serveur par {@see fit()}.
  */
@@ -24,17 +27,21 @@ final readonly class ServerInstructions
         private string $own,
         private string $safeguards,
         private ?\Closure $guides = null,
+        private ?ServerWording $wording = null,
     ) {
     }
 
     public function text(): string
     {
         $index = null === $this->guides ? [] : ($this->guides)();
-        $parts = [trim($this->own)];
+        $words = $this->wording?->words() ?? [];
+        $parts = [trim(strtr($this->own, $words))];
 
         if ([] !== $index) {
-            $parts[] = self::GUIDES."\n".implode("\n", array_map(static fn (string $name, string $when): string => \sprintf('- `%s` : %s', $name, $when), array_keys($index), $index));
+            $parts[] = self::GUIDES."\n".implode("\n", array_map(static fn (string $name, string $when): string => \sprintf('- `%s` : %s', $name, strtr($when, $words)), array_keys($index), $index));
         }
+
+        $parts[] = trim($this->wording?->addendum() ?? '');
 
         return Safeguards::onto(implode("\n\n", array_filter($parts, static fn (string $part): bool => '' !== $part)), $this->safeguards);
     }

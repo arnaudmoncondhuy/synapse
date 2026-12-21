@@ -7,16 +7,18 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
+use ArnaudMoncondhuy\Synapse\Agent\RemoteTool;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
+use Mcp\Capability\Registry\Loader\ExplicitElementLoader;
+use Mcp\Capability\Registry\Loader\LoaderInterface;
+use Mcp\Capability\RegistryInterface;
 use Mcp\Schema\Tool as ExposedTool;
 use Mcp\Schema\ToolAnnotations;
-use Mcp\Server\Capability\Registry\Loader\ExplicitElementLoader;
-use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
-use Mcp\Server\Capability\RegistryInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -32,7 +34,8 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
  * personne de la requête peut utiliser sont servis, et son droit se vérifie
  * encore à chaque appel. Un outil qui clôt une
  * réponse n'a pas de sens hors d'une réponse, et n'est pas servi. Un geste est annoncé comme tel,
- * pour que l'application cliente demande l'accord de la personne avant de l'appeler.
+ * pour que l'application cliente demande l'accord de la personne avant de l'appeler. Un outil
+ * d'un serveur MCP distant n'est jamais redonné : il reste à l'assistant de l'application.
  */
 final readonly class ToolboxMcpLoader implements LoaderInterface
 {
@@ -46,6 +49,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         private ?LoggerInterface $logger = null,
         private ?SettingsStore $settings = null,
         private ?Features $features = null,
+        private ?McpCallAccount $callAccount = null,
     ) {
     }
 
@@ -56,7 +60,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         foreach ($this->tools->getTools() as $tool) {
             $class = $tool->getReference()->getClass();
 
-            if (is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class) || false === $this->features?->toolOn($tool->getName())) {
+            if (RemoteTool::class === $class || is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class) || false === $this->features?->toolOn($tool->getName())) {
                 continue;
             }
 
@@ -68,7 +72,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
                     $tool->getDescription(),
                     self::annotations($tool, is_subclass_of($class, Gesture::class)),
                 ),
-                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings, $this->features),
+                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings, $this->features, $this->callAccount),
             ];
         }
 

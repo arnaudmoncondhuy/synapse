@@ -39,6 +39,9 @@ use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\McpHttpClient;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteServer;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackgroundHandler;
@@ -102,7 +105,7 @@ use League\Bundle\OAuth2ServerBundle\Manager\ClientManagerInterface;
 use League\Bundle\OAuth2ServerBundle\OAuth2Events;
 use League\CommonMark\MarkdownConverter;
 use League\OAuth2\Server\ResourceServer;
-use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
+use Mcp\Capability\Registry\Loader\LoaderInterface;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -125,6 +128,7 @@ use Symfony\Component\RateLimiter\Storage\CacheStorage;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Yaml\Yaml;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Twig\Environment;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
@@ -310,6 +314,30 @@ final class SynapseBundle extends AbstractBundle
                     ->info('Si le serveur MCP de l\'application reçoit les outils de l\'assistant, avec les mêmes droits. Faux par défaut : une application qui sert déjà ses outils par MCP ne les verrait pas en double.')
                     ->defaultFalse()
                 ->end()
+                ->arrayNode('mcp_clients')
+                    ->info('Les serveurs MCP distants dont les outils s\'offrent à l\'assistant, par leur nom (lettres minuscules, chiffres, « _ »). Aucun par défaut ; il demande le paquet symfony/http-client.')
+                    ->useAttributeAsKey('name')
+                    ->normalizeKeys(false)
+                    ->arrayPrototype()
+                        ->children()
+                            ->scalarNode('url')->info('Son adresse, en HTTP « streamable » : https://… (ou http:// sur le réseau de l\'application).')->isRequired()->cannotBeEmpty()->end()
+                            ->scalarNode('title')->info('Son nom lisible, que le modèle et la personne lisent. Par défaut, son nom.')->defaultNull()->end()
+                            ->scalarNode('prefix')->info('Ce qui précède le nom de chacun de ses outils, pour le modèle. Par défaut, son nom suivi de « _ ».')->defaultNull()->end()
+                            ->scalarNode('permission')->info('Le droit que ses outils demandent, comme ToolPermission : un attribut de la sécurité, ou « anyone ».')->isRequired()->cannotBeEmpty()->end()
+                            ->arrayNode('places')
+                                ->info('Les endroits où ses outils sont proposés, quand l\'application place ses outils (tool_places) ; jamais « mcp ».')
+                                ->scalarPrototype()->cannotBeEmpty()->end()
+                            ->end()
+                            ->booleanNode('contacts')->info('Si le modèle reçoit les courriels et les téléphones de ses réponses, masqués sinon.')->defaultFalse()->end()
+                            ->floatNode('timeout')->info('Le plus long qu\'un échange attend, en secondes.')->defaultValue(10.0)->min(1.0)->end()
+                            ->integerNode('list_for')->info('Combien de secondes sa liste d\'outils se garde.')->defaultValue(300)->min(0)->end()
+                        ->end()
+                    ->end()
+                ->end()
+                ->scalarNode('mcp_credentials')
+                    ->info('Le service de l\'application qui donne les en-têtes d\'un serveur MCP distant (McpServerCredentials). Par défaut, le service déclaré sous le nom de l\'interface, s\'il existe ; sans lui, les serveurs sont appelés sans en-tête.')
+                    ->defaultNull()
+                ->end()
                 ->arrayNode('common_tools')
                     ->info('Les outils du paquet que l\'application propose au modèle, par leur nom. Aucun par défaut : un outil commun ne se montre que demandé ici.')
                     ->enumPrototype()->values(self::COMMON_TOOLS)->end()
@@ -470,7 +498,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -615,7 +643,7 @@ final class SynapseBundle extends AbstractBundle
         $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
 
         $services->set('synapse.command.declaration_check', CheckDeclarationCommand::class)
-            ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox')->nullOnInvalid()])
+            ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox.local')->nullOnInvalid()])
             ->tag('console.command');
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
@@ -768,14 +796,21 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
+        $servers = self::remoteServers($config['mcp_clients'], $config['tool_places']);
+
         $services->set('synapse.tool_access.permission', PermissionToolAccess::class)
-            ->args([service('security.authorization_checker')->nullOnInvalid(), $config['tool_permissions'], service('security.user_providers')->nullOnInvalid()]);
+            ->args([
+                service('security.authorization_checker')->nullOnInvalid(),
+                $config['tool_permissions'],
+                service('security.user_providers')->nullOnInvalid(),
+                array_combine(array_map(static fn (RemoteServer $server): string => $server->prefix, $servers), array_map(static fn (string $name): string => $config['mcp_clients'][$name]['permission'], array_keys($servers))),
+            ]);
         $services->alias(ToolAccess::class, $config['tool_access']);
-        $services->set(ToolPlaces::class)->args([$config['tool_places']]);
+        $services->set(ToolPlaces::class)->args([$config['tool_places'], array_map(static fn (array $client): array => $client['places'], $config['mcp_clients'])]);
 
         $services->set('synapse.missing_reports.doctrine', DoctrineMissingReports::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -789,6 +824,31 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set('synapse.toolbox', Toolbox::class)
             ->args([tagged_iterator(self::TOOL_TAG)]);
+        $services->set('synapse.toolbox.local', Toolbox::class)
+            ->args([tagged_iterator(self::TOOL_TAG)]);
+
+        if ([] !== $servers) {
+            if (!interface_exists(HttpClientInterface::class)) {
+                throw new InvalidConfigurationException('synapse.mcp_clients demande le paquet symfony/http-client.');
+            }
+
+            $services->set('synapse.mcp_client', McpHttpClient::class)
+                ->args([service('http_client')]);
+            $services->set('synapse.toolbox.remote', RemoteMcpToolbox::class)
+                ->decorate('synapse.toolbox', null, 10)
+                ->args([
+                    service('.inner'),
+                    service('synapse.mcp_client'),
+                    array_values(array_map(static fn (RemoteServer $server) => inline_service(RemoteServer::class)->args([$server->name, $server->url, $server->title, $server->prefix, $server->contacts, $server->timeout, $server->listFor]), $servers)),
+                    null === $config['mcp_credentials'] ? service(McpServerCredentials::class)->nullOnInvalid() : service($config['mcp_credentials']),
+                    service(RunScope::class),
+                    service(McpCalls::class),
+                    $clock,
+                    service('logger')->nullOnInvalid(),
+                    service('cache.app')->nullOnInvalid(),
+                ])
+                ->tag('monolog.logger', ['channel' => 'synapse']);
+        }
 
         if (\in_array(DelegateTool::NAME, $config['common_tools'], true)) {
             $services->set('synapse.toolbox.helpers', HelpersToolbox::class)
@@ -845,7 +905,7 @@ final class SynapseBundle extends AbstractBundle
         }
 
         if (isset($offered['read_guide']) && null !== $config['guides']) {
-            $services->set('synapse.guides', GuideBook::class)->args([$config['guides']]);
+            $services->set('synapse.guides', GuideBook::class)->args([$config['guides'], service(ServerWording::class)->nullOnInvalid()]);
             $services->set('synapse.tool.read_guide', ReadGuideTool::class)
                 ->args([service('synapse.guides')])
                 ->tag(self::TOOL_TAG);
@@ -948,6 +1008,7 @@ final class SynapseBundle extends AbstractBundle
                     service('logger')->nullOnInvalid(),
                     service(SettingsStore::class),
                     service(Features::class),
+                    service(McpCallAccount::class)->nullOnInvalid(),
                 ])
                 ->tag('mcp.loader');
 
@@ -957,6 +1018,7 @@ final class SynapseBundle extends AbstractBundle
                     $config['mcp_instructions'],
                     $config['safeguards'],
                     isset($offered['read_guide']) && null !== $config['guides'] ? inline_service(\Closure::class)->factory([\Closure::class, 'fromCallable'])->args([[service('synapse.guides'), 'index']]) : null,
+                    service(ServerWording::class)->nullOnInvalid(),
                 ]);
         }
     }
@@ -1322,6 +1384,61 @@ final class SynapseBundle extends AbstractBundle
         }
 
         return Role::Image === $purpose->role() ? [] : [\sprintf('L\'usage « %s », qui dessine les images, doit demander le rôle « image ».', $value)];
+    }
+
+    /**
+     * Les serveurs MCP distants, par leur nom, une fois vérifiés : un nom, une adresse ou un
+     * préfixe mal formé, deux préfixes qui se confondent, l'endroit « mcp », ou un serveur placé
+     * nulle part alors que l'application place ses outils empêchent l'application de démarrer.
+     *
+     * @param array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}> $clients
+     * @param array<string, list<string>>                                                                                                                                 $toolPlaces
+     *
+     * @return array<string, RemoteServer>
+     */
+    private static function remoteServers(array $clients, array $toolPlaces): array
+    {
+        $servers = [];
+        $faults = [];
+
+        foreach ($clients as $name => $client) {
+            $name = (string) $name;
+            $prefix = $client['prefix'] ?? $name.'_';
+
+            if (1 !== preg_match('/^[a-z][a-z0-9_]{0,31}$/', $name)) {
+                $faults[] = \sprintf('« %s » : un serveur se nomme en lettres minuscules, chiffres et « _ », 32 au plus, en commençant par une lettre.', $name);
+            }
+
+            if (1 !== preg_match('#^https?://[^\s/]+#', $client['url'])) {
+                $faults[] = \sprintf('« %s » : son adresse doit commencer par https:// (ou http://).', $name);
+            }
+
+            if (1 !== preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,31}$/', $prefix)) {
+                $faults[] = \sprintf('« %s » : son préfixe « %s » doit commencer par une lettre, puis lettres, chiffres, « _ » ou « - », 32 au plus.', $name, $prefix);
+            }
+
+            if (\in_array(ToolPlaces::MCP, $client['places'], true)) {
+                $faults[] = \sprintf('« %s » : les outils d\'un serveur distant ne se redonnent pas au serveur MCP de l\'application (endroit « mcp »).', $name);
+            }
+
+            if ([] !== $toolPlaces && [] === $client['places']) {
+                $faults[] = \sprintf('« %s » : l\'application place ses outils, et ce serveur n\'est placé nulle part (places).', $name);
+            }
+
+            foreach ($servers as $other) {
+                if (str_starts_with($prefix, $other->prefix) || str_starts_with($other->prefix, $prefix)) {
+                    $faults[] = \sprintf('« %s » et « %s » : leurs préfixes « %s » et « %s » se confondent.', $other->name, $name, $other->prefix, $prefix);
+                }
+            }
+
+            $servers[$name] = new RemoteServer($name, $client['url'], $client['title'] ?? $name, $prefix, $client['contacts'], $client['timeout'], $client['list_for']);
+        }
+
+        if ([] !== $faults) {
+            throw new InvalidConfigurationException("Un serveur MCP déclaré sous synapse.mcp_clients ne peut pas servir :\n  - ".implode("\n  - ", $faults));
+        }
+
+        return $servers;
     }
 
     /**

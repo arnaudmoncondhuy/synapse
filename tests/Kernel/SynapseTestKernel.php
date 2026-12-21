@@ -43,6 +43,7 @@ use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use League\Bundle\OAuth2ServerBundle\LeagueOAuth2ServerBundle;
 use Psr\Clock\ClockInterface;
 use Psr\Log\NullLogger;
+use Symfony\AI\McpBundle\McpBundle;
 use Symfony\AI\Platform\Platform;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -75,6 +76,7 @@ final class SynapseTestKernel extends Kernel
         bool $debug = true,
         private readonly bool $withOauth = false,
         private readonly bool|string $withTasks = false,
+        private readonly bool $withMcp = false,
     ) {
         parent::__construct('test', $debug);
     }
@@ -96,12 +98,16 @@ final class SynapseTestKernel extends Kernel
             yield new LeagueOAuth2ServerBundle();
         }
 
+        if ($this->withMcp) {
+            yield new McpBundle();
+        }
+
         yield new SynapseBundle();
     }
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp]));
     }
 
     public function getProjectDir(): string
@@ -165,6 +171,10 @@ final class SynapseTestKernel extends Kernel
             $routes->import('@LeagueOAuth2ServerBundle/config/routes.php')->prefix('/oauth');
             $routes->add('mcp', '/mcp')->controller(McpProbe::class);
         }
+
+        if ($this->withMcp) {
+            $routes->add('mcp_server', '/mcp')->controller('mcp.server.synapse.controller::handle')->methods(['GET', 'POST', 'DELETE', 'OPTIONS']);
+        }
     }
 
     private function configureContainer(ContainerConfigurator $container): void
@@ -204,6 +214,17 @@ final class SynapseTestKernel extends Kernel
         if ($this->withOauth) {
             $this->configureOauth($container);
             $synapse['mcp_oauth'] = ['application' => 'Appli'];
+        }
+
+        if ($this->withMcp) {
+            $container->extension('mcp', ['servers' => ['synapse' => [
+                'version' => '1.0.0',
+                'instructions' => 'Le serveur d\'essai.',
+                'registry' => ['tools' => ['*']],
+                'transports' => ['http' => true],
+                'session' => ['store' => 'file'],
+            ]]]);
+            $synapse['mcp_server'] = true;
         }
 
         $container->extension('synapse', $synapse);

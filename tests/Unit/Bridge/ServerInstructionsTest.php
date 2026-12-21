@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Safeguards;
+use ArnaudMoncondhuy\Synapse\ServerWording;
 use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
 use PHPUnit\Framework\TestCase;
 
@@ -23,5 +24,29 @@ final class ServerInstructionsTest extends TestCase
         self::assertStringStartsWith("Ce serveur ouvre les notes de la personne.\n\n".ServerInstructions::GUIDES."\n- `ask-a-question` : Quand une chose reste floue.\n- `find-notes` : Quand la personne cherche une note.\n\n", $text);
         self::assertStringEndsWith("\n\n".trim(Safeguards::BLOCK), $text);
         self::assertSame(trim(Safeguards::BLOCK), new ServerInstructions('', Safeguards::BLOCK)->text(), 'sans texte ni fiches, il reste les protections');
+    }
+
+    public function testTheApplicationNamesTheAssistantInTheInstructionsAndTheGuidesWhoseHeaderSaysWhenToOpenThem(): void
+    {
+        $directory = sys_get_temp_dir().'/synapse-test/guides-'.bin2hex(random_bytes(4));
+        mkdir($directory, 0o777, true);
+        file_put_contents($directory.'/keep-a-fact.md', "---\ntitle: Retenir un fait\nwhen: Quand la personne dit une chose que %assistant% doit retenir.\n---\n%assistant% retient les faits.\n");
+        $wording = new class implements ServerWording {
+            public function words(): array
+            {
+                return ['%assistant%' => 'Alfred'];
+            }
+
+            public function addendum(): string
+            {
+                return 'Comptes : anne, paul.';
+            }
+        };
+        $guides = new GuideBook($directory, $wording);
+
+        $text = new ServerInstructions('Ce serveur ouvre %assistant%.', Safeguards::BLOCK, $guides->index(...), $wording)->text();
+
+        self::assertStringStartsWith("Ce serveur ouvre Alfred.\n\n".ServerInstructions::GUIDES."\n- `keep-a-fact` : Quand la personne dit une chose que Alfred doit retenir.\n\nComptes : anne, paul.\n\n", $text);
+        self::assertStringContainsString('Alfred retient les faits.', (string) $guides->read('keep-a-fact'));
     }
 }

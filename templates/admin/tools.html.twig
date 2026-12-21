@@ -63,7 +63,7 @@
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Appels reçus par le serveur MCP</h2>
-                <p class="app-card-meta">Les {{ mcp_calls|length }} derniers, avec les noms des paramètres envoyés, jamais leurs valeurs.</p>
+                <p class="app-card-meta">Les {{ mcp_calls|length }} derniers, avec les noms des paramètres envoyés, jamais leurs valeurs ; « vers » marque un appel de l'assistant à un serveur MCP distant.</p>
             </div>
             <div class="app-table-wrap">
                 <table class="app-table" data-stack="labels">
@@ -72,7 +72,7 @@
                         {% for call in mcp_calls %}
                             <tr>
                                 <td data-label="Quand" class="synapse-nowrap">{{ call.at }}</td>
-                                <td data-label="Action"><code>{{ call.tool }}</code></td>
+                                <td data-label="Action">{% if call.server %}<span class="app-badge" data-tone="info">vers {{ call.server }}</span> {% endif %}<code>{{ call.tool }}</code></td>
                                 <td data-label="Personne">{{ call.account ?? '—' }}</td>
                                 <td data-label="Paramètres">{{ call.parameters ?: '—' }}</td>
                                 <td data-label="Durée" data-numeric class="synapse-nowrap">{{ call.duration }}</td>

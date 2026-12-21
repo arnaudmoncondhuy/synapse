@@ -1,0 +1,279 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client;
+
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
+
+/**
+ * Le client MCP en HTTP « streamable » : du JSON-RPC envoyé en POST, une session ouverte par
+ * `initialize` et suivie par l'en-tête `Mcp-Session-Id`, des réponses en JSON ou en flux
+ * `text/event-stream`.
+ *
+ * Une session que le serveur a oubliée se rouvre une fois. Tout ce qui n'aboutit pas lève
+ * {@see McpClientFailure}.
+ *
+ * @internal
+ */
+final class McpHttpClient
+{
+    public const string PROTOCOL = '2025-06-18';
+
+    /** Le plus de pages de liste d'outils lues d'un serveur. */
+    private const int PAGES = 20;
+
+    /** @var array<string, array{id: ?string, protocol: string}> */
+    private array $sessions = [];
+
+    private int $requests = 0;
+
+    public function __construct(
+        private readonly HttpClientInterface $http,
+        private readonly string $client = 'synapse',
+    ) {
+    }
+
+    /**
+     * Les outils du serveur, tels qu'il les décrit.
+     *
+     * @param array<string, string> $headers
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listTools(RemoteServer $server, array $headers, string $session): array
+    {
+        $tools = [];
+        $cursor = null;
+        $pages = 0;
+
+        do {
+            $result = $this->request($server, $headers, $session, 'tools/list', null === $cursor ? [] : ['cursor' => $cursor]);
+
+            foreach (\is_array($result['tools'] ?? null) ? $result['tools'] : [] as $tool) {
+                if (\is_array($tool) && \is_string($tool['name'] ?? null)) {
+                    /* @var array<string, mixed> $tool */
+                    $tools[] = $tool;
+                }
+            }
+
+            $cursor = \is_string($result['nextCursor'] ?? null) && '' !== $result['nextCursor'] ? $result['nextCursor'] : null;
+        } while (null !== $cursor && ++$pages < self::PAGES);
+
+        return $tools;
+    }
+
+    /**
+     * Ce que l'outil rend : le résultat de `tools/call`, avec son contenu et son drapeau d'erreur.
+     *
+     * @param array<string, string> $headers
+     * @param array<string, mixed>  $arguments
+     *
+     * @return array<string, mixed>
+     */
+    public function callTool(RemoteServer $server, array $headers, string $session, string $tool, array $arguments): array
+    {
+        return $this->request($server, $headers, $session, 'tools/call', ['name' => $tool, 'arguments' => [] === $arguments ? new \stdClass() : $arguments]);
+    }
+
+    /**
+     * Oublie la session ouverte sous ce nom : le prochain échange en ouvre une neuve.
+     */
+    public function forget(string $session): void
+    {
+        unset($this->sessions[$session]);
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @param array<string, mixed>  $params
+     *
+     * @return array<string, mixed>
+     */
+    private function request(RemoteServer $server, array $headers, string $session, string $method, array $params): array
+    {
+        $opened = $this->sessions[$session] ??= $this->initialize($server, $headers);
+
+        try {
+            return $this->send($server, $headers, $opened, $method, $params);
+        } catch (ForgottenSession) {
+            $this->sessions[$session] = $this->initialize($server, $headers);
+        }
+
+        try {
+            return $this->send($server, $headers, $this->sessions[$session], $method, $params);
+        } catch (ForgottenSession $forgotten) {
+            unset($this->sessions[$session]);
+
+            throw new McpClientFailure('Le serveur MCP oublie la session qu\'il vient d\'ouvrir.', previous: $forgotten);
+        }
+    }
+
+    /**
+     * @param array<string, string> $headers
+     *
+     * @return array{id: ?string, protocol: string}
+     */
+    private function initialize(RemoteServer $server, array $headers): array
+    {
+        $id = ++$this->requests;
+        $response = $this->post($server, $headers, null, self::PROTOCOL, [
+            'jsonrpc' => '2.0',
+            'id' => $id,
+            'method' => 'initialize',
+            'params' => [
+                'protocolVersion' => self::PROTOCOL,
+                'capabilities' => new \stdClass(),
+                'clientInfo' => ['name' => $this->client, 'version' => '1.0'],
+            ],
+        ]);
+
+        $result = $this->resultOf($response, $id, null);
+        $session = $response->getHeaders(false)['mcp-session-id'][0] ?? null;
+        $opened = [
+            'id' => \is_string($session) && '' !== $session ? $session : null,
+            'protocol' => \is_string($result['protocolVersion'] ?? null) ? $result['protocolVersion'] : self::PROTOCOL,
+        ];
+
+        try {
+            $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'])->getStatusCode();
+        } catch (ExceptionInterface $failure) {
+            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), previous: $failure);
+        }
+
+        return $opened;
+    }
+
+    /**
+     * @param array<string, string>                $headers
+     * @param array{id: ?string, protocol: string} $session
+     * @param array<string, mixed>                 $params
+     *
+     * @return array<string, mixed>
+     */
+    private function send(RemoteServer $server, array $headers, array $session, string $method, array $params): array
+    {
+        $id = ++$this->requests;
+        $response = $this->post($server, $headers, $session['id'], $session['protocol'], [
+            'jsonrpc' => '2.0',
+            'id' => $id,
+            'method' => $method,
+            'params' => [] === $params ? new \stdClass() : $params,
+        ]);
+
+        return $this->resultOf($response, $id, $session['id']);
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @param array<string, mixed>  $message
+     */
+    private function post(RemoteServer $server, array $headers, ?string $session, string $protocol, array $message): ResponseInterface
+    {
+        $sent = ['Accept' => 'application/json, text/event-stream', 'Content-Type' => 'application/json', 'MCP-Protocol-Version' => $protocol, ...$headers];
+
+        if (null !== $session) {
+            $sent['Mcp-Session-Id'] = $session;
+        }
+
+        try {
+            return $this->http->request('POST', $server->url, [
+                'headers' => $sent,
+                'body' => json_encode($message, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE),
+                'timeout' => $server->timeout,
+                'max_duration' => $server->timeout,
+                'max_redirects' => 0,
+            ]);
+        } catch (ExceptionInterface|\JsonException $failure) {
+            throw new McpClientFailure(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé : %s', $server->name, $failure->getMessage()), previous: $failure);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function resultOf(ResponseInterface $response, int $id, ?string $session): array
+    {
+        try {
+            $status = $response->getStatusCode();
+
+            if (404 === $status && null !== $session) {
+                throw new ForgottenSession();
+            }
+
+            if (401 === $status || 403 === $status) {
+                throw new McpClientFailure(\sprintf('Le serveur MCP refuse l\'accès (HTTP %d) : les en-têtes de l\'application ne l\'ouvrent pas.', $status));
+            }
+
+            if ($status >= 300) {
+                throw new McpClientFailure(\sprintf('Le serveur MCP a répondu HTTP %d.', $status));
+            }
+
+            $type = strtolower($response->getHeaders(false)['content-type'][0] ?? '');
+            $body = $response->getContent(false);
+        } catch (ExceptionInterface $failure) {
+            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), previous: $failure);
+        }
+
+        $message = str_contains($type, 'text/event-stream') ? self::fromStream($body, $id) : self::decode($body);
+
+        if (null === $message || ($message['id'] ?? null) !== $id) {
+            throw new McpClientFailure('Le serveur MCP n\'a pas donné de réponse à la demande.');
+        }
+
+        if (\is_array($message['error'] ?? null)) {
+            $error = $message['error'];
+
+            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_scalar($error['code'] ?? null) ? (string) $error['code'] : '?', \is_string($error['message'] ?? null) ? $error['message'] : '…'));
+        }
+
+        if (!\is_array($message['result'] ?? null)) {
+            throw new McpClientFailure('Le serveur MCP a donné une réponse sans résultat.');
+        }
+
+        /* @var array<string, mixed> */
+        return $message['result'];
+    }
+
+    /**
+     * Le message de réponse à cette demande, parmi les événements d'un flux.
+     *
+     * @return array<mixed>|null
+     */
+    private static function fromStream(string $body, int $id): ?array
+    {
+        foreach (preg_split('/\r?\n\r?\n/', str_replace("\r\n", "\n", $body)) ?: [] as $event) {
+            $data = [];
+
+            foreach (explode("\n", $event) as $line) {
+                if (str_starts_with($line, 'data:')) {
+                    $data[] = ltrim(substr($line, 5), ' ');
+                }
+            }
+
+            $message = [] === $data ? null : self::decode(implode("\n", $data));
+
+            if (null !== $message && ($message['id'] ?? null) === $id) {
+                return $message;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<mixed>|null
+     */
+    private static function decode(string $json): ?array
+    {
+        try {
+            $decoded = json_decode($json, true, 512, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        return \is_array($decoded) ? $decoded : null;
+    }
+}

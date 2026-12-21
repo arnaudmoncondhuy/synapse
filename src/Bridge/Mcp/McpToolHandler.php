@@ -11,11 +11,12 @@ use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\McpCall;
+use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
+use Mcp\Exception\ToolCallException;
 use Mcp\Server\ClientGateway;
-use Mcp\Server\Exception\ToolCallException;
 use Mcp\Server\Handler\ToolHandlerInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -32,7 +33,10 @@ use Symfony\Component\Uid\Uuid;
  * s'exécute comme pour l'assistant.
  *
  * Chaque appel, permis ou non, s'inscrit au relevé avec les noms de ses paramètres, jamais leurs
- * valeurs. Un relevé qui ne s'écrit pas ne casse jamais l'appel.
+ * valeurs. Un relevé qui ne s'écrit pas ne casse jamais l'appel. Un refus qu'un outil écrit pour
+ * le client ({@see ToolCallException}) lui parvient tel quel ; toute autre panne se dit par
+ * {@see ToolFailure}. Le compte de l'appel est celui que l'application donne ({@see McpCallAccount}),
+ * ou la personne du jeton.
  *
  * @internal
  */
@@ -56,6 +60,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ?ExecutionReference $reference = null,
         private ?SettingsStore $settings = null,
         private ?Features $features = null,
+        private ?McpCallAccount $callAccount = null,
     ) {
     }
 
@@ -101,7 +106,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 
             return $result;
         } catch (ToolExecutionExceptionInterface $failure) {
-            throw new ToolCallException(ToolFailure::toldFor($this->name, $failure), previous: $failure);
+            throw new ToolCallException(self::writtenRefusal($failure) ?? ToolFailure::toldFor($this->name, $failure), previous: $failure);
         } finally {
             $this->record($arguments, intdiv(hrtime(true) - $start, 1_000_000), $outcome);
         }
@@ -115,9 +120,23 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         return null !== $limit && null !== $account && null !== $this->calls && $this->calls->countSince($account, $this->clock->now()->modify('-1 minute')) >= $limit;
     }
 
+    /**
+     * Le message d'un refus que l'outil a écrit pour le client, s'il en a levé un.
+     */
+    private static function writtenRefusal(\Throwable $failure): ?string
+    {
+        for ($cause = $failure; null !== $cause; $cause = $cause->getPrevious()) {
+            if ($cause instanceof ToolCallException) {
+                return $cause->getMessage();
+            }
+        }
+
+        return null;
+    }
+
     private function account(): ?string
     {
-        $account = $this->tokens?->getToken()?->getUserIdentifier();
+        $account = null === $this->callAccount ? $this->tokens?->getToken()?->getUserIdentifier() : $this->callAccount->account();
 
         return null === $account || '' === $account ? null : $account;
     }
@@ -135,7 +154,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         $parameters = array_values(array_filter(array_map(strval(...), array_keys($arguments)), static fn (string $name): bool => !str_starts_with($name, '_')));
 
         try {
-            $this->calls->add(new McpCall(Uuid::v7()->toRfc4122(), $this->clock->now(), $this->name, $this->tokens?->getToken()?->getUserIdentifier(), $parameters, $durationMs, $outcome));
+            $this->calls->add(new McpCall(Uuid::v7()->toRfc4122(), $this->clock->now(), $this->name, $this->account(), $parameters, $durationMs, $outcome));
         } catch (\Throwable $unwritten) {
             $this->logger?->error('L\'appel de l\'outil « {tool} » par le serveur MCP n\'a pas pu s\'inscrire au relevé.', ['tool' => $this->name, 'exception' => $unwritten]);
         }

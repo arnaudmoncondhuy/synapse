@@ -228,7 +228,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    `account, main`, sans lesquelles aucun fil ne se lit plus non plus ; le son gardé d'une réponse
    se range dans `synapse_conversation_attachment`, sans colonne nouvelle. Une application qui
    implémente elle-même `Conversations` lui ajoute `main()` et `message()`. La 0.16 ne change aucune
-   table.
+   table. La 0.17 ajoute la colonne `server` (texte de 64, nul pour un appel reçu) à
+   `synapse_mcp_call`, sans laquelle le relevé des appels MCP ne se lit plus ; une application qui
+   implémente elle-même `McpCalls` ne compte plus que les appels sans serveur dans `countSince()`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1267,6 +1269,19 @@ mcp.server.basile.builder.instructed:
     arguments: ['@.inner']
 ```
 
+Une fiche peut commencer par un en-tête entre deux lignes `---`, avec `title:` et `when:` : sa
+ligne `when:` dit alors quand l'ouvrir, à la place de sa première ligne. Une application qui
+change des mots au moment de donner consignes et fiches — le nom choisi pour l'assistant à la
+place de `%assistant%` — ou qui ajoute une précision après la liste des fiches déclare un service
+`ArnaudMoncondhuy\Synapse\ServerWording` (`words()`, `addendum()`).
+
+Le serveur MCP sert les outils avec le paquet `symfony/mcp-bundle` 0.15 et `mcp/sdk` 0.9. Un
+refus qu'un outil écrit pour le client (`Mcp\Exception\ToolCallException`) lui parvient tel
+quel ; toute autre panne se dit en français, sans son message technique. Le compte d'un appel —
+celui que les outils reçoivent par `#[FromContext(FromContext::ACCOUNT)]`, que le relevé garde et
+que la limite par minute compte — est la personne du jeton, sauf quand l'application déclare un
+service `ArnaudMoncondhuy\Synapse\McpCallAccount` qui le dit autrement.
+
 Les mêmes fiches deviennent une compétence pour claude.ai, à téléverser dans ses réglages :
 
 ```sh
@@ -1308,6 +1323,58 @@ inscriptions se freinent par adresse IP (`registrations_per_hour`, 10 par défau
 sans défi PKCE (S256) est refusée sans écran ; le code ne part qu'après « Autoriser » sur un
 écran qu'aucune autre page ne peut encadrer, avec un jeton CSRF ; un appel sans jeton valide
 reçoit un 401 dont l'en-tête dit où demander l'accord. Le secret d'un client se garde haché.
+
+## Les serveurs MCP distants
+
+L'assistant se sert aussi des outils d'autres serveurs MCP — une autre application, Home
+Assistant —, en HTTP « streamable ». L'application les déclare sous `mcp_clients` (il faut le
+paquet `symfony/http-client`) :
+
+```yaml
+synapse:
+    mcp_clients:
+        budget:                                   # son nom : minuscules, chiffres, « _ »
+            url: '%env(BUDGET_MCP_URL)%'          # https://… (http:// sur le réseau de l'application)
+            title: 'Budget'                       # son nom lisible ; par défaut, son nom
+            permission: ROLE_USER                 # le droit de ses outils, ou « anyone »
+            places: [discussion, reveil]          # quand l'application place ses outils ; jamais « mcp »
+            # prefix: 'budget_'                   # devant le nom de chaque outil ; par défaut, « <nom>_ »
+            # contacts: false                     # courriels et téléphones de ses réponses, masqués
+            # timeout: 10                         # secondes d'attente d'un échange
+            # list_for: 300                       # secondes de garde de sa liste d'outils
+    # mcp_credentials: App\Mcp\McpKeys           # par défaut, le service nommé McpServerCredentials
+```
+
+Le paquet ne garde aucun secret : à chaque échange, il demande à l'application les en-têtes qui
+ouvrent le serveur pour la personne de la réponse, par un service qui implémente
+`ArnaudMoncondhuy\Synapse\McpServerCredentials`. Il rend nul quand cette personne n'y a pas accès :
+le serveur ne lui montre alors aucun outil.
+
+```php
+final readonly class McpKeys implements McpServerCredentials
+{
+    public function headers(string $server, ?string $account): ?array
+    {
+        $token = $this->vault->tokenOf($server, $account);   // le coffre de l'application
+
+        return null === $token ? null : ['Authorization' => 'Bearer '.$token];
+    }
+}
+```
+
+Ses outils deviennent des outils de l'assistant (`budget_read_month`), avec le schéma que le
+serveur leur donne, et passent par les mêmes gardes : le droit de leur serveur, les fonctions
+coupées par leur nom, les limites de gestes. `ToolPlaces::in('discussion')` rend `server:budget`
+pour un serveur placé là, ce que l'assistant comprend comme tous ses outils. Ce qu'ils rendent est
+un texte venu du dehors : après lui, un geste attend l'accord. Un outil que son serveur n'annonce
+pas en lecture seule (`readOnlyHint`) attend lui-même l'accord de la personne ; l'application en
+décide autrement par `Approvals` (`ApprovalQuestion::$server` nomme le serveur). Un réveil ne voit
+que ceux qui lisent. La liste des outils se garde `list_for` secondes, par personne (dans
+`cache.app` quand il existe) ; un serveur qui ne répond pas n'a plus d'outils pendant 30 secondes,
+avec un avertissement au journal, et la réponse continue sans lui ; un appel qui échoue se dit au
+modèle en une phrase. Chaque appel s'inscrit au relevé des appels MCP avec son serveur (colonne
+`server`), et ne compte pas dans la limite par minute du serveur de l'application. Ces outils ne
+sont jamais redonnés par le serveur MCP de l'application.
 
 ## L'assistant pour une application de téléphone
 

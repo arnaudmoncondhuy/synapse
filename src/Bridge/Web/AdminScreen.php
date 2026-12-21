@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
+use ArnaudMoncondhuy\Synapse\Agent\RemoteTool;
 use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\CallGroup;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
@@ -1088,6 +1089,10 @@ final readonly class AdminScreen
     {
         $class = $tool->getReference()->getClass();
 
+        if (null !== RemoteTool::serverOf($tool)) {
+            return RemoteTool::labelOf($tool);
+        }
+
         return is_subclass_of($class, Labeled::class) ? $class::label() : ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
     }
 
@@ -1635,21 +1640,27 @@ final readonly class AdminScreen
         }
 
         $places = $this->places->places();
-        $names = array_map(static fn (Tool $tool): string => $tool->getName(), $this->toolbox->getTools());
-        sort($names);
+        $servers = [];
+
+        foreach ($this->toolbox->getTools() as $tool) {
+            $servers[$tool->getName()] = RemoteTool::serverOf($tool);
+        }
+
+        ksort($servers);
 
         return [
             'places' => $places,
-            'rows' => array_map(fn (string $tool): array => [
+            'rows' => array_map(fn (string $tool, ?string $server): array => [
                 'tool' => $tool,
                 'label' => $this->toolLabelOf($tool),
-                'in' => array_map(fn (string $place): bool => $this->places->offers($tool, $place), $places),
-            ], $names),
+                'in' => array_map(fn (string $place): bool => null === $server ? $this->places->offers($tool, $place) : $this->places->offersServer($server, $place), $places),
+            ], array_map(strval(...), array_keys($servers)), array_values($servers)),
         ];
     }
 
     /**
-     * Les derniers appels reçus par le serveur MCP, du plus récent au plus ancien.
+     * Les derniers appels MCP, reçus par le serveur de l'application ou faits à un serveur
+     * distant, du plus récent au plus ancien.
      *
      * @return list<array<string, mixed>>
      */
@@ -1658,6 +1669,7 @@ final readonly class AdminScreen
         return array_map(static fn (McpCall $call): array => [
             'at' => $call->calledAt->format('d/m/Y H:i'),
             'tool' => $call->tool,
+            'server' => $call->server,
             'account' => $call->account,
             'parameters' => implode(', ', $call->parameters),
             'duration' => $call->durationMs < 1000 ? $call->durationMs.' ms' : number_format($call->durationMs / 1000, 1, ',', ' ').' s',

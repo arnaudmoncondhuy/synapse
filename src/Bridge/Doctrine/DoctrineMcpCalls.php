@@ -10,7 +10,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 
 /**
- * Les appels reçus par le serveur MCP, en base, dans la table que décrit la correspondance
+ * Les appels MCP, reçus et faits, en base, dans la table que décrit la correspondance
  * Doctrine du paquet.
  */
 final readonly class DoctrineMcpCalls implements McpCalls
@@ -32,6 +32,7 @@ final readonly class DoctrineMcpCalls implements McpCalls
             'parameters' => $call->parameters,
             'duration_ms' => $call->durationMs,
             'outcome' => $call->outcome,
+            'server' => null === $call->server ? null : mb_substr($call->server, 0, 64),
         ], [
             'called_at' => Types::DATETIME_IMMUTABLE,
             'parameters' => Types::JSON,
@@ -41,7 +42,7 @@ final readonly class DoctrineMcpCalls implements McpCalls
     public function latest(int $limit = 50): array
     {
         $rows = $this->connection->createQueryBuilder()
-            ->select('id', 'called_at', 'tool', 'account', 'parameters', 'duration_ms', 'outcome')
+            ->select('id', 'called_at', 'tool', 'account', 'parameters', 'duration_ms', 'outcome', 'server')
             ->from(self::TABLE)
             ->orderBy('called_at', 'DESC')
             ->addOrderBy('id', 'DESC')
@@ -64,6 +65,7 @@ final readonly class DoctrineMcpCalls implements McpCalls
                 \is_array($parameters) ? array_values(array_map(strval(...), $parameters)) : [],
                 (int) $row['duration_ms'],
                 \in_array($outcome, [McpCall::DONE, McpCall::REFUSED], true) ? $outcome : McpCall::FAILED,
+                null === $row['server'] ? null : (string) $row['server'],
             );
         }, $rows));
     }
@@ -76,6 +78,7 @@ final readonly class DoctrineMcpCalls implements McpCalls
             ->where('account = :account')
             ->andWhere('called_at >= :since')
             ->andWhere('outcome <> :refused')
+            ->andWhere('server IS NULL')
             ->setParameter('account', $account)
             ->setParameter('since', $since, Types::DATETIME_IMMUTABLE)
             ->setParameter('refused', McpCall::REFUSED)
