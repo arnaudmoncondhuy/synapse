@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Message;
@@ -28,6 +29,22 @@ final class InMemoryConversationsTest extends TestCase
 
         $kept->replaceFrom('fil-1', 0, []);
         self::assertNull($kept->attachment('fil-1', $message, 1), 'un message remplacé emporte ses fichiers');
+    }
+
+    public function testMessagesAreFoundAcrossTheThreadsOfAnAccountByEveryCriterionAsInTheDatabase(): void
+    {
+        $kept = new InMemoryConversations();
+        MessageSearchScenario::fill($kept);
+
+        MessageSearchScenario::search($kept);
+    }
+
+    public function testTheDataOfAMessageChangeAloneAndTheSearchFollowsThemAsInTheDatabase(): void
+    {
+        $kept = new InMemoryConversations();
+        MessageSearchScenario::fill($kept);
+
+        MessageSearchScenario::change($kept);
     }
 
     private function stored(InMemoryConversations $kept): string

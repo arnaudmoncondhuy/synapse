@@ -19,8 +19,11 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
+use ArnaudMoncondhuy\Synapse\Conversation\ConversationRemoved;
 use ArnaudMoncondhuy\Synapse\Conversation\HistoryBudget;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
+use ArnaudMoncondhuy\Synapse\Conversation\MessageDataChanged;
+use ArnaudMoncondhuy\Synapse\Conversation\MessagesForgotten;
 use ArnaudMoncondhuy\Synapse\Conversation\Preparing;
 use ArnaudMoncondhuy\Synapse\Conversation\ReadFile;
 use ArnaudMoncondhuy\Synapse\Conversation\RetiredPurpose;
@@ -29,17 +32,20 @@ use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\Document;
@@ -837,10 +843,191 @@ final class ChatTest extends TestCase
         self::assertFalse($chat->forget($thread, $rows[0]->id), 'un message déjà effacé ne l\'est pas deux fois');
     }
 
+    public function testTheApplicationChangesTheDataOfAnyMessageAfterwardsAndNothingElseOfItMoves(): void
+    {
+        $heard = new HeardEvents();
+        $chat = $this->chat([new TextResult('Voici.'), new TextResult('Oui.')], events: $heard);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        self::drain($chat->say($thread, Message::ofUser('Bonjour', new Image(self::PNG, 'image/png', 'rouge.png'))));
+        [$said, $answer] = $chat->messages($thread, false);
+        self::assertTrue($chat->keepVoice($thread, $answer->id, 'RIFF-son'));
+        $read = static fn (): ConversationMessage => $chat->message($thread, $answer->id) ?? throw new \LogicException();
+        $before = $read();
+
+        self::assertTrue($chat->changeData($thread, $answer->id, ['gestures' => [['label' => 'Noté : pain']]]), 'la réponse du moteur aussi');
+        self::assertTrue($chat->changeData($thread, $said->id, ['source' => 'mail']), 'comme le message de la personne');
+        $after = $read();
+
+        self::assertSame(['gestures' => [['label' => 'Noté : pain']]], $after->data());
+        self::assertSame([$before->content, $before->position, $before->role], [$after->withData([])->content, $after->position, $after->role], 'son texte, ses parties et sa voix ne bougent pas');
+        self::assertEquals($before->createdAt, $after->createdAt);
+        self::assertSame('RIFF-son', $chat->voice($thread, $answer->id)?->bytes);
+        self::assertSame(self::PNG, $chat->attachment($thread, $said->id, 1)?->bytes, 'les pièces jointes restent');
+        self::assertSame([MessageDataChanged::class, MessageDataChanged::class], array_map(static fn (object $event): string => $event::class, $heard->events()));
+        $changed = $heard->events()[0];
+        self::assertInstanceOf(MessageDataChanged::class, $changed);
+        self::assertSame([[], ['gestures' => [['label' => 'Noté : pain']]], $thread->id], [$changed->previous, $changed->message->data(), $changed->conversation->id]);
+
+        self::assertTrue($chat->changeData($thread, $answer->id, ['gestures' => [['label' => 'Noté : pain']]]));
+        self::assertCount(2, $heard->events(), 'des données qui ne changent pas ne préviennent personne');
+        self::assertFalse($chat->changeData($thread, '0193f3a4-0000-7000-8000-00000000ffff', ['x' => 1]), 'un message que le fil n\'a pas');
+        self::assertFalse($chat->changeData($chat->open(TestPurpose::Chat, 'compte-1'), $answer->id, ['x' => 1]), 'ni celui d\'un autre fil');
+
+        self::drain($chat->say($thread, 'Merci'));
+        $sent = self::sent($this->client->getCalls()[1]);
+        self::assertStringNotContainsString('Noté : pain', $sent, 'le modèle ne relit jamais ces données');
+        self::assertStringNotContainsString('mail', $sent);
+
+        try {
+            $chat->changeData($thread, $answer->id, ['report' => str_repeat('x', ConversationMessage::DATA_BYTES)]);
+            self::fail('Des données trop lourdes sont refusées.');
+        } catch (\InvalidArgumentException) {
+        }
+    }
+
+    public function testDataChangedWhileAnAnswerIsUnderwayOrWaitsForAGestureStayOnceTheAnswerIsWritten(): void
+    {
+        $chat = $this->chat([new TextResult('Bonjour.'), new TextResult('Je cherche encore.'), self::calls('delete_note', ['id' => 42]), new TextResult('Supprimée.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        self::drain($chat->say($thread, 'Salut'));
+        $greeting = $chat->messages($thread, false)[1];
+
+        $live = $chat->say($thread, 'Encore');
+        $live->current();
+        $asked = $chat->messages($thread, false)[2];
+        self::assertTrue($chat->changeData($thread, $greeting->id, ['report' => 'pendant']), 'pendant que la réponse se fait');
+        self::assertTrue($chat->changeData($thread, $asked->id, ['source' => 'téléphone']));
+        self::drain($live);
+
+        self::assertSame(['report' => 'pendant'], $chat->message($thread, $greeting->id)?->data(), 'la réponse écrite ne les efface pas');
+        self::assertSame(['source' => 'téléphone'], $chat->message($thread, $asked->id)?->data());
+
+        $paused = self::drain($chat->say($thread, 'Supprime la note 42'));
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        $calling = $chat->messages($thread, false)[5];
+        self::assertSame(MessageRole::Assistant, $calling->role);
+        self::assertTrue($chat->changeData($thread, $calling->id, ['gestures' => [['label' => 'Note 42']]]));
+
+        self::drain($chat->decide($thread, [$paused->pending[0]->id() => true]));
+        self::assertSame(['gestures' => [['label' => 'Note 42']]], $chat->message($thread, $calling->id)?->data(), 'la réponse reprise les garde aussi');
+    }
+
+    public function testADictatedMessageKeepsThatItWasDictatedAndTheModelDoesNotReadIt(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([new TextResult('Oui.'), new TextResult('Bien.')], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        self::drain($chat->say($thread, 'Bonjour'));
+        self::drain($chat->say($thread, 'Rappelle-moi le pain', dictated: true));
+        $chat->write($thread, 'Et les œufs', dictated: true);
+        $chat->sayLater($thread, 'Et le lait', dictated: true);
+
+        $people = array_values(array_filter($chat->messages($thread, false), static fn (ConversationMessage $message): bool => MessageRole::User === $message->role));
+        self::assertSame([false, true, true, true], array_map(static fn (ConversationMessage $message): bool => $message->dictated(), $people));
+        self::assertStringNotContainsString('dictated', self::sent($this->client->getCalls()[1]), 'le modèle ne le voit pas');
+        self::assertFalse($chat->messages($thread, false)[1]->dictated(), 'une réponse ne l\'est jamais');
+    }
+
+    public function testAPersonsMessageWrittenWithoutAnAnswerWaitsUntilTheApplicationAsksForIt(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([new TextResult('Bonjour.')], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $id = '0193F3A4-0000-7000-8000-0000000000DD';
+
+        $written = $chat->write($thread, Message::ofUser('Voici ma liste', new Image(self::PNG, 'image/png', 'liste.png')), ['source' => 'mail'], true, $id);
+
+        self::assertSame([strtolower($id), MessageRole::User, 'Voici ma liste', ['source' => 'mail'], true], [$written->id, $written->role, $written->text, $written->data(), $written->dictated()]);
+        self::assertArrayNotHasKey('data', $written->files()[1], 'rendu sans le contenu de ses pièces jointes');
+        self::assertSame(self::PNG, $chat->attachment($thread, $written->id, 1)?->bytes);
+        self::assertSame([], $this->client->getCalls(), 'aucune réponse ne part');
+        $current = $chat->find($thread->id, 'compte-1');
+        self::assertSame(['Voici ma liste', null], [$current?->title, $current?->doing]);
+        self::assertSame($written->id, $chat->write($thread, 'Autre chose', id: $id)->id, 'écrit deux fois sous le même identifiant, il ne l\'est qu\'une');
+        self::assertCount(1, $chat->messages($thread));
+        self::assertSame([$written->id], array_map(static fn (ConversationMessage $message): string => $message->id, $chat->findMessages('compte-1', new MessageQuery(withData: 'source'))));
+        self::assertSame([], $chat->findMessages('compte-2', new MessageQuery(withData: 'source')));
+
+        $answer = self::drain($chat->reply($thread));
+        self::assertSame('Bonjour.', $answer->text());
+        $sent = self::sent($this->client->getCalls()[0]);
+        self::assertStringContainsString('Voici ma liste', $sent);
+        self::assertStringNotContainsString('mail', $sent, 'pas ses données');
+        self::assertSame('Bonjour.', self::drain($chat->reply($thread))->text(), 'demandée deux fois, la réponse déjà faite se redonne');
+        self::assertCount(1, $this->client->getCalls(), 'sans rappeler le modèle');
+
+        $chat->write($thread, 'Et demain ?');
+        $request = $chat->replyLater($thread);
+        self::assertSame([3, AnswerRequest::SAY], [$request->from, $request->kind]);
+        self::assertSame(3, $chat->replyLater($thread)->from);
+        self::assertCount(1, $queue->waiting(), 'la réponse en attente se suit sans être confiée une seconde fois');
+
+        try {
+            $chat->write($thread, 'Pendant ce temps');
+            self::fail('Pendant qu\'une réponse se fait, rien ne s\'écrit.');
+        } catch (AnswerFailed $busy) {
+            self::assertSame(AnswerFailed::BUSY, $busy->getMessage());
+        }
+
+        $worker = $this->chat([new TextResult('Demain, repos.')]);
+        $worker->answerQueued($queue->take() ?? throw new \LogicException());
+        self::assertSame('Demain, repos.', self::drain($chat->follow($request))->text());
+
+        try {
+            self::drain($chat->reply($chat->open(TestPurpose::Chat, 'compte-1')));
+            self::fail('Un fil sans message de la personne n\'a rien à quoi répondre.');
+        } catch (\LogicException) {
+        }
+    }
+
+    public function testAMessageWrittenWithoutAnAnswerRefusesTheGestureThatWaited(): void
+    {
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42])]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        self::drain($chat->say($thread, 'Supprime la note 42'));
+
+        $chat->write($thread, 'Non, garde-la');
+
+        self::assertNull($this->conversations->find($thread->id)?->paused);
+        self::assertSame(Assistant::REFUSED, $chat->messages($thread)[2]->content['result']);
+        self::assertCount(1, $this->client->getCalls(), 'et le modèle n\'est pas rappelé');
+        self::assertSame([], $this->deleteNote->deleted);
+    }
+
+    public function testTheApplicationIsToldWhenMessagesAreForgottenAndWhenAThreadIsTrashedRestoredOrRemoved(): void
+    {
+        $heard = new HeardEvents();
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.'), new TextResult('Encore Paul.')], events: $heard);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        self::drain($chat->say($thread, 'Montre Paul'));
+        $rows = $chat->messages($thread, false);
+
+        self::assertFalse($chat->forget($thread, '0193f3a4-0000-7000-8000-00000000ffff'), 'rien d\'effacé, rien à dire');
+        self::assertTrue($chat->forget($thread, $rows[3]->id));
+        self::drain($chat->retry($thread));
+        $redone = $chat->messages($thread, false)[1]->id;
+        self::drain($chat->retry($thread));
+        $chat->trash($thread);
+        $chat->trash($thread);
+        $chat->restore($thread);
+        $chat->restore($thread);
+        $chat->remove($thread);
+        $chat->remove($thread);
+
+        self::assertSame(['MessagesForgotten', 'MessagesForgotten', 'ConversationTrashed', 'ConversationRestored', 'ConversationRemoved'], $heard->names(), 'chaque changement une fois, et rien quand rien ne change');
+        [$forgotten, $redoing, , , $removed] = $heard->events();
+        self::assertInstanceOf(MessagesForgotten::class, $forgotten);
+        self::assertInstanceOf(MessagesForgotten::class, $redoing);
+        self::assertSame([[$rows[1]->id, $rows[2]->id, $rows[3]->id], [$redone]], [$forgotten->ids(), $redoing->ids()], 'la réponse effacée avec ses appels d\'outils, puis ce qui suivait la question refaite ; refaite sans suite, elle n\'efface rien');
+        self::assertInstanceOf(ConversationRemoved::class, $removed);
+        self::assertSame([$thread->id, 2], [$removed->conversation->id, \count($removed->messages)], 'le fil effacé, avec ses messages tels qu\'ils étaient');
+    }
+
     /**
      * @param list<ResultInterface|\Throwable> $script
      */
-    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null): Chat
+    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null): Chat
     {
         $this->script = $script;
         $this->client = new MockModelClient(function ($model, $payload, array $options): ResultInterface {
@@ -866,7 +1053,7 @@ final class ChatTest extends TestCase
         $scope = new RunScope();
         $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);
 
-        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation);
+        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events);
     }
 
     private static function streamed(ResultInterface $result): StreamResult

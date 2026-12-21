@@ -22,6 +22,7 @@ use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Memories;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
+use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -30,6 +31,7 @@ use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -58,7 +60,15 @@ use Symfony\Component\Uid\Uuid;
  * a une, par la {@see ChatPreparation} de l'application.
  *
  * Une application qui écrit hors ligne choisit elle-même l'identifiant de ses fils et de ses
- * messages : envoyés deux fois, ils ne se gardent qu'une.
+ * messages : envoyés deux fois, ils ne se gardent qu'une. Elle peut aussi écrire le message de la
+ * personne sans lancer de réponse ({@see write()}), et demander la réponse ensuite
+ * ({@see reply()}, {@see replyLater()}).
+ *
+ * Avec un répartiteur d'événements, l'application apprend ce qui change sous ce qu'elle a tiré des
+ * fils : des messages effacés ({@see MessagesForgotten}), un fil mis à la corbeille, revenu ou
+ * effacé ({@see ConversationTrashed}, {@see ConversationRestored}, {@see ConversationRemoved}), les
+ * données d'un message changées ({@see MessageDataChanged}). Chaque événement part une fois le
+ * changement fait.
  */
 final readonly class Chat
 {
@@ -95,6 +105,9 @@ final readonly class Chat
 
     public const string FORGOTTEN = 'Le début de cette conversation, trop long, ne t\'est plus montré. Si la personne y fait allusion, dis-lui que tu ne le vois plus et demande-lui de le redire.';
 
+    /** Ce qu'une ligne garde quand la réponse la réécrit : le modèle ne le voit pas, et ne le rend donc pas. */
+    private const array UNSEEN = ['data' => true, 'dictated' => true];
+
     /**
      * @param class-string<Purpose> $purposes
      */
@@ -109,6 +122,7 @@ final readonly class Chat
         private ?ReferencedFiles $referenced = null,
         private ?AnswerQueue $queue = null,
         private ?ChatPreparation $preparation = null,
+        private ?EventDispatcherInterface $events = null,
     ) {
     }
 
@@ -261,6 +275,17 @@ final readonly class Chat
         return $this->conversations->search($account, $subject, $words, $limit, $offset, $trashed);
     }
 
+    /**
+     * Les messages de tous les fils de ce compte qui répondent à la recherche, d'un seul appel, sans
+     * le contenu de leurs pièces jointes. Seuls les fils du compte sont lus.
+     *
+     * @return list<ConversationMessage>
+     */
+    public function findMessages(?string $account, MessageQuery $query): array
+    {
+        return $this->conversations->findMessages($account, $query);
+    }
+
     public function now(): \DateTimeImmutable
     {
         return $this->clock->now();
@@ -306,25 +331,51 @@ final readonly class Chat
         return $paced;
     }
 
+    /**
+     * Met le fil à la corbeille ; un fil qui y était déjà y reste, sans que l'application en soit
+     * prévenue une seconde fois.
+     */
     public function trash(Conversation $conversation): Conversation
     {
-        $trashed = $this->current($conversation)->trashed($this->clock->now());
+        $current = $this->current($conversation);
+        $trashed = $current->trashed($this->clock->now());
         $this->conversations->update($trashed);
+
+        if (null === $current->trashedAt) {
+            $this->events?->dispatch(new ConversationTrashed($trashed));
+        }
 
         return $trashed;
     }
 
+    /**
+     * Sort le fil de la corbeille ; un fil qui n'y était pas ne change pas.
+     */
     public function restore(Conversation $conversation): Conversation
     {
-        $restored = $this->current($conversation)->trashed(null);
+        $current = $this->current($conversation);
+        $restored = $current->trashed(null);
         $this->conversations->update($restored);
+
+        if (null !== $current->trashedAt) {
+            $this->events?->dispatch(new ConversationRestored($restored));
+        }
 
         return $restored;
     }
 
+    /**
+     * Efface le fil pour de bon, avec ses messages et leurs pièces jointes.
+     */
     public function remove(Conversation $conversation): void
     {
+        $current = $this->conversations->find($conversation->id);
+        $messages = null === $current ? [] : $this->conversations->messages($current->id, 0, false);
         $this->conversations->remove($conversation->id);
+
+        if (null !== $current) {
+            $this->events?->dispatch(new ConversationRemoved($current, $messages));
+        }
     }
 
     /**
@@ -373,15 +424,7 @@ final readonly class Chat
             throw new \LogicException('Ce fil a une réponse en cours ou en attente : un message de l\'assistant la couperait.');
         }
 
-        try {
-            $weight = \strlen(json_encode($data, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
-        } catch (\JsonException $unwritable) {
-            throw new \InvalidArgumentException('Les données jointes à un message doivent s\'écrire en JSON.', 0, $unwritable);
-        }
-
-        if ($weight > ConversationMessage::DATA_BYTES) {
-            throw new \InvalidArgumentException(\sprintf('Les données jointes à un message pèsent au plus %d octets en JSON.', ConversationMessage::DATA_BYTES));
-        }
+        self::weighed($data);
 
         $stored = $this->conversations->messages($conversation->id, 0, false);
         $position = [] === $stored ? 0 : $stored[\count($stored) - 1]->position + 1;
@@ -399,6 +442,62 @@ final readonly class Chat
         $this->conversations->update($conversation);
 
         return $conversation;
+    }
+
+    /**
+     * Change les données que l'application a jointes à un message du fil, de quelque rôle qu'il
+     * soit, réponse du moteur comprise. Le message garde sa place, sa date, son texte, ses parties,
+     * ses pièces jointes et sa voix ; le modèle ne relit pas ces données. Seule cette ligne
+     * s'écrit : une réponse qui se fait dans le fil n'en est pas gênée, et ne les efface pas.
+     *
+     * @param array<mixed> $data les données qui remplacent les siennes, en JSON au plus {@see ConversationMessage::DATA_BYTES} octets ; vides, il n'en a plus
+     *
+     * @return bool faux quand le fil n'a pas ce message
+     *
+     * @throws \InvalidArgumentException quand les données ne s'écrivent pas en JSON ou pèsent trop
+     */
+    public function changeData(Conversation $conversation, string $message, array $data): bool
+    {
+        self::weighed($data);
+        $conversation = $this->current($conversation);
+        $found = $this->message($conversation, $message);
+
+        if (null === $found) {
+            return false;
+        }
+
+        if ($found->data() === $data) {
+            return true;
+        }
+
+        if (!$this->conversations->replaceData($found->id, $data)) {
+            return false;
+        }
+
+        $this->events?->dispatch(new MessageDataChanged($conversation, $found->withData($data), $found->data()));
+
+        return true;
+    }
+
+    /**
+     * Les données jointes à un message s'écrivent en JSON, et pèsent au plus
+     * {@see ConversationMessage::DATA_BYTES} octets.
+     *
+     * @param array<mixed> $data
+     *
+     * @throws \InvalidArgumentException
+     */
+    private static function weighed(array $data): void
+    {
+        try {
+            $weight = \strlen(json_encode($data, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+        } catch (\JsonException $unwritable) {
+            throw new \InvalidArgumentException('Les données jointes à un message doivent s\'écrire en JSON.', 0, $unwritable);
+        }
+
+        if ($weight > ConversationMessage::DATA_BYTES) {
+            throw new \InvalidArgumentException(\sprintf('Les données jointes à un message pèsent au plus %d octets en JSON.', ConversationMessage::DATA_BYTES));
+        }
     }
 
     /**
@@ -457,9 +556,11 @@ final readonly class Chat
             }
         }
 
-        $first = $rows[min($gone)]->position;
+        sort($gone);
+        $first = $rows[$gone[0]]->position;
         $kept = array_values(array_filter($rows, static fn (ConversationMessage $row, int $index): bool => $row->position >= $first && !\in_array($index, $gone, true), \ARRAY_FILTER_USE_BOTH));
         $this->conversations->replaceFrom($conversation->id, $first, $kept);
+        $this->events?->dispatch(new MessagesForgotten($conversation, array_map(static fn (int $index): ConversationMessage => $rows[$index], $gone)));
 
         return true;
     }
@@ -577,9 +678,14 @@ final readonly class Chat
         $asked = $this->lastAsked($conversation) ?? throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
 
         $purpose = $this->purposeOf($conversation);
+        $followed = $this->conversations->messages($conversation->id, $asked->position + 1, false);
         $this->conversations->replaceFrom($conversation->id, $asked->position + 1, []);
         $conversation = $conversation->activeAt($this->clock->now())->failing(null);
         $this->conversations->update($conversation);
+
+        if ([] !== $followed) {
+            $this->events?->dispatch(new MessagesForgotten($conversation, $followed));
+        }
 
         $assistant = $this->assistant;
         $start = static function (MessageBag $messages, CallContext $context) use ($assistant, $purpose, $capabilities, $tools): \Generator {
@@ -610,6 +716,7 @@ final readonly class Chat
      * @param list<string>|null $tools
      * @param Purpose|null      $purpose      l'usage que l'application donne aujourd'hui à ce fil ; il remplace celui qu'il gardait
      * @param string|null       $id           l'identifiant du message, un UUID choisi par l'application — un message écrit hors ligne — : déjà gardé, il ne se garde pas deux fois, et la réponse déjà faite se redonne sans appeler le modèle
+     * @param bool              $dictated     la personne a dicté ce message : il le garde ({@see ConversationMessage::dictated()})
      *
      * @return \Generator<int, Step|Text, mixed, Answer>
      *
@@ -619,7 +726,7 @@ final readonly class Chat
      * @throws AnswerFailed              quand le message est déjà gardé et que sa réponse se fait en ce moment
      * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un autre message
      */
-    public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null, ?string $id = null): \Generator
+    public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null, ?string $id = null, bool $dictated = false): \Generator
     {
         $asked = $this->knownAsked($conversation, $id);
 
@@ -627,9 +734,85 @@ final readonly class Chat
             return yield from $this->again($this->serve($this->current($conversation), $purpose), $asked, $instructions, $capabilities, $tools);
         }
 
-        [$conversation, $from] = $this->kept($conversation, $said, $purpose, $id);
+        [$conversation, $from] = $this->kept($conversation, $said, $purpose, $id, $dictated);
 
         return yield from $this->answerTo($conversation, $from, $instructions, $capabilities, $tools, false);
+    }
+
+    /**
+     * Garde le message de la personne à la suite du fil, sans lancer de réponse : l'application la
+     * demandera quand elle voudra ({@see reply()}, {@see replyLater()}), ou jamais. Un geste qui
+     * attendait l'accord de la personne est refusé, comme quand elle parle.
+     *
+     * @param array<mixed> $data     ce que l'application joint au message, en JSON au plus {@see ConversationMessage::DATA_BYTES} octets ; le modèle ne le relit pas
+     * @param bool         $dictated la personne a dicté ce message
+     * @param string|null  $id       l'identifiant du message, un UUID choisi par l'application : déjà gardé dans ce fil, le message ne se garde pas deux fois et se rend tel qu'il est
+     *
+     * @return ConversationMessage le message gardé, sans le contenu de ses pièces jointes
+     *
+     * @throws AnswerFailed              quand une réponse se fait en ce moment dans ce fil
+     * @throws \InvalidArgumentException quand les données ne s'écrivent pas en JSON ou pèsent trop, que l'identifiant n'est pas un UUID ou qu'il est celui d'un autre message
+     * @throws UncleanableImage
+     */
+    public function write(Conversation $conversation, string|UserMessage $said, array $data = [], bool $dictated = false, ?string $id = null): ConversationMessage
+    {
+        $known = $this->knownAsked($conversation, $id);
+
+        if (null !== $known) {
+            return $known;
+        }
+
+        self::weighed($data);
+
+        if ($this->answeringNow($this->current($conversation))) {
+            throw new AnswerFailed(AnswerFailed::BUSY);
+        }
+
+        [, , $row] = $this->kept($conversation, $said, null, $id, $dictated, $data, false);
+
+        return $this->conversations->message($row->id) ?? $row;
+    }
+
+    /**
+     * Répond au dernier message de la personne, gardé sans réponse ({@see write()}). Une réponse
+     * qui le suit déjà se redonne sans appeler le modèle, comme pour un message arrivé deux fois.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     *
+     * @throws \LogicException quand le fil n'a pas de message de la personne
+     * @throws AnswerFailed    quand la réponse manque et qu'une autre se fait en ce moment dans ce fil
+     * @throws RetiredPurpose
+     */
+    public function reply(Conversation $conversation, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): \Generator
+    {
+        $conversation = $this->serve($this->current($conversation), $purpose);
+        $asked = $this->lastAsked($conversation) ?? throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
+
+        return yield from $this->again($conversation, $asked, $instructions, $capabilities, $tools);
+    }
+
+    /**
+     * Confie à la file la réponse au dernier message de la personne, gardé sans réponse
+     * ({@see write()}). Une réponse qui le suit déjà, ou qui se fait, se suit sans être confiée
+     * une seconde fois.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return AnswerRequest de quoi suivre la réponse ({@see follow()})
+     *
+     * @throws \LogicException quand l'application n'a pas de file, ou que le fil n'a pas de message de la personne
+     */
+    public function replyLater(Conversation $conversation, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): AnswerRequest
+    {
+        $this->queueOrFail();
+        $conversation = $this->serve($this->current($conversation), $purpose);
+        $asked = $this->lastAsked($conversation) ?? throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
+
+        return $this->handAgain($conversation, $asked, $instructions, $capabilities, $tools, $purpose);
     }
 
     /**
@@ -687,6 +870,7 @@ final readonly class Chat
      * @param list<Capability>  $capabilities
      * @param list<string>|null $tools
      * @param string|null       $id           l'identifiant du message, comme pour {@see say()} : déjà gardé, sa réponse faite ou en cours se suit sans être confiée une seconde fois
+     * @param bool              $dictated     la personne a dicté ce message
      *
      * @return AnswerRequest ce qui a été confié, de quoi suivre la réponse ({@see follow()})
      *
@@ -695,29 +879,40 @@ final readonly class Chat
      * @throws RetiredPurpose
      * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un autre message
      */
-    public function sayLater(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null, ?string $id = null): AnswerRequest
+    public function sayLater(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null, ?string $id = null, bool $dictated = false): AnswerRequest
     {
         $this->queueOrFail();
         $asked = $this->knownAsked($conversation, $id);
 
         if (null !== $asked) {
-            $conversation = $this->serve($this->current($conversation), $purpose);
-            $request = new AnswerRequest($conversation->id, AnswerRequest::SAY, $asked->position + 1, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value);
-
-            if ([] !== $this->conversations->messages($conversation->id, $asked->position + 1, false) || $this->answeringNow($conversation)) {
-                return $request;
-            }
-
-            return $this->hand($conversation->failing(null), $request);
+            return $this->handAgain($this->serve($this->current($conversation), $purpose), $asked, $instructions, $capabilities, $tools, $purpose);
         }
 
         if ($this->answeringNow($this->current($conversation))) {
             throw new AnswerFailed(AnswerFailed::BUSY);
         }
 
-        [$conversation, $from] = $this->kept($conversation, $said, $purpose, $id);
+        [$conversation, $from] = $this->kept($conversation, $said, $purpose, $id, $dictated);
 
         return $this->hand($conversation, new AnswerRequest($conversation->id, AnswerRequest::SAY, $from, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value));
+    }
+
+    /**
+     * Confie à la file la réponse à un message déjà gardé : faite ou en train de se faire, elle se
+     * suit sans être confiée une seconde fois.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     */
+    private function handAgain(Conversation $conversation, ConversationMessage $asked, string $instructions, array $capabilities, ?array $tools, ?Purpose $purpose): AnswerRequest
+    {
+        $request = new AnswerRequest($conversation->id, AnswerRequest::SAY, $asked->position + 1, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value);
+
+        if ([] !== $this->conversations->messages($conversation->id, $asked->position + 1, false) || $this->answeringNow($conversation)) {
+            return $request;
+        }
+
+        return $this->hand($conversation->failing(null), $request);
     }
 
     /**
@@ -959,23 +1154,30 @@ final readonly class Chat
     /**
      * Garde le message de la personne à la suite du fil.
      *
-     * @return array{Conversation, int} le fil, et la place où sa réponse commencera
+     * @param array<mixed> $data
+     * @param bool         $answered une réponse le suivra : le fil doit savoir qui la fera
+     *
+     * @return array{Conversation, int, ConversationMessage} le fil, la place où sa réponse commencera, et le message gardé
      */
-    private function kept(Conversation $conversation, string|UserMessage $said, ?Purpose $purpose, ?string $id = null): array
+    private function kept(Conversation $conversation, string|UserMessage $said, ?Purpose $purpose, ?string $id = null, bool $dictated = false, array $data = [], bool $answered = true): array
     {
         $conversation = $this->serve($this->current($conversation), $purpose);
-        // Un fil qui ne sait plus qui répond ne garde pas le message qu'il ne pourra pas servir.
-        $this->purposeOf($conversation);
+
+        if ($answered) {
+            // Un fil qui ne sait plus qui répond ne garde pas le message qu'il ne pourra pas servir.
+            $this->purposeOf($conversation);
+        }
 
         if (null !== $conversation->paused) {
             $conversation = $this->refuseWaiting($conversation);
         }
 
-        $stored = $this->conversations->messages($conversation->id);
+        $stored = $this->conversations->messages($conversation->id, 0, false);
         $position = [] === $stored ? 0 : $stored[\count($stored) - 1]->position + 1;
         $message = $said instanceof UserMessage ? $said : Message::ofUser($said);
         $row = $this->row($conversation, $position, $message, null, null === $id ? null : self::chosen($id));
         \assert(null !== $row);
+        $row = $row->withContent(($dictated ? ['dictated' => true] : []) + ([] === $data ? [] : ['data' => $data]) + $row->content);
         $this->conversations->replaceFrom($conversation->id, $position, [$row]);
 
         if ('' === $conversation->title) {
@@ -986,7 +1188,7 @@ final readonly class Chat
         $conversation = $conversation->activeAt($this->clock->now())->failing(null);
         $this->conversations->update($conversation);
 
-        return [$conversation, $position + 1];
+        return [$conversation, $position + 1, $row];
     }
 
     /**
@@ -1388,6 +1590,10 @@ final readonly class Chat
         return array_values(array_unique(array_filter($names, static fn (string $name): bool => '' !== $name)));
     }
 
+    /**
+     * La ligne d'un message du fil. Une ligne déjà gardée garde son identifiant, sa date, et ce que
+     * le modèle ne voit pas : les données de l'application, et si la personne l'a dicté.
+     */
     private function row(Conversation $conversation, int $position, MessageInterface $message, ?ConversationMessage $known = null, ?string $id = null): ?ConversationMessage
     {
         $encoded = MessageCodec::encode($message);
@@ -1398,7 +1604,7 @@ final readonly class Chat
 
         return null === $known
             ? new ConversationMessage($id ?? Uuid::v7()->toRfc4122(), $conversation->id, $position, $encoded[0], $encoded[1], $this->clock->now())
-            : new ConversationMessage($known->id, $conversation->id, $position, $encoded[0], $encoded[1], $known->createdAt);
+            : new ConversationMessage($known->id, $conversation->id, $position, $encoded[0], array_intersect_key($known->content, self::UNSEEN) + $encoded[1], $known->createdAt);
     }
 
     private function current(Conversation $conversation): Conversation

@@ -29,6 +29,7 @@ use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatOpenings;
@@ -249,6 +250,12 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.model_rests', ModelRests::class)->public();
         $services->alias('test.chat', Chat::class)->public();
         $services->alias('test.conversations', Conversations::class)->public();
+        $heard = $services->set('test.heard_events', HeardEvents::class)->public();
+
+        foreach (HeardEvents::EVENTS as $event) {
+            $heard->tag('kernel.event_listener', ['event' => $event, 'method' => 'hear']);
+        }
+
         $services->alias('test.scheduled_tasks', ScheduledTasks::class)->public();
         $services->set(LookUpTool::class)->autoconfigure();
 

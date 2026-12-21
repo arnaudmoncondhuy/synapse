@@ -123,14 +123,7 @@ final class MessageCodec
      */
     public static function readable(MessageRole $role, array $content): string
     {
-        return match ($role) {
-            MessageRole::User => implode("\n", array_filter(array_map(
-                static fn (array $part): string => 'text' === ($part['type'] ?? null) ? self::text($part['text'] ?? '') : '',
-                self::listOf($content['parts'] ?? []),
-            ), static fn (string $text): bool => '' !== $text)),
-            MessageRole::Assistant => self::text($content['text'] ?? ''),
-            MessageRole::Tool => '',
-        };
+        return ConversationMessage::textOf($role, $content);
     }
 
     /**

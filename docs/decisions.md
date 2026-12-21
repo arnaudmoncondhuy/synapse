@@ -455,10 +455,10 @@ Points ouverts, à trancher plus tard :
 - Un message déjà couvert par le résumé du fil s'efface du fil, pas du résumé.
 - La corbeille ne se vide pas d'elle-même : Jarvis efface au bout de 30 jours ; une commande ou
   une tâche du paquet pourrait le faire pour toutes les applications.
-- Le message de la personne ne garde pas qu'il a été dicté : c'est la réponse qui garde sa phrase
-  dite. Les données posées ne passent pas par `ChatPreparation` (qui reçoit les messages du
-  modèle, pas le fil gardé) : une application qui veut les faire lire au modèle les met dans le
-  texte.
+- ~~Le message de la personne ne garde pas qu'il a été dicté~~ : changé le 21/12/2026 (0.20), il
+  le garde (voir « Le fil de Synapse, fil de l'application »). Les données jointes ne passent pas
+  par `ChatPreparation` (qui reçoit les messages du modèle, pas le fil gardé) : une application qui
+  veut les faire lire au modèle les met dans le texte.
 - La fenêtre du site ne montre ni la voix gardée, ni les données posées, ni l'effacement d'un
   message, ni le texte déjà lu : seule l'API du téléphone les donne pour l'instant.
 - `keepVoice()` ne garde rien pendant qu'une réponse se fait dans le fil, pour ne pas réécrire ses
@@ -499,6 +499,34 @@ discussion ; à revoir par Arnaud.
 | 21/12/2026 | **Une réponse gardée ne se reprend que pour son compte** ; refusée à un autre, elle reste à la sienne. | `HeldAnswersTest::testAHeldAnswerIsOnlyTakenForItsAccount`, `BundleTest::testAHeldAnswerIsKeptInTheDatabaseAndTakenOnlyOnceForItsAccount` |
 | 21/12/2026 | Une réponse gardée expire : 24 heures au départ, réglables (`synapse.held_answers.hours`) ; expirée, elle ne se reprend plus et s'oublie quand une autre se garde. | `HeldAnswersTest::testAHeldAnswerExpires` |
 | 21/12/2026 | Seule une réponse qui attend l'accord se garde. | `HeldAnswersTest::testAnAnswerThatDoesNotWaitForAnyAccordIsNotHeld` |
+
+## Le fil de Synapse, fil de l'application
+
+Posées le 21/12/2026 (0.20) pour que le fil de Synapse devienne celui de Jarvis, en restant
+général : l'intranet du lycée s'en servira de même. Ce sont ce que fait le code aujourd'hui, à
+revoir par Arnaud ; la règle du message dicté change un point ouvert de la 0.15.
+
+| Date | Règle | Test |
+|---|---|---|
+| 21/12/2026 | **On cherche des messages dans tous les fils d'un compte, d'un seul appel** (`Chat::findMessages`, `MessageQuery`) : qui parle ; un morceau que le texte contient, ou par lequel il commence, tel qu'écrit (un LIKE dont `%` et `_` sont des lettres, la casse suivant la base) ; les fils hors corbeille (par défaut), à la corbeille ou tous ; des fiches écartées, un fil sans fiche ne l'étant jamais ; une clé des données jointes à la valeur non nulle ; un moment de début compris et de fin exclu ; des identifiants ; un fil ; l'ordre et un nombre au plus. Seuls les fils du compte se lisent, et les messages reviennent sans le contenu de leurs pièces jointes. Le texte d'un message, ce sont ses parties de texte. En mémoire comme dans la base, la réponse est la même. | `InMemoryConversationsTest::testMessagesAreFoundAcrossTheThreadsOfAnAccountByEveryCriterionAsInTheDatabase`, `BundleTest::testMessagesAreFoundInTheDatabaseAcrossTheThreadsOfAnAccountByEveryCriterion` |
+| 21/12/2026 | La table des messages garde à part leur texte à plat, leurs données jointes et le nom de leurs clés, avec un index sur le moment d'écriture ; un message gardé avant se relit comme avant, mais la recherche ne le voit qu'une fois repris (`synapse:conversations:reindex`, ou un changement de ses données). | `BundleTest::testMessagesKeptBeforeTheSearchColumnsAreFoundOnceTheCommandHasTakenThemUp` |
+| 21/12/2026 | **L'application change après coup les données d'un message, de quelque rôle qu'il soit**, réponse du moteur comprise (`Chat::changeData`), par une seule écriture sur sa ligne, sans réécrire son contenu : le message garde sa place, sa date, son texte, ses parties, ses pièces jointes et sa voix ; 64 Kio en JSON au plus ; le modèle ne relit jamais ces données. `ConversationMessage::data()` les rend pour tout rôle (avant : pour les messages posés seulement). | `ChatTest::testTheApplicationChangesTheDataOfAnyMessageAfterwardsAndNothingElseOfItMoves`, `InMemoryConversationsTest::testTheDataOfAMessageChangeAloneAndTheSearchFollowsThemAsInTheDatabase`, `BundleTest::testTheDataOfAMessageChangeInTheDatabaseByASingleWriteOnItsLine` |
+| 21/12/2026 | **Une réponse qui s'écrit n'efface pas les données changées pendant qu'elle se faisait**, ni celles des messages qu'elle reprend après un accord : ce que le modèle ne voit pas (les données, la dictée) se reprend de la ligne gardée. | `ChatTest::testDataChangedWhileAnAnswerIsUnderwayOrWaitsForAGestureStayOnceTheAnswerIsWritten` |
+| 21/12/2026 | **Le message dicté garde qu'il l'a été** (`say`, `sayLater`, `write` avec `dictated` ; la fenêtre et l'API quand le message vient du micro, `spoken`) et le rend (`ConversationMessage::dictated()`, `dictated` dans chaque message de l'API, dont la révision reste 1 : un champ de plus) ; le modèle ne le voit pas. Remplace le point ouvert de la 0.15 « le message de la personne ne garde pas qu'il a été dicté ». | `ChatTest::testADictatedMessageKeepsThatItWasDictatedAndTheModelDoesNotReadIt`, `ChatPagesTest::testAMessageSaidAtTheMicrophoneIsKeptAsDictated`, `ApiTest::testAMessageSaidAtTheMicrophoneComesBackAsDictated` |
+| 21/12/2026 | **L'application écrit le message de la personne sans lancer de réponse** (`Chat::write`), avec son identifiant choisi, sa dictée, ses données et ses fichiers, et le rend sans le contenu de ses pièces jointes ; sous un identifiant déjà gardé, il ne s'écrit pas deux fois. La réponse se demande ensuite à part, au dernier message de la personne (`reply`, `replyLater`) : déjà faite, elle se redonne sans rappeler le modèle ; en attente, elle se suit sans être confiée deux fois. Rien ne s'écrit pendant qu'une réponse se fait ; un geste qui attendait l'accord est refusé, comme quand la personne parle. | `ChatTest::testAPersonsMessageWrittenWithoutAnAnswerWaitsUntilTheApplicationAsksForIt`, `ChatTest::testAMessageWrittenWithoutAnAnswerRefusesTheGestureThatWaited` |
+| 21/12/2026 | **L'application est prévenue de ce qui change sous ce qu'elle a tiré des fils**, par le répartiteur d'événements quand elle en a un : des messages effacés (`MessagesForgotten`, par `forget` et par ce qu'efface une réponse refaite), un fil mis à la corbeille, revenu ou effacé (`ConversationTrashed`, `ConversationRestored`, `ConversationRemoved`, avec ses messages tels qu'ils étaient), des données changées (`MessageDataChanged`, avec les précédentes). Chaque événement part une fois le changement fait, et seulement quand quelque chose a changé. | `ChatTest::testTheApplicationIsToldWhenMessagesAreForgottenAndWhenAThreadIsTrashedRestoredOrRemoved`, `BundleTest::testTheChatTellsTheApplicationsDispatcherWhatChangedInItsThreads` |
+
+Points ouverts, à trancher plus tard :
+
+- La casse suit la base : exacte en PostgreSQL et en mémoire, ignorée par SQLite pour les lettres
+  sans accent (et par MySQL selon sa collation). Une recherche sans casse partout demanderait une
+  colonne de plus.
+- Les messages d'une réponse qui se fait encore se réécrivent à chaque étape gardée, et changent
+  alors d'identifiant : leurs données ne se changent sûrement qu'une fois la réponse finie.
+- L'API du téléphone n'offre pas encore d'écrire sans réponse ni de demander la réponse à part :
+  seul le PHP le fait.
+- La recherche des fils par leurs mots (`search`) ne lit pas les données jointes des messages
+  rangés depuis la 0.20 : elles vivent hors du contenu.
 
 ## Les tables
 

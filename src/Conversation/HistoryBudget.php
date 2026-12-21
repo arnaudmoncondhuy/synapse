@@ -38,7 +38,7 @@ final class HistoryBudget
         $attachments = \is_array($parts) ? \count(array_filter($parts, static fn (mixed $part): bool => \is_array($part) && 'text' !== ($part['type'] ?? null))) : 0;
         $rest = $message->content;
         // Ce qui ne part pas au modèle ne pèse pas : les données de l'application, la voix gardée.
-        unset($rest['parts'], $rest['data'], $rest['voice'], $rest['spoken']);
+        unset($rest['parts'], $rest['data'], $rest['voice'], $rest['spoken'], $rest['dictated']);
 
         return self::tokensOf(MessageCodec::readable($message->role, $message->content).json_encode($rest, \JSON_UNESCAPED_UNICODE)) + $attachments * self::ATTACHMENT;
     }

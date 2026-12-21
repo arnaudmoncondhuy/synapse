@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\ReindexConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
@@ -997,6 +998,12 @@ final class SynapseBundle extends AbstractBundle
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(Conversations::class, $config['conversations']);
 
+        if ('synapse.conversations.doctrine' === $config['conversations']) {
+            $services->set('synapse.command.conversations_reindex', ReindexConversationsCommand::class)
+                ->args([service('synapse.conversations.doctrine')])
+                ->tag('console.command');
+        }
+
         if (isset($offered['read_attachment'])) {
             $services->set('synapse.tool.read_attachment', ReadAttachmentTool::class)
                 ->args([service(Conversations::class), service(RunScope::class), null === $config['referenced_files'] ? null : service($config['referenced_files'])])
@@ -1027,6 +1034,7 @@ final class SynapseBundle extends AbstractBundle
                 null === $config['referenced_files'] ? null : service($config['referenced_files']),
                 null === $config['answer_queue'] ? null : service(AnswerQueue::class),
                 service(ChatPreparation::class)->nullOnInvalid(),
+                service('event_dispatcher')->nullOnInvalid(),
             ]);
 
         if (null !== $config['answer_queue']) {

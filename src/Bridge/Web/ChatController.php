@@ -237,14 +237,15 @@ final readonly class ChatController
 
         $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
         $instructions = $this->setup->instructions($conversation);
+        $dictated = $request->request->getBoolean('spoken');
 
-        if ($request->request->getBoolean('spoken') && $this->voiceOffered()) {
+        if ($dictated && $this->voiceOffered()) {
             $instructions = trim($instructions."\n\n".VoiceLine::INSTRUCTION);
         }
 
         if ($this->chat->answersLater()) {
             try {
-                $queued = $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
+                $queued = $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), dictated: $dictated);
             } catch (AnswerFailed $busy) {
                 return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
             }
@@ -252,7 +253,7 @@ final readonly class ChatController
             return $this->live($this->chat->follow($queued), $conversation);
         }
 
-        $live = $this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
+        $live = $this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), dictated: $dictated);
 
         return $this->live($live, $conversation);
     }

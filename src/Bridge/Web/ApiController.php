@@ -208,17 +208,19 @@ final readonly class ApiController
 
             $instructions = $this->setup->instructions($conversation);
 
-            if (true === ($body['spoken'] ?? null) || '1' === ($body['spoken'] ?? null)) {
+            $dictated = true === ($body['spoken'] ?? null) || '1' === ($body['spoken'] ?? null);
+
+            if ($dictated) {
                 $instructions = trim($instructions."\n\n".VoiceLine::INSTRUCTION);
             }
 
             $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
 
             if ($this->chat->answersLater()) {
-                return $this->live($this->chat->follow($this->later(fn () => $this->chosen(fn (): AnswerRequest => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message)))), $conversation);
+                return $this->live($this->chat->follow($this->later(fn () => $this->chosen(fn (): AnswerRequest => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message, $dictated)))), $conversation);
             }
 
-            return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message), $conversation);
+            return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message, $dictated), $conversation);
         });
     }
 
@@ -512,6 +514,7 @@ final readonly class ApiController
             'spoken' => $bubble->spoken,
             'voice' => null === $bubble->spoken || null === $bubble->id ? null : $this->urls->generate('synapse_api_voice', ['id' => $conversation, 'message' => $bubble->id]),
             'posted' => $bubble->posted,
+            'dictated' => $bubble->dictated,
             'data' => [] === $bubble->data ? null : $bubble->data,
             'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state], $bubble->trace),
             'sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $bubble->sources),

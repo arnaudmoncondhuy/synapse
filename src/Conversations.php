@@ -31,6 +31,27 @@ interface Conversations
     public function message(string $id): ?ConversationMessage;
 
     /**
+     * Les messages de tous les fils d'un compte qui répondent à la recherche, d'un seul appel, sans
+     * le contenu de leurs pièces jointes, rangés comme elle le demande.
+     *
+     * @param string|null $account le compte à qui sont les fils ; nul, les fils sans compte
+     *
+     * @return list<ConversationMessage>
+     */
+    public function findMessages(?string $account, MessageQuery $query): array;
+
+    /**
+     * Remplace les données jointes d'un message — vides, il n'en a plus —, sans le déplacer ni
+     * toucher à son contenu, à ses pièces jointes ni aux autres messages du fil : une réponse peut
+     * s'écrire dans le fil au même moment.
+     *
+     * @param array<mixed> $data
+     *
+     * @return bool faux quand aucun message ne porte cet identifiant
+     */
+    public function replaceData(string $message, array $data): bool;
+
+    /**
      * Les fils d'un compte sur un sujet, du plus récemment actif au plus ancien, hors corbeille.
      *
      * @param string|null $subject la fiche dont ils parlent ; nul, ceux qui ne parlent d'aucune

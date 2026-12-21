@@ -244,6 +244,25 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    CREATE INDEX synapse_held_answer_expires_at ON synapse_held_answer (expires_at);
    ```
 
+   La 0.20 ajoute à `synapse_conversation_message` trois colonnes, toutes nul possible — `text`
+   (le texte à plat, où l'on cherche), `data` (JSON, les données que l'application joint, sorties
+   du contenu) et `data_keys` (le nom de leurs clés) — et l'index
+   `synapse_conversation_message_created_at` sur `created_at` ; sans elles, aucun message ne se lit
+   plus. Pour PostgreSQL :
+
+   ```sql
+   ALTER TABLE synapse_conversation_message ADD text TEXT DEFAULT NULL;
+   ALTER TABLE synapse_conversation_message ADD data JSON DEFAULT NULL;
+   ALTER TABLE synapse_conversation_message ADD data_keys TEXT DEFAULT NULL;
+   CREATE INDEX synapse_conversation_message_created_at ON synapse_conversation_message (created_at);
+   ```
+
+   Les messages déjà gardés se relisent comme avant, mais la recherche dans les fils
+   (`findMessages`) ne les voit qu'une fois repris : lancer une fois, après la migration,
+   `bin/console synapse:conversations:reindex` (sans danger relancée, ou pendant que l'application
+   tourne). Une application qui implémente elle-même `Conversations` lui ajoute `findMessages()` et
+   `replaceData()`.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -873,6 +892,77 @@ $message)` efface un message : celui de la personne, ou celui que l'application 
 une réponse du moteur part entière, avec les appels d'outils qui l'ont faite. Rien ne s'efface
 pendant qu'une réponse se fait ou attend un accord.
 
+### Écrire sans répondre, répondre ensuite
+
+`Chat::write($fil, $dit, $donnees, $dicte, $id)` garde le message de la personne sans lancer de
+réponse — un message arrivé par une autre porte, que l'application range d'abord. `$dit` est un
+texte ou un `UserMessage` avec ses fichiers (`CitedFile`, `ReadFile`, images, PDF) ; il rend le
+`ConversationMessage` gardé, sans le contenu de ses pièces jointes. Sous un identifiant déjà gardé
+dans ce fil, il rend ce message tel qu'il est. Pendant qu'une réponse se fait, il refuse
+(`AnswerFailed`) ; un geste qui attendait l'accord est refusé, comme quand la personne parle.
+
+La réponse se demande ensuite, au dernier message de la personne : `Chat::reply($fil,
+$consigne, $capacites, $outils, $usage)` la donne en direct, `Chat::replyLater(...)` la confie à
+la file et rend l'`AnswerRequest` à suivre. Déjà faite, elle se redonne sans rappeler le modèle ;
+en attente ou en cours, elle se suit sans être confiée deux fois.
+
+### Le message dicté
+
+`say()`, `sayLater()` et `write()` prennent `dictated: true` quand la personne a dicté son message :
+il le garde (`ConversationMessage::dictated()`), sans que le modèle le voie. La fenêtre le pose
+quand le message vient du micro ; l'API du téléphone, quand le corps dit `spoken`, et chaque message
+qu'elle rend dit `dictated`.
+
+### Les données d'un message, changées après coup
+
+`Chat::changeData($fil, $message, $donnees)` remplace les données jointes à un message, de
+quelque rôle qu'il soit — réponse du moteur comprise ; vides, il n'en a plus. Le message ne bouge
+pas : ni sa place, ni sa date, ni son texte, ni ses parties, ni ses pièces jointes, ni sa voix. Une
+seule ligne s'écrit, sans réécrire son contenu : cela marche pendant qu'une réponse se fait dans le
+fil, et la réponse qui s'écrit ensuite ne les efface pas. 64 Kio en JSON au plus ; le modèle ne les
+relit jamais. Il rend faux quand le fil n'a pas ce message. `ConversationMessage::data()` les rend
+pour tout rôle.
+
+### Chercher des messages dans tous les fils
+
+`Chat::findMessages($compte, new MessageQuery(...))` cherche d'un seul appel parmi les messages de
+tous les fils du compte, et les rend sans le contenu de leurs pièces jointes. Chaque critère donné
+restreint la recherche :
+
+```php
+$chat->findMessages($compte, new MessageQuery(
+    role: MessageRole::User,           // qui parle
+    containing: 'pain',                // un morceau du texte, tel qu'écrit
+    startingWith: null,                // ou un morceau par lequel il commence
+    threads: ThreadState::Kept,        // hors corbeille (défaut), Trashed, ou Any
+    excludedSubjects: ['devis:12'],    // les fiches dont les fils sont écartés
+    withData: 'gestures',              // une clé des données jointes, à la valeur non nulle
+    since: $debut, before: $fin,       // écrit à partir de (compris), avant (exclu)
+    ids: null,                         // parmi ces identifiants
+    conversation: null,                // dans ce fil seulement
+    newestFirst: true, limit: 1,       // l'ordre, et le nombre au plus
+));
+```
+
+Le texte d'un message, ce sont ses parties de texte (`ConversationMessage::$text`) : ni le nom de
+ses pièces jointes, ni ce qui en a été lu. Un morceau s'y cherche comme un LIKE dont les jokers ne
+jouent pas (`%` et `_` sont des lettres) ; la casse suit la base — exacte en PostgreSQL comme en
+mémoire. Les messages se rangent par moment d'écriture, puis par fil et par place. Une application
+qui implémente elle-même `Conversations` lui ajoute `findMessages()` et `replaceData()`.
+
+### Ce qui change sous l'application
+
+Avec un répartiteur d'événements (celui de Symfony, `event_dispatcher`, s'il existe), `Chat`
+prévient l'application de ce qui change sous ce qu'elle a tiré des fils, une fois le changement
+fait, et seulement quand quelque chose a changé :
+
+| Événement (`Conversation\…`) | Quand | Ce qu'il porte |
+|---|---|---|
+| `MessagesForgotten` | `forget()`, et ce qu'efface une réponse refaite (`retry`, `retryLater`) | le fil, les messages effacés (`ids()`) |
+| `ConversationTrashed`, `ConversationRestored` | un fil part à la corbeille, en revient | le fil |
+| `ConversationRemoved` | un fil s'efface pour de bon (`remove()`) | le fil et ses messages tels qu'ils étaient |
+| `MessageDataChanged` | `changeData()` | le fil, le message avec ses données nouvelles, les précédentes (`previous`) |
+
 ## La fenêtre de discussion
 
 Le paquet livre aussi la fenêtre où l'on parle à l'assistant, bâtie sur le design system. Elle
@@ -1491,7 +1581,7 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 | Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix, pistes, fichiers admis, fichiers citables |
 | Les fils | `GET /fils?subject=&q=&page=&trash=` | `conversations`, `more` |
 | Le fil principal | `GET /fils/principal` | comme un fil, ouvert au premier appel |
-| Un fil | `GET /fils/<id>` | ses messages (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, données posées), ce qui attend l'accord |
+| Un fil | `GET /fils/<id>` | ses messages (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), ce qui attend l'accord |
 | Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
 | Trancher les gestes | `POST /fils/<id>/decisions` — `{decisions: {<geste>: true}}` | un flux |
 | Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
@@ -1651,6 +1741,7 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : les tâches posées par l'assistant, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure (`--reveil` pour un seul, `--force` sans attendre son heure) ; à lancer à intervalle régulier par le planificateur du serveur. |
+| `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre
 depuis la page des versions : l'historique garde les deux.

@@ -9,7 +9,11 @@ namespace ArnaudMoncondhuy\Synapse;
  *
  * Son contenu est la forme écrite du message : du texte, des pièces jointes, les outils que
  * l'assistant appelle ou ce qu'un outil lui répond. Elle se garde telle quelle et se relit pour
- * reconstruire la conversation.
+ * reconstruire la conversation. Les données que l'application y joint (`data`) sont à elle : le
+ * modèle ne les relit jamais.
+ *
+ * Le texte du message, ses données jointes et le nom de leurs clés se tirent du contenu : la table
+ * des messages les garde à part, pour qu'on cherche dans les fils sans relire chaque contenu.
  */
 final readonly class ConversationMessage
 {
@@ -29,6 +33,26 @@ final readonly class ConversationMessage
     public const int DATA_BYTES = 65_536;
 
     /**
+     * Le texte du message, à plat : les parties de texte d'un message de la personne, une par ligne,
+     * ou le texte d'une réponse ; rien pour la réponse d'un outil. Ses pièces jointes n'y sont pas,
+     * ni ce qui en a été lu.
+     */
+    public string $text;
+
+    /**
+     * Les données jointes, nulles sans elles.
+     *
+     * @var array<mixed>|null
+     */
+    private ?array $attachedData;
+
+    /**
+     * Le nom des clés des données jointes dont la valeur n'est pas nulle, en liste JSON ; nul sans
+     * elles.
+     */
+    public ?string $dataKeys;
+
+    /**
      * @param int                  $position la place du message dans le fil, à partir de 0
      * @param array<string, mixed> $content
      */
@@ -43,6 +67,29 @@ final readonly class ConversationMessage
         if ($position < 0) {
             throw new \InvalidArgumentException('La place d\'un message dans le fil commence à 0.');
         }
+
+        $this->text = self::textOf($role, $content);
+        $data = $content['data'] ?? null;
+        $this->attachedData = \is_array($data) && [] !== $data ? $data : null;
+        $keys = array_map(strval(...), array_keys(array_filter($this->attachedData ?? [], static fn (mixed $value): bool => null !== $value)));
+        $this->dataKeys = [] === $keys ? null : (string) json_encode($keys, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * Le texte d'un message de ce rôle, tiré de son contenu ({@see $text}).
+     *
+     * @param array<string, mixed> $content
+     */
+    public static function textOf(MessageRole $role, array $content): string
+    {
+        return match ($role) {
+            MessageRole::User => implode("\n", array_filter(array_map(
+                static fn (mixed $part): string => \is_array($part) && 'text' === ($part['type'] ?? null) && \is_string($part['text'] ?? null) ? $part['text'] : '',
+                \is_array($content['parts'] ?? null) ? array_values($content['parts']) : [],
+            ), static fn (string $text): bool => '' !== $text)),
+            MessageRole::Assistant => \is_string($content['text'] ?? null) ? $content['text'] : '',
+            MessageRole::Tool => '',
+        };
     }
 
     /**
@@ -125,15 +172,35 @@ final readonly class ConversationMessage
     }
 
     /**
-     * Les données que l'application a jointes au message qu'elle a écrit ; vide sans elles.
+     * Les données que l'application a jointes au message, de quelque rôle qu'il soit ; vide sans
+     * elles.
      *
      * @return array<mixed>
      */
     public function data(): array
     {
-        $data = $this->posted() ? ($this->content['data'] ?? null) : null;
+        return $this->attachedData ?? [];
+    }
 
-        return \is_array($data) ? $data : [];
+    /**
+     * Si la personne a dicté ce message : sa voix, écrite par son appareil.
+     */
+    public function dictated(): bool
+    {
+        return MessageRole::User === $this->role && true === ($this->content['dictated'] ?? null);
+    }
+
+    /**
+     * Le même message, avec ces données jointes à la place des siennes ; vides, il n'en a plus.
+     *
+     * @param array<mixed> $data
+     */
+    public function withData(array $data): self
+    {
+        $content = $this->content;
+        unset($content['data']);
+
+        return $this->withContent([] === $data ? $content : ['data' => $data] + $content);
     }
 
     /**

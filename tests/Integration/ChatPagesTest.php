@@ -262,6 +262,16 @@ final class ChatPagesTest extends TestCase
         self::assertCount(2, $this->chat()->messages($kept));
     }
 
+    public function testAMessageSaidAtTheMicrophoneIsKeptAsDictated(): void
+    {
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Rappelle-moi le pain', 'spoken' => '1']);
+        self::assertSame(200, $this->statusCode());
+        $kept = $this->chat()->find((string) $this->browser->getResponse()->headers->get('Synapse-Conversation'), 'anne') ?? throw new \LogicException();
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'conversation' => $kept->id, 'message' => 'Merci']);
+        self::assertSame([true, false, false, false], array_map(static fn (ConversationMessage $message): bool => $message->dictated(), $this->chat()->messages($kept)));
+    }
+
     public function testWithAnAnswerQueueTheWindowKeepsTheMessageHandsTheAnswerOverAndFollowsTheThreadLive(): void
     {
         $this->kernel->shutdown();

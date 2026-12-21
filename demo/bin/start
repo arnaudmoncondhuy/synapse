@@ -16,6 +16,7 @@ if [ ! -f var/demo.sqlite ]; then
     fi
 else
     php bin/console doctrine:schema:update --force --quiet
+    php bin/console synapse:conversations:reindex --quiet
 fi
 
 [ -d assets/vendor ] || php bin/console importmap:install

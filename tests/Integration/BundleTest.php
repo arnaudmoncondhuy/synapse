@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
@@ -45,12 +46,16 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
+use Doctrine\DBAL\Schema\Index;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\ORM\Tools\SchemaValidator;
@@ -524,6 +529,90 @@ final class BundleTest extends TestCase
         $kept->add(new Conversation('0193a1e0-0000-7000-8000-000000000105', 'compte-1', null, 'chat', 'À côté aussi', $now, $now));
         $kept->update($thread->trashed($now));
         self::assertNull($kept->main('compte-1'), 'à la corbeille, il n\'est plus le fil principal');
+    }
+
+    public function testMessagesAreFoundInTheDatabaseAcrossTheThreadsOfAnAccountByEveryCriterion(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        MessageSearchScenario::fill($kept);
+
+        MessageSearchScenario::search($kept);
+
+        $written = $connection->fetchAssociative('SELECT content, text, data, data_keys FROM '.DoctrineConversations::MESSAGES.' WHERE id = ?', [MessageSearchScenario::NOTED]);
+        self::assertIsArray($written);
+        self::assertSame('C\'est noté : « pain » à acheter.', $written['text'], 'le texte se garde à plat, tel qu\'écrit');
+        self::assertStringNotContainsString('gestures', (string) $written['content'], 'les données vivent hors du contenu');
+        self::assertSame('["gestures"]', $written['data_keys']);
+        $indexes = array_map(static fn (Index $index): string => $index->getObjectName()->getIdentifier()->getValue(), $connection->createSchemaManager()->introspectTableIndexesByUnquotedName(DoctrineConversations::MESSAGES));
+        self::assertContains('synapse_conversation_message_created_at', $indexes, 'la recherche par moment a son index');
+    }
+
+    public function testTheDataOfAMessageChangeInTheDatabaseByASingleWriteOnItsLine(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        MessageSearchScenario::fill($kept);
+        $content = $connection->fetchOne('SELECT content FROM '.DoctrineConversations::MESSAGES.' WHERE id = ?', [MessageSearchScenario::PAIN]);
+
+        MessageSearchScenario::change($kept);
+
+        self::assertSame($content, $connection->fetchOne('SELECT content FROM '.DoctrineConversations::MESSAGES.' WHERE id = ?', [MessageSearchScenario::PAIN]), 'le contenu ne se réécrit pas');
+        self::assertFalse($kept->replaceData('pas-un-uuid', ['report' => 'x']));
+    }
+
+    public function testMessagesKeptBeforeTheSearchColumnsAreFoundOnceTheCommandHasTakenThemUp(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        $now = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $thread = '0193a1e0-0000-7000-8000-000000000201';
+        $kept->add(new Conversation($thread, 'compte-1', null, 'chat', 'Ancien', $now, $now));
+        $rows = [
+            ['0193a1e0-0000-7000-8000-000000000202', 0, 'user', ['parts' => [['type' => 'text', 'text' => 'Rappelle-moi le café']]]],
+            ['0193a1e0-0000-7000-8000-000000000203', 1, 'assistant', ['text' => 'Noté.', 'calls' => [], 'posted' => true, 'data' => ['gestures' => [['label' => 'Noté : café']]]]],
+            ['0193a1e0-0000-7000-8000-000000000204', 2, 'assistant', ['text' => 'Et le thé ?', 'calls' => [], 'data' => ['report' => 'Rien']]],
+        ];
+
+        foreach ($rows as [$id, $position, $role, $content]) {
+            $connection->insert(DoctrineConversations::MESSAGES, ['id' => $id, 'conversation' => $thread, 'position' => $position, 'role' => $role, 'content' => $content, 'created_at' => $now], ['position' => Types::INTEGER, 'content' => Types::JSON, 'created_at' => Types::DATETIME_IMMUTABLE]);
+        }
+
+        $found = static fn (MessageQuery $query): array => array_map(static fn (ConversationMessage $message): string => $message->id, $kept->findMessages('compte-1', $query));
+        $read = static fn (string $id): ConversationMessage => $kept->message($id) ?? throw new \LogicException();
+
+        self::assertSame(['gestures' => [['label' => 'Noté : café']]], $read($rows[1][0])->data(), 'un message ancien se relit avec ses données');
+        self::assertSame([], $found(new MessageQuery(containing: 'café')), 'mais la recherche ne le voit pas encore');
+
+        self::assertTrue($kept->replaceData($rows[2][0], ['report' => 'Tout va bien']), 'changer ses données le reprend');
+        self::assertSame(['report' => 'Tout va bien'], $read($rows[2][0])->data());
+
+        $command = $this->command('synapse:conversations:reindex');
+        self::assertSame(Command::SUCCESS, $command->execute([]));
+        self::assertStringContainsString('2 message(s)', $command->getDisplay());
+        self::assertSame([$rows[0][0]], $found(new MessageQuery(containing: 'café')));
+        self::assertSame([$rows[1][0]], $found(new MessageQuery(withData: 'gestures')));
+        self::assertSame(['gestures' => [['label' => 'Noté : café']]], $read($rows[1][0])->data());
+        self::assertTrue($read($rows[1][0])->posted());
+        self::assertStringNotContainsString('gestures', (string) $connection->fetchOne('SELECT content FROM '.DoctrineConversations::MESSAGES.' WHERE id = ?', [$rows[1][0]]));
+
+        self::assertSame(Command::SUCCESS, $command->execute([]));
+        self::assertStringContainsString('déjà rangés', $command->getDisplay(), 'relancée, elle ne refait rien');
+    }
+
+    public function testTheChatTellsTheApplicationsDispatcherWhatChangedInItsThreads(): void
+    {
+        $this->boot();
+        $chat = $this->service('test.chat', Chat::class);
+        $heard = $this->service('test.heard_events', HeardEvents::class);
+
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $said = $chat->write($thread, 'Bonjour', ['report' => 'Rien']);
+        $chat->changeData($thread, $said->id, ['report' => 'Tout']);
+        $chat->trash($thread);
+
+        self::assertSame(['MessageDataChanged', 'ConversationTrashed'], $heard->names());
+        self::assertSame(['report' => 'Tout'], $chat->message($thread, $said->id)?->data());
     }
 
     public function testAWaitingAnswerIsKeptInTheDatabaseAsItWasWritten(): void

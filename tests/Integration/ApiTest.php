@@ -174,6 +174,17 @@ final class ApiTest extends TestCase
         self::assertSame([200, 'RIFF-son', 'audio/wav'], [$this->code(), $this->browser->getInternalResponse()->getContent(), $this->browser->getResponse()->headers->get('Content-Type')], 'la voix gardée se relit');
     }
 
+    public function testAMessageSaidAtTheMicrophoneComesBackAsDictated(): void
+    {
+        $this->post('/api/assistant/fils', ['message' => 'Rappelle-moi le pain', 'spoken' => true]);
+        self::assertSame(200, $this->code());
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+        $this->post('/api/assistant/fils', ['conversation' => $id, 'message' => 'Merci']);
+
+        $this->get('/api/assistant/fils/'.$id);
+        self::assertSame([['user', true], ['assistant', false], ['user', false], ['assistant', false]], array_map(static fn (array $message): array => [$message['role'], $message['dictated']], $this->json()['messages']));
+    }
+
     public function testABodyThatIsNotJsonIsRefusedInASentence(): void
     {
         $this->browser->request('POST', '/api/assistant/fils', server: ['HTTP_SYNAPSE_CONTRACT' => '1', 'CONTENT_TYPE' => 'application/json'], content: 'pas du json');

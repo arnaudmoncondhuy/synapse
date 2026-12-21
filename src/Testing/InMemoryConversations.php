@@ -8,9 +8,11 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\MessageQuery;
 
 /**
- * Des conversations gardées en mémoire, pour les tests d'une application.
+ * Des conversations gardées en mémoire, pour les tests d'une application. Un morceau de texte s'y
+ * cherche à la lettre près, comme LIKE en PostgreSQL.
  */
 final class InMemoryConversations implements Conversations
 {
@@ -62,6 +64,40 @@ final class InMemoryConversations implements Conversations
         return null;
     }
 
+    public function findMessages(?string $account, MessageQuery $query): array
+    {
+        $found = [];
+
+        foreach ($this->conversations as $conversation) {
+            if ($conversation->account !== $account) {
+                continue;
+            }
+
+            foreach ($this->messages[$conversation->id] ?? [] as $message) {
+                if ($query->matches($message, $conversation)) {
+                    $found[] = self::withoutFiles($message);
+                }
+            }
+        }
+
+        return $query->ordered($found);
+    }
+
+    public function replaceData(string $message, array $data): bool
+    {
+        foreach ($this->messages as $conversation => $messages) {
+            foreach ($messages as $position => $kept) {
+                if ($kept->id === $message) {
+                    $this->messages[$conversation][$position] = $kept->withData($data);
+
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array
     {
         $found = array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && null === $conversation->trashedAt && $conversation->subject === $subject);
@@ -79,7 +115,7 @@ final class InMemoryConversations implements Conversations
             $kept,
             fn (Conversation $conversation): bool => '' === $words
                 || str_contains(mb_strtolower($conversation->title), $words)
-                || [] !== array_filter($this->messages[$conversation->id] ?? [], static fn (ConversationMessage $message): bool => str_contains(mb_strtolower((string) json_encode($message->content, \JSON_UNESCAPED_UNICODE)), $words)),
+                || [] !== array_filter($this->messages[$conversation->id] ?? [], static fn (ConversationMessage $message): bool => str_contains(mb_strtolower((string) json_encode($message->withData([])->content, \JSON_UNESCAPED_UNICODE)), $words)),
         );
 
         return \array_slice(array_values($found), $offset, $limit);

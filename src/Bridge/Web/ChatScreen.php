@@ -359,7 +359,7 @@ final readonly class ChatScreen
             }
 
             $bubbles[] = MessageRole::User === $message->role
-                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text, id: $message->id)
+                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text, id: $message->id, data: $message->data(), dictated: $message->dictated())
                 : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))), id: $message->id, spoken: $message->spoken(), posted: $message->posted(), data: $message->data());
             $trace = [];
             $choices = [];
@@ -369,7 +369,7 @@ final readonly class ChatScreen
         // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.
         foreach ($bubbles as $index => $bubble) {
             if ([] !== $bubble->choices && $index !== \count($bubbles) - 1) {
-                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text, sources: $bubble->sources, id: $bubble->id, spoken: $bubble->spoken, posted: $bubble->posted, data: $bubble->data);
+                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text, sources: $bubble->sources, id: $bubble->id, spoken: $bubble->spoken, posted: $bubble->posted, data: $bubble->data, dictated: $bubble->dictated);
             }
         }
 

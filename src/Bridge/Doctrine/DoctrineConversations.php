@@ -8,7 +8,9 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\ThreadState;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
@@ -19,6 +21,13 @@ use Doctrine\DBAL\Types\Types;
  *
  * Le contenu des pièces jointes se range dans sa propre table : le message n'en garde que le nom
  * et le type, et le fil se dessine sans lire un seul fichier.
+ *
+ * Chaque message garde à côté de son contenu son texte à plat (colonne `text`), les données que
+ * l'application y joint (`data`, hors du contenu) et le nom de leurs clés (`data_keys`) : un
+ * morceau de texte se cherche par LIKE — le contenu, en JSON, écrit une lettre accentuée
+ * « \u00e9 » —, et les données changent sans que le contenu se réécrive. Un message gardé avant
+ * ces colonnes a un texte nul et ses données dans son contenu, jusqu'à ce que {@see reindex()} le
+ * reprenne.
  */
 final readonly class DoctrineConversations implements Conversations
 {
@@ -27,6 +36,11 @@ final readonly class DoctrineConversations implements Conversations
     public const string MESSAGES = 'synapse_conversation_message';
 
     public const string ATTACHMENTS = 'synapse_conversation_attachment';
+
+    /** Les colonnes d'un message qui le redonnent, pièces jointes exceptées. */
+    private const array MESSAGE_COLUMNS = ['id', 'conversation', 'position', 'role', 'content', 'created_at', 'text', 'data'];
+
+    private const string UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
 
     private const array TYPES = [
         'created_at' => Types::DATETIME_IMMUTABLE,
@@ -79,13 +93,167 @@ final readonly class DoctrineConversations implements Conversations
     public function message(string $id): ?ConversationMessage
     {
         $row = $this->connection->createQueryBuilder()
-            ->select('id', 'conversation', 'position', 'role', 'content', 'created_at')
+            ->select(...self::MESSAGE_COLUMNS)
             ->from(self::MESSAGES)
             ->where('id = :id')
             ->setParameter('id', $id)
             ->fetchAssociative();
 
         return false === $row ? null : $this->row($row);
+    }
+
+    public function findMessages(?string $account, MessageQuery $query): array
+    {
+        $ids = null === $query->ids ? null : array_values(array_map(strtolower(...), array_filter($query->ids, static fn (string $id): bool => 1 === preg_match(self::UUID, $id))));
+
+        // Un identifiant qui n'est pas un UUID ne désigne aucun message : PostgreSQL le refuserait.
+        if ([] === $ids || (null !== $query->conversation && 1 !== preg_match(self::UUID, $query->conversation))) {
+            return [];
+        }
+
+        $select = $this->connection->createQueryBuilder()
+            ->select(...array_map(static fn (string $column): string => 'm.'.$column, self::MESSAGE_COLUMNS))
+            ->from(self::MESSAGES, 'm')
+            ->innerJoin('m', self::TABLE, 'c', 'c.id = m.conversation');
+
+        if (null === $account) {
+            $select->where('c.account IS NULL');
+        } else {
+            $select->where('c.account = :account')->setParameter('account', $account);
+        }
+
+        if (ThreadState::Kept === $query->threads) {
+            $select->andWhere('c.trashed_at IS NULL');
+        } elseif (ThreadState::Trashed === $query->threads) {
+            $select->andWhere('c.trashed_at IS NOT NULL');
+        }
+
+        if ([] !== $query->excludedSubjects) {
+            $select->andWhere('(c.subject IS NULL OR c.subject NOT IN (:excluded))')->setParameter('excluded', $query->excludedSubjects, ArrayParameterType::STRING);
+        }
+
+        if (null !== $query->role) {
+            $select->andWhere('m.role = :role')->setParameter('role', $query->role->value);
+        }
+
+        if (null !== $query->containing) {
+            $select->andWhere("m.text LIKE :containing ESCAPE '!'")->setParameter('containing', '%'.self::likeless($query->containing).'%');
+        }
+
+        if (null !== $query->startingWith) {
+            $select->andWhere("m.text LIKE :starting ESCAPE '!'")->setParameter('starting', self::likeless($query->startingWith).'%');
+        }
+
+        if (null !== $query->withData) {
+            // Les clés se gardent en liste JSON : une clé se cherche avec ses guillemets.
+            $select->andWhere("m.data_keys LIKE :key ESCAPE '!'")->setParameter('key', '%'.self::likeless((string) json_encode($query->withData, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES)).'%');
+        }
+
+        if (null !== $query->since) {
+            $select->andWhere('m.created_at >= :since')->setParameter('since', $query->since, Types::DATETIME_IMMUTABLE);
+        }
+
+        if (null !== $query->before) {
+            $select->andWhere('m.created_at < :before')->setParameter('before', $query->before, Types::DATETIME_IMMUTABLE);
+        }
+
+        if (null !== $ids) {
+            $select->andWhere('m.id IN (:ids)')->setParameter('ids', $ids, ArrayParameterType::STRING);
+        }
+
+        if (null !== $query->conversation) {
+            $select->andWhere('m.conversation = :conversation')->setParameter('conversation', strtolower($query->conversation));
+        }
+
+        $order = $query->newestFirst ? 'DESC' : 'ASC';
+        $select->orderBy('m.created_at', $order)->addOrderBy('m.conversation', $order)->addOrderBy('m.position', $order);
+
+        if (null !== $query->limit) {
+            $select->setMaxResults($query->limit);
+        }
+
+        return array_values(array_map($this->row(...), $select->fetchAllAssociative()));
+    }
+
+    public function replaceData(string $message, array $data): bool
+    {
+        if (1 !== preg_match(self::UUID, $message)) {
+            return false;
+        }
+
+        $row = $this->connection->createQueryBuilder()
+            ->select(...self::MESSAGE_COLUMNS)
+            ->from(self::MESSAGES)
+            ->where('id = :id')
+            ->setParameter('id', $message)
+            ->fetchAssociative();
+
+        if (false === $row) {
+            return false;
+        }
+
+        $changed = $this->row($row)->withData($data);
+
+        // Gardé avant que ses données vivent à part, le message est repris d'abord : texte à plat,
+        // contenu sans ses données. Une reprise faite ailleurs entre-temps laisse la suite écrire.
+        if (null === $row['text'] && 1 === $this->upgrade($changed)) {
+            return true;
+        }
+
+        $this->connection->executeStatement(
+            'UPDATE '.self::MESSAGES.' SET data = ?, data_keys = ? WHERE id = ?',
+            [[] === $changed->data() ? null : $changed->data(), $changed->dataKeys, $changed->id],
+            [Types::JSON, Types::TEXT, Types::GUID],
+        );
+
+        return true;
+    }
+
+    /**
+     * Range à plat le texte et les données jointes des messages gardés avant que la table les garde
+     * à part, pour qu'on y cherche. Sans danger quand rien ne reste à reprendre, ou qu'une réponse
+     * s'écrit au même moment.
+     *
+     * @param int $batch le nombre de messages repris à chaque passage
+     *
+     * @return int le nombre de messages repris
+     */
+    public function reindex(int $batch = 500): int
+    {
+        $done = 0;
+
+        do {
+            $rows = $this->connection->createQueryBuilder()
+                ->select(...self::MESSAGE_COLUMNS)
+                ->from(self::MESSAGES)
+                ->where('text IS NULL')
+                ->orderBy('id', 'ASC')
+                ->setMaxResults(max(1, $batch))
+                ->fetchAllAssociative();
+
+            foreach ($rows as $row) {
+                $done += $this->upgrade($this->row($row));
+            }
+        } while (\count($rows) >= max(1, $batch));
+
+        return $done;
+    }
+
+    /**
+     * Écrit le texte à plat d'un message gardé avant lui, ses données à part de son contenu.
+     *
+     * @return int 1 quand il a été repris ici, 0 quand une autre reprise l'a fait avant
+     */
+    private function upgrade(ConversationMessage $message): int
+    {
+        $content = $message->content;
+        unset($content['data']);
+
+        return (int) $this->connection->executeStatement(
+            'UPDATE '.self::MESSAGES.' SET content = ?, text = ?, data = ?, data_keys = ? WHERE id = ? AND text IS NULL',
+            [$content, $message->text, [] === $message->data() ? null : $message->data(), $message->dataKeys, $message->id],
+            [Types::JSON, Types::TEXT, Types::JSON, Types::TEXT, Types::GUID],
+        );
     }
 
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array
@@ -146,7 +314,7 @@ final readonly class DoctrineConversations implements Conversations
     public function messages(string $conversation, int $from = 0, bool $files = true): array
     {
         $rows = $this->connection->createQueryBuilder()
-            ->select('id', 'conversation', 'position', 'role', 'content', 'created_at')
+            ->select(...self::MESSAGE_COLUMNS)
             ->from(self::MESSAGES)
             ->where('conversation = :conversation')
             ->andWhere('position >= :from')
@@ -188,6 +356,7 @@ final readonly class DoctrineConversations implements Conversations
 
             foreach ($messages as $message) {
                 $content = $message->content;
+                unset($content['data']);
 
                 if ([] !== $message->files()) {
                     $parts = $message->parts();
@@ -233,7 +402,10 @@ final readonly class DoctrineConversations implements Conversations
                     'role' => $message->role->value,
                     'content' => $content,
                     'created_at' => $message->createdAt,
-                ], ['position' => Types::INTEGER, 'content' => Types::JSON, 'created_at' => Types::DATETIME_IMMUTABLE]);
+                    'text' => $message->text,
+                    'data' => [] === $message->data() ? null : $message->data(),
+                    'data_keys' => $message->dataKeys,
+                ], ['position' => Types::INTEGER, 'content' => Types::JSON, 'created_at' => Types::DATETIME_IMMUTABLE, 'text' => Types::TEXT, 'data' => Types::JSON, 'data_keys' => Types::TEXT]);
             }
         });
     }
@@ -252,11 +424,22 @@ final readonly class DoctrineConversations implements Conversations
      */
     private function row(array $row): ConversationMessage
     {
-        $content = $this->connection->convertToPHPValue($row['content'], Types::JSON);
+        $content = self::map($this->connection->convertToPHPValue($row['content'], Types::JSON));
         $createdAt = $this->connection->convertToPHPValue($row['created_at'], Types::DATETIME_IMMUTABLE);
         \assert($createdAt instanceof \DateTimeImmutable);
 
-        return new ConversationMessage((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), self::map($content), $createdAt);
+        // Un message au texte à plat garde ses données à part ; un message plus ancien, dans son
+        // contenu.
+        if (null !== $row['text']) {
+            unset($content['data']);
+            $data = null === $row['data'] ? null : $this->connection->convertToPHPValue($row['data'], Types::JSON);
+
+            if (\is_array($data) && [] !== $data) {
+                $content['data'] = $data;
+            }
+        }
+
+        return new ConversationMessage((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), $content, $createdAt);
     }
 
     /**
