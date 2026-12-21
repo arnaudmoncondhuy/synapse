@@ -181,9 +181,9 @@ final readonly class Assistant
 
         $original = self::withoutToolExchanges($messages);
         $system = $original->getSystemMessage()?->getContent();
-        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $tools, $this->features, $context)->getTools());
+        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $this->toolsFor($capabilities, $tools), $this->features, $context)->getTools());
 
-        if (\in_array(Capability::WebSearch, $capabilities, true)) {
+        if (\in_array(Capability::WebSearch, $this->capabilitiesFor($capabilities), true)) {
             $abilities[] = '- la recherche sur internet';
         }
 
@@ -220,7 +220,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $paused->tools, $this->features, $paused->context);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -246,6 +246,62 @@ final readonly class Assistant
         }
 
         return yield from $this->run(new Answer(Ending::Answered, null, $messages, $paused->asked, $paused->purpose, $paused->context, [], $made, null, $paused->capabilities, $paused->tools), $live);
+    }
+
+    /**
+     * Si l'application offre l'outil qui demande une recherche ({@see WebResearch::TOOL}) : la
+     * réponse cherche alors par lui, et jamais d'elle-même.
+     */
+    private function searchesByTool(): bool
+    {
+        foreach ($this->tools->getTools() as $tool) {
+            if (WebResearch::TOOL === $tool->getName()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Ce que le fournisseur fait lui-même pendant la réponse : tout ce qu'elle demande, sauf la
+     * recherche sur internet quand l'outil de recherche la remplace. Le fil, la consigne et ce que
+     * la réponse sait de la personne ne partent ainsi jamais dans un appel qui cherche.
+     *
+     * @param list<Capability> $capabilities
+     *
+     * @return list<Capability>
+     */
+    private function capabilitiesFor(array $capabilities): array
+    {
+        if (!\in_array(Capability::WebSearch, $capabilities, true) || !$this->searchesByTool()) {
+            return $capabilities;
+        }
+
+        return array_values(array_filter($capabilities, static fn (Capability $capability): bool => Capability::WebSearch !== $capability));
+    }
+
+    /**
+     * Les outils permis à la réponse : l'outil de recherche seulement quand elle peut chercher.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return list<string>|null
+     */
+    private function toolsFor(array $capabilities, ?array $tools): ?array
+    {
+        if (!$this->searchesByTool()) {
+            return $tools;
+        }
+
+        if (\in_array(Capability::WebSearch, $capabilities, true)) {
+            return null === $tools ? null : array_values(array_unique([...$tools, WebResearch::TOOL]));
+        }
+
+        $all = $tools ?? array_map(static fn (Tool $tool): string => $tool->getName(), $this->tools->getTools());
+
+        return array_values(array_diff($all, [WebResearch::TOOL]));
     }
 
     /**
@@ -281,12 +337,12 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $request->tools, $this->features, $request->context);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context);
 
         if (self::readOutside($request)) {
             $toolbox->readOutside();
         }
-        $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $request->capabilities, $settings->answerCeilingFor($request->purpose), $live);
+        $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $this->capabilitiesFor($request->capabilities), $settings->answerCeilingFor($request->purpose), $live);
         // Les allers-retours déjà faits par la réponse, avant une reprise ou une relance, se
         // décomptent de ceux qui lui sont permis.
         $rounds = max(0, $settings->roundsFor($request->purpose) - self::roundsMade($request));

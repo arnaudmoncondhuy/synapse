@@ -101,6 +101,18 @@ final readonly class Gateway
      */
     public const string ANSWERED_BY = 'synapse_model';
 
+    /** La clé des métadonnées d'une réponse entière où la porte écrit les recherches sur internet faites (`list<string>`). */
+    public const string SEARCHED = 'synapse_searched';
+
+    /** La clé des métadonnées d'une réponse entière où la porte écrit les pages trouvées en cherchant (`list<WebSource>`). */
+    public const string FOUND = 'synapse_found';
+
+    /**
+     * L'option d'un appel qui borne ses recherches sur internet, quand le fournisseur sait les
+     * compter (Claude) ; un autre cherche à son idée.
+     */
+    public const string MAX_SEARCHES = 'synapse_max_searches';
+
     /** Les outils du fournisseur qui cherchent sur internet, sous leur nom chez Gemini et chez Claude. */
     private const array SEARCH_TOOLS = ['google_search', 'web_search'];
 
@@ -153,8 +165,11 @@ final readonly class Gateway
 
             $usage = $result->getMetadata()->get('token_usage');
             $call->draft->result = $result;
-            $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, self::rawData($deferred));
+            $raw = self::rawData($deferred);
+            $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, $raw);
             $result->getMetadata()->add(self::ANSWERED_BY, $call->route->model);
+            $result->getMetadata()->add(self::SEARCHED, FamilyDialect::queries($call->route->family, $raw));
+            $result->getMetadata()->add(self::FOUND, FamilyDialect::sources($call->route->family, $raw));
 
             return $result;
         });
@@ -701,7 +716,7 @@ final readonly class Gateway
 
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
-            $final = $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options));
+            $final = self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options)));
             $this->tracer?->begin($call->draft, $prepared, $final);
 
             return $platform->invoke($route->model, $prepared, $final);
@@ -747,6 +762,23 @@ final readonly class Gateway
         }
 
         $this->logger->warning('L\'usage {purpose} part sans chercher sur internet : ce que porte l\'appel n\'est pas fait que de mots publics.', ['purpose' => $call->purpose->value]);
+
+        return $final;
+    }
+
+    /**
+     * @param array<string, mixed> $final
+     *
+     * @return array<string, mixed>
+     */
+    private static function withSearchBound(Family $family, array $final): array
+    {
+        $max = $final[self::MAX_SEARCHES] ?? null;
+        unset($final[self::MAX_SEARCHES]);
+
+        if (\is_int($max) && $max > 0 && Family::Claude === $family && true === ($final['server_tools']['web_search'] ?? null)) {
+            $final['server_tools']['web_search'] = ['max_uses' => $max];
+        }
 
         return $final;
     }

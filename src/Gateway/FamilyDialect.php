@@ -213,6 +213,41 @@ final class FamilyDialect
     }
 
     /**
+     * Les recherches sur internet que le fournisseur a lancées, quand il les nomme : Claude dans
+     * ses appels à son outil de recherche, Gemini dans ce qui fonde sa réponse. Sans double.
+     *
+     * @param array<mixed>|null $raw la réponse brute entière
+     *
+     * @return list<string>
+     */
+    public static function queries(Family $family, ?array $raw): array
+    {
+        $queries = [];
+
+        if (Family::Claude === $family) {
+            foreach (\is_array($raw['content'] ?? null) ? $raw['content'] : [] as $block) {
+                if (\is_array($block) && 'server_tool_use' === ($block['type'] ?? null) && 'web_search' === ($block['name'] ?? null) && \is_string($block['input']['query'] ?? null)) {
+                    $queries[] = $block['input']['query'];
+                }
+            }
+        }
+
+        if (Family::Gemini === $family) {
+            foreach (\is_array($raw['candidates'] ?? null) ? $raw['candidates'] : [] as $candidate) {
+                $found = \is_array($candidate) && \is_array($candidate['groundingMetadata'] ?? null) && \is_array($candidate['groundingMetadata']['webSearchQueries'] ?? null) ? $candidate['groundingMetadata']['webSearchQueries'] : [];
+
+                foreach ($found as $query) {
+                    if (\is_string($query)) {
+                        $queries[] = $query;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_map(trim(...), $queries), static fn (string $query): bool => '' !== $query)));
+    }
+
+    /**
      * Les pages que le fournisseur a trouvées en cherchant, quand il les nomme : Claude dans le
      * résultat de sa recherche, Gemini dans les morceaux qui fondent sa réponse. Seules les
      * adresses sûres restent.

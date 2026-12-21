@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
+use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
@@ -86,6 +87,7 @@ use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\RememberTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\Tool\ScheduleTaskTool;
+use ArnaudMoncondhuy\Synapse\Tool\SearchWebTool;
 use ArnaudMoncondhuy\Synapse\Tool\WorkingHours;
 use League\Bundle\OAuth2ServerBundle\Event\AuthorizationRequestResolveEvent;
 use League\Bundle\OAuth2ServerBundle\Manager\ClientManagerInterface;
@@ -138,7 +140,7 @@ final class SynapseBundle extends AbstractBundle
     public const string VERTEX_PLATFORM = 'synapse.platform.vertexai';
 
     /** Les outils du paquet qu'une application peut proposer au modèle. */
-    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task'];
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web'];
 
     public const string HELPER_TAG = 'synapse.helper';
 
@@ -299,6 +301,10 @@ final class SynapseBundle extends AbstractBundle
                     ->info('La valeur de l\'usage qui dessine les images, dont le rôle est « image », pour l\'outil generate_image.')
                     ->defaultNull()
                 ->end()
+                ->scalarNode('research_purpose')
+                    ->info('La valeur de l\'usage qui cherche sur internet pour l\'outil search_web, d\'un rôle de texte (rapide, courant, puissant).')
+                    ->defaultNull()
+                ->end()
                 ->arrayNode('chat')
                     ->info('La fenêtre de discussion : ses pages et les éléments que les gabarits posent.')
                     ->addDefaultsIfNotSet()
@@ -429,11 +435,11 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose'])];
+        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose']), ...self::researchPurposeFaults($config['purposes'], $config['research_purpose'])];
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
@@ -443,7 +449,7 @@ final class SynapseBundle extends AbstractBundle
             throw new InvalidConfigurationException(\sprintf('synapse.tasks.purpose nomme l\'usage « %s », que %s ne déclare pas.', $config['tasks']['purpose'], $config['purposes']));
         }
 
-        $missing = self::commonToolFaults($config['common_tools'], $config['guides'], $config['image_purpose']);
+        $missing = self::commonToolFaults($config['common_tools'], $config['guides'], $config['image_purpose'], $config['research_purpose']);
 
         if ([] !== $missing) {
             throw new InvalidConfigurationException("Un outil commun demandé sous synapse.common_tools n'a pas ce qu'il lui faut :\n  - ".implode("\n  - ", $missing));
@@ -538,6 +544,9 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set(FoundSources::class)->tag('kernel.reset', ['method' => 'reset']);
         $services->set(CallPatience::class);
+        $services->set(WebResearch::class)
+            ->public()
+            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid()]);
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
@@ -706,7 +715,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -801,6 +810,18 @@ final class SynapseBundle extends AbstractBundle
             $services->set('synapse.tool.find_free_slots', FindFreeSlotsTool::class)
                 ->args([service(BusyTimes::class), service('synapse.working_hours'), $clock])
                 ->tag(self::TOOL_TAG);
+        }
+
+        if (isset($offered['search_web']) && null !== $config['research_purpose']) {
+            $services->set('synapse.tool.search_web', SearchWebTool::class)
+                ->args([
+                    service(WebResearch::class),
+                    inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['research_purpose']]),
+                    service(RunScope::class),
+                    service('logger')->nullOnInvalid(),
+                ])
+                ->tag(self::TOOL_TAG)
+                ->tag('monolog.logger', ['channel' => 'synapse']);
         }
 
         if (isset($offered['generate_image']) && null !== $config['image_purpose']) {
@@ -1179,6 +1200,24 @@ final class SynapseBundle extends AbstractBundle
     /**
      * @return list<string>
      */
+    private static function researchPurposeFaults(mixed $purposes, ?string $value): array
+    {
+        if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
+            return [];
+        }
+
+        $purpose = $purposes::tryFrom($value);
+
+        if (!$purpose instanceof Purpose) {
+            return [\sprintf('synapse.research_purpose nomme l\'usage « %s », que %s ne déclare pas.', $value, $purposes)];
+        }
+
+        return \in_array($purpose->role(), [Role::Light, Role::Standard, Role::Strong], true) ? [] : [\sprintf('L\'usage « %s », qui cherche sur internet, doit demander un rôle de texte : rapide, courant ou puissant.', $value)];
+    }
+
+    /**
+     * @return list<string>
+     */
     private static function imagePurposeFaults(mixed $purposes, ?string $value): array
     {
         if (null === $value || !\is_string($purposes) || !is_subclass_of($purposes, Purpose::class)) {
@@ -1199,9 +1238,13 @@ final class SynapseBundle extends AbstractBundle
      *
      * @return list<string>
      */
-    private static function commonToolFaults(array $offered, ?string $guides, ?string $imagePurpose): array
+    private static function commonToolFaults(array $offered, ?string $guides, ?string $imagePurpose, ?string $researchPurpose = null): array
     {
         $faults = [];
+
+        if (\in_array('search_web', $offered, true) && null === $researchPurpose) {
+            $faults[] = 'search_web cherche sous un usage : synapse.research_purpose doit le nommer.';
+        }
 
         if (\in_array('read_guide', $offered, true) && null === $guides) {
             $faults[] = 'read_guide lit les fiches de méthode : synapse.guides doit nommer leur dossier.';

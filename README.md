@@ -41,7 +41,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   de la personne.
 - **Les outils communs** : fiches de méthode (`read_guide`), question à la personne
   (`ask_person`), signalement de ce qui manque (`report_missing`), créneaux libres
-  (`find_free_slots`), création d'image (`generate_image`), relecture d'une pièce jointe que
+  (`find_free_slots`), création d'image (`generate_image`), recherche sur internet qui ne reçoit
+  que ses propres mots (`search_web`), relecture d'une pièce jointe que
   l'historique ne montre plus (`read_attachment`), sous-tâche confiée à un aide (`delegate`,
   voir « Les aides ») ; un outil remet un fichier au modèle en
   répondant `Agent\ToolFiles` ; la recherche sur internet et la
@@ -213,7 +214,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    suivante refait de même : la 0.8 ajoute ainsi la colonne `stage` à `synapse_model_call`, sans
    laquelle un appel qui nomme un étage ne peut pas s'écrire au journal. La 0.9 ne change aucune
    table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient. La
-   0.10 non plus.
+   0.10 et la 0.11 non plus.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -762,6 +763,44 @@ recherche dont les mots ne sont pas publics, l'application les juge avant l'appe
 `PublicText::allows($mots, $nomsPrivés)`. `PublicText::asksToContact()` et
 `PublicText::disguisedContact()` reconnaissent un texte trouvé qui ferait appeler, écrire ou aller
 quelque part, même déguisé (« exemple point fr », « 06/12/34/56/78 »).
+
+### La recherche qui ne reçoit que ses propres mots
+
+Une réponse qui porte du privé — le fil, la consigne, ce que l'application sait de la personne —
+ne devrait jamais chercher elle-même. Elle demande la recherche ; Synapse vérifie les seuls mots
+de cette recherche, puis lance un appel à part qui ne reçoit qu'eux :
+
+```php
+$finding = $webResearch->find(AiPurpose::Research, 'Le prix du kWh en heures creuses', 'tarif kWh heures creuses 2026', new CallContext(account: $id));
+
+$finding->isRefused();   // vrai quand un mot n'est pas public : $finding->refusal dit lequel, et rien n'est parti
+$finding->summary;       // ce que disent les pages, 600 caractères au plus ; nul quand rien n'est clair
+$finding->sources;       // list<WebSource>, trois au plus, seulement des pages que le moteur a rendues
+$finding->searches;      // les recherches lancées par le fournisseur
+$finding->model;         // le modèle qui a cherché ; inputTokens, cachedTokens, outputTokens
+```
+
+`Agent\WebResearch` est un service public. L'appel passe par la porte sous l'usage donné (son
+modèle, ses plafonds, son journal), avec la recherche sur internet seule, bornée à trois
+recherches (cinquième argument, `$searches`, tenu chez Claude ; Gemini cherche à son idée). La
+question tient en 300 caractères, la recherche en 120. Le résumé est jeté quand il ferait appeler,
+écrire ou aller quelque part (`PublicText::asksToContact()`), et quand le moteur n'a rendu aucune
+page. Une panne ou un plafond atteint lèvent l'exception de la porte.
+
+Pour l'assistant, l'outil commun `search_web` fait la même chose : l'application l'offre
+(`common_tools: [search_web]`) et nomme l'usage qui cherche, d'un rôle de texte :
+
+```yaml
+synapse:
+    common_tools: [search_web]
+    research_purpose: assistant.recherche
+```
+
+Une réponse qui peut chercher (`Capability::WebSearch`) reçoit alors toujours l'outil à la place
+de la recherche du fournisseur : elle ne cherche plus jamais elle-même, et le modèle lit pourquoi
+une recherche est refusée. L'outil suit l'interrupteur de la recherche sur internet
+(`features.web_search`) ; une réponse qui ne peut pas chercher ne le voit pas. Sur le serveur MCP,
+il suit le placement des outils (`tool_places`), comme les autres.
 
 ### Les sources d'une recherche sur internet
 
