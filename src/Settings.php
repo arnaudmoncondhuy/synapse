@@ -37,6 +37,7 @@ final readonly class Settings
      * @param array<string, array<string, string>>                     $stagePresets  par valeur d'usage puis par étage, le préréglage de l'application qui le sert
      * @param array<string, string>                                    $presets       par nom, le nom lisible de chaque préréglage de l'application
      * @param array<string, array<string, Thinking>>                   $stageThinking par valeur d'usage puis par étage, quand les réglages changent sa réflexion
+     * @param array<string, true>                                      $quickTools    par valeur d'usage, ceux dont le passage rapide peut se servir des outils
      */
     private function __construct(
         public array $document,
@@ -62,6 +63,7 @@ final readonly class Settings
         private array $ownPresets = [],
         private array $stagePresets = [],
         private array $presets = [],
+        private array $quickTools = [],
     ) {
     }
 
@@ -79,10 +81,10 @@ final readonly class Settings
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, gestures?: array<string, array{max: int, hours: ?int}>},
-         *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
+         *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, quick_tools?: bool, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
-         *     paces?: array<string, array{label: string, role: string, quick?: ?string}>,
+         *     paces?: array<string, array{label: string, role: string, quick?: ?string, quick_tools?: bool}>,
          * } $document
          */
         $reference = Currency::from($document['currency']);
@@ -118,6 +120,7 @@ final readonly class Settings
         $ownRounds = [];
         $ownAnswers = [];
         $quick = [];
+        $quickTools = [];
         $stageRoutes = [];
         $stageRoles = [];
         $stageThinking = [];
@@ -150,6 +153,10 @@ final readonly class Settings
 
             if (null !== $role = Role::tryFrom((string) ($own['quick'] ?? ''))) {
                 $quick[$purpose] = $role;
+            }
+
+            if (true === ($own['quick_tools'] ?? false)) {
+                $quickTools[$purpose] = true;
             }
 
             $thinking = null === $own['thinking'] ? null : Thinking::from($own['thinking']);
@@ -199,11 +206,12 @@ final readonly class Settings
             $ownPresets,
             $stagePresets,
             $presets,
+            $quickTools,
         );
     }
 
     /**
-     * @param array<string, array{label: string, role: string, quick?: ?string}> $paces
+     * @param array<string, array{label: string, role: string, quick?: ?string, quick_tools?: bool}> $paces
      *
      * @return array<string, Pace>
      */
@@ -216,7 +224,7 @@ final readonly class Settings
             $role = Role::tryFrom($pace['role']);
 
             if ('' !== $key && '' !== $pace['label'] && null !== $role) {
-                $kept[$key] = new Pace($key, $pace['label'], $role, Role::tryFrom((string) ($pace['quick'] ?? '')));
+                $kept[$key] = new Pace($key, $pace['label'], $role, Role::tryFrom((string) ($pace['quick'] ?? '')), true === ($pace['quick_tools'] ?? false));
             }
         }
 
@@ -568,6 +576,17 @@ final readonly class Settings
         $chosen = null === $pace ? null : $this->pace($pace);
 
         return null === $chosen ? $this->quick[(string) $purpose->value] ?? null : $chosen->quick;
+    }
+
+    /**
+     * Si le passage rapide d'une réponse peut se servir des outils : d'après l'allure du fil quand
+     * elle en a une, sinon d'après l'usage.
+     */
+    public function quickToolsFor(Purpose $purpose, ?string $pace = null): bool
+    {
+        $chosen = null === $pace ? null : $this->pace($pace);
+
+        return null === $chosen ? isset($this->quickTools[(string) $purpose->value]) : $chosen->quickTools;
     }
 
     /**

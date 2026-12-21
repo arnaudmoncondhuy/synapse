@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
+use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
@@ -28,7 +30,10 @@ use Symfony\AI\Platform\Tool\Tool;
  * Les fichiers qu'un outil remet au modèle se mettent de côté : la boucle ne sait en transmettre
  * que le texte, et c'est l'assistant qui les rend au modèle. Un texte venu du dehors part dans son
  * cadre. Une action que les réglages bornent (`ceilings.gestures`) ne se fait plus, la limite
- * atteinte pour la personne : le modèle l'apprend, et la réponse continue.
+ * atteinte pour la personne : le modèle l'apprend, et la réponse continue. Quand l'application
+ * décide des accords ({@see Approvals}), sa réponse remplace celle du paquet, sauf pendant une
+ * répétition. Une réponse faite hors de la requête de la personne (`CallContext::$away`) prend
+ * ses droits du compte, tels que l'application les prête.
  */
 final class GuardedToolbox implements ToolboxInterface
 {
@@ -42,6 +47,9 @@ final class GuardedToolbox implements ToolboxInterface
     public const string GESTURE_LIMIT = 'Pas fait : « %s » se fait au plus %d fois %s pour la personne, et c\'est déjà fait. Dis-le-lui ; elle pourra le refaire plus tard.';
 
     public const string OUTSIDE_GESTURE = '%s (%s). La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.';
+
+    /** Un appel que l'application soumet à l'accord de la personne sans qu'il soit un geste. */
+    public const string ASKED_GESTURE = '%s (%s).';
 
     private int $gestures = 0;
 
@@ -73,6 +81,7 @@ final class GuardedToolbox implements ToolboxInterface
         private readonly ?Features $features = null,
         private readonly ?CallContext $context = null,
         private readonly ?GestureQuota $quota = null,
+        private readonly ?Approvals $approvals = null,
     ) {
     }
 
@@ -94,6 +103,12 @@ final class GuardedToolbox implements ToolboxInterface
     private function allows(Tool $tool): bool
     {
         if (true !== $this->context?->background) {
+            if (true === $this->context?->away) {
+                return null !== $this->context->account
+                    && $this->access instanceof LendsRights
+                    && $this->access->allowsFor($this->context->account, $tool->getName(), $tool->getReference()->getClass());
+            }
+
             return $this->access->allows($tool->getName(), $tool->getReference()->getClass());
         }
 
@@ -121,13 +136,24 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         $gesture = is_subclass_of($class, Gesture::class);
+        $readOnly = $this->readOnly($toolCall);
+        $outsideAsks = $this->outside && !$readOnly && !is_subclass_of($class, LeavesNoTrace::class);
+        $asks = $gesture || $outsideAsks;
 
-        if (($gesture || ($this->outside && !$this->readOnly($toolCall) && !is_subclass_of($class, LeavesNoTrace::class)) || (true === $this->context?->rehearsal && !$this->readOnly($toolCall))) && !isset($this->approved[$toolCall->getId()])) {
+        if (null !== $this->approvals) {
+            $asks = $this->approvals->needed(new ApprovalQuestion($toolCall->getName(), $toolCall->getArguments(), $class, $gesture, $readOnly, $this->outside, $asks, $this->context ?? new CallContext()));
+        }
+
+        if (($asks || (true === $this->context?->rehearsal && !$readOnly)) && !isset($this->approved[$toolCall->getId()])) {
             if (++$this->gestures > self::GESTURES_PER_ANSWER) {
                 return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
             }
 
-            $this->pending[] = new PendingGesture($toolCall, $gesture ? $class::describe($toolCall->getArguments()) : \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($toolCall, $class), self::readableArguments($toolCall)));
+            $this->pending[] = new PendingGesture($toolCall, match (true) {
+                $gesture => $class::describe($toolCall->getArguments()),
+                $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($toolCall, $class), self::readableArguments($toolCall)),
+                default => \sprintf(self::ASKED_GESTURE, $this->labelOf($toolCall, $class), self::readableArguments($toolCall)),
+            });
 
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);
         }

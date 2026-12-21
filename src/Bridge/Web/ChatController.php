@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
@@ -223,6 +224,16 @@ final readonly class ChatController
             $instructions = trim($instructions."\n\n".VoiceLine::INSTRUCTION);
         }
 
+        if ($this->chat->answersLater()) {
+            try {
+                $queued = $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
+            } catch (AnswerFailed $busy) {
+                return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
+            }
+
+            return $this->live($this->chat->follow($queued), $conversation);
+        }
+
         $live = $this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
 
         return $this->live($live, $conversation);
@@ -247,6 +258,14 @@ final readonly class ChatController
         // en réponse ordinaire, et non au milieu d'une réponse déjà commencée.
         if ([] === $waiting || [] !== array_diff($waiting, array_keys($decisions))) {
             return self::refused(self::NOTHING_WAITING, Response::HTTP_CONFLICT);
+        }
+
+        if ($this->chat->answersLater()) {
+            try {
+                return $this->live($this->chat->follow($this->chat->decideLater($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject))), $conversation);
+            } catch (AnswerFailed $busy) {
+                return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
+            }
         }
 
         return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
@@ -280,6 +299,14 @@ final readonly class ChatController
 
         if (!$this->screen->retriable($conversation)) {
             return self::refused(self::NOTHING_TO_RETRY, Response::HTTP_CONFLICT);
+        }
+
+        if ($this->chat->answersLater()) {
+            try {
+                return $this->live($this->chat->follow($this->chat->retryLater($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject))), $conversation);
+            } catch (AnswerFailed $busy) {
+                return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
+            }
         }
 
         return $this->live($this->chat->retry($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);

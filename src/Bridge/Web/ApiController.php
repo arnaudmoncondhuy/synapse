@@ -7,12 +7,14 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
+use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
@@ -114,6 +116,8 @@ final readonly class ApiController
             return new JsonResponse(self::summary($conversation) + [
                 'pace' => $conversation->pace,
                 'answering' => $this->chat->answeringNow($conversation),
+                'doing' => $this->chat->answeringNow($conversation) ? $conversation->doing : null,
+                'failure' => $conversation->failure,
                 'retriable' => $this->screen->retriable($conversation),
                 'messages' => array_map($this->message(...), $this->screen->bubblesOf($conversation)),
                 'pending' => null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], PausedAnswer::pending($conversation->paused)),
@@ -173,6 +177,10 @@ final readonly class ApiController
 
             $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
 
+            if ($this->chat->answersLater()) {
+                return $this->live($this->chat->follow($this->later(fn () => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)))), $conversation);
+            }
+
             return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
         });
     }
@@ -197,6 +205,10 @@ final readonly class ApiController
                 throw new Refused(Response::HTTP_CONFLICT, ChatController::NOTHING_WAITING);
             }
 
+            if ($this->chat->answersLater()) {
+                return $this->live($this->chat->follow($this->later(fn () => $this->chat->decideLater($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)))), $conversation);
+            }
+
             return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
         });
     }
@@ -208,6 +220,10 @@ final readonly class ApiController
 
             if (!$this->screen->retriable($conversation)) {
                 throw new Refused(Response::HTTP_CONFLICT, ChatController::NOTHING_TO_RETRY);
+            }
+
+            if ($this->chat->answersLater()) {
+                return $this->live($this->chat->follow($this->later(fn () => $this->chat->retryLater($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)))), $conversation);
             }
 
             return $this->live($this->chat->retry($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
@@ -285,6 +301,20 @@ final readonly class ApiController
     /**
      * Le refus d'une requête qui ne dit pas sa révision, ou en dit une trop ancienne.
      */
+    /**
+     * Confie la réponse à la file ; une réponse déjà en cours dans le fil se dit en refus.
+     *
+     * @param \Closure(): AnswerRequest $queue
+     */
+    private function later(\Closure $queue): AnswerRequest
+    {
+        try {
+            return $queue();
+        } catch (AnswerFailed $busy) {
+            throw new Refused(Response::HTTP_CONFLICT, $busy->getMessage());
+        }
+    }
+
     private function refusal(Request $request): ?Response
     {
         $revision = $request->headers->get(self::HEADER);

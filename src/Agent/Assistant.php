@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Capability;
@@ -36,6 +37,7 @@ use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
+use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\TextResult;
@@ -65,6 +67,10 @@ final readonly class Assistant
         Tu réponds ici vite, sans outil ni recherche : ce qui se répond en quelques secondes se répond tout de suite. Quand bien répondre au dernier message demande un outil, une recherche, la lecture d'un document en entier ou une vraie réflexion, réponds seulement « [relais] », sans rien d'autre : une réflexion plus poussée, qui a les outils, répondra à ta place. Ne dis jamais que tu n'as pas accès à quelque chose : passe la main.
         TXT;
 
+    private const string QUICK_WITH_TOOLS = <<<'TXT'
+        Tu réponds ici vite. Ce qui se fait en quelques gestes avec tes outils — noter, dater, cocher, retrouver — se fait tout de suite, puis tu le dis en une ou deux phrases. Quand bien répondre au dernier message demande une recherche sur internet, la lecture d'un document en entier ou une vraie réflexion, réponds seulement « [relais] », sans rien d'autre : une réflexion plus poussée reprendra là où tu en es, sans refaire ce que tu as fait. Ne dis jamais que tu n'as pas accès à quelque chose : passe la main.
+        TXT;
+
     public const string REFUSED = 'La personne a refusé ce geste : il n\'a pas été fait.';
 
     /**
@@ -84,6 +90,7 @@ final readonly class Assistant
         private OutputGuard $guard = new OutputGuard(),
         private ?FoundSources $found = null,
         private ?GestureQuota $quota = null,
+        private ?Approvals $approvals = null,
     ) {
     }
 
@@ -148,6 +155,19 @@ final readonly class Assistant
     private function start(Purpose $purpose, MessageBag $messages, CallContext $context, array $capabilities, ?array $tools, bool $live): \Generator
     {
         $context = null === $context->run ? $context->withRun(Uuid::v7()->toRfc4122()) : $context;
+
+        $settings = $this->settings->current()?->settings();
+
+        if (true === $settings?->quickToolsFor($purpose, $context->pace) && null !== $settings->quickFor($purpose, $context->pace)) {
+            $quick = yield from $this->quicklyWithTools($purpose, $messages, $context, $capabilities, $tools, $live);
+
+            if ($quick instanceof Answer) {
+                return $quick;
+            }
+
+            return yield from $this->run(new Answer(Ending::Answered, null, $quick['messages'], $messages, $purpose, $context, [], $quick['made'], null, $capabilities, $tools), $live);
+        }
+
         $quick = $this->quickly($purpose, $messages, $context, $capabilities, $tools);
 
         if (null !== $quick) {
@@ -207,6 +227,90 @@ final readonly class Assistant
     }
 
     /**
+     * Le passage rapide qui peut se servir des outils : son modèle fait ce qui se fait en quelques
+     * gestes, et passe la main pour le reste. Il ne cherche pas sur internet. Ce qu'il écrit ne se
+     * montre qu'une fois sûr qu'il ne passe pas la main ; ses étapes se montrent en direct. Ce que
+     * ses outils ont fait reste dans la conversation que reprend le modèle de l'usage, qui ne le
+     * refait pas. Une panne passe la main de même.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer|array{messages: MessageBag, made: list<string>}> sa réponse, ou de quoi la poursuivre
+     *
+     * @throws CeilingReached
+     */
+    private function quicklyWithTools(Purpose $purpose, MessageBag $messages, CallContext $context, array $capabilities, ?array $tools, bool $live): \Generator
+    {
+        $system = $messages->getSystemMessage()?->getContent();
+        $original = \is_string($system) && '' !== $system ? $system : null;
+        $quick = self::QUICK_WITH_TOOLS;
+
+        if (\in_array(Capability::WebSearch, $capabilities, true)) {
+            $quick .= "\nLa réflexion plus poussée peut aussi chercher sur internet.";
+        }
+
+        $asked = $messages->withSystemMessage(Message::forSystem((null === $original ? '' : $original."\n\n").$quick));
+        $own = $this->toolsFor([], $tools);
+        $held = [];
+        $lastRound = $asked;
+
+        try {
+            $quickRun = $this->run(new Answer(Ending::Answered, null, $asked, $asked, $purpose, $context->quickly(), [], [], null, [], $own), $live);
+
+            foreach ($quickRun as $event) {
+                if ($event instanceof Text) {
+                    $held[] = $event;
+
+                    continue;
+                }
+
+                if ($event instanceof Checkpoint) {
+                    $lastRound = $event->messages;
+                }
+
+                yield $event;
+            }
+
+            $answer = $quickRun->getReturn();
+        } catch (CeilingReached $refusal) {
+            throw $refusal;
+        } catch (\Throwable $failure) {
+            $this->logger?->warning('Le passage rapide de l\'usage {purpose} n\'a pas répondu : {reason}', ['purpose' => $purpose->value, 'reason' => $failure->getMessage()]);
+
+            return ['messages' => self::handedOver($lastRound, $original), 'made' => []];
+        }
+
+        if (Ending::Answered !== $answer->ending || !str_contains(mb_strtolower($answer->text()), self::HANDOVER)) {
+            foreach ($held as $text) {
+                yield $text;
+            }
+
+            return new Answer($answer->ending, $answer->result, self::handedOver($answer->messages, $original), $messages, $purpose, $context, $answer->pending, $answer->made, $answer->endedBy, $capabilities, $tools, $answer->shown, $answer->sources);
+        }
+
+        return ['messages' => self::handedOver($answer->messages, $original), 'made' => $answer->made];
+    }
+
+    /**
+     * La conversation du passage rapide rendue à la consigne de l'application, sans le relais
+     * qu'il a répondu.
+     */
+    private static function handedOver(MessageBag $messages, ?string $system): MessageBag
+    {
+        $kept = array_values(array_filter($messages->getMessages(), static fn (MessageInterface $message): bool => !$message instanceof SystemMessage));
+        $last = end($kept);
+
+        if ($last instanceof AssistantMessage && !$last->hasToolCalls() && str_contains(mb_strtolower((string) $last->asText()), self::HANDOVER)) {
+            array_pop($kept);
+        }
+
+        $bag = new MessageBag(...$kept)->withId($messages->getId());
+
+        return null === $system ? $bag : $bag->withSystemMessage(Message::forSystem($system));
+    }
+
+    /**
      * @param array<string, bool> $decisions
      *
      * @return \Generator<int, Step|Text|Checkpoint, mixed, Answer>
@@ -223,7 +327,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota, $this->approvals);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -309,11 +413,13 @@ final readonly class Assistant
 
     /**
      * Vrai quand la réponse a déjà lu un texte venu du dehors — par un outil, depuis qu'elle a
-     * commencé — ou qu'elle peut chercher sur internet.
+     * commencé — ou que le fournisseur peut chercher lui-même sur internet pendant qu'elle se fait.
+     * Une recherche faite par l'outil de recherche ne compte qu'une fois faite : le résumé qu'il
+     * rend est un texte du dehors.
      */
-    private static function readOutside(Answer $request): bool
+    private function readOutside(Answer $request): bool
     {
-        if (\in_array(Capability::WebSearch, $request->capabilities, true)) {
+        if (\in_array(Capability::WebSearch, $this->capabilitiesFor($request->capabilities), true)) {
             return true;
         }
 
@@ -340,9 +446,9 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota, $this->approvals);
 
-        if (self::readOutside($request)) {
+        if ($this->readOutside($request)) {
             $toolbox->readOutside();
         }
         $platform = new PurposePlatform($this->gateway, $this->log, $request->purpose, $request->context, $this->capabilitiesFor($request->capabilities), $settings->answerCeilingFor($request->purpose), $live);

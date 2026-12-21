@@ -210,6 +210,7 @@ final class SettingsSchema
                         ->integerNode('searches')->info('Combien de recherches sur internet une réponse de cet usage fait au plus, quand le fournisseur sait les compter (Claude). Nul : à son idée.')->min(1)->defaultNull()->end()
                         ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->defaultNull()->end()
                         ->enumNode('quick')->info('Le rôle d\'un passage rapide : il répond d\'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de l\'usage dès qu\'il faut un outil ou une vraie réflexion. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
+                        ->booleanNode('quick_tools')->info('Si le passage rapide peut se servir des outils de la réponse — noter, dater, cocher — avant de passer la main pour ce qui demande une recherche ou une vraie réflexion. Faux : il répond sans outil.')->defaultFalse()->end()
                         ->arrayNode('stages')
                             ->info('Ce qu\'un étage de cet usage règle autrement que sa déclaration, par son nom. Ce qu\'il ne dit pas lui vient de ce que l\'application déclare pour lui.')
                             ->useAttributeAsKey('stage')
@@ -241,6 +242,7 @@ final class SettingsSchema
                         ->scalarNode('label')->info('Ce que la personne lit : « Rapide », « Précise ».')->isRequired()->cannotBeEmpty()->end()
                         ->enumNode('role')->info('Le rôle dont le modèle répond à cette allure.')->values($roleNames)->isRequired()->end()
                         ->enumNode('quick')->info('Le rôle d\'un passage rapide pour cette allure, comme sous purposes. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
+                        ->booleanNode('quick_tools')->info('Si le passage rapide de cette allure peut se servir des outils, comme sous purposes.')->defaultFalse()->end()
                     ->end()
                 ->end()
             ->end();

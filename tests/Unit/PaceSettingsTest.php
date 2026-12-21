@@ -66,6 +66,16 @@ final class PaceSettingsTest extends TestCase
         self::assertSame([], self::names($settings->routesFor(TestPurpose::Chat, $day, 'auto', true)), 'le passage rapide garde aussi la zone de l\'usage');
     }
 
+    public function testTheQuickPassMayUseToolsWhenItsPaceOrElseItsPurposeSaysSo(): void
+    {
+        $settings = self::settings(['research' => ['quick' => 'light', 'quick_tools' => true]], ['auto' => ['label' => 'Équilibrée', 'role' => 'strong', 'quick' => 'light', 'quick_tools' => true]]);
+
+        self::assertTrue($settings->quickToolsFor(TestPurpose::Research));
+        self::assertFalse($settings->quickToolsFor(TestPurpose::Research, 'precise'), 'l\'allure du fil décide');
+        self::assertTrue($settings->quickToolsFor(TestPurpose::Sorting, 'auto'));
+        self::assertFalse($settings->quickToolsFor(TestPurpose::Sorting), 'sans le dire, le passage rapide répond sans outil');
+    }
+
     /**
      * @param list<\ArnaudMoncondhuy\Synapse\ModelRoute> $routes
      *

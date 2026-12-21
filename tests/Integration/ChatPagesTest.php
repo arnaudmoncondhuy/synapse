@@ -239,6 +239,23 @@ final class ChatPagesTest extends TestCase
         self::assertCount(2, $this->chat()->messages($kept));
     }
 
+    public function testWithAnAnswerQueueTheWindowKeepsTheMessageHandsTheAnswerOverAndFollowsTheThreadLive(): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['answer_queue' => 'messenger']);
+
+        $this->browser->request('POST', '/assistant/messages', ['_token' => $this->token(), 'message' => 'Salut']);
+
+        self::assertSame(200, $this->statusCode());
+        self::assertTrue($this->chat()->answersLater(), 'la réponse passe par la file : sans transport, Messenger la donne aussitôt');
+        self::assertStringContainsString("event: text\ndata: {\"text\":\"Bonjour\"}", $this->content());
+        self::assertStringContainsString('"html":"<p>Bonjour</p>\n"', $this->content());
+        $kept = $this->chat()->find((string) $this->browser->getResponse()->headers->get('Synapse-Conversation'), 'anne');
+        self::assertNotNull($kept);
+        self::assertCount(2, $this->chat()->messages($kept), 'le message et la réponse, écrite par le gestionnaire du message');
+        self::assertNull($kept->doing);
+    }
+
     public function testAThreadIsAnsweredOnlyOnItsOwnSubject(): void
     {
         $thread = $this->thread('anne', 'Sur le projet', 'projet:1');

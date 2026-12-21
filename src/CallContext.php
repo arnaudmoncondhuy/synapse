@@ -36,6 +36,10 @@ final readonly class CallContext
      * @param string|null $stage        l'étage de la tâche que l'appel sert, quand son usage en
      *                                  déclare ({@see StagedPurpose}) : le modèle et la réflexion
      *                                  de cet étage répondent, et le journal le garde
+     * @param bool        $away         la personne a demandé, et la réponse se fait hors de sa
+     *                                  requête (un worker) : les droits sont ceux de son compte,
+     *                                  tels que l'application les prête ({@see LendsRights}), pour
+     *                                  tous ses outils, gestes et accords compris
      */
     public function __construct(
         public ?string $account = null,
@@ -48,6 +52,7 @@ final readonly class CallContext
         public bool $rehearsal = false,
         public bool $background = false,
         public ?string $stage = null,
+        public bool $away = false,
     ) {
         if (null !== $stage && ('' === $stage || \strlen($stage) > Stage::NAME_LENGTH)) {
             throw new \InvalidArgumentException(\sprintf('L\'étage d\'un appel compte de 1 à %d octets.', Stage::NAME_LENGTH));
@@ -67,7 +72,7 @@ final readonly class CallContext
 
     public function withRun(string $run): self
     {
-        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $this->stage);
+        return new self($this->account, $this->subject, $run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $this->stage, $this->away);
     }
 
     /**
@@ -78,7 +83,7 @@ final readonly class CallContext
      */
     public function forOwnRole(): self
     {
-        return new self($this->account, $this->subject, $this->run, $this->conversation, rehearsal: $this->rehearsal, background: $this->background);
+        return new self($this->account, $this->subject, $this->run, $this->conversation, rehearsal: $this->rehearsal, background: $this->background, away: $this->away);
     }
 
     /**
@@ -86,7 +91,7 @@ final readonly class CallContext
      */
     public function forAccount(string $account): self
     {
-        return new self($account, $this->subject, $this->run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $this->stage);
+        return new self($account, $this->subject, $this->run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $this->stage, $this->away);
     }
 
     /**
@@ -104,7 +109,7 @@ final readonly class CallContext
      */
     public function quickly(): self
     {
-        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal, $this->background, $this->stage);
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, true, $this->model, $this->rehearsal, $this->background, $this->stage, $this->away);
     }
 
     /**
@@ -112,6 +117,6 @@ final readonly class CallContext
      */
     public function atStage(string $stage): self
     {
-        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $stage);
+        return new self($this->account, $this->subject, $this->run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $stage, $this->away);
     }
 }

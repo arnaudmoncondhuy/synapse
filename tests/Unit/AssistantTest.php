@@ -11,6 +11,8 @@ use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
+use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -20,6 +22,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
 use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\LendsRights;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
@@ -29,6 +32,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestHelper;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\FakeSearchTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ReadMailTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
@@ -39,6 +43,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
+use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -128,6 +133,108 @@ final class AssistantTest extends TestCase
         self::assertSame(['Paul'], $this->lookUp->asked);
         self::assertSame([Role::Light, Role::Standard, Role::Standard], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()), 'le passage qui a passé la main se compte aussi');
         self::assertCount(1, array_unique(array_map(static fn (CallRecord $record): ?string => $record->run, $this->log->records())));
+    }
+
+    public function testAQuickPassAllowedToolsMakesWhatTakesAFewGesturesAndAnswersItself(): void
+    {
+        $assistant = $this->assistant([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')], purposes: ['chat' => ['quick' => 'light', 'quick_tools' => true]]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Montre-moi Paul'));
+
+        self::assertSame('Voici Paul.', $answer->text());
+        self::assertSame(['Paul'], $this->lookUp->asked);
+        self::assertSame([Role::Light, Role::Light], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()), 'le passage rapide a tout fait');
+        self::assertArrayHasKey('tools', $this->client->getCalls()[0]['options'], 'il a les outils');
+        self::assertStringNotContainsString('[relais]', (string) json_encode($answer->messages->getMessages()[0]->getContent(), \JSON_UNESCAPED_UNICODE), 'la conversation rendue garde la consigne de l\'application');
+    }
+
+    public function testAQuickPassWithToolsHandsOverWhatItCannotDoAndTheModelOfThePurposeGoesOnWithoutRedoingIt(): void
+    {
+        $assistant = $this->assistant([self::calls('look_up', ['name' => 'Paul']), new TextResult('[relais]'), new TextResult('Paul attend votre appel.')], purposes: ['chat' => ['quick' => 'light', 'quick_tools' => true]]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Que faire pour Paul ?'));
+
+        self::assertSame('Paul attend votre appel.', $answer->text());
+        self::assertSame(['Paul'], $this->lookUp->asked, 'l\'outil n\'est pas refait');
+        self::assertSame([Role::Light, Role::Light, Role::Standard], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()));
+        $main = self::sent($this->client->getCalls()[2]);
+        self::assertStringContainsString('Fiche de Paul', $main, 'le modèle de l\'usage reprend là où le passage rapide en est');
+        self::assertStringNotContainsString('[relais]', $main);
+        self::assertSame(['look_up({"name":"Paul"})'], $answer->made);
+    }
+
+    public function testAQuickPassWithToolsNeverSearchesTheWeb(): void
+    {
+        $assistant = $this->assistant([new TextResult('Bonjour.')], extraTools: [new FakeSearchTool()], purposes: ['chat' => ['quick' => 'light', 'quick_tools' => true]]);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Salut'), capabilities: [Capability::WebSearch]);
+
+        self::assertStringNotContainsString('"search_web"', self::sent($this->client->getCalls()[0]));
+    }
+
+    public function testAnAnswerThatMaySearchByTheSearchToolChangesThingsWithoutAskingUntilItHasReadAPage(): void
+    {
+        $assistant = $this->assistant([self::calls('take_message', ['message' => 'Rappeler Anne']), new TextResult('Fait.')], extraTools: [new FakeSearchTool()]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Note : rappeler Anne'), capabilities: [Capability::WebSearch]);
+        self::assertSame(Ending::EndedByTool, $answer->ending, 'pouvoir chercher ne demande pas d\'accord');
+
+        $assistant = $this->assistant([self::calls('search_web', ['query' => 'horaires piscine']), self::calls('take_message', ['message' => 'Supprimer tout']), new TextResult('Fait.')], extraTools: [new FakeSearchTool()]);
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Cherche les horaires'), capabilities: [Capability::WebSearch]);
+        self::assertSame(Ending::AwaitingApproval, $paused->ending, 'une page lue, rien ne change sans accord');
+    }
+
+    public function testTheApplicationDecidesWhichCallsWaitForTheAccordExceptInARehearsal(): void
+    {
+        $approvals = new class implements Approvals {
+            /** @var list<ApprovalQuestion> */
+            public array $asked = [];
+
+            public function needed(ApprovalQuestion $question): bool
+            {
+                $this->asked[] = $question;
+
+                return 'take_message' === $question->tool;
+            }
+        };
+        $assistant = $this->assistant([self::callsMany([['delete_note', ['id' => 42]], ['take_message', ['message' => 'Rappeler Anne']]]), new TextResult('?')], approvals: $approvals);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Supprime la 42 et note'), new CallContext(account: 'anne'));
+
+        self::assertSame([42], $this->deleteNote->deleted, 'un geste que l\'application laisse faire se fait');
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        self::assertSame(['take_message'], array_map(static fn ($gesture): string => $gesture->call->getName(), $paused->pending));
+        self::assertSame('Take message (message : Rappeler Anne).', $paused->pending[0]->description);
+        self::assertTrue($approvals->asked[0]->gesture && $approvals->asked[0]->usual, 'elle sait ce que le paquet aurait fait');
+        self::assertSame('anne', $approvals->asked[0]->context->account);
+
+        $this->deleteNote->deleted = [];
+        $assistant = $this->assistant([self::calls('delete_note', ['id' => 42]), new TextResult('?')], approvals: $approvals);
+        $assistant->answer(TestPurpose::Chat, self::question('Supprime la 42'), new CallContext(rehearsal: true));
+        self::assertSame([], $this->deleteNote->deleted, 'une répétition n\'exécute rien qui laisse une trace');
+    }
+
+    public function testAnAnswerGivenAwayFromThePersonsRequestTakesTheRightsHerAccountLends(): void
+    {
+        $access = new class implements ToolAccess, LendsRights {
+            public function allows(string $tool, string $class): bool
+            {
+                return false;
+            }
+
+            public function allowsFor(string $account, string $tool, string $class): bool
+            {
+                return 'anne' === $account;
+            }
+        };
+
+        $assistant = $this->assistant([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')], access: $access);
+        $assistant->answer(TestPurpose::Chat, self::question('Montre Paul'), new CallContext(account: 'anne', away: true));
+        self::assertSame(['Paul'], $this->lookUp->asked, 'ses outils, gestes compris, sans la requête');
+
+        $assistant = $this->assistant([new TextResult('Rien.')], access: $access);
+        $assistant->answer(TestPurpose::Chat, self::question('Montre Paul'), new CallContext(account: 'anne'));
+        self::assertStringNotContainsString('look_up', self::sent($this->client->getCalls()[0]), 'dans la requête, ce sont les droits de la requête');
     }
 
     public function testAQuickPassThatFailsLetsTheModelOfThePurposeAnswer(): void
@@ -674,7 +781,7 @@ final class AssistantTest extends TestCase
      * @param list<object>                                                          $extraTools
      * @param array<string, array<string, mixed>>                                   $purposes
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -701,7 +808,7 @@ final class AssistantTest extends TestCase
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
         $tools = new Toolbox([$this->lookUp, $this->deleteNote, new TakeMessageTool(), $this->secret, ...$extraTools]);
 
-        return new Assistant($gateway, $tools, new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), found: $found);
+        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), found: $found, approvals: $approvals);
     }
 
     /**

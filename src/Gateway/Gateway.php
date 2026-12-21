@@ -307,7 +307,7 @@ final readonly class Gateway
             throw new \InvalidArgumentException('La longueur attendue d\'une empreinte est un nombre positif.');
         }
 
-        $context = new CallContext($context->account, $context->subject, $context->run, $context->conversation, model: $context->model, rehearsal: $context->rehearsal, background: $context->background, stage: $context->stage);
+        $context = new CallContext($context->account, $context->subject, $context->run, $context->conversation, model: $context->model, rehearsal: $context->rehearsal, background: $context->background, stage: $context->stage, away: $context->away);
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $routes = $this->embeddingRoutes($purpose, $settings, $context);
         $served = null;

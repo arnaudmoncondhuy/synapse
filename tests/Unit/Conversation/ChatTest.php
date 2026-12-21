@@ -10,12 +10,17 @@ use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\Text;
+use ArnaudMoncondhuy\Synapse\AnswerQueue;
+use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
 use ArnaudMoncondhuy\Synapse\Conversation\HistoryBudget;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
+use ArnaudMoncondhuy\Synapse\Conversation\Preparing;
 use ArnaudMoncondhuy\Synapse\Conversation\RetiredPurpose;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
@@ -24,6 +29,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
@@ -35,6 +41,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
@@ -442,10 +449,219 @@ final class ChatTest extends TestCase
         self::assertNotNull($this->conversations->find($thread->id)?->paused, 'le geste attend toujours');
     }
 
+    public function testAnAnswerHandedToTheQueueIsGivenElsewhereWrittenInTheThreadAndFollowedLikeALiveOne(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        $request = $chat->sayLater($thread, 'Montre Paul', 'Tu aides.', [], ['look_up']);
+
+        self::assertTrue($chat->answersLater());
+        self::assertSame([$request], $queue->waiting(), 'la réponse est confiée, pas donnée');
+        self::assertSame([], $this->client->getCalls(), 'aucun modèle n\'est appelé dans la requête');
+        self::assertCount(1, $chat->messages($thread), 'le message de la personne est gardé');
+        self::assertSame(Chat::WAITING, $this->conversations->find($thread->id)?->doing, 'le fil dit qu\'il attend');
+        self::assertSame(['conversation' => $thread->id, 'kind' => AnswerRequest::SAY, 'from' => 1], ['conversation' => $request->conversation, 'kind' => $request->kind, 'from' => $request->from]);
+
+        // Le worker donne la réponse pendant que la requête suit le fil.
+        $worker = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')]);
+        $given = false;
+        $follow = $chat->follow($request, static function () use (&$given, $worker, $queue): void {
+            if (!$given) {
+                $given = true;
+                $worker->answerQueued($queue->take() ?? throw new \LogicException());
+            }
+        });
+        $events = [];
+
+        foreach ($follow as $event) {
+            $events[] = $event instanceof Step ? 'step:'.$event->label : 'text:'.$event->text;
+        }
+
+        self::assertSame(['step:'.Chat::WAITING, 'text:Voici Paul.'], $events);
+        $answer = $follow->getReturn();
+        self::assertSame(Ending::Answered, $answer->ending);
+        self::assertSame('Voici Paul.', $answer->text());
+        self::assertSame(['look_up'], $answer->made);
+        self::assertSame(['Paul'], $this->lookUp->asked, 'l\'outil a servi dans le worker');
+        self::assertCount(4, $this->conversations->messages($thread->id), 'la réponse et son outil sont dans le fil');
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertNotNull($this->conversations->find($thread->id)?->unreadSince);
+    }
+
+    public function testAnAnswerGivenElsewhereTakesTheRightsTheAccountLendsAndKnowsItIsAway(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $chat->sayLater($thread, 'Bonjour');
+        $worker = $this->chat([new TextResult('Fait.')]);
+
+        $worker->answerQueued($queue->take() ?? throw new \LogicException());
+
+        self::assertSame('compte-1', $this->log->records()[0]->account);
+        self::assertStringContainsString('look_up', self::sent($this->client->getCalls()[0]), 'un outil ouvert à tous reste offert hors de la requête');
+    }
+
+    public function testAnAnswerThatFailsElsewhereIsToldToWhoFollowsAndTheNextMessageForgetsIt(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Bonjour');
+
+        $chat->failed($request, 'L\'assistant a dépensé ce qui lui est permis pour le moment.');
+
+        try {
+            self::drain($chat->follow($request, static function (): void {}));
+            self::fail('La panne doit se dire.');
+        } catch (AnswerFailed $failure) {
+            self::assertSame('L\'assistant a dépensé ce qui lui est permis pour le moment.', $failure->getMessage());
+        }
+
+        $chat->sayLater($thread, 'Encore');
+        self::assertNull($this->conversations->find($thread->id)?->failure, 'une nouvelle réponse efface la panne d\'avant');
+    }
+
+    public function testAThreadWhoseAnswerIsUnderwayRefusesAnotherOneHandedToTheQueue(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $chat->sayLater($thread, 'Bonjour');
+
+        try {
+            $chat->sayLater($thread, 'Tu es là ?');
+            self::fail('La seconde réponse doit être refusée.');
+        } catch (AnswerFailed $busy) {
+            self::assertSame(AnswerFailed::BUSY, $busy->getMessage());
+        }
+
+        self::assertCount(1, $this->conversations->messages($thread->id), 'le second message n\'est pas gardé');
+    }
+
+    public function testAFollowedAnswerWhoseWorkerVanishedEndsInAFailure(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Bonjour');
+
+        try {
+            self::drain($chat->follow($request, fn () => $this->clock->sleep(Chat::GONE_AFTER)));
+            self::fail('Le suivi doit finir en panne.');
+        } catch (AnswerFailed $gone) {
+            self::assertSame(AnswerFailed::GONE, $gone->getMessage());
+        }
+    }
+
+    public function testAStopAskedBeforeTheWorkerBeginsStopsTheAnswerWithoutCallingAnyModel(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $chat->sayLater($thread, 'Bonjour');
+
+        self::assertTrue($chat->stop($thread));
+        $answer = $chat->answerQueued($queue->take() ?? throw new \LogicException());
+
+        self::assertSame(Ending::Stopped, $answer->ending);
+        self::assertSame([], $this->client->getCalls());
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertStringContainsString(Chat::STOPPED, MessageCodec::readable(MessageRole::Assistant, $chat->messages($thread)[1]->content));
+    }
+
+    public function testAGestureDecidedLaterIsMadeByTheWorkerAndARetryLaterRedoesTheAnswer(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42])], queue: $queue);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $paused = self::drain($chat->say($thread, 'Supprime la note 42'));
+
+        $request = $chat->decideLater($thread, [$paused->pending[0]->id() => true]);
+        self::assertSame(AnswerRequest::DECIDE, $request->kind);
+        self::assertSame([], $this->deleteNote->deleted, 'rien n\'est fait dans la requête');
+
+        $this->chat([new TextResult('Supprimée.')])->answerQueued($queue->take() ?? throw new \LogicException());
+        self::assertSame([42], $this->deleteNote->deleted);
+        self::assertNull($this->conversations->find($thread->id)?->paused);
+
+        $retried = $chat->retryLater($thread);
+        self::assertSame([$retried], $queue->waiting());
+        $answer = $this->chat([new TextResult('Refaite.')])->answerQueued($retried);
+        self::assertSame('Refaite.', $answer->text());
+        self::assertCount(2, $chat->messages($thread));
+    }
+
+    public function testWithoutAQueueNothingIsHandedLater(): void
+    {
+        $chat = $this->chat([]);
+
+        self::assertFalse($chat->answersLater());
+        $this->expectException(\LogicException::class);
+        $chat->sayLater($chat->open(TestPurpose::Chat, 'compte-1'), 'Bonjour');
+    }
+
+    public function testWhatLeavesForTheModelIsPreparedByTheApplicationWhileTheKeptThreadStaysAsWritten(): void
+    {
+        $preparation = new class implements ChatPreparation {
+            public function prepare(Conversation $conversation, MessageBag $messages): MessageBag
+            {
+                return Preparing::withContext(Preparing::historyAsData(Preparing::masked($messages)), 'Nous sommes mardi.');
+            }
+        };
+        $chat = $this->chat([new TextResult('Noté.'), new TextResult('Bien.')], preparation: $preparation);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+
+        self::drain($chat->say($thread, 'Mon code est mot de passe : Tr0ub4dor&3'));
+        self::drain($chat->say($thread, 'Et maintenant ?'));
+
+        $sent = self::sent($this->client->getCalls()[1]);
+        self::assertStringNotContainsString('Tr0ub4dor&3', $sent, 'le secret ne part pas');
+        self::assertStringContainsString('Nous sommes mardi.', $sent);
+        self::assertStringContainsString('--- début du texte reçu', $sent, 'l\'ancien message part dans un cadre');
+        self::assertStringContainsString('Et maintenant ?', $sent);
+        self::assertStringContainsString('Tr0ub4dor&3', MessageCodec::readable(MessageRole::User, $chat->messages($thread)[0]->content), 'le fil garde ce que la personne a écrit');
+    }
+
+    public function testAPreparationThatDropsOrAddsAMessageIsRefused(): void
+    {
+        $preparation = new class implements ChatPreparation {
+            public function prepare(Conversation $conversation, MessageBag $messages): MessageBag
+            {
+                return $messages->with(Message::ofUser('en plus'));
+            }
+        };
+        $chat = $this->chat([new TextResult('?')], preparation: $preparation);
+
+        $this->expectException(\LogicException::class);
+        self::drain($chat->say($chat->open(TestPurpose::Chat, 'compte-1'), 'Bonjour'));
+    }
+
+    public function testAPreparationThatAddsTheInstructionsKeepsTheGesturesOfTheThreadInPlace(): void
+    {
+        $preparation = new class implements ChatPreparation {
+            public function prepare(Conversation $conversation, MessageBag $messages): MessageBag
+            {
+                return Preparing::withContext($messages, 'Contexte du jour.');
+            }
+        };
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42]), new TextResult('Supprimée.')], preparation: $preparation);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $paused = self::drain($chat->say($thread, 'Supprime la note 42'));
+
+        $answer = self::drain($chat->decide($thread, [$paused->pending[0]->id() => true]));
+
+        self::assertSame([42], $this->deleteNote->deleted);
+        self::assertSame('Supprimée.', $answer->text());
+        self::assertCount(4, $chat->messages($thread));
+    }
+
     /**
      * @param list<ResultInterface|\Throwable> $script
      */
-    private function chat(array $script, bool $summarize = false): Chat
+    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null): Chat
     {
         $this->script = $script;
         $this->client = new MockModelClient(function ($model, $payload, array $options): ResultInterface {
@@ -471,7 +687,7 @@ final class ChatTest extends TestCase
         $scope = new RunScope();
         $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);
 
-        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null);
+        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation);
     }
 
     private static function streamed(ResultInterface $result): StreamResult

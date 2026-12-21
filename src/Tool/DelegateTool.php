@@ -74,7 +74,7 @@ final readonly class DelegateTool implements Labeled
         }
 
         $parent = $this->scope->context() ?? new CallContext();
-        $context = new CallContext($parent->account, $parent->subject, Uuid::v7()->toRfc4122(), $parent->conversation, rehearsal: true, background: $parent->background);
+        $context = new CallContext($parent->account, $parent->subject, Uuid::v7()->toRfc4122(), $parent->conversation, rehearsal: true, background: $parent->background, away: $parent->away);
         $messages = '' === trim($chosen->instructions())
             ? new MessageBag(Message::ofUser($task))
             : new MessageBag(Message::forSystem($chosen->instructions()), Message::ofUser($task));

@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use Psr\Log\LoggerInterface;
@@ -115,7 +116,7 @@ final class LiveAnswer
                     'made' => \count($answer->made),
                 ] + (null === $done ? [] : $done($answer)));
             } catch (\Throwable $failure) {
-                if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings && !$failure instanceof UncleanableImage) {
+                if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings && !$failure instanceof UncleanableImage && !$failure instanceof AnswerFailed) {
                     $logger->error('Une réponse en direct a échoué.', ['exception' => $failure::class, 'code' => $failure->getCode()]);
                 }
 
@@ -136,6 +137,7 @@ final class LiveAnswer
             $failure instanceof NoSettings => self::NOT_READY,
             $failure instanceof CeilingReached => self::SPENT,
             $failure instanceof UncleanableImage => self::UNREADABLE_IMAGE,
+            $failure instanceof AnswerFailed => $failure->getMessage(),
             default => self::FAILED,
         };
     }

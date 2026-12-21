@@ -222,7 +222,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient. La
    0.10 et la 0.11 non plus. La 0.12 ajoute la table `synapse_model_rest`, où la porte compte les
    échecs de suite de chaque modèle. La 0.13 ajoute la table `synapse_gesture`, où se comptent les
-   gestes bornés.
+   gestes bornés. La 0.14 ajoute la colonne `failure` à `synapse_conversation`, sans laquelle
+   aucun fil ne se lit plus.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -669,6 +670,64 @@ navigateur pendant un long silence.
 `summary_purpose` nomme l'usage qui résume les fils trop longs ; sans lui, leur début n'est plus
 montré au modèle.
 
+### La réponse faite ailleurs
+
+Quand seul un worker a les clés des fournisseurs, la discussion répond par lui. L'application
+nomme sa file :
+
+```yaml
+synapse:
+    answer_queue: messenger   # ou le service d'une AnswerQueue de l'application
+
+framework:
+    messenger:
+        routing:
+            ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackground: async
+```
+
+La fenêtre de discussion et l'API mobile gardent alors le message pendant la requête, confient la
+réponse (`Chat::sayLater()`, `decideLater()`, `retryLater()`, qui rendent une `AnswerRequest`), et
+suivent le fil jusqu'à ce qu'elle y soit écrite (`Chat::follow()`) : le navigateur et le téléphone
+reçoivent les mêmes événements qu'en direct — l'étape en cours, dont « Votre message attend sa
+réponse » (`Chat::WAITING`), puis le texte entier et `done`. Le bouton « Arrêter » joue aussi
+avant que le worker ne commence. Dans le worker, `AnswerInBackgroundHandler` appelle
+`Chat::answerQueued()` : la réponse a les droits du compte du fil, tels que l'application les prête
+(`LendsRights`, gestes et accords compris, `CallContext::$away`), et l'écrit dans le fil à mesure.
+Une réponse qui échoue ne se rejoue pas — un outil a pu agir — : le fil garde la phrase à montrer
+(colonne `failure` de `synapse_conversation`), que le suivi rend en `error`, et le message suivant
+l'efface. L'API mobile la donne aussi dans un fil (`failure`), avec l'étape en cours (`doing`).
+Une demande de réponse ne porte que l'identifiant du fil et la façon de répondre. Une seconde
+réponse demandée pendant qu'une autre se fait est refusée (`AnswerFailed::BUSY`, 409). Pour ses
+tests, une application prend `Testing\InMemoryAnswerQueue`.
+
+### Ce qui part au modèle, préparé par l'application
+
+Une application qui déclare un service `ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation`
+voit passer la conversation juste avant chaque réponse, reprise et relance comprises, et rend ce
+qui part : le fil gardé ne change pas. Elle garde le même nombre de messages, dans le même ordre ;
+seule la consigne peut s'ajouter ou changer. `Conversation\Preparing` offre les gestes courants :
+
+```php
+public function prepare(Conversation $conversation, MessageBag $messages): MessageBag
+{
+    return Preparing::withContext(Preparing::historyAsData(Preparing::masked($messages)), $this->today());
+}
+```
+
+`masked()` retire les secrets des messages de la personne, `historyAsData()` range ses messages
+passés dans un cadre de donnée (seul le dernier dit quoi faire), `withContext()` ajoute du contexte
+à la consigne.
+
+### Les accords décidés par l'application
+
+Une application qui déclare un service `ArnaudMoncondhuy\Synapse\Approvals` dit, pour chaque appel
+d'outil, s'il attend l'accord de la personne (`needed(ApprovalQuestion)`). La question porte l'outil,
+ses paramètres, s'il est un geste ou en lecture seule, si la réponse a lu un texte du dehors, ce que
+le paquet aurait fait de lui-même (`usual`) et la réponse (`context`). Sa réponse remplace celle du
+paquet : un geste peut se faire sans accord, un outil ordinaire en demander un (« Take message
+(message : …). »). Pendant une répétition, rien qui laisse une trace ne s'exécute, quoi qu'elle
+dise.
+
 ## La fenêtre de discussion
 
 Le paquet livre aussi la fenêtre où l'on parle à l'assistant, bâtie sur le design system. Elle
@@ -789,7 +848,14 @@ Une allure, comme un usage (`purposes.<usage>.quick`), peut déclarer un **passa
 rôle rapide répond d'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de
 l'allure dès qu'il faut un outil, une recherche ou une vraie réflexion ; il connaît la liste des
 outils de la réponse pour savoir quand passer la main. Les deux appels se comptent dans la même
-réponse. Le soin d'une réponse qui ne passe pas par la fenêtre, lui, se déclare par l'usage de
+réponse.
+
+Avec `"quick_tools": true` (sous l'usage ou l'allure, à côté de `quick`), le passage rapide peut se
+servir des outils de la réponse : il fait ce qui se fait en quelques gestes — noter, dater, cocher
+—, gestes et accords compris, et ne passe la main que pour une recherche, un document à lire en
+entier ou une vraie réflexion. Il ne cherche jamais sur internet. Ce qu'il écrit ne se montre
+qu'une fois sûr qu'il ne passe pas la main ; ses étapes se montrent en direct. Le modèle de l'usage
+reprend la conversation là où il en est, outils faits compris, sans les refaire. Le soin d'une réponse qui ne passe pas par la fenêtre, lui, se déclare par l'usage de
 l'appel : son rôle, ses allers-retours (`purposes.<usage>.rounds`) et son plafond.
 
 ### La voix
@@ -964,6 +1030,11 @@ de la recherche du fournisseur : elle ne cherche plus jamais elle-même, et le m
 une recherche est refusée. L'outil suit l'interrupteur de la recherche sur internet
 (`features.web_search`) ; une réponse qui ne peut pas chercher ne le voit pas. Sur le serveur MCP,
 il suit le placement des outils (`tool_places`), comme les autres.
+
+Pouvoir chercher par cet outil ne demande plus, à lui seul, l'accord de la personne pour chaque
+geste : la réponse ne change rien sans accord qu'une fois une recherche faite, parce que le résumé
+rendu est un texte du dehors. Une réponse où le fournisseur cherche lui-même reste, dès le début,
+sous la règle du texte du dehors.
 
 ### Les sources d'une recherche sur internet
 

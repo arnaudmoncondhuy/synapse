@@ -10,6 +10,8 @@ use ArnaudMoncondhuy\Synapse\Agent\Checkpoint;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\Text;
+use ArnaudMoncondhuy\Synapse\AnswerQueue;
+use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
@@ -48,6 +50,12 @@ use Symfony\Component\Uid\Uuid;
  *
  * Quand un fil devient long, ses messages anciens se résument, si l'application a nommé l'usage
  * qui résume ; sinon ils ne sont plus montrés au modèle, qui le sait.
+ *
+ * Avec une {@see AnswerQueue}, la réponse peut se faire ailleurs que dans la requête : le message
+ * se garde, la réponse est confiée ({@see sayLater()}, {@see decideLater()}, {@see retryLater()}),
+ * l'autre processus la donne ({@see answerQueued()}) et l'écrit dans le fil, et la requête suit le
+ * fil jusqu'à ce qu'elle y soit ({@see follow()}). Ce qui part au modèle passe d'abord, s'il y en
+ * a une, par la {@see ChatPreparation} de l'application.
  */
 final readonly class Chat
 {
@@ -73,6 +81,12 @@ final readonly class Chat
     /** Le temps, en secondes, entre deux regards sur une demande d'arrêt pendant que le texte arrive. */
     private const float STOP_WATCH = 0.5;
 
+    /** Ce que le fil dit faire entre le moment où la réponse est confiée et celui où elle commence. */
+    public const string WAITING = 'Votre message attend sa réponse';
+
+    /** Le temps, en microsecondes, entre deux regards sur un fil qu'on suit. */
+    private const int FOLLOW_EVERY = 400_000;
+
     public const string FORGOTTEN = 'Le début de cette conversation, trop long, ne t\'est plus montré. Si la personne y fait allusion, dis-lui que tu ne le vois plus et demande-lui de le redire.';
 
     /**
@@ -87,7 +101,17 @@ final readonly class Chat
         private ?Memories $memories = null,
         private ?Features $features = null,
         private ?ReferencedFiles $referenced = null,
+        private ?AnswerQueue $queue = null,
+        private ?ChatPreparation $preparation = null,
     ) {
+    }
+
+    /**
+     * Si les réponses se font ailleurs que dans la requête : l'application a une file.
+     */
+    public function answersLater(): bool
+    {
+        return null !== $this->queue;
     }
 
     public function open(Purpose $purpose, ?string $account, ?string $subject = null): Conversation
@@ -315,12 +339,40 @@ final readonly class Chat
      */
     public function retry(Conversation $conversation, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): \Generator
     {
-        $conversation = $this->serve($this->current($conversation), $purpose);
+        return yield from $this->retrying($this->current($conversation), $instructions, $capabilities, $tools, $purpose, false);
+    }
 
-        if (null !== $conversation->paused || $this->answeringNow($conversation)) {
+    /**
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     */
+    private function retrying(Conversation $conversation, string $instructions, array $capabilities, ?array $tools, ?Purpose $purpose, bool $away): \Generator
+    {
+        $conversation = $this->serve($conversation, $purpose);
+
+        if (null !== $conversation->paused || (!$away && $this->answeringNow($conversation))) {
             throw new \LogicException('Ce fil a une réponse en cours ou en attente : il n\'y a rien à refaire.');
         }
 
+        $asked = $this->lastAsked($conversation) ?? throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
+
+        $purpose = $this->purposeOf($conversation);
+        $this->conversations->replaceFrom($conversation->id, $asked->position + 1, []);
+        $conversation = $conversation->activeAt($this->clock->now())->failing(null);
+        $this->conversations->update($conversation);
+
+        $assistant = $this->assistant;
+        $start = static function (MessageBag $messages, CallContext $context) use ($assistant, $purpose, $capabilities, $tools): \Generator {
+            return $assistant->answerLive($purpose, $messages, $context, $capabilities, $tools);
+        };
+
+        return yield from $this->answering($conversation, $asked->position + 1, $instructions, $start, null, $away);
+    }
+
+    private function lastAsked(Conversation $conversation): ?ConversationMessage
+    {
         $asked = null;
 
         foreach ($this->conversations->messages($conversation->id, 0, false) as $message) {
@@ -329,21 +381,7 @@ final readonly class Chat
             }
         }
 
-        if (null === $asked) {
-            throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
-        }
-
-        $purpose = $this->purposeOf($conversation);
-        $this->conversations->replaceFrom($conversation->id, $asked->position + 1, []);
-        $conversation = $conversation->activeAt($this->clock->now());
-        $this->conversations->update($conversation);
-
-        $assistant = $this->assistant;
-        $start = static function (MessageBag $messages, CallContext $context) use ($assistant, $purpose, $capabilities, $tools): \Generator {
-            return $assistant->answerLive($purpose, $messages, $context, $capabilities, $tools);
-        };
-
-        return yield from $this->answering($conversation, $asked->position + 1, $instructions, $start);
+        return $asked;
     }
 
     /**
@@ -361,6 +399,273 @@ final readonly class Chat
      * @throws RetiredPurpose   quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
      */
     public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): \Generator
+    {
+        [$conversation, $from] = $this->kept($conversation, $said, $purpose);
+
+        return yield from $this->answerTo($conversation, $from, $instructions, $capabilities, $tools, false);
+    }
+
+    /**
+     * Garde le message de la personne, et confie la réponse à la file de l'application : elle se
+     * fera dans un autre processus, qui l'écrira dans le fil. Le fil dit qu'elle attend.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return AnswerRequest ce qui a été confié, de quoi suivre la réponse ({@see follow()})
+     *
+     * @throws AnswerFailed    quand une réponse se fait déjà dans ce fil
+     * @throws \LogicException quand l'application n'a pas de file
+     * @throws RetiredPurpose
+     */
+    public function sayLater(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): AnswerRequest
+    {
+        $this->queueOrFail();
+
+        if ($this->answeringNow($this->current($conversation))) {
+            throw new AnswerFailed(AnswerFailed::BUSY);
+        }
+
+        [$conversation, $from] = $this->kept($conversation, $said, $purpose);
+
+        return $this->hand($conversation, new AnswerRequest($conversation->id, AnswerRequest::SAY, $from, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value));
+    }
+
+    /**
+     * Confie à la file la reprise de la réponse arrêtée sur des gestes, avec ce que la personne en
+     * a décidé.
+     *
+     * @param array<string, bool> $decisions
+     *
+     * @throws AnswerFailed    quand une réponse se fait déjà dans ce fil
+     * @throws \LogicException quand l'application n'a pas de file, que le fil n'attend aucun accord, ou qu'un geste reste sans décision
+     */
+    public function decideLater(Conversation $conversation, array $decisions, string $instructions = '', ?Purpose $purpose = null): AnswerRequest
+    {
+        $this->queueOrFail();
+        $conversation = $this->serve($this->current($conversation), $purpose);
+
+        if ($this->answeringNow($conversation)) {
+            throw new AnswerFailed(AnswerFailed::BUSY);
+        }
+
+        $paused = $conversation->paused ?? throw new \LogicException('Ce fil n\'attend l\'accord de personne.');
+
+        foreach (PausedAnswer::pending($paused) as $gesture) {
+            if (!\array_key_exists($gesture->id(), $decisions)) {
+                throw new \LogicException(\sprintf('Le geste « %s » attend encore une décision.', $gesture->description));
+            }
+        }
+
+        return $this->hand($conversation, new AnswerRequest($conversation->id, AnswerRequest::DECIDE, PausedAnswer::from($paused), $instructions, [], null, null === $purpose ? null : (string) $purpose->value, $decisions));
+    }
+
+    /**
+     * Confie à la file la réponse refaite au dernier message de la personne.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @throws AnswerFailed    quand une réponse se fait déjà dans ce fil
+     * @throws \LogicException quand l'application n'a pas de file, que le fil attend un accord ou n'a pas de message de la personne
+     */
+    public function retryLater(Conversation $conversation, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): AnswerRequest
+    {
+        $this->queueOrFail();
+        $conversation = $this->serve($this->current($conversation), $purpose);
+
+        if ($this->answeringNow($conversation)) {
+            throw new AnswerFailed(AnswerFailed::BUSY);
+        }
+
+        if (null !== $conversation->paused) {
+            throw new \LogicException('Ce fil a une réponse en attente : il n\'y a rien à refaire.');
+        }
+
+        $asked = $this->lastAsked($conversation) ?? throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
+
+        return $this->hand($conversation, new AnswerRequest($conversation->id, AnswerRequest::RETRY, $asked->position + 1, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value));
+    }
+
+    /**
+     * Donne la réponse confiée, dans le processus qui la reçoit, et l'écrit dans le fil. Les droits
+     * sont ceux du compte du fil, tels que l'application les prête. Une demande d'arrêt arrivée
+     * avant qu'elle commence l'arrête aussitôt.
+     *
+     * @throws \LogicException quand le fil n'existe plus
+     * @throws \Throwable      ce qui a empêché la réponse : à dire à la personne par {@see failed()}
+     */
+    public function answerQueued(AnswerRequest $request): Answer
+    {
+        $conversation = $this->conversations->find($request->conversation) ?? throw new \LogicException(\sprintf('Le fil « %s » n\'existe plus.', $request->conversation));
+        $purpose = null === $request->purpose ? null : ($this->purposes)::tryFrom($request->purpose);
+        $conversation = $this->serve($conversation, $purpose);
+
+        if (self::STOPPING === $conversation->doing) {
+            $this->conversations->update($conversation->doing(null, null));
+            $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id);
+
+            return AnswerRequest::DECIDE === $request->kind
+                ? new Answer(Ending::Stopped, null, new MessageBag(), new MessageBag(), $this->purposeOf($conversation), $context)
+                : $this->stopped($conversation, $request->from, '', new MessageBag(), $context);
+        }
+
+        // Le fil dit travailler dès que la réponse commence : qui le suit sait qu'elle n'est pas finie.
+        $conversation = $conversation->doing(Step::THINKING, $this->clock->now());
+        $this->conversations->update($conversation);
+
+        $live = match ($request->kind) {
+            AnswerRequest::DECIDE => $this->deciding($conversation, $request->decisions, $request->instructions, true),
+            AnswerRequest::RETRY => $this->retrying($conversation, $request->instructions, $request->capabilities, $request->tools, null, true),
+            default => $this->answerTo($conversation, $request->from, $request->instructions, $request->capabilities, $request->tools, true),
+        };
+
+        foreach ($live as $ignored) {
+            // La réponse s'écrit dans le fil à mesure ; elle entière est le retour du générateur.
+        }
+
+        return $live->getReturn();
+    }
+
+    /**
+     * La réponse confiée n'a pas pu se faire : le fil le dit à qui le suit, par cette phrase.
+     */
+    public function failed(AnswerRequest $request, string $sentence): void
+    {
+        $conversation = $this->conversations->find($request->conversation);
+
+        if (null !== $conversation) {
+            $this->conversations->update($conversation->doing(null, null)->failing($sentence)->unread($this->clock->now()));
+        }
+    }
+
+    /**
+     * Suit le fil où la réponse confiée se fait : chaque étape qu'il dit, puis le texte de la
+     * réponse une fois écrite, comme une réponse donnée en direct. Le fil se relit quelques fois par
+     * seconde.
+     *
+     * @param (\Closure(): void)|null $wait ce qui attend entre deux regards
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     *
+     * @throws AnswerFailed quand la réponse n'a pas pu se faire, ou que son processus a disparu
+     */
+    public function follow(AnswerRequest $request, ?\Closure $wait = null): \Generator
+    {
+        $wait ??= static function (): void {
+            usleep(self::FOLLOW_EVERY);
+        };
+        $shown = null;
+
+        while (true) {
+            $current = $this->conversations->find($request->conversation) ?? throw new AnswerFailed(AnswerFailed::GONE);
+
+            if (null === $current->doing) {
+                break;
+            }
+
+            if (!$this->answeringNow($current)) {
+                throw new AnswerFailed(AnswerFailed::GONE);
+            }
+
+            if ($current->doing !== $shown) {
+                $shown = $current->doing;
+
+                yield new Step($shown);
+            }
+
+            $wait();
+        }
+
+        if (null !== $current->failure) {
+            throw new AnswerFailed($current->failure);
+        }
+
+        return yield from $this->written($current, $request->from);
+    }
+
+    /**
+     * La réponse telle que le fil la garde, à partir de sa place : son texte, ses gestes en attente,
+     * ses appels d'outils et le tour qui l'a faite.
+     *
+     * @return \Generator<int, Text, mixed, Answer>
+     */
+    private function written(Conversation $conversation, int $from): \Generator
+    {
+        $text = '';
+        $run = null;
+        $made = [];
+        $last = null;
+
+        foreach ($this->conversations->messages($conversation->id, $from, false) as $row) {
+            $last = $row;
+
+            if (MessageRole::Tool === $row->role) {
+                $call = $row->content['call'] ?? null;
+                $made[] = \is_array($call) && \is_string($call['name'] ?? null) ? $call['name'] : '';
+
+                continue;
+            }
+
+            if (MessageRole::Assistant === $row->role) {
+                $readable = MessageCodec::readable($row->role, $row->content);
+                $text = '' === trim($readable) ? $text : $readable;
+                $run = \is_string($row->content['run'] ?? null) ? $row->content['run'] : $run;
+            }
+        }
+
+        if (null === $conversation->paused && null !== $last && MessageRole::Tool === $last->role && \is_string($last->content['result'] ?? null)) {
+            $text = $last->content['result'];
+        }
+
+        $ending = match (true) {
+            null !== $conversation->paused => Ending::AwaitingApproval,
+            str_ends_with(trim($text), '_'.self::STOPPED.'_') => Ending::Stopped,
+            default => Ending::Answered,
+        };
+
+        if ('' !== $text) {
+            yield new Text($text);
+        }
+
+        return new Answer(
+            $ending,
+            new TextResult($text),
+            new MessageBag(),
+            new MessageBag(),
+            $this->purposeOf($conversation),
+            new CallContext($conversation->account, $conversation->subject, $run, $conversation->id),
+            null === $conversation->paused ? [] : PausedAnswer::pending($conversation->paused),
+            $made,
+        );
+    }
+
+    private function queueOrFail(): AnswerQueue
+    {
+        return $this->queue ?? throw new \LogicException('Cette application n\'a pas de file pour ses réponses : réglez synapse.answer_queue.');
+    }
+
+    private function hand(Conversation $conversation, AnswerRequest $request): AnswerRequest
+    {
+        $this->conversations->update($this->current($conversation)->doing(self::WAITING, $this->clock->now())->failing(null));
+
+        try {
+            $this->queueOrFail()->queue($request);
+        } catch (\Throwable $failure) {
+            $this->conversations->update($this->current($conversation)->doing(null, null));
+
+            throw $failure;
+        }
+
+        return $request;
+    }
+
+    /**
+     * Garde le message de la personne à la suite du fil.
+     *
+     * @return array{Conversation, int} le fil, et la place où sa réponse commencera
+     */
+    private function kept(Conversation $conversation, string|UserMessage $said, ?Purpose $purpose): array
     {
         $conversation = $this->serve($this->current($conversation), $purpose);
         // Un fil qui ne sait plus qui répond ne garde pas le message qu'il ne pourra pas servir.
@@ -381,8 +686,20 @@ final readonly class Chat
             $conversation = $conversation->titled(Title::from(MessageCodec::readable($row->role, $row->content)));
         }
 
-        $conversation = $conversation->activeAt($this->clock->now());
+        $conversation = $conversation->activeAt($this->clock->now())->failing(null);
         $this->conversations->update($conversation);
+
+        return [$conversation, $position + 1];
+    }
+
+    /**
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     */
+    private function answerTo(Conversation $conversation, int $from, string $instructions, array $capabilities, ?array $tools, bool $away): \Generator
+    {
         $conversation = yield from $this->recall($conversation);
         $purpose = $this->purposeOf($conversation);
 
@@ -391,7 +708,7 @@ final readonly class Chat
             return $assistant->answerLive($purpose, $messages, $context, $capabilities, $tools);
         };
 
-        return yield from $this->answering($conversation, $position + 1, $instructions, $start);
+        return yield from $this->answering($conversation, $from, $instructions, $start, null, $away);
     }
 
     /**
@@ -406,11 +723,20 @@ final readonly class Chat
      */
     public function decide(Conversation $conversation, array $decisions, string $instructions = '', ?Purpose $purpose = null): \Generator
     {
-        $conversation = $this->serve($this->current($conversation), $purpose);
+        return yield from $this->deciding($this->serve($this->current($conversation), $purpose), $decisions, $instructions, false);
+    }
+
+    /**
+     * @param array<string, bool> $decisions
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     */
+    private function deciding(Conversation $conversation, array $decisions, string $instructions, bool $away): \Generator
+    {
         $paused = $conversation->paused ?? throw new \LogicException('Ce fil n\'attend l\'accord de personne.');
         $from = PausedAnswer::from($paused);
         $purpose = $this->purposeOf($conversation);
-        $conversation = $conversation->activeAt($this->clock->now());
+        $conversation = $conversation->activeAt($this->clock->now())->failing(null);
 
         // Le fil n'attend plus d'accord dès que la décision est prise : un second clic n'y trouve
         // plus rien à accepter. Si la reprise échoue avant d'avoir fait les gestes, l'attente revient.
@@ -424,7 +750,7 @@ final readonly class Chat
             )));
 
             return $this->assistant->resumeLive(PausedAnswer::decode($paused, $messages, $asked, $purpose, $context), $decisions);
-        }, $paused);
+        }, $paused, $away);
         $this->noteDecisions($conversation, $paused, $decisions);
 
         return $answer;
@@ -465,10 +791,11 @@ final readonly class Chat
     /**
      * @param \Closure(MessageBag, CallContext, array<int, int>): \Generator<int, Step|Text|Checkpoint, mixed, Answer> $start
      * @param array<string, mixed>|null                                                                                $paused la réponse en attente que celle-ci reprend
+     * @param bool                                                                                                     $away   la réponse se fait hors de la requête de la personne
      *
      * @return \Generator<int, Step|Text, mixed, Answer>
      */
-    private function answering(Conversation $conversation, int $from, string $instructions, \Closure $start, ?array $paused = null): \Generator
+    private function answering(Conversation $conversation, int $from, string $instructions, \Closure $start, ?array $paused = null, bool $away = false): \Generator
     {
         $history = $this->conversations->messages($conversation->id, null === $conversation->summaryThrough ? 0 : $conversation->summaryThrough + 1);
         [$history, $dropped] = HistoryBudget::within($history);
@@ -490,13 +817,19 @@ final readonly class Chat
             array_unshift($positions, -1);
         }
 
-        $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id, $conversation->pace);
+        $context = new CallContext($conversation->account, $conversation->subject, null, $conversation->id, $conversation->pace, away: $away);
+        $sent = $this->prepared($conversation, new MessageBag(...$messages));
+
+        if ((null === $sent->getSystemMessage()) !== ('' === $system)) {
+            // La consigne que la préparation ajoute ou retire décale la place des messages.
+            '' === $system ? array_unshift($positions, -1) : array_shift($positions);
+        }
         $decided = null === $paused;
         $written = '';
         $watched = null;
 
         try {
-            $live = $start(new MessageBag(...$messages), $context, $positions);
+            $live = $start($sent, $context, $positions);
 
             foreach ($live as $event) {
                 if ($event instanceof Checkpoint) {
@@ -536,6 +869,26 @@ final readonly class Chat
         }
 
         return $answer;
+    }
+
+    /**
+     * Ce qui part au modèle, passé par la préparation de l'application : le même nombre de
+     * messages, dans le même ordre, la consigne exceptée.
+     */
+    private function prepared(Conversation $conversation, MessageBag $messages): MessageBag
+    {
+        if (null === $this->preparation) {
+            return $messages;
+        }
+
+        $prepared = $this->preparation->prepare($conversation, $messages);
+        $count = static fn (MessageBag $bag): int => \count(array_filter($bag->getMessages(), static fn (MessageInterface $message): bool => !$message instanceof SystemMessage));
+
+        if ($count($prepared) !== $count($messages)) {
+            throw new \LogicException('La préparation de la conversation doit rendre autant de messages qu\'elle en reçoit, dans le même ordre.');
+        }
+
+        return $prepared;
     }
 
     /**

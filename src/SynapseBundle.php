@@ -41,6 +41,8 @@ use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackgroundHandler;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\MessengerAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConnectorCallbacks;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
@@ -62,6 +64,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseDelegateWithoutHelpersPass;
@@ -115,6 +118,7 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ReferenceConfigura
 use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurator;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\RateLimiter\Storage\CacheStorage;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
@@ -240,6 +244,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('conversations')
                     ->info('Le service où se rangent les fils de discussion et leurs messages. Par défaut, les tables du paquet.')
                     ->defaultValue('synapse.conversations.doctrine')
+                ->end()
+                ->scalarNode('answer_queue')
+                    ->info('La file à qui la discussion confie ses réponses, pour qu\'elles se fassent hors de la requête (un worker qui a les clés) : « messenger » pour Symfony Messenger (le message AnswerInBackground, à router vers un transport asynchrone), ou le service d\'une AnswerQueue de l\'application. Nul : la réponse se fait pendant la requête.')
+                    ->defaultNull()
                 ->end()
                 ->scalarNode('summary_purpose')
                     ->info('La valeur de l\'usage qui résume le début des fils trop longs. Nul : ce début n\'est plus montré au modèle, qui le sait.')
@@ -461,7 +469,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -759,7 +767,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -810,6 +818,7 @@ final class SynapseBundle extends AbstractBundle
                 service(OutputGuard::class),
                 service(FoundSources::class),
                 service(GestureQuota::class),
+                service(Approvals::class)->nullOnInvalid(),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
@@ -914,7 +923,13 @@ final class SynapseBundle extends AbstractBundle
                 \in_array(RememberTool::NAME, $config['common_tools'], true) ? service(Memories::class) : null,
                 service(Features::class),
                 null === $config['referenced_files'] ? null : service($config['referenced_files']),
+                null === $config['answer_queue'] ? null : service(AnswerQueue::class),
+                service(ChatPreparation::class)->nullOnInvalid(),
             ]);
+
+        if (null !== $config['answer_queue']) {
+            $this->loadAnswerQueue($config['answer_queue'], $services);
+        }
 
         if ($config['mcp_server']) {
             if (!interface_exists(LoaderInterface::class)) {
@@ -1004,6 +1019,30 @@ final class SynapseBundle extends AbstractBundle
                 $oauth['resource_route'],
                 service('logger')->nullOnInvalid(),
             ]);
+    }
+
+    /**
+     * La file des réponses de la discussion : celle du paquet sur Symfony Messenger, avec ce qui la
+     * reçoit dans le worker, ou celle de l'application.
+     */
+    private function loadAnswerQueue(string $queue, ServicesConfigurator $services): void
+    {
+        if ('messenger' !== $queue) {
+            $services->alias(AnswerQueue::class, $queue);
+
+            return;
+        }
+
+        if (!interface_exists(MessageBusInterface::class)) {
+            throw new InvalidConfigurationException('synapse.answer_queue: messenger demande le paquet symfony/messenger.');
+        }
+
+        $services->set(MessengerAnswerQueue::class)->args([service(MessageBusInterface::class)]);
+        $services->alias(AnswerQueue::class, MessengerAnswerQueue::class);
+        $services->set(AnswerInBackgroundHandler::class)
+            ->args([service(Chat::class), service('logger')->nullOnInvalid()])
+            ->tag('messenger.message_handler')
+            ->tag('monolog.logger', ['channel' => 'synapse']);
     }
 
     /**
