@@ -36,6 +36,28 @@ final class RunScope
         }
     }
 
+    /**
+     * Le même travail pour une autre personne, l'usage en cours gardé : de quoi lister les outils
+     * qu'elle verrait, hors de toute réponse.
+     *
+     * @template T
+     *
+     * @param \Closure(): T $work
+     *
+     * @return T
+     */
+    public function as(CallContext $context, \Closure $work): mixed
+    {
+        $previous = $this->context;
+        $this->context = $context;
+
+        try {
+            return $work();
+        } finally {
+            $this->context = $previous;
+        }
+    }
+
     public function purpose(): ?Purpose
     {
         return $this->purpose;

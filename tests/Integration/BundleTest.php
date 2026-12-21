@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
@@ -15,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\ChoosableTool;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
@@ -42,6 +44,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
@@ -88,6 +91,22 @@ final class BundleTest extends TestCase
         self::assertSame('synapse_settings_version', $manager->getClassMetadata(SettingsVersion::class)->getTableName());
         self::assertSame([], new SchemaValidator($manager)->validateMapping());
         self::assertTrue(new SchemaValidator($manager)->schemaInSyncWithMetadata());
+    }
+
+    public function testTheToolChoicesOfAPersonAreKeptInTheDatabaseAndSetThroughTheService(): void
+    {
+        $this->boot();
+        $consents = $this->service('test.tool_consents', ToolConsents::class);
+
+        self::assertContains('look_up', array_map(static fn (ChoosableTool $tool): string => $tool->tool, $consents->choosable('anne@exemple.fr')));
+
+        $consents->set('anne@exemple.fr', 'look_up', ToolConsent::Forbidden);
+        $consents->set('anne@exemple.fr', 'look_up', ToolConsent::Ask);
+        self::assertSame(['look_up' => ToolConsent::Ask], $consents->of('anne@exemple.fr'), 'le dernier choix remplace le précédent');
+        self::assertSame([], $consents->of('paul@exemple.fr'));
+
+        $consents->set('anne@exemple.fr', 'look_up', null);
+        self::assertSame([], $consents->of('anne@exemple.fr'));
     }
 
     public function testACallThroughTheGatewayIsWrittenToTheDatabase(): void

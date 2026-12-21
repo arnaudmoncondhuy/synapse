@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
+use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Bench;
 use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
@@ -35,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineModelRests;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineScheduledTasks;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineTaskPasses;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineToolChoices;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
@@ -227,6 +229,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('feature_choices')
                     ->info('Le service où se rangent les interrupteurs des personnes, pour les fonctions laissées à leur choix. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.feature_choices.doctrine')
+                ->end()
+                ->scalarNode('tool_choices')
+                    ->info('Le service où se rangent les choix des personnes pour les outils de l\'assistant (interdit, sur demande, tout le temps). Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.tool_choices.doctrine')
                 ->end()
                 ->arrayNode('output')
                     ->info('Le garde-fou de sortie : ce qu\'une réponse ne montre jamais.')
@@ -498,7 +504,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -572,6 +578,9 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.feature_choices.doctrine', DoctrineFeatureChoices::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(FeatureChoices::class, $config['feature_choices']);
+        $services->set('synapse.tool_choices.doctrine', DoctrineToolChoices::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(ToolChoices::class, $config['tool_choices']);
         $services->set(Features::class)->args([service(SettingsStore::class), service(FeatureChoices::class), array_values(array_filter(
             Feature::cases(),
             static fn (Feature $feature): bool => match ($feature) {
@@ -880,8 +889,18 @@ final class SynapseBundle extends AbstractBundle
                 service(FoundSources::class),
                 service(GestureQuota::class),
                 service(Approvals::class)->nullOnInvalid(),
+                service(ToolChoices::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
+        $services->set(ToolConsents::class)
+            ->args([
+                service('synapse.toolbox'),
+                service(ToolAccess::class),
+                service(ToolChoices::class),
+                $clock,
+                service(Features::class),
+                service(RunScope::class),
+            ]);
 
         $offered = array_flip($config['common_tools']);
 

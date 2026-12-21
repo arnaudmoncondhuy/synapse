@@ -230,7 +230,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    implémente elle-même `Conversations` lui ajoute `main()` et `message()`. La 0.16 ne change aucune
    table. La 0.17 ajoute la colonne `server` (texte de 64, nul pour un appel reçu) à
    `synapse_mcp_call`, sans laquelle le relevé des appels MCP ne se lit plus ; une application qui
-   implémente elle-même `McpCalls` ne compte plus que les appels sans serveur dans `countSince()`.
+   implémente elle-même `McpCalls` ne compte plus que les appels sans serveur dans `countSince()`. La
+   0.18 ajoute la table `synapse_tool_choice` (`account` 190, `tool` 128, `consent` 16,
+   `chosen_at`), où se rangent les choix des personnes pour les outils ; sans elle, aucune réponse
+   qui se sert d'outils ne part.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -734,6 +737,40 @@ le paquet aurait fait de lui-même (`usual`) et la réponse (`context`). Sa rép
 paquet : un geste peut se faire sans accord, un outil ordinaire en demander un (« Take message
 (message : …). »). Pendant une répétition, rien qui laisse une trace ne s'exécute, quoi qu'elle
 dise.
+
+### Le choix de chaque personne pour chaque outil
+
+Chaque personne règle comment elle autorise chaque outil de l'assistant, outils des serveurs MCP
+distants compris, par son nom tel que le modèle le voit (`budget_record_expense`) :
+
+- `ToolConsent::Forbidden` (« Interdit ») : l'outil n'est jamais montré au modèle, et il est
+  refusé comme un outil qui n'existe pas si le modèle l'appelle quand même ;
+- `ToolConsent::Ask` (« Sur demande ») : il attend l'accord à chaque appel, même s'il ne fait que
+  lire, et même si `Approvals` dit non ; un réveil, qui n'a personne à qui demander, ne le voit pas ;
+- `ToolConsent::Always` (« Tout le temps ») : il se fait sans accord — sauf après un texte venu du
+  dehors, où un outil qui n'est pas en lecture seule attend l'accord comme toujours.
+
+Sans choix, rien ne change : un geste, ou un outil distant que son serveur n'annonce pas en lecture
+seule, attend l'accord ; les autres se font. `Approvals` reçoit le choix (`ApprovalQuestion::$consent`)
+et la réponse habituelle qui en tient compte (`usual`) : l'application peut être plus prudente que
+la personne, jamais moins. Les droits (`ToolAccess`, `LendsRights`), les fonctions coupées et les
+gestes comptés jouent avant, comme avant.
+
+Le service `Agent\ToolConsents` lit et écrit ces choix, sans écran pour l'instant :
+
+```php
+$consents->choosable($compte);   // list<ChoosableTool> : tool, label, description, server, readOnly, usual, chosen, consent()
+$consents->of($compte);          // array<string, ToolConsent> : ce que la personne a choisi
+$consents->set($compte, 'budget_record_expense', ToolConsent::Always);   // nul rend le comportement habituel
+```
+
+Une personne ne règle que les outils que ses droits lui ouvrent — ceux de son compte quand
+l'application les prête (`LendsRights`), sinon ceux de la requête —, parmi ceux que l'admin n'a
+pas coupés ; `set()` refuse un autre nom (`\InvalidArgumentException`). Les choix se rangent dans la
+table `synapse_tool_choice` ; une application qui les tient ailleurs nomme son service sous
+`tool_choices` (interface `ToolChoices` : `of`, `choose`, `forget`) ; pour ses tests,
+`Testing\InMemoryToolChoices`. Le serveur MCP de l'application ne lit pas ces choix : ils valent
+pour l'assistant.
 
 ### Ce que l'application a déjà lu
 

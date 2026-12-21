@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\OutputGuard;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
+use ArnaudMoncondhuy\Synapse\ToolChoices;
 use ArnaudMoncondhuy\Synapse\ToolStep;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Exception\MaxIterationsExceededException;
@@ -91,6 +92,7 @@ final readonly class Assistant
         private ?FoundSources $found = null,
         private ?GestureQuota $quota = null,
         private ?Approvals $approvals = null,
+        private ?ToolChoices $choices = null,
     ) {
     }
 
@@ -204,7 +206,7 @@ final readonly class Assistant
 
         $original = self::withoutToolExchanges($messages);
         $system = $original->getSystemMessage()?->getContent();
-        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $this->toolsFor($capabilities, $tools), $this->features, $context)->getTools());
+        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $this->toolsFor($capabilities, $tools), $this->features, $context, choices: $this->choices)->getTools());
 
         if (\in_array(Capability::WebSearch, $this->capabilitiesFor($capabilities), true)) {
             $abilities[] = '- la recherche sur internet';
@@ -327,7 +329,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota, $this->approvals);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota, $this->approvals, $this->choices);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -446,7 +448,7 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota, $this->approvals);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota, $this->approvals, $this->choices);
 
         if ($this->readOutside($request)) {
             $toolbox->readOutside();

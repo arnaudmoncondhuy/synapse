@@ -464,6 +464,26 @@ Points ouverts, à trancher plus tard :
 - `keepVoice()` ne garde rien pendant qu'une réponse se fait dans le fil, pour ne pas réécrire ses
   messages en même temps qu'elle ; la voix se refait alors à la demande suivante.
 
+## Le choix de chaque personne pour chaque outil
+
+Demandé par Arnaud le 21/12/2026 (0.18) : « il faut que l'user final puisse choisir comment il
+autorise les différents tools des mcp : interdit / sur demande / tout le temps ». La première règle
+est la sienne ; les autres sont ce que fait le code aujourd'hui, à revoir par lui.
+
+| Date | Règle | Test |
+|---|---|---|
+| 21/12/2026 | **Chaque personne choisit, outil par outil, comment elle l'autorise** : interdit (jamais offert ni exécuté), sur demande (l'accord à chaque appel), tout le temps (sans accord). Un outil distant se règle comme un outil de l'application, par son nom tel que le modèle le voit. Le choix d'une personne ne vaut que pour elle. | `RemoteMcpToolsTest::testAToolThePersonForbidsIsNeitherOfferedNorMadeEvenWhenTheModelCallsIt`, `RemoteMcpToolsTest::testAToolSetToAlwaysIsMadeWithoutAskingAndOneSetOnRequestWaitsEveryTimeEvenWhenItOnlyReads`, `RemoteMcpToolsTest::testAGestureOfTheApplicationSetToAlwaysIsMadeAndForbiddenIsRefusedAsUnknown` |
+| 21/12/2026 | Sans choix, rien ne change : un geste, ou un outil distant que son serveur n'annonce pas en lecture seule, attend l'accord ; les autres se font. | `RemoteMcpToolsTest::testWithoutAnyChoiceEachToolDoesWhatItDidBefore` |
+| 21/12/2026 | **« Tout le temps » ne lève jamais la règle du texte du dehors** : après lui, un outil qui n'est pas en lecture seule attend l'accord, même quand `Approvals` dirait non. « Interdit » l'emporte sur tout. | `RemoteMcpToolsTest::testATrappedTextDoesNotLetAGestureSetToAlwaysGoWithoutTheAccord` |
+| 21/12/2026 | L'application peut être plus prudente que la personne, jamais moins : `Approvals` reçoit le choix et la réponse habituelle qui en tient compte ; « sur demande » attend l'accord quoi qu'elle dise. | `RemoteMcpToolsTest::testAToolSetToAlwaysIsMadeWithoutAskingAndOneSetOnRequestWaitsEveryTimeEvenWhenItOnlyReads` |
+| 21/12/2026 | Un réveil ne voit pas un outil réglé « sur demande » : personne n'est là pour accepter. | `RemoteMcpToolsTest::testAWakeDoesNotSeeAToolSetOnRequestSinceNobodyIsThereToAgree` |
+| 21/12/2026 | Une personne ne règle que les outils que ses droits lui ouvrent (ceux de son compte quand l'application les prête), serveurs distants compris ; un outil interdit reste à régler ; nul rend le comportement habituel. Les choix se gardent dans `synapse_tool_choice`, le dernier remplaçant le précédent. | `RemoteMcpToolsTest::testAPersonSetsTheToolsHerRightsOpenAndOnlyThose`, `BundleTest::testTheToolChoicesOfAPersonAreKeptInTheDatabaseAndSetThroughTheService` |
+
+Points ouverts : pas d'écran (il viendra après une maquette validée) ; l'application ne peut pas
+encore retirer un choix à la personne (par exemple interdire « tout le temps » pour un outil qui
+envoie un mail) autrement que par `Approvals`, qui reste plus prudent ; le serveur MCP de
+l'application ne lit pas ces choix.
+
 ## Les tables
 
 | Date | Règle | Test |

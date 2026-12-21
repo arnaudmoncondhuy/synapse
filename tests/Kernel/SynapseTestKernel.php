@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Kernel;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
@@ -238,6 +239,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.editor', SettingsEditor::class)->public();
         $services->alias('test.assistant', Assistant::class)->public();
         $services->alias('test.features', Features::class)->public();
+        $services->alias('test.tool_consents', ToolConsents::class)->public();
         $services->alias('test.toolbox', 'synapse.toolbox')->public();
         $services->alias('test.tool_places', ToolPlaces::class)->public();
         $services->alias('test.mcp_calls', McpCalls::class)->public();
