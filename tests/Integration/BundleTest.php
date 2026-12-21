@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\GestureReason;
+use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
+use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTally;
@@ -19,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\ChoosableTool;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
@@ -60,6 +65,7 @@ use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -107,6 +113,29 @@ final class BundleTest extends TestCase
 
         $consents->set('anne@exemple.fr', 'look_up', null);
         self::assertSame([], $consents->of('anne@exemple.fr'));
+    }
+
+    public function testAHeldAnswerIsKeptInTheDatabaseAndTakenOnlyOnceForItsAccount(): void
+    {
+        $manager = $this->boot();
+        $held = $this->service('test.held_answers', HeldAnswers::class);
+        $messages = new MessageBag(Message::forSystem('Tu aides.'), Message::ofUser('Supprime la note 42'), Message::ofAssistant(new ToolCallResult([new ToolCall('c1', 'delete_note', ['id' => 42])])), Message::ofToolCall(new ToolCall('c1', 'delete_note', ['id' => 42]), 'En attente.'));
+        $answer = new Answer(Ending::AwaitingApproval, null, $messages, $messages, TestPurpose::Chat, new CallContext(account: 'anne', run: 'reponse-1'), [new PendingGesture(new ToolCall('c1', 'delete_note', ['id' => 42]), 'Supprimer la note 42.', GestureReason::Consent)]);
+
+        $held->hold($answer, 'cle-1', 'anne');
+
+        $row = $manager->getConnection()->fetchAssociative('SELECT answer_key, account, purpose FROM synapse_held_answer');
+        self::assertSame(['answer_key' => 'cle-1', 'account' => 'anne', 'purpose' => 'chat'], $row);
+        self::assertSame([], $held->pending('cle-1', 'paul'));
+        self::assertSame(GestureReason::Consent, $held->pending('cle-1', 'anne')[0]->reason);
+        self::assertNull($held->take('cle-1', 'paul'));
+
+        $taken = $held->take('cle-1', 'anne');
+        self::assertInstanceOf(Answer::class, $taken);
+        self::assertCount(4, $taken->messages->getMessages());
+        self::assertSame('reponse-1', $taken->run());
+        self::assertNull($held->take('cle-1', 'anne'), 'une seule prise');
+        self::assertSame(0, (int) $manager->getConnection()->fetchOne('SELECT COUNT(*) FROM synapse_held_answer'));
     }
 
     public function testACallThroughTheGatewayIsWrittenToTheDatabase(): void

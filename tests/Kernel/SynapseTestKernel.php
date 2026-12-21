@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallTraces;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Features;
@@ -240,6 +241,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.assistant', Assistant::class)->public();
         $services->alias('test.features', Features::class)->public();
         $services->alias('test.tool_consents', ToolConsents::class)->public();
+        $services->alias('test.held_answers', HeldAnswers::class)->public();
         $services->alias('test.toolbox', 'synapse.toolbox')->public();
         $services->alias('test.tool_places', ToolPlaces::class)->public();
         $services->alias('test.mcp_calls', McpCalls::class)->public();

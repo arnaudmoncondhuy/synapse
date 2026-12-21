@@ -480,10 +480,25 @@ est la sienne ; les autres sont ce que fait le code aujourd'hui, à revoir par l
 | 21/12/2026 | **Les choix parlent comme l'écran des connecteurs de Claude** (Arnaud, 0.18.1, en montrant cet écran : « Pour la terminologie ») : « Toujours autoriser », « Toujours demander », « Bloqué » ; chacun s'explique en une phrase au tutoiement avec le nom de l'assistant que l'application donne (`explain`). Les valeurs gardées (`forbidden`, `ask`, `always`) ne changent pas. Remplace « Interdit », « Sur demande », « Tout le temps » (0.18.0). | `ToolConsentTest::testTheChoicesSpeakTheWordsOfTheClaudeConnectorsScreen`, `ToolConsentTest::testEachChoiceExplainsItselfToThePersonWithTheNameTheApplicationGivesTheAssistant`, `ToolConsentTest::testTheStoredValuesDoNotChangeWithTheWords` |
 | 21/12/2026 | Une personne ne règle que les outils que ses droits lui ouvrent (ceux de son compte quand l'application les prête), serveurs distants compris ; un outil bloqué reste à régler ; nul rend le comportement habituel. Les choix se gardent dans `synapse_tool_choice`, le dernier remplaçant le précédent. | `RemoteMcpToolsTest::testAPersonSetsTheToolsHerRightsOpenAndOnlyThose`, `BundleTest::testTheToolChoicesOfAPersonAreKeptInTheDatabaseAndSetThroughTheService` |
 
+| 21/12/2026 | Un geste en attente dit le nom de son outil et pourquoi il attend : `consent` quand la personne a réglé l'outil sur « Toujours demander », `outside` quand c'est le texte du dehors qui le fait attendre (un geste qui attendait de toute façon reste `gesture`), `gesture` sinon, `rehearsal` pour une répétition. La raison se garde avec la réponse arrêtée. | `HeldAnswersTest::testThePendingGestureSaysConsentWhenThePersonSetTheToolToAlwaysAskAndOutsideAfterATextFromOutside` |
+
 Points ouverts : pas d'écran (il viendra après une maquette validée) ; l'application ne peut pas
 encore retirer un choix à la personne (par exemple interdire « Toujours autoriser » pour un outil qui
 envoie un mail) autrement que par `Approvals`, qui reste plus prudent ; le serveur MCP de
 l'application ne lit pas ces choix.
+
+## Les réponses gardées d'une requête à l'autre
+
+Ce que fait le code aujourd'hui (0.19), pour Jarvis qui répond dans un worker hors d'un fil de
+discussion ; à revoir par Arnaud.
+
+| Date | Règle | Test |
+|---|---|---|
+| 21/12/2026 | Une réponse arrêtée sur des gestes se garde avec tout ce qu'il faut pour la reprendre dans un autre processus : la conversation entière, consigne et signatures comprises, l'usage, le contexte de l'appel, les capacités et les outils permis ; le geste accepté s'exécute, le refusé est dit au modèle. | `HeldAnswersTest::testAHeldAnswerIsTakenOnlyOnceAndResumesInAnotherProcessWithTheAcceptedGestureMade`, `HeldAnswersTest::testARefusedGestureOfAHeldAnswerIsNotMadeAndTheModelIsTold` |
+| 21/12/2026 | **Une réponse gardée ne se reprend qu'une fois**, même par deux requêtes au même instant : la prise efface la ligne par une écriture conditionnelle, et seule celle qui l'efface la rend. | `HeldAnswersTest::testAHeldAnswerIsTakenOnlyOnceAndResumesInAnotherProcessWithTheAcceptedGestureMade`, `BundleTest::testAHeldAnswerIsKeptInTheDatabaseAndTakenOnlyOnceForItsAccount` |
+| 21/12/2026 | **Une réponse gardée ne se reprend que pour son compte** ; refusée à un autre, elle reste à la sienne. | `HeldAnswersTest::testAHeldAnswerIsOnlyTakenForItsAccount`, `BundleTest::testAHeldAnswerIsKeptInTheDatabaseAndTakenOnlyOnceForItsAccount` |
+| 21/12/2026 | Une réponse gardée expire : 24 heures au départ, réglables (`synapse.held_answers.hours`) ; expirée, elle ne se reprend plus et s'oublie quand une autre se garde. | `HeldAnswersTest::testAHeldAnswerExpires` |
+| 21/12/2026 | Seule une réponse qui attend l'accord se garde. | `HeldAnswersTest::testAnAnswerThatDoesNotWaitForAnyAccordIsNotHeld` |
 
 ## Les tables
 

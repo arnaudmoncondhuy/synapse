@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
+
+use ArnaudMoncondhuy\Synapse\HeldAnswer;
+use ArnaudMoncondhuy\Synapse\HeldAnswerStore;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
+
+/**
+ * Les réponses gardées en base, dans la table que décrit la correspondance Doctrine du paquet :
+ * une ligne par clé. Une réponse se prend par un effacement conditionnel : seul l'appel qui efface
+ * la ligne la rend.
+ */
+final readonly class DoctrineHeldAnswerStore implements HeldAnswerStore
+{
+    public const string TABLE = 'synapse_held_answer';
+
+    private const array TYPES = [
+        'answer' => Types::JSON,
+        'held_at' => Types::DATETIME_IMMUTABLE,
+        'expires_at' => Types::DATETIME_IMMUTABLE,
+    ];
+
+    public function __construct(
+        private Connection $connection,
+    ) {
+    }
+
+    public function hold(HeldAnswer $held): void
+    {
+        $this->connection->transactional(static function (Connection $connection) use ($held): void {
+            $connection->delete(self::TABLE, ['answer_key' => $held->key]);
+            $connection->insert(self::TABLE, [
+                'answer_key' => $held->key,
+                'account' => $held->account,
+                'purpose' => $held->purpose,
+                'answer' => $held->answer,
+                'held_at' => $held->heldAt,
+                'expires_at' => $held->expiresAt,
+            ], self::TYPES);
+        });
+    }
+
+    public function find(string $key): ?HeldAnswer
+    {
+        $row = $this->connection->createQueryBuilder()
+            ->select('answer_key', 'account', 'purpose', 'answer', 'held_at', 'expires_at')
+            ->from(self::TABLE)
+            ->where('answer_key = :key')
+            ->setParameter('key', $key)
+            ->fetchAssociative();
+
+        return false === $row ? null : $this->heldOf($row);
+    }
+
+    public function take(string $key, ?string $account, \DateTimeImmutable $now): ?HeldAnswer
+    {
+        $held = $this->find($key);
+
+        if (null === $held || !$held->belongsTo($account) || !$held->stillHeldAt($now)) {
+            return null;
+        }
+
+        $query = $this->connection->createQueryBuilder()
+            ->delete(self::TABLE)
+            ->where('answer_key = :key')
+            ->andWhere('held_at = :held_at')
+            ->andWhere('expires_at > :now')
+            ->setParameter('key', $key)
+            ->setParameter('held_at', $held->heldAt, Types::DATETIME_IMMUTABLE)
+            ->setParameter('now', $now, Types::DATETIME_IMMUTABLE);
+
+        if (null === $account) {
+            $query->andWhere('account IS NULL');
+        } else {
+            $query->andWhere('account = :account')->setParameter('account', $account);
+        }
+
+        return 1 === (int) $query->executeStatement() ? $held : null;
+    }
+
+    public function drop(string $key): void
+    {
+        $this->connection->delete(self::TABLE, ['answer_key' => $key]);
+    }
+
+    public function dropExpired(\DateTimeImmutable $now): void
+    {
+        $this->connection->createQueryBuilder()
+            ->delete(self::TABLE)
+            ->where('expires_at <= :now')
+            ->setParameter('now', $now, Types::DATETIME_IMMUTABLE)
+            ->executeStatement();
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function heldOf(array $row): HeldAnswer
+    {
+        $answer = $this->connection->convertToPHPValue($row['answer'], Types::JSON);
+
+        return new HeldAnswer(
+            (string) $row['answer_key'],
+            null === $row['account'] ? null : (string) $row['account'],
+            (string) $row['purpose'],
+            \is_array($answer) ? $answer : [],
+            new \DateTimeImmutable((string) $row['held_at']),
+            new \DateTimeImmutable((string) $row['expires_at']),
+        );
+    }
+}

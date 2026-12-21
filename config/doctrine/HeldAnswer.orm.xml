@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des réponses arrêtées sur des gestes, gardées le temps que la personne décide. Le
+    paquet y écrit par la connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\HeldAnswer" table="synapse_held_answer" read-only="true">
+        <indexes>
+            <index name="synapse_held_answer_expires_at" columns="expires_at"/>
+        </indexes>
+        <id name="key" type="string" column="answer_key" length="190"/>
+        <field name="account" type="string" column="account" length="190" nullable="true"/>
+        <field name="purpose" type="string" column="purpose" length="64"/>
+        <field name="answer" type="json" column="answer"/>
+        <field name="heldAt" type="datetime_immutable" column="held_at"/>
+        <field name="expiresAt" type="datetime_immutable" column="expires_at"/>
+    </entity>
+</doctrine-mapping>

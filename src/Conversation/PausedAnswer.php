@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Conversation;
 
 use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Agent\GestureReason;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
@@ -38,6 +39,7 @@ final class PausedAnswer
                 'arguments' => $gesture->call->getArguments(),
                 'signature' => $gesture->call->getSignature(),
                 'description' => $gesture->description,
+                'reason' => $gesture->reason->value,
             ], $answer->pending),
             'made' => $answer->made,
             'ended_by' => $answer->endedBy,
@@ -76,6 +78,7 @@ final class PausedAnswer
             $pending[] = new PendingGesture(
                 new ToolCall((string) ($gesture['id'] ?? ''), (string) ($gesture['name'] ?? ''), $arguments, \is_string($signature) ? $signature : null),
                 (string) ($gesture['description'] ?? ''),
+                GestureReason::tryFrom((string) ($gesture['reason'] ?? '')) ?? GestureReason::Gesture,
             );
         }
 

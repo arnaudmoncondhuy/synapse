@@ -198,10 +198,11 @@ final class GuardedToolbox implements ToolboxInterface
         $readOnly = $tool->isReadOnly();
         $outsideAsks = $this->outside && !$readOnly && !is_subclass_of($class, LeavesNoTrace::class);
         $consent = $this->consentOf($toolCall->getName());
+        $usual = $gesture || (null !== $server && !$readOnly);
         $asks = match ($consent) {
             ToolConsent::Ask => true,
             ToolConsent::Always => $outsideAsks,
-            default => $gesture || $outsideAsks || (null !== $server && !$readOnly),
+            default => $usual || $outsideAsks,
         };
 
         if (null !== $this->approvals) {
@@ -221,6 +222,11 @@ final class GuardedToolbox implements ToolboxInterface
                 $gesture => $class::describe($toolCall->getArguments()),
                 $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($tool), self::readableArguments($toolCall)),
                 default => \sprintf(self::ASKED_GESTURE, $this->labelOf($tool), self::readableArguments($toolCall)),
+            }, match (true) {
+                !$asks => GestureReason::Rehearsal,
+                ToolConsent::Ask === $consent => GestureReason::Consent,
+                $outsideAsks && (ToolConsent::Always === $consent || !$usual) => GestureReason::Outside,
+                default => GestureReason::Gesture,
             });
 
             return new ToolResult($toolCall, self::AWAITING_APPROVAL);

@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineGestures;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
@@ -71,6 +72,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
+use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseDelegateWithoutHelpersPass;
@@ -233,6 +235,21 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('tool_choices')
                     ->info('Le service où se rangent les choix des personnes pour les outils de l\'assistant (interdit, sur demande, tout le temps). Par défaut, la table du paquet.')
                     ->defaultValue('synapse.tool_choices.doctrine')
+                ->end()
+                ->arrayNode('held_answers')
+                    ->info('Les réponses arrêtées sur des gestes, gardées d\'une requête à l\'autre le temps que la personne décide (Conversation\\HeldAnswers).')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('store')
+                            ->info('Le service où elles se gardent. Par défaut, la table du paquet.')
+                            ->defaultValue('synapse.held_answers.doctrine')
+                        ->end()
+                        ->integerNode('hours')
+                            ->info('Le nombre d\'heures qu\'une réponse se garde avant d\'expirer.')
+                            ->min(1)
+                            ->defaultValue(HeldAnswers::HOURS)
+                        ->end()
+                    ->end()
                 ->end()
                 ->arrayNode('output')
                     ->info('Le garde-fou de sortie : ce qu\'une réponse ne montre jamais.')
@@ -504,7 +521,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -581,6 +598,11 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.tool_choices.doctrine', DoctrineToolChoices::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(ToolChoices::class, $config['tool_choices']);
+        $services->set('synapse.held_answers.doctrine', DoctrineHeldAnswerStore::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(HeldAnswerStore::class, $config['held_answers']['store']);
+        $services->set(HeldAnswers::class)
+            ->args([service(HeldAnswerStore::class), $clock, $config['purposes'], $config['held_answers']['hours']]);
         $services->set(Features::class)->args([service(SettingsStore::class), service(FeatureChoices::class), array_values(array_filter(
             Feature::cases(),
             static fn (Feature $feature): bool => match ($feature) {

@@ -233,7 +233,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    implémente elle-même `McpCalls` ne compte plus que les appels sans serveur dans `countSince()`. La
    0.18 ajoute la table `synapse_tool_choice` (`account` 190, `tool` 128, `consent` 16,
    `chosen_at`), où se rangent les choix des personnes pour les outils ; sans elle, aucune réponse
-   qui se sert d'outils ne part.
+   qui se sert d'outils ne part. La 0.19 ajoute la table `synapse_held_answer` (`answer_key` 190,
+   clé primaire ; `account` 190, nul possible ; `purpose` 64 ; `answer` JSON ; `held_at` et
+   `expires_at`, avec l'index `synapse_held_answer_expires_at` sur `expires_at`), où se gardent
+   les réponses arrêtées sur des gestes (`Conversation\HeldAnswers`) ; seule une application qui
+   s'en sert en a besoin. Pour PostgreSQL, ce que `doctrine:migrations:diff` doit écrire :
+
+   ```sql
+   CREATE TABLE synapse_held_answer (account VARCHAR(190) DEFAULT NULL, purpose VARCHAR(64) NOT NULL, answer JSON NOT NULL, held_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, expires_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, answer_key VARCHAR(190) NOT NULL, PRIMARY KEY (answer_key));
+   CREATE INDEX synapse_held_answer_expires_at ON synapse_held_answer (expires_at);
+   ```
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -567,6 +576,45 @@ if (Ending::AwaitingApproval === $answer->ending) {
     $answer = $assistant->resume($answer, [$answer->pending[0]->id() => true]);
 }
 ```
+
+Chaque geste en attente (`PendingGesture`) dit l'appel (`call`, `id()`), ce qu'il fait en mots
+simples (`description`), le nom de l'outil (`tool`) et pourquoi l'accord est demandé (`reason`,
+`Agent\GestureReason`) : `consent` quand la personne a réglé l'outil sur « Toujours demander »,
+`outside` quand c'est le texte venu du dehors qui le fait attendre, `gesture` pour la règle de départ
+ou `Approvals`, `rehearsal` quand la réponse se répète.
+
+`resume()` demande la réponse elle-même. Quand la décision de la personne arrive par une autre
+requête — la réponse s'est faite dans un worker, hors d'un fil de discussion —, le service
+`Conversation\HeldAnswers` la garde entre les deux :
+
+```php
+// dans le worker, la réponse arrêtée sur des gestes :
+$held->hold($answer, $cle, $compte);
+
+// plus tard, pour montrer ce qui attend :
+$held->pending($cle, $compte);              // list<PendingGesture>
+
+// à la décision :
+$answer = $held->take($cle, $compte);       // nul après la première prise
+if (null !== $answer) {
+    $answer = $assistant->resume($answer, $decisions);
+}
+
+$held->drop($cle);                          // la personne a laissé tomber
+```
+
+Tout ce qu'il faut à `resume()` se garde : la conversation entière (consigne, appels d'outils, leurs
+réponses, ce que le modèle a pensé avant eux et ses signatures), la conversation telle qu'elle a été
+confiée, l'usage, le contexte de l'appel (`CallContext` entier), les capacités, les outils permis et
+les gestes en attente. Une réponse gardée ne se prend qu'une fois : `take()` l'efface par une
+écriture conditionnelle, et un second appel, même au même instant, rend nul. Elle ne se prend, et
+ses gestes ne se lisent, que pour le compte donné à `hold()` (nul pour nul). Elle expire après
+24 heures (`synapse.held_answers.hours`) ; les réponses expirées s'oublient quand une autre se
+garde. Une réponse qui n'attend l'accord de personne ne se garde pas (`\LogicException`). La même
+clé remplace la réponse gardée avant. Elles se rangent dans la table `synapse_held_answer` ; une
+application qui les tient ailleurs nomme son service sous `synapse.held_answers.store` (interface
+`HeldAnswerStore` : `hold`, `find`, `take`, `drop`, `dropExpired`) ; pour ses tests,
+`Testing\InMemoryHeldAnswerStore`.
 
 Aucun outil du paquet n'est proposé au modèle sans être demandé : l'application nomme ceux
 qu'elle veut sous `common_tools`, dans `config/packages/synapse.yaml`.
