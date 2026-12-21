@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -27,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FailingCallLog;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\UnreadableConverter;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
@@ -475,6 +477,41 @@ final class GatewayTest extends TestCase
         self::assertStringContainsString('ne sait pas chercher sur internet', implode("\n", $logger->messages));
     }
 
+    public function testNothingPrivateLeavesInACallThatCanSearchTheWebWhichLeavesWithoutSearching(): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+            }
+        };
+        $names = new FixedPrivateNames(['Anne Martin']);
+        $chunk = static fn (string $type, string $data): string => pack('N', \strlen($data)).$type.$data.pack('N', crc32($type.$data));
+        $png = "\x89PNG\r\n\x1A\n".$chunk('IHDR', pack('NN', 1, 1)."\x08\x02\x00\x00\x00").$chunk('IEND', '');
+        $searches = function (MessageBag|string $input, array $options = []) use ($logger, $names): bool {
+            $this->client = new MockModelClient(static fn () => self::answer('Réponse', null));
+            $gateway = $this->build($this->platform($this->client), $this->log, null, [], $logger, privateNames: $names);
+            $gateway->ask(TestPurpose::Research, $input, $options, new CallContext(account: 'anne'), [Capability::WebSearch]);
+            $sent = $this->client->getCalls()[0]['options'] ?? [];
+
+            return isset($sent['server_tools']['web_search']) || isset($sent['server_tools']['google_search']);
+        };
+
+        self::assertTrue($searches(new MessageBag(Message::forSystem('Cherche une information publique.'), Message::ofUser('À trouver : tarif électricité heures creuses'))), 'des mots publics : la recherche part');
+        self::assertSame(['anne'], $names->asked, 'les noms privés se demandent pour le compte de l\'appel');
+        self::assertFalse($searches(new MessageBag(Message::forSystem('Tu aides Anne Martin.'), Message::ofUser('Quel temps demain ?'))), 'un nom privé, même dans la consigne');
+        self::assertFalse($searches('Pharmacie de garde près du 12 rue des Lilas'), 'une adresse');
+        self::assertFalse($searches('Qui appelle du 06 12 34 56 78 ?'), 'un numéro');
+        self::assertFalse($searches(new MessageBag(Message::ofUser('Que dit cette photo ?', new Image($png, 'image/png')))), 'ce qui ne se lit pas ne se juge pas public');
+        self::assertFalse($searches('Mon code wifi : Zx9!kLm2', ['server_tools' => ['google_search' => true, 'url_context' => true]]), 'une recherche demandée par les réglages de l\'appel aussi');
+        self::assertSame(['url_context' => true], $this->client->getCalls()[0]['options']['server_tools'] ?? null, 'les autres outils du fournisseur restent');
+        self::assertStringContainsString('part sans chercher sur internet', implode("\n", $logger->messages));
+        self::assertCount(1, $this->client->getCalls(), 'l\'appel part quand même');
+    }
+
     public function testAFeatureSwitchedOffNeverReachesTheModelEvenWhenTheApplicationAsksForIt(): void
     {
         $choices = new InMemoryFeatureChoices();
@@ -529,7 +566,7 @@ final class GatewayTest extends TestCase
      * @param array<string, string>                             $features
      * @param array<string, array{label: string, role: string}> $paces
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null, ?PrivateNames $privateNames = null): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -562,6 +599,7 @@ final class GatewayTest extends TestCase
             $this->clock,
             $logger ?? new NullLogger(),
             features: new Features($store, $choices ?? new InMemoryFeatureChoices()),
+            privateNames: $privateNames,
         );
     }
 

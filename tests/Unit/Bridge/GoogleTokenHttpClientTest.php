@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
+use ArnaudMoncondhuy\Synapse\CallPatience;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedCredentials;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
@@ -81,6 +82,24 @@ final class GoogleTokenHttpClientTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $client->request('POST', 'https://example.test/a');
+    }
+
+    public function testARequestSentDuringAPatienceWaitsNoLongerThanItAllows(): void
+    {
+        $patience = new CallPatience();
+        $limits = [];
+        $client = new GoogleTokenHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use (&$limits): MockResponse {
+            $limits[] = [$options['timeout'] ?? null, $options['max_duration'] ?? null];
+
+            return new MockResponse('{}');
+        }), new ScriptedCredentials([['access_token' => 'jeton', 'expires_at' => $this->clock->now()->getTimestamp() + 3600]]), $this->clock, $patience);
+
+        $patience->during(20.0, static fn () => $client->request('POST', 'https://example.test/voix', ['timeout' => 60]));
+        $client->request('POST', 'https://example.test/texte', ['timeout' => 60]);
+
+        self::assertSame([20.0, 20.0], $limits[0], 'au plus vingt secondes, en tout comme entre deux morceaux');
+        self::assertSame(60.0, (float) $limits[1][0], 'hors de la patience, le délai du client');
+        self::assertNotSame(20.0, $limits[1][1]);
     }
 
     private function client(ScriptedCredentials $credentials): GoogleTokenHttpClient

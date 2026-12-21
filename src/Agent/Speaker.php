@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
 use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CallPatience;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Speakable;
+use ArnaudMoncondhuy\Synapse\Speech;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 
 /**
  * Lit un texte à voix haute, par un modèle qui parle.
@@ -21,10 +25,18 @@ use Symfony\AI\Platform\Result\ResultInterface;
  * L'appel passe par la porte sous l'usage que l'application a nommé pour la voix : il se compte
  * au journal et tombe sous les plafonds comme tout autre. Le texte perd d'abord ce qui ne se
  * prononce pas, puis se coupe à {@see self::LONGEST} caractères.
+ *
+ * La voix suit un texte déjà affiché : chaque essai attend au plus {@see self::PATIENCE} secondes
+ * (sur une plateforme qui lit {@see CallPatience}), et un appel qu'aucun modèle n'a pu servir se
+ * refait {@see self::RETRIES} fois. La voix se règle avec le modèle, dans ses réglages (`voice`).
  */
 final readonly class Speaker
 {
     public const int LONGEST = 400;
+
+    public const float PATIENCE = 20.0;
+
+    public const int RETRIES = 1;
 
     /** Le débit d'un son brut dont le type ne dit rien. */
     private const int DEFAULT_RATE = 24000;
@@ -32,6 +44,7 @@ final readonly class Speaker
     public function __construct(
         private Gateway $gateway,
         private Purpose $purpose,
+        private ?CallPatience $patience = null,
     ) {
     }
 
@@ -42,21 +55,56 @@ final readonly class Speaker
      */
     public function say(string $text, CallContext $context = new CallContext()): ?string
     {
+        return $this->speak($text, $context)?->sound;
+    }
+
+    /**
+     * Le son, avec le modèle qui a parlé et les tokens qu'il a comptés.
+     *
+     * @return Speech|null nul quand il n'y a rien à dire
+     *
+     * @throws \RuntimeException quand le modèle ne rend pas de son
+     */
+    public function speak(string $text, CallContext $context = new CallContext()): ?Speech
+    {
         $text = mb_substr(Speakable::of($text), 0, self::LONGEST);
 
         if ('' === trim($text)) {
             return null;
         }
 
-        $sound = self::soundOf($this->gateway->ask($this->purpose, new MessageBag(Message::ofUser($text)), [], $context, [Capability::SpeechOutput]));
+        $result = $this->spoken($text, $context);
+        $sound = self::soundOf($result);
 
         if (null === $sound) {
             throw new \RuntimeException('Le modèle n\'a pas rendu de son.');
         }
 
         $type = strtolower($sound->getMimeType() ?? '');
+        $usage = $result->getMetadata()->get('token_usage');
+        $model = $result->getMetadata()->get(Gateway::ANSWERED_BY);
 
-        return str_contains($type, 'wav') ? $sound->getContent() : self::wav($sound->getContent(), $type);
+        return new Speech(
+            str_contains($type, 'wav') ? $sound->getContent() : self::wav($sound->getContent(), $type),
+            \is_string($model) ? $model : '',
+            $usage instanceof TokenUsageInterface ? $usage->getPromptTokens() ?? 0 : 0,
+            $usage instanceof TokenUsageInterface ? $usage->getCompletionTokens() ?? 0 : 0,
+        );
+    }
+
+    private function spoken(string $text, CallContext $context): ResultInterface
+    {
+        $ask = fn (): ResultInterface => $this->gateway->ask($this->purpose, new MessageBag(Message::ofUser($text)), [], $context, [Capability::SpeechOutput]);
+
+        for ($tries = 0;; ++$tries) {
+            try {
+                return null === $this->patience ? $ask() : $this->patience->during(self::PATIENCE, $ask);
+            } catch (ModelUnavailable $failure) {
+                if ($tries >= self::RETRIES) {
+                    throw $failure;
+                }
+            }
+        }
     }
 
     private static function soundOf(ResultInterface $result): ?BinaryResult

@@ -532,10 +532,12 @@ final class SynapseBundle extends AbstractBundle
                 $tracing ? service(Tracer::class) : null,
                 service(Features::class),
                 service(FoundSources::class),
+                service(PrivateNames::class)->nullOnInvalid(),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $services->set(FoundSources::class)->tag('kernel.reset', ['method' => 'reset']);
+        $services->set(CallPatience::class);
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
@@ -548,7 +550,7 @@ final class SynapseBundle extends AbstractBundle
 
         if (null !== $config['speech_purpose']) {
             $services->set(Speaker::class)
-                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']])]);
+                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']]), service(CallPatience::class)]);
         }
 
         $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
@@ -697,7 +699,7 @@ final class SynapseBundle extends AbstractBundle
         }
 
         $services->set('synapse.vertex.http_client', GoogleTokenHttpClient::class)
-            ->args([$inner, service('synapse.vertex.credentials'), $clock]);
+            ->args([$inner, service('synapse.vertex.credentials'), $clock, service(CallPatience::class)]);
 
         $services->set(self::VERTEX_PLATFORM, VertexPlatforms::class)
             ->args([$projectId, service('synapse.vertex.http_client'), service('event_dispatcher')->nullOnInvalid()]);

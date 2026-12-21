@@ -24,7 +24,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   auteur ; un réglage qui laisserait un appel sans modèle, sans prix ou sans taux est refusé.
 - **Les protections** : un texte ajouté d'office à la fin de chaque consigne (`Safeguards`), le
   repérage des secrets (`SecretMask`), le retrait des informations cachées des photos
-  (`ImageMetadata`).
+  (`ImageMetadata`), et rien de privé dans une recherche sur internet (`PublicText`, avec les
+  noms privés que l'application donne par `PrivateNames`).
 - **Vertex AI servi par région** (`synapse.vertex`) : chaque modèle est appelé depuis la région
   que ses réglages disent, avec un jeton du compte de service renouvelé avant son terme
   (`Bridge\Google\VertexPlatforms`, `Bridge\Google\GoogleTokenHttpClient`) ; un modèle Gemini
@@ -211,7 +212,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    qu'elle ne crée que les tables `synapse_*`. Une application qui passe d'une version à la
    suivante refait de même : la 0.8 ajoute ainsi la colonne `stage` à `synapse_model_call`, sans
    laquelle un appel qui nomme un étage ne peut pas s'écrire au journal. La 0.9 ne change aucune
-   table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient.
+   table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient. La
+   0.10 non plus.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -655,6 +657,13 @@ haute ; elle ne reste pas dans le fil. Avant d'être lue, la phrase perd ce qui 
 porte des modèles : elle se compte sous son usage et tombe sous ses plafonds. La voix est une
 fonction qui se coupe (`features.voice`).
 
+La voix se demande aussi depuis le code : `Speaker::say($texte, $contexte)` rend les octets d'un
+fichier WAV, `Speaker::speak($texte, $contexte)` un `Speech` qui porte en plus le modèle qui a parlé
+(`model`) et les tokens comptés par le fournisseur (`inputTokens`, `outputTokens`) ; les deux
+rendent nul quand il n'y a rien à dire. Chaque essai attend au plus vingt secondes
+(`Speaker::PATIENCE`, sur Vertex AI, dont le client lit `CallPatience`), et un appel qu'aucun
+modèle n'a pu servir se refait une fois.
+
 Un seul micro : un clic écoute et écrit le message, qui part à la fin de la phrase. La fonction
 « conversation vocale » (`Feature::VoiceConversation`, réglable comme les autres) rouvre le micro
 après chaque réponse lue, jusqu'à un silence ou un nouveau clic.
@@ -722,6 +731,37 @@ ses propres réglages : `{{ include('@Synapse/features/_switches.html.twig', {�
 coupée ne part jamais au modèle, même quand l'application la demande : la porte des modèles la
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
+
+### Rien de privé dans une recherche sur internet
+
+Le fournisseur écrit sa recherche d'après tout ce que l'appel lui donne, chez lui, après le
+dernier passage par la porte. Un appel qui peut chercher (`Capability::WebSearch`, ou un outil de
+recherche du fournisseur posé dans ses réglages, `server_tools`) ne garde donc sa recherche que si
+tout ce qu'il porte — consigne comprise, protections exceptées — est fait de mots publics
+(`PublicText::allows()`) : ni secret, ni adresse ou rue, ni plaque, ni date complète, ni courriel,
+ni lien, ni numéro long, ni un nom qui désigne la personne. Ce qui n'est pas du texte (image,
+document, son) n'est jamais jugé public. Sinon l'appel part sans chercher, et le journal de
+l'application le dit.
+
+Les noms qui désignent la personne, l'application les donne pour le compte de chaque appel :
+
+```php
+final class AccountPrivateNames implements PrivateNames
+{
+    public function of(CallContext $context): array
+    {
+        return ['Anne', 'Martin', 'Forges-les-Eaux']; // d'après $context->account
+    }
+}
+```
+
+Le service se déclare sous le nom de l'interface
+(`ArnaudMoncondhuy\Synapse\PrivateNames: '@App\…\AccountPrivateNames'` dans `services.yaml`) ;
+sans lui, la porte juge les seuls motifs. Pour refuser elle-même, lisiblement, une
+recherche dont les mots ne sont pas publics, l'application les juge avant l'appel par
+`PublicText::allows($mots, $nomsPrivés)`. `PublicText::asksToContact()` et
+`PublicText::disguisedContact()` reconnaissent un texte trouvé qui ferait appeler, écrire ou aller
+quelque part, même déguisé (« exemple point fr », « 06/12/34/56/78 »).
 
 ### Les sources d'une recherche sur internet
 

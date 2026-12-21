@@ -25,6 +25,8 @@ use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\NoAbleModel;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\PrivateNames;
+use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
@@ -41,6 +43,7 @@ use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Content\Text;
+use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -51,6 +54,7 @@ use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\StreamResult;
+use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Result\VectorResult;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
@@ -91,6 +95,15 @@ final readonly class Gateway
     /** Combien de textes partent en un appel d'empreintes, quand la plateforme ne le dit pas. */
     public const int EMBEDDING_BATCH = 50;
 
+    /**
+     * La clé des métadonnées d'une réponse entière où la porte écrit le modèle qui a répondu, sous
+     * le nom de son fournisseur : un repli peut avoir servi à la place du premier modèle.
+     */
+    public const string ANSWERED_BY = 'synapse_model';
+
+    /** Les outils du fournisseur qui cherchent sur internet, sous leur nom chez Gemini et chez Claude. */
+    private const array SEARCH_TOOLS = ['google_search', 'web_search'];
+
     public function __construct(
         private SettingsStore $settings,
         private ContainerInterface $platforms,
@@ -102,6 +115,7 @@ final readonly class Gateway
         private ?Tracer $tracer = null,
         private ?Features $features = null,
         private ?FoundSources $found = null,
+        private ?PrivateNames $privateNames = null,
     ) {
     }
 
@@ -140,6 +154,7 @@ final readonly class Gateway
             $usage = $result->getMetadata()->get('token_usage');
             $call->draft->result = $result;
             $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, self::rawData($deferred));
+            $result->getMetadata()->add(self::ANSWERED_BY, $call->route->model);
 
             return $result;
         });
@@ -686,7 +701,7 @@ final readonly class Gateway
 
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
-            $final = array_replace_recursive($settings, $options);
+            $final = $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options));
             $this->tracer?->begin($call->draft, $prepared, $final);
 
             return $platform->invoke($route->model, $prepared, $final);
@@ -695,6 +710,100 @@ final readonly class Gateway
 
             throw $failure;
         }
+    }
+
+    /**
+     * Les réglages d'un appel qui peut chercher sur internet, sans la recherche quand ce qu'il porte
+     * n'est pas fait que de mots publics ({@see PublicText}) : le fournisseur écrit sa recherche
+     * d'après tout ce qu'il reçoit, après le dernier passage par la porte. L'appel part sans
+     * chercher, et le journal de l'application le dit.
+     *
+     * @param array<mixed>|string|object $input
+     * @param array<string, mixed>       $final
+     *
+     * @return array<string, mixed>
+     */
+    private function withoutPrivateSearch(OpenCall $call, array|string|object $input, array $final): array
+    {
+        $tools = \is_array($final['server_tools'] ?? null) ? $final['server_tools'] : [];
+        $searches = array_intersect_key($tools, array_flip(self::SEARCH_TOOLS));
+
+        if ([] === array_filter($searches)) {
+            return $final;
+        }
+
+        $text = self::textOf($input);
+
+        if (null !== $text && PublicText::allows($text, $this->privateNames?->of($call->context) ?? [])) {
+            return $final;
+        }
+
+        $tools = array_diff_key($tools, $searches);
+
+        if ([] === $tools) {
+            unset($final['server_tools']);
+        } else {
+            $final['server_tools'] = $tools;
+        }
+
+        $this->logger->warning('L\'usage {purpose} part sans chercher sur internet : ce que porte l\'appel n\'est pas fait que de mots publics.', ['purpose' => $call->purpose->value]);
+
+        return $final;
+    }
+
+    /**
+     * Tout le texte d'une entrée, consigne comprise et protections exceptées, ou nul quand elle porte
+     * autre chose que du texte (une image, un document, un son) : ce qui ne se lit pas ne se juge
+     * pas public.
+     *
+     * @param array<mixed>|string|object $input
+     */
+    private static function textOf(array|string|object $input): ?string
+    {
+        if (\is_string($input)) {
+            return $input;
+        }
+
+        if (!$input instanceof MessageBag) {
+            return null;
+        }
+
+        $texts = [];
+
+        foreach ($input->getMessages() as $message) {
+            $content = $message->getContent();
+
+            if (null === $content) {
+                continue;
+            }
+
+            if (\is_string($content)) {
+                $texts[] = $content;
+
+                continue;
+            }
+
+            if (!\is_array($content)) {
+                return null;
+            }
+
+            foreach ($content as $part) {
+                $text = match (true) {
+                    $part instanceof Text => $part->getText(),
+                    $part instanceof Thinking => $part->getContent(),
+                    $part instanceof ToolCall => $part->getName().' '.json_encode($part->getArguments(), \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES),
+                    default => null,
+                };
+
+                if (null === $text) {
+                    return null;
+                }
+
+                $texts[] = $text;
+            }
+        }
+
+        return implode("\n", $texts);
     }
 
     private function platformOf(ModelRoute $route): PlatformInterface

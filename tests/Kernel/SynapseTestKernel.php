@@ -19,11 +19,13 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageStore;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReports;
+use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedBusyTimes;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\KeptImages;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatOpenings;
@@ -235,6 +237,7 @@ final class SynapseTestKernel extends Kernel
 
         if ($this->withBackends) {
             $services->set(BusyTimes::class, FixedBusyTimes::class);
+            $services->set(PrivateNames::class, FixedPrivateNames::class)->args([['Anne Martin']]);
             $services->set(ImageStore::class, KeptImages::class);
             $services->set(TestHelper::class)->autoconfigure();
         }

@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -428,6 +429,20 @@ final class BundleTest extends TestCase
             flock($lock, \LOCK_UN);
             fclose($lock);
         }
+    }
+
+    public function testTheGatewayReadsThePrivateNamesTheApplicationDeclaresAndWorksWithout(): void
+    {
+        $privateNames = static fn (Gateway $gateway): mixed => new \ReflectionProperty(Gateway::class, 'privateNames')->getValue($gateway);
+
+        $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__], withBackends: true);
+        $this->kernel->boot();
+        self::assertInstanceOf(FixedPrivateNames::class, $privateNames($this->gateway()));
+
+        $this->kernel->shutdown();
+        $this->kernel = new SynapseTestKernel();
+        $this->kernel->boot();
+        self::assertNull($privateNames($this->gateway()), 'sans noms privés, la porte juge les seuls motifs');
     }
 
     public function testACommonToolIsOfferedOnlyWhenTheApplicationAsksForIt(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Google;
 
+use ArnaudMoncondhuy\Synapse\CallPatience;
 use Google\Auth\FetchAuthTokenInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -17,6 +18,9 @@ use Symfony\Contracts\HttpClient\ResponseStreamInterface;
  * expirerait dans un processus qui dure : un worker, un serveur qui garde l'application chargée.
  * Il est donc posé à chaque requête, et redemandé à Google quelques minutes avant son terme. Il
  * remplace toute clé que la plateforme aurait posée.
+ *
+ * Une requête partie pendant une patience ({@see CallPatience}) n'attend pas plus que ce qu'elle
+ * permet, en tout comme entre deux morceaux.
  *
  * Il se donne comme client HTTP à la plateforme Vertex AI de Symfony AI ; il demande le paquet
  * google/auth.
@@ -39,6 +43,7 @@ final class GoogleTokenHttpClient implements HttpClientInterface
         private readonly HttpClientInterface $client,
         private readonly FetchAuthTokenInterface $credentials,
         private readonly ClockInterface $clock,
+        private readonly ?CallPatience $patience = null,
     ) {
     }
 
@@ -47,6 +52,13 @@ final class GoogleTokenHttpClient implements HttpClientInterface
      */
     public function request(string $method, string $url, array $options = []): ResponseInterface
     {
+        $seconds = $this->patience?->seconds();
+
+        if (null !== $seconds) {
+            $options['timeout'] = min((float) ($options['timeout'] ?? $seconds), $seconds);
+            $options['max_duration'] = min((float) ($options['max_duration'] ?? $seconds) ?: $seconds, $seconds);
+        }
+
         return $this->client->request($method, $url, ['auth_bearer' => $this->token()] + $options);
     }
 
@@ -60,7 +72,7 @@ final class GoogleTokenHttpClient implements HttpClientInterface
      */
     public function withOptions(array $options): static
     {
-        return new self($this->client->withOptions($options), $this->credentials, $this->clock);
+        return new self($this->client->withOptions($options), $this->credentials, $this->clock, $this->patience);
     }
 
     private function token(): string
