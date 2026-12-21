@@ -7,8 +7,11 @@ namespace ArnaudMoncondhuy\Synapse;
 /**
  * Comment une personne autorise un outil de l'assistant.
  *
+ * Les libellés reprennent ceux de l'écran des connecteurs de Claude ; les valeurs gardées
+ * (`forbidden`, `ask`, `always`) ne changent pas.
+ *
  * Ce choix ne lève jamais la règle du texte venu du dehors : après lui, un outil qui n'est pas en
- * lecture seule attend l'accord, même réglé sur « toujours ».
+ * lecture seule attend l'accord, même réglé sur « Toujours autoriser ».
  */
 enum ToolConsent: string
 {
@@ -24,9 +27,25 @@ enum ToolConsent: string
     public function label(): string
     {
         return match ($this) {
-            self::Forbidden => 'Interdit',
-            self::Ask => 'Sur demande',
-            self::Always => 'Tout le temps',
+            self::Forbidden => 'Bloqué',
+            self::Ask => 'Toujours demander',
+            self::Always => 'Toujours autoriser',
+        };
+    }
+
+    /**
+     * Ce que le choix veut dire, en une phrase adressée à la personne.
+     *
+     * @param string $assistant le nom de l'assistant tel que l'application le donne (« Jarvis »)
+     */
+    public function explain(string $assistant): string
+    {
+        $assistant = '' === trim($assistant) ? 'L\'assistant' : trim($assistant);
+
+        return match ($this) {
+            self::Forbidden => $assistant.' ne peut pas utiliser cet outil.',
+            self::Ask => $assistant.' demande ton accord avant chaque utilisation.',
+            self::Always => $assistant.' s\'en sert sans demander à chaque fois.',
         };
     }
 }

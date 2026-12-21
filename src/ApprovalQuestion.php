@@ -19,8 +19,8 @@ final readonly class ApprovalQuestion
      * @param bool                 $usual     ce que le paquet ferait de lui-même, le choix de la personne compris : vrai quand l'appel attendrait l'accord
      * @param CallContext          $context   la réponse : sa personne, son sujet, son fil
      * @param string|null          $server    le serveur MCP distant qui sert l'outil ; nul pour un outil de l'application
-     * @param ToolConsent|null     $consent   ce que la personne a choisi pour l'outil ; nul sans choix. « Sur demande »
-     *                                        attend l'accord quoi que dise l'application, et « tout le temps » ne lève
+     * @param ToolConsent|null     $consent   ce que la personne a choisi pour l'outil ; nul sans choix. « Toujours demander »
+     *                                        attend l'accord quoi que dise l'application, et « Toujours autoriser » ne lève
      *                                        jamais l'accord dû après un texte venu du dehors
      */
     public function __construct(

@@ -743,12 +743,18 @@ dise.
 Chaque personne règle comment elle autorise chaque outil de l'assistant, outils des serveurs MCP
 distants compris, par son nom tel que le modèle le voit (`budget_record_expense`) :
 
-- `ToolConsent::Forbidden` (« Interdit ») : l'outil n'est jamais montré au modèle, et il est
+- `ToolConsent::Forbidden` (« Bloqué ») : l'outil n'est jamais montré au modèle, et il est
   refusé comme un outil qui n'existe pas si le modèle l'appelle quand même ;
-- `ToolConsent::Ask` (« Sur demande ») : il attend l'accord à chaque appel, même s'il ne fait que
+- `ToolConsent::Ask` (« Toujours demander ») : il attend l'accord à chaque appel, même s'il ne fait que
   lire, et même si `Approvals` dit non ; un réveil, qui n'a personne à qui demander, ne le voit pas ;
-- `ToolConsent::Always` (« Tout le temps ») : il se fait sans accord — sauf après un texte venu du
+- `ToolConsent::Always` (« Toujours autoriser ») : il se fait sans accord — sauf après un texte venu du
   dehors, où un outil qui n'est pas en lecture seule attend l'accord comme toujours.
+
+Les libellés (`label()`) reprennent ceux de l'écran des connecteurs de Claude ; les valeurs gardées
+restent `forbidden`, `ask` et `always`. `explain($assistant)` dit le choix en une phrase, au
+tutoiement, avec le nom de l'assistant que l'application donne : `ToolConsent::Always->explain('Jarvis')`
+rend « Jarvis s'en sert sans demander à chaque fois. », `Ask` « … demande ton accord avant chaque
+utilisation. », `Forbidden` « … ne peut pas utiliser cet outil. » (« L'assistant » sans nom).
 
 Sans choix, rien ne change : un geste, ou un outil distant que son serveur n'annonce pas en lecture
 seule, attend l'accord ; les autres se font. `Approvals` reçoit le choix (`ApprovalQuestion::$consent`)
