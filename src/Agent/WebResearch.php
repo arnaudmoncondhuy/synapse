@@ -34,6 +34,9 @@ use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
  * que rien ne parte. Le résumé ne garde que ce que les pages disent ; il est jeté quand il ferait
  * appeler, écrire ou aller quelque part, et quand le moteur n'a rendu aucune page. Seules des
  * pages que le moteur a vraiment rendues restent.
+ *
+ * L'application peut ajouter à la consigne une phrase sur la façon de s'adresser à la personne
+ * (`synapse.web_research.manner`) ; l'appelant d'une recherche, jamais.
  */
 final readonly class WebResearch
 {
@@ -54,10 +57,6 @@ final readonly class WebResearch
 
     public const string REFUSED_PRIVATE = '%s porte des mots qui ne sont pas publics (un nom qui désigne la personne, une adresse, un numéro, un lien, une date complète ou un secret) : rien n\'est parti.';
 
-    private const string INSTRUCTION = <<<'TXT'
-        Tu cherches sur internet une information publique : comparer des offres, trouver un tarif, un horaire, une démarche. Fais la recherche proposée, ou une meilleure, puis réponds dans « summary » en quelques phrases courtes, en français : l'essentiel de ce que disent les pages (les offres et leurs prix, l'horaire, le tarif), daté si les pages le sont, sans conseiller d'acheter ni de souscrire. Dans « sources », les adresses des pages qui le disent. Si les pages trouvées ne répondent pas clairement, « summary » vaut null : mieux vaut ne rien dire que deviner.
-        TXT;
-
     private const array SCHEMA = [
         'type' => 'object',
         'properties' => [
@@ -71,6 +70,7 @@ final readonly class WebResearch
     public function __construct(
         private Gateway $gateway,
         private ?PrivateNames $privateNames = null,
+        private ?string $manner = null,
     ) {
     }
 
@@ -106,7 +106,7 @@ final readonly class WebResearch
 
         $result = $this->gateway->ask(
             $purpose,
-            new MessageBag(Message::forSystem(self::INSTRUCTION), Message::ofUser(\sprintf("À trouver : %s\nRecherche proposée : %s", $question, $query))),
+            new MessageBag(Message::forSystem(ResearchFinding::INSTRUCTION.(null === $this->manner || '' === trim($this->manner) ? '' : "\n".trim($this->manner))), Message::ofUser($question."\n\n".$query)),
             [
                 PlatformOptions::MAX_OUTPUT_TOKENS => self::MAX_TOKENS,
                 'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'research', 'schema' => self::SCHEMA, 'strict' => true]],

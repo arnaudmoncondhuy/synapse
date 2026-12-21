@@ -787,6 +787,15 @@ question tient en 300 caractères, la recherche en 120. Le résumé est jeté qu
 écrire ou aller quelque part (`PublicText::asksToContact()`), et quand le moteur n'a rendu aucune
 page. Une panne ou un plafond atteint lèvent l'exception de la porte.
 
+La consigne de cet appel est écrite par le paquet ; l'application peut seulement y ajouter une
+phrase sur la façon de s'adresser à la personne, jugée comme le reste par le filtre de la porte :
+
+```yaml
+synapse:
+    web_research:
+        manner: 'Tutoie la personne.'
+```
+
 Pour l'assistant, l'outil commun `search_web` fait la même chose : l'application l'offre
 (`common_tools: [search_web]`) et nomme l'usage qui cherche, d'un rôle de texte :
 

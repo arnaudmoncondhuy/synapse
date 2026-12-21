@@ -305,6 +305,16 @@ final class SynapseBundle extends AbstractBundle
                     ->info('La valeur de l\'usage qui cherche sur internet pour l\'outil search_web, d\'un rôle de texte (rapide, courant, puissant).')
                     ->defaultNull()
                 ->end()
+                ->arrayNode('web_research')
+                    ->info('La recherche sur internet qui ne reçoit que ses propres mots (Agent\\WebResearch, outil search_web).')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('manner')
+                            ->info('Une phrase ajoutée à sa consigne sur la façon de s\'adresser à la personne : « Tutoie la personne. », « Vouvoie la personne. ». Nulle : rien n\'est ajouté.')
+                            ->defaultNull()
+                        ->end()
+                    ->end()
+                ->end()
                 ->arrayNode('chat')
                     ->info('La fenêtre de discussion : ses pages et les éléments que les gabarits posent.')
                     ->addDefaultsIfNotSet()
@@ -435,7 +445,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -546,7 +556,7 @@ final class SynapseBundle extends AbstractBundle
         $services->set(CallPatience::class);
         $services->set(WebResearch::class)
             ->public()
-            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid()]);
+            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid(), $config['web_research']['manner']]);
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);

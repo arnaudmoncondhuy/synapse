@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\ResearchFinding;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\Settings;
@@ -784,7 +785,9 @@ final readonly class Gateway
     }
 
     /**
-     * Tout le texte d'une entrée, consigne comprise et protections exceptées, ou nul quand elle porte
+     * Tout le texte d'une entrée, consigne comprise et protections exceptées — sauf la consigne de
+     * recherche que le paquet écrit lui-même ({@see ResearchFinding::INSTRUCTION}), dont seul ce
+     * qui la suit est jugé —, ou nul quand elle porte
      * autre chose que du texte (une image, un document, un son) : ce qui ne se lit pas ne se juge
      * pas public.
      *
@@ -807,6 +810,10 @@ final readonly class Gateway
 
             if (null === $content) {
                 continue;
+            }
+
+            if ($message instanceof SystemMessage && \is_string($content) && str_starts_with($content, ResearchFinding::INSTRUCTION)) {
+                $content = substr($content, \strlen(ResearchFinding::INSTRUCTION));
             }
 
             if (\is_string($content)) {

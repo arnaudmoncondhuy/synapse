@@ -65,6 +65,26 @@ final class WebResearchTest extends TestCase
         self::assertSame('anne', $this->log->records()[0]->account);
     }
 
+    public function testTheInstructionThePackageWritesForASearchIsNotJudgedAgainstThePrivateNamesButTheApplicationsMannerIs(): void
+    {
+        $answer = '{"summary": "0,21 € le kWh.", "sources": ["https://tarifs.exemple.fr/hc"]}';
+        $finding = $this->research(self::claude($answer), new FixedPrivateNames(['Dans', 'Pages']), 'Tutoie la personne.')
+            ->find(TestPurpose::Research, 'Le prix du kWh en heures creuses', 'tarif kWh heures creuses 2026');
+
+        $body = json_decode($this->sent[0]['body'], true);
+        self::assertIsArray($body);
+        self::assertSame(3, $body['tools'][0]['max_uses'] ?? null, 'un nom privé qui est aussi un mot de la consigne du paquet ne retire pas la recherche');
+        self::assertStringContainsString('Tutoie la personne.', (string) json_encode($body['system'] ?? null, \JSON_UNESCAPED_UNICODE), 'la phrase de ton de l\'application suit la consigne');
+        self::assertSame('0,21 € le kWh.', $finding->summary);
+
+        $this->sent = [];
+        $this->research(self::claude($answer), new FixedPrivateNames(['Anne']), 'Tutoie Anne.')
+            ->find(TestPurpose::Research, 'Le prix du kWh en heures creuses', 'tarif kWh heures creuses 2026');
+        $body = json_decode($this->sent[0]['body'], true);
+        self::assertIsArray($body);
+        self::assertArrayNotHasKey('tools', $body, 'ce que l\'application ajoute à la consigne reste jugé');
+    }
+
     public function testASearchWhoseWordsAreNotPublicIsRefusedWithItsReasonAndNothingLeaves(): void
     {
         $research = $this->research(self::claude('{"summary": null, "sources": []}'), new FixedPrivateNames(['Anne Martin']));
@@ -102,7 +122,7 @@ final class WebResearchTest extends TestCase
         self::assertSame([], $unfounded->searches);
     }
 
-    private function research(JsonMockResponse $response, ?FixedPrivateNames $names = null): WebResearch
+    private function research(JsonMockResponse $response, ?FixedPrivateNames $names = null, ?string $manner = null): WebResearch
     {
         $http = new MockHttpClient(function (string $method, string $url, array $options) use ($response): JsonMockResponse {
             $this->sent[] = ['url' => $url, 'body' => (string) ($options['body'] ?? '')];
@@ -128,7 +148,7 @@ final class WebResearchTest extends TestCase
             privateNames: $names,
         );
 
-        return new WebResearch($gateway, $names);
+        return new WebResearch($gateway, $names, $manner);
     }
 
     private static function claude(string $answer, bool $withSearch = true): JsonMockResponse
