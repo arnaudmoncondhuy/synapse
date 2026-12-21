@@ -33,6 +33,7 @@ final class FailureReading
             $error instanceof AuthenticationException => ProviderFailure::Denied,
             $error instanceof TransportExceptionInterface => ProviderFailure::Unreachable,
             $error instanceof HttpExceptionInterface => self::ofStatus($error->getResponse()->getStatusCode()),
+            $error instanceof RuntimeException && 1 === preg_match('/^API Error \[(authentication|permission)_error\]/', $error->getMessage()) => ProviderFailure::Denied,
             $error instanceof RuntimeException => self::ofStatus(self::statusOf($error)),
             default => null,
         };

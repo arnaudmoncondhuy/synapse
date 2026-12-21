@@ -216,6 +216,25 @@ final class GatewayTest extends TestCase
         self::assertSame([], array_intersect_key($gemini, ['response_format' => true, 'max_tokens' => true, PlatformOptions::MAX_OUTPUT_TOKENS => true]), 'rien que Vertex AI ne lirait pas');
     }
 
+    public function testAnAccessRefusedByOnePlatformHandsTheFirstCallToAFallbackOfAnotherPlatform(): void
+    {
+        $asked = [];
+        $http = new MockHttpClient(static function (string $method, string $url) use (&$asked): JsonMockResponse {
+            $asked[] = str_contains($url, 'anthropic') ? 'claude' : 'gemini';
+
+            return str_contains($url, 'anthropic')
+                ? new JsonMockResponse(['type' => 'error', 'error' => ['type' => 'permission_error', 'message' => 'Your API key does not have permission']], ['http_code' => 403])
+                : new JsonMockResponse(['candidates' => [['content' => ['parts' => [['text' => 'réponse de Gemini']]], 'finishReason' => 'STOP']], 'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1]]);
+        });
+        $gateway = $this->gatewayToTheProviders($http, ['research' => ['model' => 'claude', 'fallbacks' => ['gemini']]]);
+
+        $result = $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Bonjour')));
+
+        self::assertSame('réponse de Gemini', $result->getContent());
+        self::assertSame(['claude', 'gemini'], $asked, 'dès le premier appel');
+        self::assertSame('denied', $this->log->records()[0]->error);
+    }
+
     public function testTheSearchBoundOfATaskInTheSettingsAppliesWhenTheCallSaysNone(): void
     {
         $bodies = [];

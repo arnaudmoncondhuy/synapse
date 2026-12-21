@@ -262,7 +262,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
      usage, même en repli. Un usage qui peut sortir d'Europe se nomme sous `zones.purposes` avec
      `any`.
    - **Les replis.** `fallbacks` nomme les modèles essayés ensuite, dans l'ordre, quand le
-     fournisseur ne peut pas servir le précédent (modèle introuvable, quota, panne).
+     fournisseur ne peut pas servir le précédent (modèle introuvable, quota, panne). Un accès
+     refusé (clé ou compte) vaut pour toute sa plateforme : ses autres replis sont sautés, et le
+     premier repli d'une autre plateforme est essayé.
    - **Le retrait.** `retires` porte la date que le fournisseur annonce ; dès ce jour le modèle
      n'est plus essayé, et `synapse:doctor` prévient un mois avant.
    - **Le nom.** `model` est le nom chez le fournisseur, quand il n'est pas celui des réglages.

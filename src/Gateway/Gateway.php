@@ -75,7 +75,9 @@ use Symfony\Component\Uid\Uuid;
  *
  * Quand le fournisseur ne peut pas servir le modèle du rôle (modèle introuvable, quota, panne,
  * fournisseur injoignable), l'appel passe au repli suivant, et chaque essai s'écrit au journal.
- * Une réponse arrivée, refusée ou une demande mal formée n'en essaie aucun. Un modèle retiré, ou
+ * Un accès refusé vaut pour la plateforme qui refuse : ses autres replis sont sautés, et le premier
+ * d'une autre plateforme est essayé. Une réponse arrivée, refusée ou une demande mal formée n'en
+ * essaie aucun. Un modèle retiré, ou
  * servi hors de la zone de l'usage, n'est jamais essayé.
  *
  * Un usage qui dit ses besoins ({@see NeedsAbilities}) n'est servi que par un modèle qui sait les
@@ -435,7 +437,13 @@ final readonly class Gateway
         $attempts = [];
         $routes = $this->awake($purpose, $routes);
 
+        $refused = [];
+
         foreach ($routes as $index => $route) {
+            if (isset($refused[$route->platform])) {
+                continue;
+            }
+
             try {
                 $result = $call($this->callOn($purpose, $route, $settings, $context));
                 $this->recovered($route);
@@ -453,15 +461,23 @@ final readonly class Gateway
                 $attempts[] = ['model' => $route->model, 'region' => $route->region, 'failure' => $reason];
                 $this->failedOn($route, $reason, $settings);
 
-                if (!$reason->triesNext() || $index === array_key_last($routes)) {
+                if (ProviderFailure::Denied === $reason) {
+                    $refused[$route->platform] = true;
+                }
+
+                $left = array_filter(\array_slice($routes, $index + 1), static fn (ModelRoute $next): bool => !isset($refused[$next->platform]));
+
+                if ((!$reason->triesNext() && ProviderFailure::Denied !== $reason) || [] === $left) {
                     throw ModelUnavailable::after($attempts, $failure);
                 }
 
-                $this->logger->warning('Le modèle {model} n\'a pas pu servir l\'usage {purpose} ({reason}) : le repli suivant est essayé.', [
-                    'model' => $route->model,
-                    'purpose' => $purpose->value,
-                    'reason' => $reason->value,
-                ]);
+                $this->logger->warning(ProviderFailure::Denied === $reason
+                    ? 'Le fournisseur refuse l\'accès au modèle {model} pour l\'usage {purpose} ({reason}) : les replis de la même plateforme sont sautés, le premier d\'une autre est essayé.'
+                    : 'Le modèle {model} n\'a pas pu servir l\'usage {purpose} ({reason}) : le repli suivant est essayé.', [
+                        'model' => $route->model,
+                        'purpose' => $purpose->value,
+                        'reason' => $reason->value,
+                    ]);
             }
         }
 

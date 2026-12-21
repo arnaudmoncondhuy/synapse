@@ -93,7 +93,7 @@ final class FallbackTest extends TestCase
         self::assertCount(1, $this->log->records());
     }
 
-    public function testAnAccessRefusedIsSaidClearlyAndTriesNoFallback(): void
+    public function testAnAccessRefusedIsSaidClearlyAndTriesNoFallbackOfTheSamePlatform(): void
     {
         $gateway = $this->gateway(['first' => static fn () => throw new RuntimeException('Permission denied', 403)]);
 
