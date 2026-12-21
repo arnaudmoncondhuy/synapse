@@ -410,6 +410,38 @@ première est d'Arnaud (essai) ; les autres sont ce que fait le code aujourd'hui
 | 21/12/2026 | **L'application prépare ce qui part** (`ChatPreparation`) sans changer le fil gardé ; elle rend autant de messages, dans le même ordre, la consigne exceptée, sinon la réponse ne part pas. | `ChatTest::testWhatLeavesForTheModelIsPreparedByTheApplicationWhileTheKeptThreadStaysAsWritten`, `ChatTest::testAPreparationThatDropsOrAddsAMessageIsRefused`, `ChatTest::testAPreparationThatAddsTheInstructionsKeepsTheGesturesOfTheThreadInPlace` |
 | 21/12/2026 | **L'application décide des accords** (`Approvals`) : sa réponse remplace celle du paquet, sauf pendant une répétition, où rien qui laisse une trace ne s'exécute. | `AssistantTest::testTheApplicationDecidesWhichCallsWaitForTheAccordExceptInARehearsal` |
 
+## Ce que porte un message de la discussion, et les fils de l'application
+
+Posées le 21/12/2026 pour la fin du lot 6 de Jarvis (0.15). Ce sont ce que fait le code
+aujourd'hui, à revoir par Arnaud.
+
+| Date | Règle | Test |
+|---|---|---|
+| 21/12/2026 | **Un fichier que l'application a déjà lu part par son texte** (`Conversation\ReadFile`) : le fichier se garde et se relit, le modèle reçoit le texte à sa place, et `read_attachment` le redonne de même. La transcription d'un audio est la parole de la personne ; le texte d'un autre fichier part dans le cadre d'une donnée venue du dehors. Un vocal seul nomme le fil par ce qu'il dit. | `ChatTest::testAFileTheApplicationHasAlreadyReadReachesTheModelByItsTextWithoutBeingReadAgain` |
+| 21/12/2026 | Le téléphone peut joindre des sons (vocal), avec leur texte déjà lu à la même place (`read[]`) ; la fenêtre du site, elle, reste aux images et aux PDF. | `ApiTest::testAVocalWithItsTranscriptIsAcceptedFromThePhoneAndTheKeptVoiceOfAnAnswerIsServed`, `ChatPagesTest::testOnlyImagesAndPdfCanBeAttached` |
+| 21/12/2026 | **La voix se garde** : la phrase dite se garde avec la réponse, à part du texte que le modèle relit ; son son se range comme une pièce jointe (place `-1`), ne part jamais au modèle, et se relit sans refaire la voix. L'API fait la voix la première fois qu'on la demande, et la garde. | `ChatTest::testTheSpokenLineAndItsSoundAreKeptWithTheAnswerAndReadBackLikeAnAttachment`, `BundleTest::testAKeptVoiceLivesWithTheAttachmentsAndAnAccountHasOneMainThreadInTheDatabase` |
+| 21/12/2026 | **L'application écrit dans un fil sans le moteur** (`Chat::post`), avec des données jointes (64 Kio en JSON au plus) : le modèle relit le texte, jamais les données. | `ChatTest::testTheApplicationPostsItsOwnMessageWithItsDataWhichTheModelDoesNotRead` |
+| 21/12/2026 | **Un compte a un seul fil principal**, sans fiche, retrouvé sans son identifiant (`Chat::main`), tenu par une contrainte d'unicité ; mis à la corbeille, il cesse de l'être et ne le redevient pas en revenant. | `ChatTest::testAnAccountHasOneMainThreadFoundWithoutItsIdentifierAndTrashedItStopsBeingIt`, `BundleTest::testAKeptVoiceLivesWithTheAttachmentsAndAnAccountHasOneMainThreadInTheDatabase` |
+| 21/12/2026 | **Un identifiant choisi par l'application ne fait jamais de doublon** : un fil ou un message renvoyé sous le même UUID ne se garde qu'une fois, et sa réponse déjà faite ou en cours se redonne ou se suit sans rappeler le modèle ni la confier deux fois. Un identifiant pris par un autre compte ou un autre fil est refusé ; par l'API, le fil d'un autre reste introuvable. | `ChatTest::testAThreadAndAMessageWhoseIdentifiersTheApplicationChoseAreKeptOnlyOnceAndAnsweredOnlyOnce`, `ChatTest::testAMessageSentTwiceToTheQueueUnderTheSameIdentifierIsHandedOnlyOnce`, `ApiTest::testAPhoneThatWroteOfflineSendsItsThreadAndMessageUnderItsOwnIdentifiersWithoutDoubles` |
+| 21/12/2026 | **Un message s'efface seul**, celui de la personne ou celui que l'application a posé ; une réponse du moteur s'efface entière, avec les appels d'outils qui l'ont faite, pour que le modèle ne relise jamais un appel sans sa réponse. Les autres gardent leur place et leurs pièces jointes. Rien ne s'efface pendant qu'une réponse se fait ou attend un accord. | `ChatTest::testAPersonsMessageIsForgottenAloneAndAnAnswerWithTheToolsThatMadeIt`, `ApiTest::testTheMainThreadIsFoundWithoutItsIdentifierAThreadComesBackFromTheTrashAndAMessageIsForgotten` |
+
+Points ouverts, à trancher plus tard :
+
+- Effacer le message de la personne laisse sa réponse : le modèle relit alors deux réponses de
+  suite, ou un fil qui commence par une réponse, comme après un `post()`. Si un fournisseur le
+  refuse, effacer la question emportera sa réponse.
+- Un message déjà couvert par le résumé du fil s'efface du fil, pas du résumé.
+- La corbeille ne se vide pas d'elle-même : Jarvis efface au bout de 30 jours ; une commande ou
+  une tâche du paquet pourrait le faire pour toutes les applications.
+- Le message de la personne ne garde pas qu'il a été dicté : c'est la réponse qui garde sa phrase
+  dite. Les données posées ne passent pas par `ChatPreparation` (qui reçoit les messages du
+  modèle, pas le fil gardé) : une application qui veut les faire lire au modèle les met dans le
+  texte.
+- La fenêtre du site ne montre ni la voix gardée, ni les données posées, ni l'effacement d'un
+  message, ni le texte déjà lu : seule l'API du téléphone les donne pour l'instant.
+- `keepVoice()` ne garde rien pendant qu'une réponse se fait dans le fil, pour ne pas réécrire ses
+  messages en même temps qu'elle ; la voix se refait alors à la demande suivante.
+
 ## Les tables
 
 | Date | Règle | Test |

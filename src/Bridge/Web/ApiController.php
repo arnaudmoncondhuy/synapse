@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Log\LoggerInterface;
@@ -28,6 +29,7 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * L'assistant pour une application qui dessine elle-même ses écrans — celle d'un téléphone : des
@@ -51,6 +53,10 @@ final readonly class ApiController
     public const string NO_CONTRACT = 'Chaque requête dit la révision du contrat qu\'elle parle, dans l\'en-tête Synapse-Contract.';
 
     public const string OUTDATED = 'Cette application est trop ancienne pour l\'assistant : mettez-la à jour.';
+
+    public const string BUSY_THREAD = 'Une réponse se fait ou attend votre accord dans cette conversation : aucun message ne s\'y efface pour l\'instant.';
+
+    public const string NOT_AN_ID = 'L\'identifiant d\'un message ou d\'une conversation choisi par l\'application est un UUID.';
 
     public const string NOT_JSON = 'Le corps de la requête n\'est pas un objet JSON.';
 
@@ -84,7 +90,7 @@ final readonly class ApiController
                 'paces' => array_map(static fn (PaceChoice $pace): array => ['key' => $pace->key, 'label' => $pace->label, 'chosen' => $pace->chosen, 'europe' => $pace->europe], $view->paces),
                 'openings' => array_map(static fn (\ArnaudMoncondhuy\Synapse\ChatOpening $opening): array => ['label' => $opening->label, 'message' => $opening->message], $view->openings),
                 'abilities' => $view->abilities,
-                'files' => ['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => ChatController::MAX_BYTES, 'types' => ChatController::acceptedFormats()],
+                'files' => ['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => ChatController::MAX_BYTES, 'types' => ChatController::acceptedFormats(audio: true)],
                 'references' => array_map(static fn (array $file): array => ['reference' => $file['reference'], 'name' => $file['name'], 'format' => $file['format']], $view->references),
             ]);
         });
@@ -106,23 +112,40 @@ final readonly class ApiController
     }
 
     /**
+     * Le fil principal de la personne, ouvert au premier appel, comme {@see thread()} le donne.
+     */
+    public function main(Request $request): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function (): Response {
+            if (!$this->setup->allows(null)) {
+                throw new Refused(Response::HTTP_NOT_FOUND);
+            }
+
+            return $this->drawn($this->chat->main($this->setup->purpose(null), $this->setup->account()));
+        });
+    }
+
+    /**
      * Un fil, message par message, avec ce qui attend l'accord de la personne.
      */
     public function thread(Request $request, string $id): Response
     {
         return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
-            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
-
-            return new JsonResponse(self::summary($conversation) + [
-                'pace' => $conversation->pace,
-                'answering' => $this->chat->answeringNow($conversation),
-                'doing' => $this->chat->answeringNow($conversation) ? $conversation->doing : null,
-                'failure' => $conversation->failure,
-                'retriable' => $this->screen->retriable($conversation),
-                'messages' => array_map($this->message(...), $this->screen->bubblesOf($conversation)),
-                'pending' => null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], PausedAnswer::pending($conversation->paused)),
-            ]);
+            return $this->drawn($this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND));
         });
+    }
+
+    private function drawn(Conversation $conversation): JsonResponse
+    {
+        return new JsonResponse(self::summary($conversation) + [
+            'pace' => $conversation->pace,
+            'answering' => $this->chat->answeringNow($conversation),
+            'doing' => $this->chat->answeringNow($conversation) ? $conversation->doing : null,
+            'failure' => $conversation->failure,
+            'retriable' => $this->screen->retriable($conversation),
+            'messages' => array_map(fn (Bubble $bubble): array => $this->message($bubble, $conversation->id), $this->screen->bubblesOf($conversation)),
+            'pending' => null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], PausedAnswer::pending($conversation->paused)),
+        ]);
     }
 
     /**
@@ -135,7 +158,7 @@ final readonly class ApiController
             $body = $this->body($request);
             $subject = self::subjectOf(self::string($body, 'subject'));
             $text = trim(self::string($body, 'message'));
-            $contents = ChatController::attachments($request);
+            $contents = ChatController::attachments($request, audio: true);
 
             if (\is_string($contents)) {
                 throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, $contents);
@@ -155,9 +178,23 @@ final readonly class ApiController
             }
 
             $id = self::string($body, 'conversation');
-            $conversation = '' === $id
-                ? ($this->setup->allows($subject) ? $this->chat->open($this->setup->purpose($subject), $this->setup->account(), $subject) : null)
-                : $this->screen->find($id, $subject);
+            $message = '' === self::string($body, 'id') ? null : self::string($body, 'id');
+
+            if (null !== $message && !Uuid::isValid($message)) {
+                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, self::NOT_AN_ID);
+            }
+
+            $conversation = '' === $id ? null : $this->screen->find($id, $subject);
+
+            // Un fil inconnu, désigné par un UUID, est un fil que le téléphone a ouvert hors ligne ; un
+            // identifiant déjà pris par le fil d'un autre ne se distingue pas d'un fil introuvable.
+            if (null === $conversation && ('' === $id || (Uuid::isValid($id) && null === $this->chat->find($id, $this->setup->account()))) && $this->setup->allows($subject)) {
+                try {
+                    $conversation = $this->chat->open($this->setup->purpose($subject), $this->setup->account(), $subject, '' === $id ? null : $id);
+                } catch (\InvalidArgumentException) {
+                    throw new Refused(Response::HTTP_NOT_FOUND);
+                }
+            }
 
             if (!$conversation instanceof Conversation) {
                 throw new Refused(Response::HTTP_NOT_FOUND);
@@ -178,10 +215,10 @@ final readonly class ApiController
             $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
 
             if ($this->chat->answersLater()) {
-                return $this->live($this->chat->follow($this->later(fn () => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)))), $conversation);
+                return $this->live($this->chat->follow($this->later(fn () => $this->chosen(fn (): AnswerRequest => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message)))), $conversation);
             }
 
-            return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
+            return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message), $conversation);
         });
     }
 
@@ -257,6 +294,56 @@ final readonly class ApiController
         });
     }
 
+    public function restore(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            return new JsonResponse(self::summary($this->chat->restore($conversation)));
+        });
+    }
+
+    /**
+     * Efface un message du fil — une réponse, entière. Un message déjà effacé l'est encore : le
+     * téléphone peut redemander.
+     */
+    public function forget(Request $request, string $id, string $message): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id, $message): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            try {
+                $this->chat->forget($conversation, $message);
+            } catch (\LogicException) {
+                throw new Refused(Response::HTTP_CONFLICT, self::BUSY_THREAD);
+            }
+
+            return new Response(null, Response::HTTP_NO_CONTENT);
+        });
+    }
+
+    /**
+     * Le son de la phrase qu'une réponse dit à voix haute : celui qui est gardé, ou celui que la voix
+     * fait la première fois, et qui se garde alors.
+     */
+    public function voice(Request $request, string $id, string $message): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id, $message): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+            $kept = $this->chat->voice($conversation, $message);
+
+            if (null !== $kept) {
+                return self::sound($kept->bytes, $kept->format);
+            }
+
+            $spoken = $this->chat->message($conversation, $message)?->spoken() ?? throw new Refused(Response::HTTP_NOT_FOUND);
+            $sound = $this->spoken($spoken);
+            $this->chat->keepVoice($conversation, $message, $sound);
+
+            return self::sound($sound, 'audio/wav');
+        });
+    }
+
     /**
      * Le fichier joint à un message, comme la fenêtre de discussion le donne.
      */
@@ -271,31 +358,65 @@ final readonly class ApiController
     public function speak(Request $request): Response
     {
         return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
-            $account = $this->setup->account();
-
-            if (null === $this->speaker || false === $this->features?->enabled(Feature::Voice, $account)) {
-                throw new Refused(Response::HTTP_NOT_FOUND);
-            }
-
-            try {
-                $sound = $this->speaker->say(self::string($this->body($request), 'text'), new CallContext($account));
-            } catch (CeilingReached) {
-                throw new Refused(Response::HTTP_TOO_MANY_REQUESTS, 'La lecture à voix haute a atteint sa limite de dépense.');
-            } catch (Refused $refused) {
-                throw $refused;
-            } catch (\Throwable $failure) {
-                // Le texte lu ne s'écrit jamais au journal : il peut porter des données personnelles.
-                $this->logger->warning('La lecture à voix haute a échoué : {error}.', ['error' => $failure::class]);
-
-                throw new Refused(Response::HTTP_BAD_GATEWAY, 'La lecture à voix haute est indisponible.');
-            }
-
-            if (null === $sound) {
-                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, 'Il n\'y a rien à lire.');
-            }
-
-            return new Response($sound, Response::HTTP_OK, ['Content-Type' => 'audio/wav', 'Cache-Control' => 'no-store']);
+            return self::sound($this->spoken(self::string($this->body($request), 'text')), 'audio/wav');
         });
+    }
+
+    /**
+     * La phrase dite par la voix, en WAV.
+     *
+     * @throws Refused là où la voix n'est pas offerte, quand elle échoue ou qu'il n'y a rien à dire
+     */
+    private function spoken(string $text): string
+    {
+        $account = $this->setup->account();
+
+        if (null === $this->speaker || false === $this->features?->enabled(Feature::Voice, $account)) {
+            throw new Refused(Response::HTTP_NOT_FOUND);
+        }
+
+        try {
+            $sound = $this->speaker->say($text, new CallContext($account));
+        } catch (CeilingReached) {
+            throw new Refused(Response::HTTP_TOO_MANY_REQUESTS, 'La lecture à voix haute a atteint sa limite de dépense.');
+        } catch (Refused $refused) {
+            throw $refused;
+        } catch (\Throwable $failure) {
+            // Le texte lu ne s'écrit jamais au journal : il peut porter des données personnelles.
+            $this->logger->warning('La lecture à voix haute a échoué : {error}.', ['error' => $failure::class]);
+
+            throw new Refused(Response::HTTP_BAD_GATEWAY, 'La lecture à voix haute est indisponible.');
+        }
+
+        if (null === $sound) {
+            throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, 'Il n\'y a rien à lire.');
+        }
+
+        return $sound;
+    }
+
+    private static function sound(string $bytes, string $format): Response
+    {
+        return new Response($bytes, Response::HTTP_OK, ['Content-Type' => $format, 'Cache-Control' => 'no-store']);
+    }
+
+    /**
+     * Ce que fait le paquet avec un identifiant choisi par le téléphone ; un identifiant qui n'est
+     * pas un UUID, ou qui est déjà pris, se dit en refus.
+     *
+     * @template T
+     *
+     * @param \Closure(): T $action
+     *
+     * @return T
+     */
+    private function chosen(\Closure $action): mixed
+    {
+        try {
+            return $action();
+        } catch (\InvalidArgumentException $taken) {
+            throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, $taken->getMessage());
+        }
     }
 
     /**
@@ -352,11 +473,18 @@ final readonly class ApiController
         $response = LiveAnswer::lines($live, static function (Answer $answer) use ($chat, $id, $conversation): array {
             $kept = $chat->find($id, $conversation->account);
 
+            $last = null;
+
+            foreach (null === $kept ? [] : $chat->messages($kept, false) as $row) {
+                $last = MessageRole::Assistant === $row->role ? $row->id : $last;
+            }
+
             return [
                 'answer' => VoiceLine::removedFrom($answer->text()),
                 'spoken' => VoiceLine::of($answer->text()),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
+                'message' => $last,
             ];
         }, $this->logger, $this->pulse);
         $response->headers->set('Synapse-Conversation', $id);
@@ -367,17 +495,24 @@ final readonly class ApiController
     /**
      * @return array<string, mixed>
      */
-    private function message(Bubble $bubble): array
+    private function message(Bubble $bubble, string $conversation): array
     {
         return [
+            'id' => $bubble->id,
             'role' => $bubble->role,
             'text' => Bubble::THEIRS === $bubble->role ? VoiceLine::removedFrom($bubble->text) : $bubble->text,
             'at' => $bubble->at->format(\DATE_ATOM),
             'files' => array_map(fn (BubbleFile $file): array => [
                 'name' => $file->name,
                 'image' => $file->image,
+                'format' => $file->format,
+                'read' => $file->read,
                 'url' => $file->url ?? $this->urls->generate('synapse_api_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]),
             ], $bubble->files),
+            'spoken' => $bubble->spoken,
+            'voice' => null === $bubble->spoken || null === $bubble->id ? null : $this->urls->generate('synapse_api_voice', ['id' => $conversation, 'message' => $bubble->id]),
+            'posted' => $bubble->posted,
+            'data' => [] === $bubble->data ? null : $bubble->data,
             'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state], $bubble->trace),
             'sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $bubble->sources),
             'choices' => $bubble->choices,
@@ -386,7 +521,7 @@ final readonly class ApiController
     }
 
     /**
-     * @return array{id: string, title: string, subject: ?string, lastActiveAt: string, trashed: bool}
+     * @return array{id: string, title: string, subject: ?string, lastActiveAt: string, trashed: bool, main: bool}
      */
     private static function summary(Conversation $conversation): array
     {
@@ -396,6 +531,7 @@ final readonly class ApiController
             'subject' => $conversation->subject,
             'lastActiveAt' => $conversation->lastActiveAt->format(\DATE_ATOM),
             'trashed' => null !== $conversation->trashedAt,
+            'main' => $conversation->main,
         ];
     }
 

@@ -20,6 +20,15 @@ final readonly class ConversationMessage
     public const string REFERENCE = 'reference';
 
     /**
+     * La place du son d'une réponse dite à voix haute, rangé comme une pièce jointe de son message :
+     * avant toutes les parties.
+     */
+    public const int VOICE = -1;
+
+    /** Ce que pèsent au plus, en JSON, les données qu'une application joint à un message. */
+    public const int DATA_BYTES = 65_536;
+
+    /**
      * @param int                  $position la place du message dans le fil, à partir de 0
      * @param array<string, mixed> $content
      */
@@ -82,6 +91,59 @@ final readonly class ConversationMessage
         }
 
         return $references;
+    }
+
+    /**
+     * Le son de la réponse dite à voix haute, gardé avec elle : son nom et son type, et son contenu
+     * quand il a été lu. Nul pour un message qui n'en a pas.
+     *
+     * @return array<mixed>|null
+     */
+    public function voice(): ?array
+    {
+        $voice = MessageRole::Assistant === $this->role ? ($this->content['voice'] ?? null) : null;
+
+        return \is_array($voice) ? $voice : null;
+    }
+
+    /**
+     * La phrase que la réponse dit à voix haute, quand elle a été écrite pour être dite.
+     */
+    public function spoken(): ?string
+    {
+        $spoken = MessageRole::Assistant === $this->role ? ($this->content['spoken'] ?? null) : null;
+
+        return \is_string($spoken) && '' !== $spoken ? $spoken : null;
+    }
+
+    /**
+     * Si l'application a écrit ce message elle-même, sans le moteur.
+     */
+    public function posted(): bool
+    {
+        return MessageRole::Assistant === $this->role && true === ($this->content['posted'] ?? null);
+    }
+
+    /**
+     * Les données que l'application a jointes au message qu'elle a écrit ; vide sans elles.
+     *
+     * @return array<mixed>
+     */
+    public function data(): array
+    {
+        $data = $this->posted() ? ($this->content['data'] ?? null) : null;
+
+        return \is_array($data) ? $data : [];
+    }
+
+    /**
+     * Le même message, avec ce contenu à la place du sien.
+     *
+     * @param array<string, mixed> $content
+     */
+    public function withContent(array $content): self
+    {
+        return new self($this->id, $this->conversation, $this->position, $this->role, $content, $this->createdAt);
     }
 
     /**

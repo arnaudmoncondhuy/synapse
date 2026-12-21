@@ -13,11 +13,22 @@ interface Conversations
 
     /**
      * Remplace ce que le fil sait de lui-même : titre, activité, corbeille, résumé, étape, réponse
-     * arrêtée. Ses messages ne changent pas.
+     * arrêtée, fil principal. Ses messages ne changent pas.
      */
     public function update(Conversation $conversation): void;
 
     public function find(string $id): ?Conversation;
+
+    /**
+     * Le fil principal du compte, hors de la corbeille ; nul quand il n'en a pas.
+     */
+    public function main(?string $account): ?Conversation;
+
+    /**
+     * Un message, quel que soit son fil, sans le contenu de ses pièces jointes ; nul quand aucun
+     * message ne porte cet identifiant.
+     */
+    public function message(string $id): ?ConversationMessage;
 
     /**
      * Les fils d'un compte sur un sujet, du plus récemment actif au plus ancien, hors corbeille.

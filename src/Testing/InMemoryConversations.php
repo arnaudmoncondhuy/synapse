@@ -38,6 +38,30 @@ final class InMemoryConversations implements Conversations
         return $this->conversations[$id] ?? null;
     }
 
+    public function main(?string $account): ?Conversation
+    {
+        foreach ($this->conversations as $conversation) {
+            if ($conversation->main && $conversation->account === $account && null === $conversation->trashedAt) {
+                return $conversation;
+            }
+        }
+
+        return null;
+    }
+
+    public function message(string $id): ?ConversationMessage
+    {
+        foreach ($this->messages as $messages) {
+            foreach ($messages as $message) {
+                if ($message->id === $id) {
+                    return self::withoutFiles($message);
+                }
+            }
+        }
+
+        return null;
+    }
+
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array
     {
         $found = array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && null === $conversation->trashedAt && $conversation->subject === $subject);
@@ -72,7 +96,7 @@ final class InMemoryConversations implements Conversations
     public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment
     {
         foreach ($this->messages[$conversation] ?? [] as $kept) {
-            $part = $kept->id === $message ? ($kept->files()[$place] ?? null) : null;
+            $part = $kept->id === $message ? (ConversationMessage::VOICE === $place ? $kept->voice() : ($kept->files()[$place] ?? null)) : null;
 
             if (null !== $part && \is_string($part['data'] ?? null)) {
                 return new ConversationAttachment($conversation, $message, $place, \is_string($part['name'] ?? null) ? $part['name'] : '', \is_string($part['format'] ?? null) ? $part['format'] : '', (string) base64_decode($part['data'], true));
@@ -103,7 +127,17 @@ final class InMemoryConversations implements Conversations
     {
         $known = array_values(array_filter($before, static fn (ConversationMessage $old): bool => $old->id === $message->id))[0] ?? null;
 
-        if (null === $known || [] === $message->files()) {
+        if (null === $known) {
+            return $message;
+        }
+
+        $voice = $message->voice();
+
+        if (null !== $voice && !isset($voice['data']) && isset($known->voice()['data'])) {
+            $message = $message->withContent(['voice' => ['data' => $known->voice()['data']] + $voice] + $message->content);
+        }
+
+        if ([] === $message->files()) {
             return $message;
         }
 
@@ -121,6 +155,13 @@ final class InMemoryConversations implements Conversations
 
     private static function withoutFiles(ConversationMessage $message): ConversationMessage
     {
+        $voice = $message->voice();
+
+        if (null !== $voice && isset($voice['data'])) {
+            unset($voice['data']);
+            $message = $message->withContent(['voice' => $voice] + $message->content);
+        }
+
         if ([] === $message->files()) {
             return $message;
         }

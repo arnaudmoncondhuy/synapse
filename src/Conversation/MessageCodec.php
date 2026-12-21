@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Conversation;
 
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
+use ArnaudMoncondhuy\Synapse\Agent\ReadText;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\FileReference;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
@@ -35,7 +36,9 @@ use Symfony\AI\Platform\Result\ToolCallResult;
  * Seul ce qui sert à reprendre la conversation s'écrit : le texte, les pièces jointes, les appels
  * d'outils et leurs réponses. Ce que le modèle a pensé avant de répondre ne s'écrit que devant des
  * appels d'outils, et la consigne de l'application pas du tout : elle est redonnée à chaque réponse. Une photo s'écrit
- * nettoyée de ce qu'elle dit du lieu et de l'appareil.
+ * nettoyée de ce qu'elle dit du lieu et de l'appareil. Un fichier que l'application a déjà lu garde
+ * son texte à côté de lui, et le modèle reçoit ce texte à la place du fichier. La phrase qu'une
+ * réponse a écrite pour être dite se garde à part du texte que le modèle relit.
  *
  * @internal
  */
@@ -88,6 +91,11 @@ final class MessageCodec
         }
 
         $content = ['text' => $text, 'calls' => $calls];
+        $spoken = VoiceLine::of($message->asText() ?? '');
+
+        if (null !== $spoken) {
+            $content['spoken'] = $spoken;
+        }
 
         if ([] !== $calls && $message->hasThinking()) {
             $content['thinking'] = array_map(static fn (Thinking $thinking): array => ['text' => $thinking->getContent(), 'signature' => $thinking->getSignature()], $message->getThinking());
@@ -194,7 +202,7 @@ final class MessageCodec
      *
      * @param array<string, mixed> $content
      *
-     * @return list<array{place: int, name: string, format: string, reference: ?string}>
+     * @return list<array{place: int, name: string, format: string, reference: ?string, read: ?string}>
      */
     public static function attachments(MessageRole $role, array $content): array
     {
@@ -206,13 +214,30 @@ final class MessageCodec
 
         foreach (self::parts($content) as $place => $part) {
             if (\in_array($part['type'] ?? null, ConversationMessage::FILES, true)) {
-                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? ''), 'reference' => null];
+                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? ''), 'reference' => null, 'read' => ReadText::of($part)];
             } elseif (self::REFERENCE === ($part['type'] ?? null) && '' !== self::text($part['reference'] ?? '')) {
-                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? ''), 'reference' => self::text($part['reference'])];
+                $files[] = ['place' => $place, 'name' => self::text($part['name'] ?? ''), 'format' => self::text($part['format'] ?? ''), 'reference' => self::text($part['reference']), 'read' => null];
             }
         }
 
         return $files;
+    }
+
+    /**
+     * Ce que la personne a dit dans les audios d'un message, tels que l'application les a
+     * transcrits ; vide sans eux.
+     *
+     * @param array<string, mixed> $content
+     */
+    public static function heard(MessageRole $role, array $content): string
+    {
+        if (MessageRole::User !== $role) {
+            return '';
+        }
+
+        $heard = array_filter(array_map(static fn (array $part): string => 'audio' === ($part['type'] ?? null) ? (ReadText::of($part) ?? '') : '', self::parts($content)));
+
+        return implode("\n", $heard);
     }
 
     /**
@@ -222,6 +247,12 @@ final class MessageCodec
      */
     private static function part(ContentInterface $part): ?array
     {
+        if ($part instanceof ReadFile) {
+            $file = self::part($part->file);
+
+            return null === $file || '' === trim($part->text) ? $file : $file + ['read' => trim($part->text)];
+        }
+
         return match (true) {
             $part instanceof Text => ['type' => 'text', 'text' => $part->getText()],
             $part instanceof CitedFile => ['type' => self::REFERENCE, 'reference' => $part->file->reference, 'name' => $part->file->name, 'format' => $part->file->format],
@@ -251,6 +282,11 @@ final class MessageCodec
         $data = static fn (): string => (string) base64_decode(self::text($part['data'] ?? ''), true);
         $format = self::text($part['format'] ?? 'application/octet-stream');
         $name = '' === self::text($part['name'] ?? '') ? null : self::text($part['name']);
+        $read = ReadText::of($part);
+
+        if (null !== $read && \in_array($part['type'] ?? null, ConversationMessage::FILES, true)) {
+            return new Text(ReadText::told(self::text($part['type']), self::text($part['name'] ?? ''), $read));
+        }
 
         return match ($part['type'] ?? null) {
             'image' => new Image($data(), $format, $name),

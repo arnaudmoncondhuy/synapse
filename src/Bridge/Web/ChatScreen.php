@@ -322,7 +322,7 @@ final readonly class ChatScreen
                 $call = \is_array($message->content['call'] ?? null) ? $message->content['call'] : [];
 
                 if (\is_bool($message->content['decided'] ?? null)) {
-                    $bubbles[] = new Bubble(Bubble::GESTURE, \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '', [], $message->createdAt, decided: $message->content['decided'], text: \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '');
+                    $bubbles[] = new Bubble(Bubble::GESTURE, \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '', [], $message->createdAt, decided: $message->content['decided'], text: \is_string($message->content['gesture'] ?? null) ? $message->content['gesture'] : '', id: $message->id);
                 } elseif (PersonQuestion::TOOL === ($call['name'] ?? null)) {
                     // La question se lit dans la réponse qui suit ; ses choix l'accompagnent.
                     $arguments = \is_array($call['arguments'] ?? null) ? $call['arguments'] : [];
@@ -348,7 +348,7 @@ final readonly class ChatScreen
             }
 
             $text = MessageCodec::readable($message->role, $message->content);
-            $files = array_map(fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/'), null !== $file['reference'], null === $file['reference'] ? null : $this->referenced?->url($file['reference'])), MessageCodec::attachments($message->role, $message->content));
+            $files = array_map(fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/'), null !== $file['reference'], null === $file['reference'] ? null : $this->referenced?->url($file['reference']), format: $file['format'], read: $file['read']), MessageCodec::attachments($message->role, $message->content));
 
             if (MessageRole::User !== $message->role) {
                 $files = [...$files, ...$drawn];
@@ -359,8 +359,8 @@ final readonly class ChatScreen
             }
 
             $bubbles[] = MessageRole::User === $message->role
-                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text)
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))));
+                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text, id: $message->id)
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))), id: $message->id, spoken: $message->spoken(), posted: $message->posted(), data: $message->data());
             $trace = [];
             $choices = [];
             $drawn = [];
@@ -369,7 +369,7 @@ final readonly class ChatScreen
         // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.
         foreach ($bubbles as $index => $bubble) {
             if ([] !== $bubble->choices && $index !== \count($bubbles) - 1) {
-                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text, sources: $bubble->sources);
+                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text, sources: $bubble->sources, id: $bubble->id, spoken: $bubble->spoken, posted: $bubble->posted, data: $bubble->data);
             }
         }
 

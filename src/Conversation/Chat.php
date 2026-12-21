@@ -56,6 +56,9 @@ use Symfony\Component\Uid\Uuid;
  * l'autre processus la donne ({@see answerQueued()}) et l'écrit dans le fil, et la requête suit le
  * fil jusqu'à ce qu'elle y soit ({@see follow()}). Ce qui part au modèle passe d'abord, s'il y en
  * a une, par la {@see ChatPreparation} de l'application.
+ *
+ * Une application qui écrit hors ligne choisit elle-même l'identifiant de ses fils et de ses
+ * messages : envoyés deux fois, ils ne se gardent qu'une.
  */
 final readonly class Chat
 {
@@ -87,6 +90,9 @@ final readonly class Chat
     /** Le temps, en microsecondes, entre deux regards sur un fil qu'on suit. */
     private const int FOLLOW_EVERY = 400_000;
 
+    /** Le nom du son gardé d'une réponse dite à voix haute. */
+    public const string VOICE_NAME = 'voix.wav';
+
     public const string FORGOTTEN = 'Le début de cette conversation, trop long, ne t\'est plus montré. Si la personne y fait allusion, dis-lui que tu ne le vois plus et demande-lui de le redire.';
 
     /**
@@ -114,13 +120,96 @@ final readonly class Chat
         return null !== $this->queue;
     }
 
-    public function open(Purpose $purpose, ?string $account, ?string $subject = null): Conversation
+    /**
+     * Ouvre un fil neuf. Avec un identifiant choisi par l'application — un fil ouvert hors ligne —,
+     * le fil qui le porte déjà est rendu tel quel : ouvrir deux fois ne fait pas deux fils.
+     *
+     * @param string|null $id un UUID ; nul, le paquet en choisit un
+     *
+     * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un fil d'un autre compte ou d'un autre sujet
+     */
+    public function open(Purpose $purpose, ?string $account, ?string $subject = null, ?string $id = null): Conversation
     {
+        return $this->opened($purpose, $account, $subject, '', $id);
+    }
+
+    /**
+     * Le fil principal du compte, ouvert au premier appel : celui où va ce qui se dit sans nommer de
+     * fil, et où l'application écrit ce qu'elle a préparé ({@see post()}). Il ne porte sur aucune
+     * fiche. Un compte n'en a qu'un ; mis à la corbeille, il cesse de l'être, et le suivant s'ouvre
+     * au besoin.
+     */
+    public function main(Purpose $purpose, ?string $account): Conversation
+    {
+        $main = $this->conversations->main($account);
+
+        if (null !== $main) {
+            return $main;
+        }
+
+        try {
+            return $this->opened($purpose, $account, null, '', null, true);
+        } catch (\Throwable $taken) {
+            // Une autre requête l'a ouvert au même moment : c'est le sien qui compte.
+            return $this->conversations->main($account) ?? throw $taken;
+        }
+    }
+
+    /**
+     * Le fil devient le fil principal de son compte, à la place de celui qui l'était.
+     *
+     * @throws \LogicException quand le fil porte sur une fiche ou qu'il est à la corbeille
+     */
+    public function makeMain(Conversation $conversation): Conversation
+    {
+        $conversation = $this->current($conversation);
+
+        if (null !== $conversation->subject || null !== $conversation->trashedAt) {
+            throw new \LogicException('Seul un fil hors de la corbeille, qui ne porte sur aucune fiche, peut être le fil principal.');
+        }
+
+        if ($conversation->main) {
+            return $conversation;
+        }
+
+        $previous = $this->conversations->main($conversation->account);
+
+        if (null !== $previous) {
+            $this->conversations->update($previous->asMain(false));
+        }
+
+        $main = $conversation->asMain(true);
+        $this->conversations->update($main);
+
+        return $main;
+    }
+
+    private function opened(Purpose $purpose, ?string $account, ?string $subject, string $title, ?string $id, bool $main = false): Conversation
+    {
+        if (null !== $id) {
+            $id = self::chosen($id);
+            $known = $this->conversations->find($id);
+
+            if (null !== $known) {
+                return $known->account === $account && $known->subject === $subject ? $known : throw new \InvalidArgumentException(\sprintf('L\'identifiant « %s » est déjà celui d\'un autre fil.', $id));
+            }
+        }
+
         $now = $this->clock->now();
-        $conversation = new Conversation(Uuid::v7()->toRfc4122(), $account, $subject, (string) $purpose->value, '', $now, $now);
+        $conversation = new Conversation($id ?? Uuid::v7()->toRfc4122(), $account, $subject, (string) $purpose->value, mb_substr($title, 0, Conversation::TITLE_LENGTH), $now, $now, main: $main && null === $subject);
         $this->conversations->add($conversation);
 
         return $conversation;
+    }
+
+    /**
+     * L'identifiant qu'une application a choisi, sous sa forme écrite.
+     *
+     * @throws \InvalidArgumentException quand ce n'est pas un UUID
+     */
+    private static function chosen(string $id): string
+    {
+        return Uuid::isValid($id) ? Uuid::fromString($id)->toRfc4122() : throw new \InvalidArgumentException(\sprintf('« %s » n\'est pas un UUID : un identifiant choisi par l\'application en est un.', $id));
     }
 
     /**
@@ -257,25 +346,52 @@ final readonly class Chat
 
     /**
      * Pose dans le fil un message de l'assistant qui ne répond à rien — ce qu'une tâche qu'il
-     * s'était donnée a trouvé —, et le marque comme non lu.
+     * s'était donnée a trouvé, ce que l'application a préparé sans le moteur —, et le marque comme
+     * non lu. Le modèle relit son texte avec le fil ; les données jointes, non : elles sont à
+     * l'application, qui les relit par {@see ConversationMessage::data()}.
      *
-     * @throws \LogicException quand le fil ne peut pas le recevoir ({@see canPost()}) : le message couperait une réponse
+     * @param array<mixed> $data ce que l'application joint au message — un compte rendu, des gestes faits —, en JSON au plus {@see ConversationMessage::DATA_BYTES} octets
+     * @param string|null  $id   l'identifiant du message, un UUID ; un message déjà posé sous lui ne se pose pas deux fois
+     *
+     * @throws \LogicException           quand le fil ne peut pas le recevoir ({@see canPost()}) : le message couperait une réponse
+     * @throws \InvalidArgumentException quand les données ne s'écrivent pas en JSON ou pèsent trop, ou que l'identifiant est pris
      */
-    public function post(Conversation $conversation, string $text): Conversation
+    public function post(Conversation $conversation, string $text, array $data = [], ?string $id = null): Conversation
     {
         $conversation = $this->current($conversation);
+
+        if (null !== $id) {
+            $id = self::chosen($id);
+            $known = $this->conversations->message($id);
+
+            if (null !== $known) {
+                return $known->conversation === $conversation->id && $known->posted() ? $conversation : throw new \InvalidArgumentException(\sprintf('L\'identifiant « %s » est déjà celui d\'un autre message.', $id));
+            }
+        }
 
         if (!$this->canPost($conversation)) {
             throw new \LogicException('Ce fil a une réponse en cours ou en attente : un message de l\'assistant la couperait.');
         }
 
+        try {
+            $weight = \strlen(json_encode($data, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+        } catch (\JsonException $unwritable) {
+            throw new \InvalidArgumentException('Les données jointes à un message doivent s\'écrire en JSON.', 0, $unwritable);
+        }
+
+        if ($weight > ConversationMessage::DATA_BYTES) {
+            throw new \InvalidArgumentException(\sprintf('Les données jointes à un message pèsent au plus %d octets en JSON.', ConversationMessage::DATA_BYTES));
+        }
+
         $stored = $this->conversations->messages($conversation->id, 0, false);
         $position = [] === $stored ? 0 : $stored[\count($stored) - 1]->position + 1;
-        $row = $this->row($conversation, $position, Message::ofAssistant($text));
+        $row = $this->row($conversation, $position, Message::ofAssistant($text), null, $id);
 
         if (null === $row) {
             return $conversation;
         }
+
+        $row = $row->withContent(['posted' => true] + ([] === $data ? [] : ['data' => $data]) + $row->content);
 
         $this->conversations->replaceFrom($conversation->id, $position, [$row]);
         $now = $this->clock->now();
@@ -286,15 +402,117 @@ final readonly class Chat
     }
 
     /**
-     * Ouvre un fil neuf, déjà nommé.
+     * Ouvre un fil neuf, déjà nommé ; avec un identifiant choisi, comme {@see open()}.
+     *
+     * @throws \InvalidArgumentException
      */
-    public function openTitled(Purpose $purpose, ?string $account, ?string $subject, string $title): Conversation
+    public function openTitled(Purpose $purpose, ?string $account, ?string $subject, string $title, ?string $id = null): Conversation
     {
-        $now = $this->clock->now();
-        $conversation = new Conversation(Uuid::v7()->toRfc4122(), $account, $subject, (string) $purpose->value, mb_substr($title, 0, Conversation::TITLE_LENGTH), $now, $now);
-        $this->conversations->add($conversation);
+        return $this->opened($purpose, $account, $subject, $title, $id);
+    }
 
-        return $conversation;
+    /**
+     * Efface un message du fil. Celui de la personne s'efface seul, comme celui que l'application a
+     * posé ; une réponse du moteur s'efface entière, avec les appels d'outils qui l'ont faite, pour
+     * que le modèle ne relise jamais un appel sans sa réponse. Ses pièces jointes partent avec lui.
+     * Les autres messages gardent leur place.
+     *
+     * @return bool faux quand le fil n'a pas ce message
+     *
+     * @throws \LogicException quand une réponse se fait dans le fil ou y attend un accord
+     */
+    public function forget(Conversation $conversation, string $message): bool
+    {
+        $conversation = $this->current($conversation);
+
+        if (null !== $conversation->paused || $this->answeringNow($conversation)) {
+            throw new \LogicException('Ce fil a une réponse en cours ou en attente : aucun message ne s\'y efface.');
+        }
+
+        $rows = $this->conversations->messages($conversation->id, 0, false);
+        $found = null;
+
+        foreach ($rows as $index => $row) {
+            if ($row->id === $message) {
+                $found = $index;
+            }
+        }
+
+        if (null === $found) {
+            return false;
+        }
+
+        $gone = [$found];
+        $target = $rows[$found];
+
+        if (MessageRole::User !== $target->role && !$target->posted()) {
+            $inAnswer = static fn (ConversationMessage $row): bool => MessageRole::User !== $row->role && !$row->posted();
+
+            for ($before = $found - 1; $before >= 0 && $inAnswer($rows[$before]); --$before) {
+                $gone[] = $before;
+            }
+
+            for ($after = $found + 1; $after < \count($rows) && $inAnswer($rows[$after]); ++$after) {
+                $gone[] = $after;
+            }
+        }
+
+        $first = $rows[min($gone)]->position;
+        $kept = array_values(array_filter($rows, static fn (ConversationMessage $row, int $index): bool => $row->position >= $first && !\in_array($index, $gone, true), \ARRAY_FILTER_USE_BOTH));
+        $this->conversations->replaceFrom($conversation->id, $first, $kept);
+
+        return true;
+    }
+
+    /**
+     * Garde avec une réponse le son de la phrase qu'elle dit à voix haute : il se relit ensuite
+     * comme une pièce jointe ({@see voice()}), sans refaire la voix.
+     *
+     * @param string $sound  les octets du son
+     * @param string $format son type, par exemple « audio/wav »
+     *
+     * @return bool faux quand le fil n'a pas cette réponse, ou qu'une réponse s'y fait en ce moment
+     */
+    public function keepVoice(Conversation $conversation, string $message, string $sound, string $format = 'audio/wav'): bool
+    {
+        $conversation = $this->current($conversation);
+
+        if ($this->answeringNow($conversation) || '' === $sound) {
+            return false;
+        }
+
+        $rows = $this->conversations->messages($conversation->id, 0, false);
+
+        foreach ($rows as $index => $row) {
+            if ($row->id !== $message || MessageRole::Assistant !== $row->role) {
+                continue;
+            }
+
+            $voiced = $row->withContent(['voice' => ['name' => self::VOICE_NAME, 'format' => $format, 'data' => base64_encode($sound)]] + $row->content);
+            $this->conversations->replaceFrom($conversation->id, $row->position, [$voiced, ...\array_slice($rows, $index + 1)]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Le son gardé de la phrase qu'une réponse dit à voix haute ; nul quand il n'a pas été gardé.
+     */
+    public function voice(Conversation $conversation, string $message): ?ConversationAttachment
+    {
+        return $this->conversations->attachment($conversation->id, $message, ConversationMessage::VOICE);
+    }
+
+    /**
+     * Un message du fil, sans le contenu de ses pièces jointes ; nul quand le fil ne l'a pas.
+     */
+    public function message(Conversation $conversation, string $message): ?ConversationMessage
+    {
+        $found = $this->conversations->message($message);
+
+        return null === $found || $found->conversation !== $conversation->id ? null : $found;
     }
 
     /**
@@ -391,16 +609,73 @@ final readonly class Chat
      * @param list<Capability>  $capabilities
      * @param list<string>|null $tools
      * @param Purpose|null      $purpose      l'usage que l'application donne aujourd'hui à ce fil ; il remplace celui qu'il gardait
+     * @param string|null       $id           l'identifiant du message, un UUID choisi par l'application — un message écrit hors ligne — : déjà gardé, il ne se garde pas deux fois, et la réponse déjà faite se redonne sans appeler le modèle
      *
      * @return \Generator<int, Step|Text, mixed, Answer>
      *
      * @throws NoSettings
      * @throws UncleanableImage
-     * @throws RetiredPurpose   quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
+     * @throws RetiredPurpose            quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
+     * @throws AnswerFailed              quand le message est déjà gardé et que sa réponse se fait en ce moment
+     * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un autre message
      */
-    public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): \Generator
+    public function say(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null, ?string $id = null): \Generator
     {
-        [$conversation, $from] = $this->kept($conversation, $said, $purpose);
+        $asked = $this->knownAsked($conversation, $id);
+
+        if (null !== $asked) {
+            return yield from $this->again($this->serve($this->current($conversation), $purpose), $asked, $instructions, $capabilities, $tools);
+        }
+
+        [$conversation, $from] = $this->kept($conversation, $said, $purpose, $id);
+
+        return yield from $this->answerTo($conversation, $from, $instructions, $capabilities, $tools, false);
+    }
+
+    /**
+     * Le message de la personne que l'identifiant choisi désigne déjà dans ce fil ; nul quand il est
+     * neuf.
+     *
+     * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un autre message
+     */
+    private function knownAsked(Conversation $conversation, ?string $id): ?ConversationMessage
+    {
+        if (null === $id) {
+            return null;
+        }
+
+        $known = $this->conversations->message(self::chosen($id));
+
+        if (null === $known) {
+            return null;
+        }
+
+        return $known->conversation === $conversation->id && MessageRole::User === $known->role ? $known : throw new \InvalidArgumentException(\sprintf('L\'identifiant « %s » est déjà celui d\'un autre message.', $known->id));
+    }
+
+    /**
+     * Le message de la personne arrive une seconde fois : la réponse déjà écrite se redonne, et
+     * celle qui manque se fait.
+     *
+     * @param list<Capability>  $capabilities
+     * @param list<string>|null $tools
+     *
+     * @return \Generator<int, Step|Text, mixed, Answer>
+     */
+    private function again(Conversation $conversation, ConversationMessage $asked, string $instructions, array $capabilities, ?array $tools): \Generator
+    {
+        $from = $asked->position + 1;
+
+        if ([] !== $this->conversations->messages($conversation->id, $from, false)) {
+            return yield from $this->written($conversation, $from);
+        }
+
+        if ($this->answeringNow($conversation)) {
+            throw new AnswerFailed(AnswerFailed::BUSY);
+        }
+
+        $conversation = $conversation->failing(null);
+        $this->conversations->update($conversation);
 
         return yield from $this->answerTo($conversation, $from, $instructions, $capabilities, $tools, false);
     }
@@ -411,22 +686,36 @@ final readonly class Chat
      *
      * @param list<Capability>  $capabilities
      * @param list<string>|null $tools
+     * @param string|null       $id           l'identifiant du message, comme pour {@see say()} : déjà gardé, sa réponse faite ou en cours se suit sans être confiée une seconde fois
      *
      * @return AnswerRequest ce qui a été confié, de quoi suivre la réponse ({@see follow()})
      *
-     * @throws AnswerFailed    quand une réponse se fait déjà dans ce fil
-     * @throws \LogicException quand l'application n'a pas de file
+     * @throws AnswerFailed              quand une réponse se fait déjà dans ce fil
+     * @throws \LogicException           quand l'application n'a pas de file
      * @throws RetiredPurpose
+     * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un autre message
      */
-    public function sayLater(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null): AnswerRequest
+    public function sayLater(Conversation $conversation, string|UserMessage $said, string $instructions = '', array $capabilities = [], ?array $tools = null, ?Purpose $purpose = null, ?string $id = null): AnswerRequest
     {
         $this->queueOrFail();
+        $asked = $this->knownAsked($conversation, $id);
+
+        if (null !== $asked) {
+            $conversation = $this->serve($this->current($conversation), $purpose);
+            $request = new AnswerRequest($conversation->id, AnswerRequest::SAY, $asked->position + 1, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value);
+
+            if ([] !== $this->conversations->messages($conversation->id, $asked->position + 1, false) || $this->answeringNow($conversation)) {
+                return $request;
+            }
+
+            return $this->hand($conversation->failing(null), $request);
+        }
 
         if ($this->answeringNow($this->current($conversation))) {
             throw new AnswerFailed(AnswerFailed::BUSY);
         }
 
-        [$conversation, $from] = $this->kept($conversation, $said, $purpose);
+        [$conversation, $from] = $this->kept($conversation, $said, $purpose, $id);
 
         return $this->hand($conversation, new AnswerRequest($conversation->id, AnswerRequest::SAY, $from, $instructions, $capabilities, $tools, null === $purpose ? null : (string) $purpose->value));
     }
@@ -597,7 +886,16 @@ final readonly class Chat
         $made = [];
         $last = null;
 
+        $paused = $conversation->paused;
+
         foreach ($this->conversations->messages($conversation->id, $from, false) as $row) {
+            if (MessageRole::User === $row->role) {
+                // La personne a parlé depuis : la réponse cherchée s'arrête là, et n'attend plus rien.
+                $paused = null;
+
+                break;
+            }
+
             $last = $row;
 
             if (MessageRole::Tool === $row->role) {
@@ -607,19 +905,17 @@ final readonly class Chat
                 continue;
             }
 
-            if (MessageRole::Assistant === $row->role) {
-                $readable = MessageCodec::readable($row->role, $row->content);
-                $text = '' === trim($readable) ? $text : $readable;
-                $run = \is_string($row->content['run'] ?? null) ? $row->content['run'] : $run;
-            }
+            $readable = MessageCodec::readable($row->role, $row->content);
+            $text = '' === trim($readable) ? $text : $readable;
+            $run = \is_string($row->content['run'] ?? null) ? $row->content['run'] : $run;
         }
 
-        if (null === $conversation->paused && null !== $last && MessageRole::Tool === $last->role && \is_string($last->content['result'] ?? null)) {
+        if (null === $paused && null !== $last && MessageRole::Tool === $last->role && \is_string($last->content['result'] ?? null)) {
             $text = $last->content['result'];
         }
 
         $ending = match (true) {
-            null !== $conversation->paused => Ending::AwaitingApproval,
+            null !== $paused => Ending::AwaitingApproval,
             str_ends_with(trim($text), '_'.self::STOPPED.'_') => Ending::Stopped,
             default => Ending::Answered,
         };
@@ -635,7 +931,7 @@ final readonly class Chat
             new MessageBag(),
             $this->purposeOf($conversation),
             new CallContext($conversation->account, $conversation->subject, $run, $conversation->id),
-            null === $conversation->paused ? [] : PausedAnswer::pending($conversation->paused),
+            null === $paused ? [] : PausedAnswer::pending($paused),
             $made,
         );
     }
@@ -665,7 +961,7 @@ final readonly class Chat
      *
      * @return array{Conversation, int} le fil, et la place où sa réponse commencera
      */
-    private function kept(Conversation $conversation, string|UserMessage $said, ?Purpose $purpose): array
+    private function kept(Conversation $conversation, string|UserMessage $said, ?Purpose $purpose, ?string $id = null): array
     {
         $conversation = $this->serve($this->current($conversation), $purpose);
         // Un fil qui ne sait plus qui répond ne garde pas le message qu'il ne pourra pas servir.
@@ -678,12 +974,13 @@ final readonly class Chat
         $stored = $this->conversations->messages($conversation->id);
         $position = [] === $stored ? 0 : $stored[\count($stored) - 1]->position + 1;
         $message = $said instanceof UserMessage ? $said : Message::ofUser($said);
-        $row = $this->row($conversation, $position, $message);
+        $row = $this->row($conversation, $position, $message, null, null === $id ? null : self::chosen($id));
         \assert(null !== $row);
         $this->conversations->replaceFrom($conversation->id, $position, [$row]);
 
         if ('' === $conversation->title) {
-            $conversation = $conversation->titled(Title::from(MessageCodec::readable($row->role, $row->content)));
+            $readable = MessageCodec::readable($row->role, $row->content);
+            $conversation = $conversation->titled(Title::from('' === trim($readable) ? MessageCodec::heard($row->role, $row->content) : $readable));
         }
 
         $conversation = $conversation->activeAt($this->clock->now())->failing(null);
@@ -1091,7 +1388,7 @@ final readonly class Chat
         return array_values(array_unique(array_filter($names, static fn (string $name): bool => '' !== $name)));
     }
 
-    private function row(Conversation $conversation, int $position, MessageInterface $message, ?ConversationMessage $known = null): ?ConversationMessage
+    private function row(Conversation $conversation, int $position, MessageInterface $message, ?ConversationMessage $known = null, ?string $id = null): ?ConversationMessage
     {
         $encoded = MessageCodec::encode($message);
 
@@ -1100,7 +1397,7 @@ final readonly class Chat
         }
 
         return null === $known
-            ? new ConversationMessage(Uuid::v7()->toRfc4122(), $conversation->id, $position, $encoded[0], $encoded[1], $this->clock->now())
+            ? new ConversationMessage($id ?? Uuid::v7()->toRfc4122(), $conversation->id, $position, $encoded[0], $encoded[1], $this->clock->now())
             : new ConversationMessage($known->id, $conversation->id, $position, $encoded[0], $encoded[1], $known->createdAt);
     }
 

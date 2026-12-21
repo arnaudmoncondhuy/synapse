@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tool;
 
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
+use ArnaudMoncondhuy\Synapse\Agent\ReadText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFiles;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
@@ -21,7 +22,8 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
 
 /**
  * Remet sous les yeux du modèle une pièce jointe de la conversation en cours, que le début du fil,
- * résumé ou oublié, ne lui montre plus. Il ne cherche que dans ce fil-là.
+ * résumé ou oublié, ne lui montre plus. Il ne cherche que dans ce fil-là. Une pièce jointe que
+ * l'application a déjà lue lui revient par son texte, sans que le fichier soit relu.
  */
 #[ToolPermission(ToolPermission::ANYONE)]
 #[AsTool('read_attachment', 'Relit une pièce jointe que la personne a envoyée plus tôt dans cette conversation et que tu ne vois plus. Donne son nom exact, tel que la conversation le cite. Ne t\'en sers que si la question en a besoin.', effectHints: new ToolEffectHints(readOnlyHint: true, openWorldHint: false))]
@@ -66,7 +68,7 @@ final readonly class ReadAttachmentTool implements Labeled
                 $names[] = $named;
 
                 if (trim($named) === trim($name)) {
-                    $found = [$message->id, $place];
+                    $found = [$message->id, $place, ReadText::of($part), \is_string($part['type'] ?? null) ? $part['type'] : 'file'];
                 }
             }
 
@@ -85,6 +87,10 @@ final readonly class ReadAttachmentTool implements Labeled
 
         if (null !== $cited) {
             return $this->cited($cited['reference'], $cited['name']);
+        }
+
+        if (null !== $found && null !== $found[2]) {
+            return ReadText::told($found[3], trim($name), $found[2]);
         }
 
         $attachment = null === $found ? null : $this->conversations->attachment($conversation, $found[0], $found[1]);

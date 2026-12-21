@@ -407,7 +407,7 @@ final class BundleTest extends TestCase
         self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM '.DoctrineConversations::ATTACHMENTS.' WHERE conversation = ?', [$thread]));
 
         $shown = $kept->messages($thread, 0, false)[0];
-        self::assertSame([['place' => 1, 'name' => 'rouge.png', 'format' => 'image/png', 'reference' => null], ['place' => 2, 'name' => 'devis.pdf', 'format' => 'application/pdf', 'reference' => null]], MessageCodec::attachments($shown->role, $shown->content));
+        self::assertSame([['place' => 1, 'name' => 'rouge.png', 'format' => 'image/png', 'reference' => null, 'read' => null], ['place' => 2, 'name' => 'devis.pdf', 'format' => 'application/pdf', 'reference' => null, 'read' => null]], MessageCodec::attachments($shown->role, $shown->content));
         self::assertArrayNotHasKey('data', MessageCodec::parts($shown->content)[2], 'le fil se dessine sans lire les fichiers');
 
         $read = $kept->messages($thread)[0];
@@ -443,6 +443,38 @@ final class BundleTest extends TestCase
         $thread = $this->storedThread($kept, [new Text('Encore'), new Document('%PDF-1.4 bis', 'application/pdf', 'bis.pdf')]);
         $kept->remove($thread);
         self::assertSame(0, $count(), 'un fil effacé emporte les siens');
+    }
+
+    public function testAKeptVoiceLivesWithTheAttachmentsAndAnAccountHasOneMainThreadInTheDatabase(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        $now = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $thread = new Conversation('0193a1e0-0000-7000-8000-000000000101', 'compte-1', null, 'chat', 'Voix', $now, $now, main: true);
+        $kept->add($thread);
+        $answer = new ConversationMessage('0193a1e0-0000-7000-8000-000000000102', $thread->id, 0, MessageRole::Assistant, ['text' => 'Neuf heures.', 'calls' => [], 'spoken' => 'Neuf heures.', 'voice' => ['name' => 'voix.wav', 'format' => 'audio/wav', 'data' => base64_encode('RIFF-son')]], $now);
+        $kept->replaceFrom($thread->id, 0, [$answer]);
+
+        self::assertStringNotContainsString(base64_encode('RIFF-son'), (string) $connection->fetchOne('SELECT content FROM '.DoctrineConversations::MESSAGES), 'le message ne porte pas le son');
+        self::assertSame('RIFF-son', $kept->attachment($thread->id, $answer->id, ConversationMessage::VOICE)?->bytes);
+        $shown = $kept->messages($thread->id, 0, false);
+        $kept->replaceFrom($thread->id, 0, $shown);
+        self::assertSame('RIFF-son', $kept->attachment($thread->id, $answer->id, ConversationMessage::VOICE)?->bytes, 'réécrit sans son contenu, il garde son son');
+        self::assertSame('Neuf heures.', $kept->message($answer->id)?->spoken());
+
+        self::assertSame($thread->id, $kept->main('compte-1')?->id);
+        self::assertNull($kept->main('compte-2'));
+
+        try {
+            $kept->add(new Conversation('0193a1e0-0000-7000-8000-000000000103', 'compte-1', null, 'chat', 'Autre', $now, $now, main: true));
+            self::fail('La base refuse un second fil principal au même compte.');
+        } catch (\Doctrine\DBAL\Exception\UniqueConstraintViolationException) {
+        }
+
+        $kept->add(new Conversation('0193a1e0-0000-7000-8000-000000000104', 'compte-1', null, 'chat', 'À côté', $now, $now));
+        $kept->add(new Conversation('0193a1e0-0000-7000-8000-000000000105', 'compte-1', null, 'chat', 'À côté aussi', $now, $now));
+        $kept->update($thread->trashed($now));
+        self::assertNull($kept->main('compte-1'), 'à la corbeille, il n\'est plus le fil principal');
     }
 
     public function testAWaitingAnswerIsKeptInTheDatabaseAsItWasWritten(): void

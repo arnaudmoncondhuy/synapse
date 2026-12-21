@@ -14,6 +14,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 
 final class ApiTest extends TestCase
 {
@@ -50,7 +51,7 @@ final class ApiTest extends TestCase
         self::assertSame('1', $this->browser->getResponse()->headers->get('Synapse-Contract'));
         $settings = $this->json();
         self::assertSame([ApiController::REVISION, ApiController::MINIMUM], [$settings['revision'], $settings['minimum']]);
-        self::assertSame(['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => ChatController::MAX_BYTES, 'types' => ChatController::acceptedFormats()], $settings['files']);
+        self::assertSame(['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => ChatController::MAX_BYTES, 'types' => ChatController::acceptedFormats(audio: true)], $settings['files']);
     }
 
     public function testAMessageInJsonIsAnsweredInJsonLinesAndItsThreadReadsBackMessageByMessage(): void
@@ -92,6 +93,85 @@ final class ApiTest extends TestCase
         }
 
         self::assertSame('', $chat->find($theirs->id, 'paul')?->title);
+    }
+
+    public function testAPhoneThatWroteOfflineSendsItsThreadAndMessageUnderItsOwnIdentifiersWithoutDoubles(): void
+    {
+        $thread = '0193f3a4-0000-7000-8000-000000000a01';
+        $message = '0193f3a4-0000-7000-8000-000000000a02';
+
+        foreach ([1, 2] as $time) {
+            $this->post('/api/assistant/fils', ['conversation' => $thread, 'id' => $message, 'message' => 'Salut']);
+            self::assertSame(200, $this->code(), 'envoi '.$time);
+            $lines = array_map(static fn (string $line): mixed => json_decode($line, true), array_filter(explode("\n", $this->browser->getInternalResponse()->getContent())));
+            $done = end($lines);
+            self::assertIsArray($done);
+            self::assertSame(['done', 'Bonjour', $thread], [$done['type'], $done['answer'], $done['conversation']], 'envoi '.$time);
+        }
+
+        $this->get('/api/assistant/fils/'.$thread);
+        $messages = $this->json()['messages'];
+        self::assertSame([[$message, 'user'], [$done['message'], 'assistant']], array_map(static fn (array $kept): array => [$kept['id'], $kept['role']], $messages), 'renvoyé, le message ne se double pas');
+
+        $this->post('/api/assistant/fils', ['conversation' => $thread, 'id' => 'pas-un-uuid', 'message' => 'Salut']);
+        self::assertSame([422, ApiController::NOT_AN_ID], [$this->code(), $this->json()['message'] ?? null]);
+
+        $theirs = $this->service('test.chat', Chat::class)->open(TestPurpose::Chat, 'paul', null);
+        $this->post('/api/assistant/fils', ['conversation' => $theirs->id, 'message' => 'Salut']);
+        self::assertSame(404, $this->code(), 'le fil d\'un autre ne s\'ouvre pas sous son identifiant');
+    }
+
+    public function testTheMainThreadIsFoundWithoutItsIdentifierAThreadComesBackFromTheTrashAndAMessageIsForgotten(): void
+    {
+        $this->get('/api/assistant/fils/principal');
+        $main = $this->json();
+        self::assertTrue($main['main']);
+        $this->get('/api/assistant/fils/principal');
+        self::assertSame($main['id'], $this->json()['id'], 'un seul fil principal');
+
+        $this->post('/api/assistant/fils', ['conversation' => $main['id'], 'message' => 'Salut']);
+        $this->post('/api/assistant/fils/'.$main['id'].'/corbeille', []);
+        self::assertTrue($this->json()['trashed']);
+        $this->post('/api/assistant/fils/'.$main['id'].'/retour', []);
+        self::assertSame([false, false], [$this->json()['trashed'], $this->json()['main']], 'il revient, mais plus comme fil principal');
+
+        $this->get('/api/assistant/fils/'.$main['id']);
+        $said = $this->json()['messages'][0]['id'];
+        $this->post('/api/assistant/fils/'.$main['id'].'/messages/'.$said.'/oubli', []);
+        self::assertSame(204, $this->code());
+        $this->get('/api/assistant/fils/'.$main['id']);
+        self::assertSame(['assistant'], array_column($this->json()['messages'], 'role'));
+
+        $theirs = $this->service('test.chat', Chat::class)->open(TestPurpose::Chat, 'paul', null);
+        foreach (['/retour', '/messages/'.$said.'/oubli'] as $path) {
+            $this->post('/api/assistant/fils/'.$theirs->id.$path, []);
+            self::assertSame(404, $this->code(), $path);
+        }
+    }
+
+    public function testAVocalWithItsTranscriptIsAcceptedFromThePhoneAndTheKeptVoiceOfAnAnswerIsServed(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'synapse');
+        file_put_contents($file, 'RIFF'.pack('V', 36).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 8000, 1, 8).'data'.pack('V', 0));
+        $this->browser->request('POST', '/api/assistant/fils', ['message' => '', 'read' => ['Rappelle-moi le pain']], ['files' => [new UploadedFile($file, 'vocal.wav', 'audio/wav', null, true)]], ['HTTP_SYNAPSE_CONTRACT' => '1', 'CONTENT_TYPE' => 'multipart/form-data; boundary=x']);
+        self::assertSame(200, $this->code(), $this->browser->getInternalResponse()->getContent());
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+
+        $this->get('/api/assistant/fils/'.$id);
+        $thread = $this->json();
+        self::assertSame('Rappelle-moi le pain', $thread['title'], 'un vocal seul nomme le fil par ce qu\'il dit');
+        self::assertSame([['vocal.wav', 'Rappelle-moi le pain']], array_map(static fn (array $kept): array => [$kept['name'], $kept['read']], $thread['messages'][0]['files']));
+        self::assertStringStartsWith('audio/', $thread['messages'][0]['files'][0]['format']);
+
+        $answer = $thread['messages'][1]['id'];
+        $chat = $this->service('test.chat', Chat::class);
+        $conversation = $chat->find($id, 'anne') ?? throw new \LogicException();
+        $this->get('/api/assistant/fils/'.$id.'/messages/'.$answer.'/voix');
+        self::assertSame(404, $this->code(), 'une réponse qui n\'a rien à dire n\'a pas de voix');
+
+        self::assertTrue($chat->keepVoice($conversation, $answer, 'RIFF-son'));
+        $this->get('/api/assistant/fils/'.$id.'/messages/'.$answer.'/voix');
+        self::assertSame([200, 'RIFF-son', 'audio/wav'], [$this->code(), $this->browser->getInternalResponse()->getContent(), $this->browser->getResponse()->headers->get('Content-Type')], 'la voix gardée se relit');
     }
 
     public function testABodyThatIsNotJsonIsRefusedInASentence(): void

@@ -36,6 +36,7 @@ final readonly class DoctrineConversations implements Conversations
         'unread_since' => Types::DATETIME_IMMUTABLE,
         'summary_through' => Types::INTEGER,
         'paused' => Types::JSON,
+        'main' => Types::BOOLEAN,
     ];
 
     public function __construct(
@@ -58,6 +59,33 @@ final readonly class DoctrineConversations implements Conversations
         $row = $this->select()->where('id = :id')->setParameter('id', $id)->fetchAssociative();
 
         return false === $row ? null : $this->conversation($row);
+    }
+
+    public function main(?string $account): ?Conversation
+    {
+        $query = $this->select()->where('main = :main')->andWhere('trashed_at IS NULL')->setParameter('main', true, Types::BOOLEAN)->setMaxResults(1);
+
+        if (null === $account) {
+            $query->andWhere('account IS NULL');
+        } else {
+            $query->andWhere('account = :account')->setParameter('account', $account);
+        }
+
+        $row = $query->fetchAssociative();
+
+        return false === $row ? null : $this->conversation($row);
+    }
+
+    public function message(string $id): ?ConversationMessage
+    {
+        $row = $this->connection->createQueryBuilder()
+            ->select('id', 'conversation', 'position', 'role', 'content', 'created_at')
+            ->from(self::MESSAGES)
+            ->where('id = :id')
+            ->setParameter('id', $id)
+            ->fetchAssociative();
+
+        return false === $row ? null : $this->row($row);
     }
 
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array
@@ -127,13 +155,7 @@ final readonly class DoctrineConversations implements Conversations
             ->orderBy('position', 'ASC')
             ->fetchAllAssociative();
 
-        $messages = array_values(array_map(function (array $row): ConversationMessage {
-            $content = $this->connection->convertToPHPValue($row['content'], Types::JSON);
-            $createdAt = $this->connection->convertToPHPValue($row['created_at'], Types::DATETIME_IMMUTABLE);
-            \assert($createdAt instanceof \DateTimeImmutable);
-
-            return new ConversationMessage((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), self::map($content), $createdAt);
-        }, $rows));
+        $messages = array_values(array_map($this->row(...), $rows));
 
         return $files ? $this->withFiles($conversation, $messages) : $messages;
     }
@@ -189,6 +211,21 @@ final readonly class DoctrineConversations implements Conversations
                     $content['parts'] = $parts;
                 }
 
+                $voice = $message->voice();
+
+                if (null !== $voice && \is_string($voice['data'] ?? null)) {
+                    $this->connection->insert(self::ATTACHMENTS, [
+                        'conversation' => $conversation,
+                        'message' => $message->id,
+                        'place' => ConversationMessage::VOICE,
+                        'name' => mb_substr(\is_string($voice['name'] ?? null) ? $voice['name'] : '', 0, 255),
+                        'format' => mb_substr(\is_string($voice['format'] ?? null) ? $voice['format'] : '', 0, 100),
+                        'data' => (string) base64_decode($voice['data'], true),
+                    ], ['place' => Types::INTEGER, 'data' => Types::BLOB]);
+                    unset($voice['data']);
+                    $content['voice'] = $voice;
+                }
+
                 $this->connection->insert(self::MESSAGES, [
                     'id' => $message->id,
                     'conversation' => $conversation,
@@ -211,6 +248,18 @@ final readonly class DoctrineConversations implements Conversations
     }
 
     /**
+     * @param array<string, mixed> $row
+     */
+    private function row(array $row): ConversationMessage
+    {
+        $content = $this->connection->convertToPHPValue($row['content'], Types::JSON);
+        $createdAt = $this->connection->convertToPHPValue($row['created_at'], Types::DATETIME_IMMUTABLE);
+        \assert($createdAt instanceof \DateTimeImmutable);
+
+        return new ConversationMessage((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), self::map($content), $createdAt);
+    }
+
+    /**
      * Redonne aux pièces jointes qui ne le portent pas le contenu rangé dans leur table.
      *
      * @param list<ConversationMessage> $messages
@@ -219,7 +268,7 @@ final readonly class DoctrineConversations implements Conversations
      */
     private function withFiles(string $conversation, array $messages): array
     {
-        $ids = array_map(static fn (ConversationMessage $message): string => $message->id, array_filter($messages, static fn (ConversationMessage $message): bool => [] !== $message->files()));
+        $ids = array_map(static fn (ConversationMessage $message): string => $message->id, array_filter($messages, static fn (ConversationMessage $message): bool => [] !== $message->files() || null !== $message->voice()));
 
         if ([] === $ids) {
             return $messages;
@@ -244,7 +293,14 @@ final readonly class DoctrineConversations implements Conversations
                 }
             }
 
-            return $message->withParts($parts);
+            $voice = $message->voice();
+            $filled = [] === $message->files() ? $message : $message->withParts($parts);
+
+            if (null !== $voice && !isset($voice['data']) && isset($stored[$message->id][ConversationMessage::VOICE])) {
+                $filled = $filled->withContent(['voice' => ['data' => base64_encode($stored[$message->id][ConversationMessage::VOICE])] + $voice] + $filled->content);
+            }
+
+            return $filled;
         }, $messages);
     }
 
@@ -272,6 +328,7 @@ final readonly class DoctrineConversations implements Conversations
             'pace' => $conversation->pace,
             'unread_since' => $conversation->unreadSince,
             'failure' => $conversation->failure,
+            'main' => $conversation->main ? true : null,
         ];
     }
 
@@ -286,7 +343,7 @@ final readonly class DoctrineConversations implements Conversations
     private function select(): \Doctrine\DBAL\Query\QueryBuilder
     {
         return $this->connection->createQueryBuilder()
-            ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused', 'pace', 'unread_since', 'failure')
+            ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused', 'pace', 'unread_since', 'failure', 'main')
             ->from(self::TABLE);
     }
 
@@ -318,6 +375,7 @@ final readonly class DoctrineConversations implements Conversations
             null === $row['pace'] ? null : (string) $row['pace'],
             $date($row['unread_since']),
             null === $row['failure'] ? null : (string) $row['failure'],
+            null !== $row['main'] && (bool) $row['main'],
         );
     }
 

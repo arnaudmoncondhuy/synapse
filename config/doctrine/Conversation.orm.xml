@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     La table des fils de discussion. Le paquet y écrit par la connexion, sans gestionnaire
-    d'entités.
+    d'entités. La colonne « main » vaut vrai pour le fil principal d'un compte, et rien pour les
+    autres : la contrainte d'unicité tient un seul fil principal par compte.
 -->
 <doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                   xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
     <entity name="ArnaudMoncondhuy\Synapse\Conversation" table="synapse_conversation" read-only="true">
+        <unique-constraints>
+            <unique-constraint name="synapse_conversation_account_main" columns="account,main"/>
+        </unique-constraints>
         <indexes>
             <index name="synapse_conversation_account_active" columns="account,last_active_at"/>
             <index name="synapse_conversation_account_subject" columns="account,subject"/>
@@ -27,5 +31,6 @@
         <field name="pace" type="string" column="pace" length="32" nullable="true"/>
         <field name="unreadSince" type="datetime_immutable" column="unread_since" nullable="true"/>
         <field name="failure" type="string" column="failure" length="255" nullable="true"/>
+        <field name="main" type="boolean" column="main" nullable="true"/>
     </entity>
 </doctrine-mapping>

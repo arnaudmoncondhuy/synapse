@@ -223,7 +223,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    0.10 et la 0.11 non plus. La 0.12 ajoute la table `synapse_model_rest`, où la porte compte les
    échecs de suite de chaque modèle. La 0.13 ajoute la table `synapse_gesture`, où se comptent les
    gestes bornés. La 0.14 ajoute la colonne `failure` à `synapse_conversation`, sans laquelle
-   aucun fil ne se lit plus.
+   aucun fil ne se lit plus. La 0.15 y ajoute la colonne `main` (booléen, nul pour un fil qui
+   n'est pas le principal) et la contrainte d'unicité `synapse_conversation_account_main` sur
+   `account, main`, sans lesquelles aucun fil ne se lit plus non plus ; le son gardé d'une réponse
+   se range dans `synapse_conversation_attachment`, sans colonne nouvelle. Une application qui
+   implémente elle-même `Conversations` lui ajoute `main()` et `message()`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -727,6 +731,53 @@ le paquet aurait fait de lui-même (`usual`) et la réponse (`context`). Sa rép
 paquet : un geste peut se faire sans accord, un outil ordinaire en demander un (« Take message
 (message : …). »). Pendant une répétition, rien qui laisse une trace ne s'exécute, quoi qu'elle
 dise.
+
+### Ce que l'application a déjà lu
+
+Une pièce jointe peut arriver avec son texte déjà lu par l'application — la transcription d'un
+vocal, le texte d'un PDF, ce que montre une photo : elle l'enveloppe dans un
+`Conversation\ReadFile`.
+
+```php
+$chat->say($thread, Message::ofUser(new ReadFile(new Audio($son, 'audio/mp4', 'vocal.m4a'), $transcription)));
+```
+
+Le fichier se garde et se relit comme les autres ; le modèle reçoit le texte à sa place, sans que
+le fichier soit relu, et `read_attachment` le lui redonne de même. La transcription d'un audio
+part comme la parole de la personne ; le texte d'un autre fichier, qu'un autre a pu écrire, part
+dans le cadre d'une donnée venue du dehors. Un vocal seul nomme le fil par ce qu'il dit.
+`MessageCodec::attachments()` rend ce texte sous `read`.
+
+### La voix gardée
+
+La phrase qu'une réponse écrit pour être dite (`<voix>…</voix>`) se garde avec elle
+(`ConversationMessage::spoken()`), à part du texte que le modèle relit. Son son se garde par
+`Chat::keepVoice($fil, $message, $octets)` et se relit par `Chat::voice($fil, $message)`, comme une
+pièce jointe (place `ConversationMessage::VOICE`) : la voix ne se refait pas.
+
+### Ce que l'application écrit elle-même
+
+`Chat::post($fil, $texte, $donnees, $id)` pose dans un fil un message que l'application a produit
+sans le moteur — le compte rendu du matin —, marqué non lu, avec des données jointes (un compte
+rendu, des gestes faits ; 64 Kio en JSON au plus). Le modèle relit le texte, jamais les données,
+qui sont à l'application (`ConversationMessage::data()`, `posted()`).
+
+Chaque compte a un **fil principal**, qui ne porte sur aucune fiche : `Chat::main($usage,
+$compte)` le rend, et l'ouvre au premier appel ; `Chat::makeMain($fil)` en choisit un autre. Mis à
+la corbeille, il cesse de l'être, et ne le redevient pas en revenant.
+
+### Les identifiants choisis, la corbeille, l'effacement
+
+Une application qui écrit hors ligne choisit les identifiants (des UUID) : `Chat::open(...,
+id: $id)` rend le fil qui le porte déjà, `Chat::say(..., id: $id)` et `sayLater(..., id: $id)` ne
+gardent pas deux fois le même message, et redonnent la réponse déjà faite — ou suivent celle qui se
+fait — sans rappeler le modèle ; `post()` fait de même. Un identifiant pris par le fil d'un autre
+compte, ou par un message d'un autre fil, est refusé.
+
+`Chat::trash()` met un fil à la corbeille, `Chat::restore()` l'en sort. `Chat::forget($fil,
+$message)` efface un message : celui de la personne, ou celui que l'application a posé, part seul ;
+une réponse du moteur part entière, avec les appels d'outils qui l'ont faite. Rien ne s'efface
+pendant qu'une réponse se fait ou attend un accord.
 
 ## La fenêtre de discussion
 
@@ -1276,19 +1327,26 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 |---|---|---|
 | Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix, pistes, fichiers admis, fichiers citables |
 | Les fils | `GET /fils?subject=&q=&page=&trash=` | `conversations`, `more` |
-| Un fil | `GET /fils/<id>` | ses messages (texte en Markdown, fichiers, outils appelés, choix), ce qui attend l'accord |
-| Parler | `POST /fils` — `{subject, conversation, message, references, pace, spoken}`, ou un formulaire avec `files[]` | un flux en lignes JSON |
+| Le fil principal | `GET /fils/principal` | comme un fil, ouvert au premier appel |
+| Un fil | `GET /fils/<id>` | ses messages (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, données posées), ce qui attend l'accord |
+| Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
 | Trancher les gestes | `POST /fils/<id>/decisions` — `{decisions: {<geste>: true}}` | un flux |
 | Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
 | Arrêter | `POST /fils/<id>/arret` | `202`, ou `204` si rien ne se faisait |
-| Renommer, jeter | `POST /fils/<id>/nom` — `{title}`, `POST /fils/<id>/corbeille` | le fil |
+| Renommer, jeter, reprendre | `POST /fils/<id>/nom` — `{title}`, `POST /fils/<id>/corbeille`, `POST /fils/<id>/retour` | le fil |
+| Effacer un message | `POST /fils/<id>/messages/<m>/oubli` | `204`, ou `409` pendant une réponse |
 | Un fichier joint | `GET /fils/<id>/messages/<m>/fichiers/<n>` | le fichier |
+| La voix d'une réponse | `GET /fils/<id>/messages/<m>/voix` | le son gardé, ou fait et gardé la première fois |
 | Faire dire une phrase | `POST /voix` — `{text}` | `audio/wav` |
 
 Le flux (`application/x-ndjson`) porte une ligne par événement : `step`, `text`, puis `done`
-(`answer`, `spoken`, `conversation`, `title`, `pending`) ou `error` (`message`, une phrase à
+(`answer`, `spoken`, `conversation`, `title`, `message` — la dernière réponse gardée —, `pending`) ou `error` (`message`, une phrase à
 montrer telle quelle). Pendant un long silence du modèle, une ligne `{"type":"ping"}` part toutes
 les dix secondes. Un refus est un objet `{message}` en français.
+
+Le téléphone peut joindre des sons en plus des images et des PDF (un vocal), et choisir lui-même
+l'identifiant du fil (`conversation`) et du message (`id`), des UUID : un fil inconnu sous un UUID
+s'ouvre, et un message renvoyé ne se double pas. Un fil d'un autre compte reste introuvable.
 
 ## Les pages de suivi
 

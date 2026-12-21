@@ -16,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
+use ArnaudMoncondhuy\Synapse\Conversation\ReadFile;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageThumbnail;
@@ -23,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -61,6 +63,8 @@ final readonly class ChatController
 
     public const string NOT_ACCEPTED = 'Ce fichier ne peut pas être joint : seules les images (JPEG, PNG, GIF, WebP) et les PDF de 10 Mo au plus le peuvent.';
 
+    public const string NOT_ACCEPTED_WITH_AUDIO = 'Ce fichier ne peut pas être joint : seuls les images (JPEG, PNG, GIF, WebP), les PDF et les sons (MP3, M4A, AAC, Ogg, Opus, WebM, WAV, FLAC) de 10 Mo au plus le peuvent.';
+
     public const string NOT_OFFERED = 'Ce fichier ne peut pas être joint : il n\'est pas proposé ici, ou vous n\'y avez plus accès.';
 
     public const string NOTHING_WAITING = 'Rien n\'attend plus votre accord dans cette conversation : rechargez la page.';
@@ -74,6 +78,20 @@ final readonly class ChatController
         'image/gif' => Image::class,
         'image/webp' => Image::class,
         'application/pdf' => Document::class,
+    ];
+
+    /** Les sons qu'une application de téléphone peut joindre en plus : un vocal enregistré. */
+    private const array AUDIO = [
+        'audio/mpeg' => Audio::class,
+        'audio/mp4' => Audio::class,
+        'audio/x-m4a' => Audio::class,
+        'audio/aac' => Audio::class,
+        'audio/ogg' => Audio::class,
+        'audio/opus' => Audio::class,
+        'audio/webm' => Audio::class,
+        'audio/wav' => Audio::class,
+        'audio/x-wav' => Audio::class,
+        'audio/flac' => Audio::class,
     ];
 
     /**
@@ -160,7 +178,7 @@ final readonly class ChatController
     public function file(Request $request, string $id, string $message, int $place): Response
     {
         $attachment = $this->screen->attachment($id, $message, $place) ?? throw new NotFoundHttpException();
-        $shown = \array_key_exists($attachment->format, self::ACCEPTED);
+        $shown = \array_key_exists($attachment->format, self::ACCEPTED + self::AUDIO);
         $thumbnail = $shown && $attachment->image() && $request->query->getBoolean('vignette') ? ImageThumbnail::of($attachment->bytes) : null;
         $response = new Response($thumbnail['bytes'] ?? $attachment->bytes, Response::HTTP_OK, [
             'Content-Type' => $thumbnail['format'] ?? ($shown ? $attachment->format : 'application/octet-stream'),
@@ -517,10 +535,17 @@ final readonly class ChatController
     }
 
     /**
+     * Les fichiers envoyés (`files[]`), chacun avec le texte que l'application en a peut-être déjà
+     * lu (`read[]`, à la même place) : il part alors au modèle à la place du fichier.
+     *
+     * @param bool $audio les sons sont admis aussi
+     *
      * @return list<ContentInterface>|string les pièces jointes, ou la phrase qui dit pourquoi elles sont refusées
      */
-    public static function attachments(Request $request): array|string
+    public static function attachments(Request $request, bool $audio = false): array|string
     {
+        $accepted = $audio ? self::ACCEPTED + self::AUDIO : self::ACCEPTED;
+        $read = $request->request->all('read');
         $files = array_values(array_filter($request->files->all('files'), static fn (mixed $file): bool => $file instanceof UploadedFile));
 
         if (\count($files) > self::MAX_FILES) {
@@ -529,16 +554,18 @@ final readonly class ChatController
 
         $contents = [];
 
-        foreach ($files as $file) {
+        foreach ($files as $place => $file) {
             $format = $file->isValid() && $file->getSize() <= self::MAX_BYTES ? mime_content_type($file->getPathname()) : false;
-            $class = false === $format ? null : (self::ACCEPTED[$format] ?? null);
+            $class = false === $format ? null : ($accepted[$format] ?? null);
 
             if (null === $class) {
-                return self::NOT_ACCEPTED;
+                return $audio ? self::NOT_ACCEPTED_WITH_AUDIO : self::NOT_ACCEPTED;
             }
 
             // Le chemin ne sert qu'à garder le nom du fichier tel que la personne l'a choisi.
-            $contents[] = new $class((string) file_get_contents($file->getPathname()), $format, $file->getClientOriginalName());
+            $content = new $class((string) file_get_contents($file->getPathname()), $format, $file->getClientOriginalName());
+            $text = \is_string($read[$place] ?? null) ? trim($read[$place]) : '';
+            $contents[] = '' === $text ? $content : new ReadFile($content, $text);
         }
 
         return $contents;
@@ -547,11 +574,13 @@ final readonly class ChatController
     /**
      * Les formats qu'un fichier joint peut avoir.
      *
+     * @param bool $audio avec les sons, qu'une application de téléphone peut joindre
+     *
      * @return list<string>
      */
-    public static function acceptedFormats(): array
+    public static function acceptedFormats(bool $audio = false): array
     {
-        return array_keys(self::ACCEPTED);
+        return array_keys($audio ? self::ACCEPTED + self::AUDIO : self::ACCEPTED);
     }
 
     private static function subjectOf(string $subject): ?string

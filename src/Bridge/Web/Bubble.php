@@ -29,6 +29,10 @@ final readonly class Bubble
      * @param string|null      $run     pour une réponse, le tour qui l'a faite
      * @param string           $text    le texte tel qu'il s'écrit, en Markdown pour une réponse
      * @param list<WebSource>  $sources pour une réponse, les pages trouvées en cherchant sur internet
+     * @param string|null      $id      le message du fil qu'elle montre
+     * @param string|null      $spoken  pour une réponse, la phrase qu'elle dit à voix haute
+     * @param bool             $posted  pour une réponse, vrai quand l'application l'a écrite elle-même
+     * @param array<mixed>     $data    les données que l'application a jointes au message qu'elle a écrit
      */
     public function __construct(
         public string $role,
@@ -41,6 +45,10 @@ final readonly class Bubble
         public ?string $run = null,
         public string $text = '',
         public array $sources = [],
+        public ?string $id = null,
+        public ?string $spoken = null,
+        public bool $posted = false,
+        public array $data = [],
     ) {
     }
 
