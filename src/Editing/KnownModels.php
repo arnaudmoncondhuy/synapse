@@ -75,20 +75,20 @@ final class KnownModels
     public static function all(): array
     {
         return self::$all ??= [
-            self::claude('claude-fable-5-2', 'Claude Fable 5.2', 8.0, 40.0, 0.20, self::CLAUDE),
-            self::claude('claude-fable-5-1', 'Claude Fable 5.1', 10.0, 50.0, 0.25, self::CLAUDE),
-            self::claude('claude-fable-5', 'Claude Fable 5', 10.0, 50.0, 1.0, self::CLAUDE),
-            self::claude('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 0.20, self::CLAUDE),
-            self::claude('claude-opus-5', 'Claude Opus 5', 5.0, 25.0, 0.50, self::CLAUDE),
-            self::claude('claude-opus-4-8', 'Claude Opus 4.8', 5.0, 25.0, 0.50, self::CLAUDE),
-            self::claude('claude-opus-4-7', 'Claude Opus 4.7', 5.0, 25.0, 0.50, self::CLAUDE),
-            self::claude('claude-opus-4-6', 'Claude Opus 4.6', 5.0, 25.0, 0.50, self::CLAUDE),
-            self::claude('claude-opus-4-5', 'Claude Opus 4.5', 5.0, 25.0, 0.50, self::CLAUDE),
-            self::claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', 2.0, 10.0, 0.10, self::CLAUDE),
-            self::claude('claude-sonnet-5', 'Claude Sonnet 5', 2.0, 10.0, 0.20, self::CLAUDE),
-            self::claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', 3.0, 15.0, 0.30, self::CLAUDE),
-            self::claude('claude-haiku-5-5', 'Claude Haiku 5.5', 0.10, 0.50, 0.01, self::CLAUDE, 'Ce prix vaut pour les demandes jusqu\'à 100 000 tokens ; au-delà, 0,50 USD en lecture et 2,50 USD en écriture.'),
-            self::claude('claude-haiku-4-5', 'Claude Haiku 4.5', 1.0, 5.0, 0.10, self::CLAUDE),
+            self::claude('claude-fable-5-2', 'Claude Fable 5.2', 8.0, 40.0, 0.20, self::CLAUDE, KnownModel::THINKING_ALWAYS),
+            self::claude('claude-fable-5-1', 'Claude Fable 5.1', 10.0, 50.0, 0.25, self::CLAUDE, KnownModel::THINKING_ALWAYS),
+            self::claude('claude-fable-5', 'Claude Fable 5', 10.0, 50.0, 1.0, self::CLAUDE, KnownModel::THINKING_ALWAYS),
+            self::claude('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 0.20, self::CLAUDE, KnownModel::THINKING_ALWAYS),
+            self::claude('claude-opus-5', 'Claude Opus 5', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
+            self::claude('claude-opus-4-8', 'Claude Opus 4.8', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
+            self::claude('claude-opus-4-7', 'Claude Opus 4.7', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
+            self::claude('claude-opus-4-6', 'Claude Opus 4.6', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
+            self::claude('claude-opus-4-5', 'Claude Opus 4.5', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_BUDGET),
+            self::claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', 2.0, 10.0, 0.10, self::CLAUDE, KnownModel::THINKING_BETWEEN_TOOLS),
+            self::claude('claude-sonnet-5', 'Claude Sonnet 5', 2.0, 10.0, 0.20, self::CLAUDE, KnownModel::THINKING_DISABLED),
+            self::claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', 3.0, 15.0, 0.30, self::CLAUDE, KnownModel::THINKING_DISABLED),
+            self::claude('claude-haiku-5-5', 'Claude Haiku 5.5', 0.10, 0.50, 0.01, self::CLAUDE, KnownModel::THINKING_DISABLED, 'Ce prix vaut pour les demandes jusqu\'à 100 000 tokens ; au-delà, 0,50 USD en lecture et 2,50 USD en écriture.'),
+            self::claude('claude-haiku-4-5', 'Claude Haiku 4.5', 1.0, 5.0, 0.10, self::CLAUDE, KnownModel::THINKING_BUDGET),
 
             self::gemini('gemini-4-carbon', 'Gemini 4 Carbon', KnownModel::TEXT, 4.0, 20.0, 0.20, self::GEMINI_TEXT, 'Prix depuis le 1er décembre 2026 (2 et 10 USD avant). Réservé aux clients professionnels vérifiés de certaines régions.'),
             self::gemini('gemini-4-neon', 'Gemini 4 Neon', KnownModel::TEXT, 3.0, 15.0, 0.15, self::GEMINI_TEXT),
@@ -145,12 +145,13 @@ final class KnownModels
     }
 
     /**
-     * @param non-empty-string $id
-     * @param list<string>     $abilities
+     * @param non-empty-string       $id
+     * @param list<string>           $abilities
+     * @param KnownModel::THINKING_* $thinking
      */
-    private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, ?string $note = null): KnownModel
+    private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, string $thinking, ?string $note = null): KnownModel
     {
-        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null);
+        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, thinking: $thinking);
     }
 
     /**

@@ -31,6 +31,7 @@ use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Text as TextContent;
 use Symfony\AI\Platform\Message\Content\Text as TextPart;
+use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -593,13 +594,33 @@ final readonly class Assistant
 
     /**
      * La conversation sans les échanges d'outils des tours passés : un tour sans outil ne peut pas
-     * les porter.
+     * les porter. Les réflexions des réponses gardées partent aussi : Claude ne lit une réflexion
+     * que dans la conversation qui l'a produite, et celle-ci a perdu les échanges qui la
+     * précédaient.
      */
     private static function withoutToolExchanges(MessageBag $messages): MessageBag
     {
-        $kept = array_filter($messages->getMessages(), static fn (MessageInterface $message): bool => !$message instanceof ToolCallMessage && !($message instanceof AssistantMessage && $message->hasToolCalls()));
+        $kept = [];
 
-        return new MessageBag(...array_values($kept))->withId($messages->getId());
+        foreach ($messages->getMessages() as $message) {
+            if ($message instanceof ToolCallMessage || ($message instanceof AssistantMessage && $message->hasToolCalls())) {
+                continue;
+            }
+
+            if ($message instanceof AssistantMessage && $message->hasThinking()) {
+                $parts = array_values(array_filter($message->getContent(), static fn (ContentInterface $part): bool => !$part instanceof Thinking));
+
+                if ([] === $parts) {
+                    continue;
+                }
+
+                $message = new AssistantMessage(...$parts);
+            }
+
+            $kept[] = $message;
+        }
+
+        return new MessageBag(...$kept)->withId($messages->getId());
     }
 
     private static function toolResult(MessageBag $messages, ?string $tool): ?string

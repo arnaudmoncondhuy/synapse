@@ -42,8 +42,11 @@ use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Bridge\Anthropic\Contract\AnthropicContract;
+use Symfony\AI\Platform\Bridge\Anthropic\ModelCatalog as AnthropicModelCatalog;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Document;
+use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\ToolCallMessage;
@@ -52,8 +55,10 @@ use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ThinkingResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
@@ -591,6 +596,42 @@ final class AssistantTest extends TestCase
         self::assertStringContainsString('Et Paul ?', $last);
     }
 
+    public function testANoteTheModelWritesBetweenTwoToolsGoesBackWithItsSignatureOnTheNextRoundAndIsNeverTheAnswer(): void
+    {
+        $between = new MultiPartResult([new ThinkingResult('Je cherche la fiche de Paul.', 'signature-1'), new ToolCallResult([new ToolCall('call-look_up', 'look_up', ['name' => 'Paul'])])]);
+        $between->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 100, completionTokens: 10));
+        $assistant = $this->assistant([$between, new TextResult('Voici la fiche de Paul.')], anthropic: true);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Montre-moi Paul'));
+
+        self::assertSame('Voici la fiche de Paul.', $answer->text());
+        $next = self::sent($this->client->getCalls()[1]);
+        self::assertStringContainsString('Je cherche la fiche de Paul.', $next, 'la note repart au tour suivant');
+        self::assertStringContainsString('signature-1', $next, 'avec sa signature, sans quoi Claude la refuse');
+    }
+
+    public function testTheLastRoundWithoutToolsCarriesNoThinkingOfThePastAnswers(): void
+    {
+        $assistant = $this->assistant(static fn (array $options): ResultInterface => isset($options['tools'])
+            ? self::calls('look_up', ['name' => 'Paul'])
+            : new TextResult('Voilà où j\'en suis.'), rounds: 1, anthropic: true);
+        $past = new ToolCall('call-old', 'look_up', ['name' => 'Anne']);
+        $history = new MessageBag(
+            Message::forSystem('Tu aides la personne.'),
+            Message::ofUser('Montre-moi Anne'),
+            Message::ofAssistant(new Thinking('Je cherche Anne.', 'signature-ancienne'), new ToolCallResult([$past])),
+            Message::ofToolCall($past, 'Fiche de Anne.'),
+            Message::ofAssistant(new Thinking('Je résume.', 'signature-du-resume'), 'Voici Anne.'),
+            Message::ofUser('Et Paul ?'),
+        );
+
+        $assistant->answer(TestPurpose::Chat, $history);
+
+        $last = self::sent($this->client->getCalls()[2]);
+        self::assertStringNotContainsString('signature-du-resume', $last, 'une réflexion dont les échanges précédents sont partis ne se relit plus');
+        self::assertStringContainsString('Voici Anne.', $last);
+    }
+
     /**
      * Un assistant qui peut confier des sous-tâches à l'aide « lecteur ».
      *
@@ -633,7 +674,7 @@ final class AssistantTest extends TestCase
      * @param list<object>                                                          $extraTools
      * @param array<string, array<string, mixed>>                                   $purposes
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -642,13 +683,15 @@ final class AssistantTest extends TestCase
 
             return $result;
         });
-        $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+        $platform = new Platform([$anthropic
+            ? new Provider('mock', [$this->client], [new MockResultConverter()], new AnthropicModelCatalog(), AnthropicContract::create())
+            : new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
 
         $store = new InMemorySettingsStore();
         $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
             'zones' => ['default' => 'any'],
             'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
-            'models' => ['m' => ['platform' => 'mock', 'family' => $family, 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+            'models' => ['m' => [...$anthropic ? ['model' => 'claude-haiku-4-5'] : [], 'platform' => 'mock', 'family' => $anthropic ? 'claude' : $family, 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
             'rounds' => $rounds,
             'ceilings' => ['answer' => $answerCeiling],
             'purposes' => $purposes,

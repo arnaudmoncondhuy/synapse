@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Gateway;
 
 use ArnaudMoncondhuy\Synapse\Capability;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
@@ -77,19 +78,82 @@ final class FamilyDialect
         return $options;
     }
 
+    /** Le plus petit budget de réflexion que Claude accepte, pour un modèle qui en prend un. */
+    public const int SMALLEST_THINKING_BUDGET = 1024;
+
+    /** Le budget de réflexion de chaque niveau, pour un modèle de Claude qui en prend un. */
+    private const array THINKING_BUDGETS = ['low' => 2048, 'medium' => 4096, 'high' => 8192];
+
     /**
      * Les réglages à envoyer au fournisseur pour ce niveau de réflexion.
      *
+     * Chaque modèle de Claude dit à sa façon une réflexion minimale, d'après le catalogue : la
+     * plupart l'éteignent par `disabled`, Sonnet 5.5 refuse ce mot et veut `between_tools`, Opus
+     * 5.5 et Fable réfléchissent toujours et ne descendent qu'à l'effort faible, les modèles d'avant
+     * la réflexion adaptative prennent un budget de tokens et ne réfléchissent pas sans lui. Un
+     * modèle que le catalogue ne connaît pas reçoit la forme la plus répandue.
+     *
+     * @param ?KnownModel::THINKING_* $form la façon dont le modèle règle sa réflexion, quand le catalogue la sait
+     *
      * @return array<string, mixed>
      */
-    public static function thinkingOptions(Family $family, Thinking $level): array
+    public static function thinkingOptions(Family $family, Thinking $level, ?string $form = null): array
     {
         return match ($family) {
             Family::Gemini => ['generationConfig' => ['thinkingConfig' => ['thinkingLevel' => $level->value]]],
-            Family::Claude => Thinking::Minimal === $level
-                ? ['thinking' => ['type' => 'disabled']]
-                : ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => $level->value]],
+            Family::Claude => self::claudeThinking($level, $form ?? KnownModel::THINKING_DISABLED),
             Family::OpenAi => [],
+        };
+    }
+
+    /**
+     * Le budget de réflexion ramené sous le plafond d'écriture, que Claude exige plus grand : à la
+     * moitié du plafond, et sans réflexion quand cette moitié est sous le plus petit budget.
+     *
+     * @param array<string, mixed> $options les réglages entiers de l'appel
+     *
+     * @return array<string, mixed>
+     */
+    public static function withThinkingBudgetUnderCeiling(array $options): array
+    {
+        $thinking = $options['thinking'] ?? null;
+        $budget = \is_array($thinking) ? ($thinking['budget_tokens'] ?? null) : null;
+        $ceiling = $options[PlatformOptions::MAX_OUTPUT_TOKENS] ?? null;
+
+        if (!\is_int($budget) || !\is_int($ceiling) || $budget < $ceiling) {
+            return $options;
+        }
+
+        if (intdiv($ceiling, 2) < self::SMALLEST_THINKING_BUDGET) {
+            unset($options['thinking']);
+
+            return $options;
+        }
+
+        $options['thinking']['budget_tokens'] = intdiv($ceiling, 2);
+
+        return $options;
+    }
+
+    /**
+     * @param KnownModel::THINKING_* $form
+     *
+     * @return array<string, mixed>
+     */
+    private static function claudeThinking(Thinking $level, string $form): array
+    {
+        if (KnownModel::THINKING_BUDGET === $form) {
+            return Thinking::Minimal === $level ? [] : ['thinking' => ['type' => 'enabled', 'budget_tokens' => self::THINKING_BUDGETS[$level->value]]];
+        }
+
+        if (Thinking::Minimal !== $level) {
+            return ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => $level->value]];
+        }
+
+        return match ($form) {
+            KnownModel::THINKING_BETWEEN_TOOLS => ['thinking' => ['type' => 'between_tools'], 'output_config' => ['effort' => Thinking::Low->value]],
+            KnownModel::THINKING_ALWAYS => ['output_config' => ['effort' => Thinking::Low->value]],
+            default => ['thinking' => ['type' => 'disabled']],
         };
     }
 

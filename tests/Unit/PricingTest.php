@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Exchange;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
@@ -89,7 +90,8 @@ final class PricingTest extends TestCase
         self::assertSame(['generationConfig' => ['thinkingConfig' => ['thinkingLevel' => 'medium']]], FamilyDialect::thinkingOptions(Family::Gemini, Thinking::Medium));
         self::assertSame(['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => 'low']], FamilyDialect::thinkingOptions(Family::Claude, Thinking::Low));
         self::assertSame(['generationConfig' => ['thinkingConfig' => ['thinkingLevel' => 'minimal']]], FamilyDialect::thinkingOptions(Family::Gemini, Thinking::Minimal));
-        self::assertSame(['thinking' => ['type' => 'disabled']], FamilyDialect::thinkingOptions(Family::Claude, Thinking::Minimal));
+        self::assertSame(['thinking' => ['type' => 'disabled']], FamilyDialect::thinkingOptions(Family::Claude, Thinking::Minimal), 'un modèle que le catalogue ne connaît pas reçoit la forme la plus répandue');
+        self::assertSame(['thinking' => ['type' => 'between_tools'], 'output_config' => ['effort' => 'low']], FamilyDialect::thinkingOptions(Family::Claude, Thinking::Minimal, KnownModel::THINKING_BETWEEN_TOOLS));
     }
 
     public function testEachWebSearchIsPaidAtItsOwnPrice(): void

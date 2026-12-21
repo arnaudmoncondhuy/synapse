@@ -32,6 +32,19 @@ final class KnownModelsTest extends TestCase
         }
     }
 
+    public function testEveryClaudeModelSaysHowItTurnsItsThinkingDownAndSonnetFivePointFiveRefusesDisabled(): void
+    {
+        $forms = [KnownModel::THINKING_DISABLED, KnownModel::THINKING_BETWEEN_TOOLS, KnownModel::THINKING_ALWAYS, KnownModel::THINKING_BUDGET];
+
+        foreach (KnownModels::all() as $model) {
+            self::assertSame('claude' === $model->family, \in_array($model->thinking, $forms, true), $model->id);
+        }
+
+        self::assertSame(KnownModel::THINKING_BETWEEN_TOOLS, KnownModels::find('claude-sonnet-5-5')?->thinking);
+        self::assertSame(KnownModel::THINKING_ALWAYS, KnownModels::find('claude-opus-5-5')?->thinking);
+        self::assertSame(KnownModel::THINKING_BUDGET, KnownModels::find('claude-haiku-4-5')?->thinking);
+    }
+
     public function testTheEmbeddingModelOfGeminiCostsWhatTheVertexAiPricePageSays(): void
     {
         $model = KnownModels::find('gemini-embedding-2');

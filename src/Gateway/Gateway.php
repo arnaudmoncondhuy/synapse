@@ -822,13 +822,13 @@ final readonly class Gateway
         try {
             $settings = array_replace_recursive(
                 FamilyDialect::defaultOptions($route->family),
-                null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, $route->thinking),
+                null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, $route->thinking, KnownModels::find($route->model)?->thinking),
                 FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities, $route->voice),
             );
 
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
-            $final = self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options))));
+            $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options)))));
             $this->tracer?->begin($call->draft, $prepared, $final);
 
             return $platform->invoke($route->model, $prepared, $final);

@@ -264,7 +264,17 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    - **Les replis.** `fallbacks` nomme les modèles essayés ensuite, dans l'ordre, quand le
      fournisseur ne peut pas servir le précédent (modèle introuvable, quota, panne). Un accès
      refusé (clé ou compte) vaut pour toute sa plateforme : ses autres replis sont sautés, et le
-     premier repli d'une autre plateforme est essayé.
+     premier repli d'une autre plateforme est essayé. Une demande que le fournisseur refuse
+     parce qu'elle est mal formée (un réglage qu'il n'accepte pas) ne passe à aucun repli : elle
+     lève tout de suite, pour que la faute se voie et se corrige.
+   - **La réflexion.** `thinking` (`minimal`, `low`, `medium`, `high`) se dit pour chaque modèle
+     de Claude dans la forme que le catalogue lui donne : la plupart s'éteignent par `disabled`,
+     Sonnet 5.5 par `between_tools`, Opus 5.5 et Fable ne s'éteignent pas et descendent à
+     l'effort faible, Haiku 4.5 et Opus 4.5 réfléchissent dans un budget de tokens (2 048, 4 096
+     ou 8 192, ramené sous la moitié du plafond d'écriture) et pas du tout en `minimal`. Un modèle
+     absent du catalogue reçoit `disabled`. Les notes qu'un modèle écrit entre deux outils
+     reviennent en réflexions : elles repartent avec leur signature au tour suivant et ne
+     comptent jamais dans la réponse.
    - **Le retrait.** `retires` porte la date que le fournisseur annonce ; dès ce jour le modèle
      n'est plus essayé, et `synapse:doctor` prévient un mois avant.
    - **Le nom.** `model` est le nom chez le fournisseur, quand il n'est pas celui des réglages.

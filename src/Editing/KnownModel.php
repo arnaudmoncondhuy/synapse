@@ -19,6 +19,21 @@ final readonly class KnownModel
     /** Un modèle d'empreintes : il rend, pour un texte, la suite de nombres qui en dit le sens. */
     public const string EMBEDDING = 'embedding';
 
+    /** Un modèle de Claude qui règle sa réflexion par l'effort et l'éteint par `disabled`. */
+    public const string THINKING_DISABLED = 'disabled';
+
+    /** Un modèle de Claude qui refuse `disabled` : il éteint sa réflexion par `between_tools`. */
+    public const string THINKING_BETWEEN_TOOLS = 'between_tools';
+
+    /** Un modèle de Claude qui réfléchit toujours : le moins qu'il puisse faire est l'effort faible. */
+    public const string THINKING_ALWAYS = 'always';
+
+    /**
+     * Un modèle de Claude d'avant la réflexion adaptative : il réfléchit dans un budget de tokens,
+     * sans effort, et ne réfléchit pas quand on ne lui demande rien.
+     */
+    public const string THINKING_BUDGET = 'budget';
+
     /** Ce qu'un modèle peut savoir faire, pour chaque marque, son nom lisible. */
     public const array ABILITIES = [
         'image' => 'lit les images',
@@ -54,6 +69,7 @@ final readonly class KnownModel
      * @param ?int                                                                                  $context    le nombre de tokens qu'on peut lui envoyer d'un coup, quand on le sait
      * @param ?string                                                                               $retires    le jour (AAAA-MM-JJ) où le fournisseur le retire, quand il l'a annoncé
      * @param ?positive-int                                                                         $dimensions la longueur des empreintes d'un modèle d'empreintes, quand on la sait
+     * @param ?self::THINKING_*                                                                     $thinking   la façon dont un modèle de Claude règle et éteint sa réflexion
      */
     public function __construct(
         public string $id,
@@ -67,6 +83,7 @@ final readonly class KnownModel
         public ?int $context = null,
         public ?string $retires = null,
         public ?int $dimensions = null,
+        public ?string $thinking = null,
     ) {
     }
 

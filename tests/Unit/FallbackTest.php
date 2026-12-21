@@ -218,6 +218,16 @@ final class FallbackTest extends TestCase
         self::assertSame([], $rests->all());
     }
 
+    public function testARequestRefusedForAMalformedSettingTriesNoFallbackAndSaysTheFault(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('To turn thinking off on this model, send "thinking": {"type": "between_tools"}')]);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Bonjour'));
+
+        self::assertInstanceOf(BadRequestException::class, $failure);
+        self::assertCount(1, $this->asked, 'aucun repli n\'est essayé');
+    }
+
     public function testARetiredModelIsNeverTriedAndItsFallbackServesInstead(): void
     {
         $gateway = $this->gateway([], models: ['first' => ['retires' => '2026-12-17']]);

@@ -32,6 +32,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\UnreadableConverter;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
@@ -157,6 +158,55 @@ final class GatewayTest extends TestCase
         self::assertSame('claude-test', $calls[0]['model']->getName());
         self::assertSame(['type' => 'adaptive'], $calls[0]['options']['thinking']);
         self::assertSame(['effort' => 'high'], $calls[0]['options']['output_config']);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array<string, mixed>}>
+     */
+    public static function claudeThinkingForms(): iterable
+    {
+        yield 'Sonnet 5.5 éteint par between_tools' => ['claude-sonnet-5-5', 'minimal', ['thinking' => ['type' => 'between_tools'], 'output_config' => ['effort' => 'low']]];
+        yield 'Opus 5.5 réfléchit toujours' => ['claude-opus-5-5', 'minimal', ['output_config' => ['effort' => 'low']]];
+        yield 'Haiku 5.5 éteint par disabled' => ['claude-haiku-5-5', 'minimal', ['thinking' => ['type' => 'disabled']]];
+        yield 'Opus 4.8 éteint par disabled' => ['claude-opus-4-8', 'minimal', ['thinking' => ['type' => 'disabled']]];
+        yield 'Sonnet 5.5 réfléchit par l\'effort' => ['claude-sonnet-5-5', 'high', ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => 'high']]];
+        yield 'Haiku 4.5 sans réflexion' => ['claude-haiku-4-5', 'minimal', []];
+        yield 'Haiku 4.5 réfléchit dans un budget' => ['claude-haiku-4-5', 'medium', ['thinking' => ['type' => 'enabled', 'budget_tokens' => 4096]]];
+    }
+
+    /**
+     * @param array<string, mixed> $expected
+     */
+    #[DataProvider('claudeThinkingForms')]
+    public function testEachClaudeModelHearsItsThinkingLevelInTheFormTheCatalogueGivesIt(string $model, string $level, array $expected): void
+    {
+        $bodies = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
+            $bodies[] = json_decode((string) ($options['body'] ?? '{}'), true);
+
+            return new JsonMockResponse(['id' => 'm', 'type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]);
+        });
+
+        $this->gatewayToTheProviders($http, claude: $model, strongThinking: $level)->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Bonjour')));
+
+        self::assertSame($expected, array_intersect_key($bodies[0], ['thinking' => true, 'output_config' => true]));
+    }
+
+    public function testAThinkingBudgetStaysUnderTheWritingLimitOrIsLeftOutWhenTheLimitIsTooSmall(): void
+    {
+        $bodies = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
+            $bodies[] = json_decode((string) ($options['body'] ?? '{}'), true);
+
+            return new JsonMockResponse(['id' => 'm', 'type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]);
+        });
+        $gateway = $this->gatewayToTheProviders($http);
+
+        $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Bonjour')), ['max_tokens' => 6000]);
+        $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Bonjour')), ['max_tokens' => 1200]);
+
+        self::assertSame(['type' => 'enabled', 'budget_tokens' => 3000], $bodies[0]['thinking']);
+        self::assertArrayNotHasKey('thinking', $bodies[1]);
     }
 
     public function testTheCallerOptionsWinOverTheRoleSettings(): void
@@ -696,7 +746,7 @@ final class GatewayTest extends TestCase
      *
      * @param array<string, mixed> $purposes
      */
-    private function gatewayToTheProviders(MockHttpClient $http, array $purposes = []): Gateway
+    private function gatewayToTheProviders(MockHttpClient $http, array $purposes = [], string $claude = 'claude-haiku-4-5', string $strongThinking = 'high'): Gateway
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]];
         $store = new InMemorySettingsStore();
@@ -706,11 +756,11 @@ final class GatewayTest extends TestCase
             'roles' => [
                 'light' => ['model' => 'gemini', 'thinking' => 'low'],
                 'standard' => ['model' => 'gemini'],
-                'strong' => ['model' => 'claude', 'thinking' => 'high'],
+                'strong' => ['model' => 'claude', 'thinking' => $strongThinking],
             ],
             'models' => [
                 'gemini' => ['model' => 'gemini-test', 'platform' => 'vertex', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price],
-                'claude' => ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => $price],
+                'claude' => ['model' => $claude, 'platform' => 'anthropic', 'family' => 'claude', 'prices' => $price],
                 'open' => ['model' => 'open-test', 'platform' => 'open', 'family' => 'openai', 'prices' => $price],
             ],
             'purposes' => $purposes,
