@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Agent;
 
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\LendsRights;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
@@ -26,7 +27,8 @@ use Symfony\AI\Platform\Tool\Tool;
  * Chaque appel fait est relevé, pour qu'une réponse arrêtée dise exactement ce qui a été fait.
  * Les fichiers qu'un outil remet au modèle se mettent de côté : la boucle ne sait en transmettre
  * que le texte, et c'est l'assistant qui les rend au modèle. Un texte venu du dehors part dans son
- * cadre.
+ * cadre. Une action que les réglages bornent (`ceilings.gestures`) ne se fait plus, la limite
+ * atteinte pour la personne : le modèle l'apprend, et la réponse continue.
  */
 final class GuardedToolbox implements ToolboxInterface
 {
@@ -36,6 +38,8 @@ final class GuardedToolbox implements ToolboxInterface
     public const int GESTURES_PER_ANSWER = 10;
 
     public const string TOO_MANY_GESTURES = 'Pas proposé : une réponse propose au plus '.self::GESTURES_PER_ANSWER.' gestes à la personne. Dis-lui ce qui reste à faire, elle le redemandera.';
+
+    public const string GESTURE_LIMIT = 'Pas fait : « %s » se fait au plus %d fois %s pour la personne, et c\'est déjà fait. Dis-le-lui ; elle pourra le refaire plus tard.';
 
     public const string OUTSIDE_GESTURE = '%s (%s). La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.';
 
@@ -68,6 +72,7 @@ final class GuardedToolbox implements ToolboxInterface
         private readonly ?array $only = null,
         private readonly ?Features $features = null,
         private readonly ?CallContext $context = null,
+        private readonly ?GestureQuota $quota = null,
     ) {
     }
 
@@ -133,8 +138,15 @@ final class GuardedToolbox implements ToolboxInterface
             return new ToolResult($toolCall, $imposed);
         }
 
+        if (null !== $this->quota && !$this->quota->allows($toolCall->getName(), $this->context?->account)) {
+            $limit = $this->quota->limitOf($toolCall->getName());
+
+            return new ToolResult($toolCall, \sprintf(self::GESTURE_LIMIT, $toolCall->getName(), $limit['max'] ?? 0, null === ($limit['hours'] ?? null) ? 'par jour' : \sprintf('en %d heures', $limit['hours'])));
+        }
+
         $result = $this->inner->execute($imposed);
         $this->made[] = self::describeCall($toolCall);
+        $this->quota?->record($toolCall->getName(), $this->context?->account);
 
         if ($result->getResult() instanceof OutsideText) {
             $result = new ToolResult($toolCall, $result->getResult()->told(), $result->getSources());

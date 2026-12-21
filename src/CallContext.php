@@ -82,6 +82,24 @@ final readonly class CallContext
     }
 
     /**
+     * Le même appel, pour ce compte.
+     */
+    public function forAccount(string $account): self
+    {
+        return new self($account, $this->subject, $this->run, $this->conversation, $this->pace, $this->quick, $this->model, $this->rehearsal, $this->background, $this->stage);
+    }
+
+    /**
+     * Le même appel, pour le compte pour lequel l'application agit quand il n'en dit pas.
+     */
+    public function actingFor(?ActingAccount $acting): self
+    {
+        $id = null === $this->account ? $acting?->actingId() : null;
+
+        return null === $id || '' === $id ? $this : $this->forAccount($id);
+    }
+
+    /**
      * Le même appel, fait par le passage rapide de la réponse.
      */
     public function quickly(): self

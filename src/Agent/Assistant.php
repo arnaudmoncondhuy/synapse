@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\OutputGuard;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -82,6 +83,7 @@ final readonly class Assistant
         private ?Features $features = null,
         private OutputGuard $guard = new OutputGuard(),
         private ?FoundSources $found = null,
+        private ?GestureQuota $quota = null,
     ) {
     }
 
@@ -221,7 +223,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -338,7 +340,7 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota);
 
         if (self::readOutside($request)) {
             $toolbox->readOutside();

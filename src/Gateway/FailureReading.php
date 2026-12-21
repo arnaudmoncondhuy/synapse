@@ -11,6 +11,7 @@ use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Exception\ServerException;
 use Symfony\Contracts\HttpClient\Exception\HttpExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\TimeoutExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 
 /**
@@ -37,6 +38,23 @@ final class FailureReading
             $error instanceof RuntimeException => self::ofStatus(self::statusOf($error)),
             default => null,
         };
+    }
+
+    /**
+     * Si l'appel est parti avant d'être coupé : le délai d'attente de la réponse est dépassé, ce
+     * que dit le client HTTP, et non le fournisseur. Une connexion qui n'a pas abouti n'a rien
+     * envoyé.
+     */
+    public static function cutAfterSending(\Throwable $error): bool
+    {
+        for ($cause = $error; null !== $cause; $cause = $cause->getPrevious()) {
+            if ($cause instanceof TimeoutExceptionInterface
+                || ($cause instanceof TransportExceptionInterface && 1 === preg_match('/^(Idle timeout reached|Max duration was reached|Operation timed out)/', $cause->getMessage()))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function ofStatus(int $status): ?ProviderFailure

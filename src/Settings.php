@@ -78,7 +78,7 @@ final readonly class Settings
          *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
-         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int},
+         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, gestures?: array<string, array{max: int, hours: ?int}>},
          *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
@@ -598,6 +598,54 @@ final readonly class Settings
         $chosen = $minutes[min($failures - $after, \count($minutes) - 1)] ?? 5;
 
         return new \DateInterval('PT'.max(1, $chosen).'M');
+    }
+
+    /**
+     * La part du plafond du jour gardée pour certains usages ou étages, ou nulle sans réserve ou
+     * sans plafond du jour.
+     */
+    public function reserve(): ?Money
+    {
+        $amount = $this->document['ceilings']['reserve']['amount'] ?? null;
+
+        return null === $this->daily || !\is_float($amount) && !\is_int($amount) ? null : Money::of((float) $amount, $this->exchange->reference);
+    }
+
+    /**
+     * Si cet usage, ou cet étage de l'usage, a droit à la réserve du plafond du jour.
+     */
+    public function mayUseReserve(Purpose $purpose, ?string $stage = null): bool
+    {
+        $reserve = $this->document['ceilings']['reserve'] ?? null;
+
+        if (!\is_array($reserve)) {
+            return false;
+        }
+
+        $value = (string) $purpose->value;
+        $purposes = \is_array($reserve['purposes'] ?? null) ? $reserve['purposes'] : [];
+        $stages = \is_array($reserve['stages'][$value] ?? null) ? $reserve['stages'][$value] : [];
+
+        return \in_array($value, $purposes, true) || (null !== $stage && \in_array($stage, $stages, true));
+    }
+
+    /**
+     * Combien de fois chaque geste borné se fait au plus, par son nom, et sur combien d'heures
+     * glissantes (nul : sur le jour).
+     *
+     * @return array<string, array{max: int, hours: ?int}>
+     */
+    public function gestureLimits(): array
+    {
+        $limits = [];
+
+        foreach (\is_array($this->document['ceilings']['gestures'] ?? null) ? $this->document['ceilings']['gestures'] : [] as $name => $limit) {
+            if (\is_array($limit) && \is_int($limit['max'] ?? null)) {
+                $limits[(string) $name] = ['max' => $limit['max'], 'hours' => \is_int($limit['hours'] ?? null) ? $limit['hours'] : null];
+            }
+        }
+
+        return $limits;
     }
 
     /**

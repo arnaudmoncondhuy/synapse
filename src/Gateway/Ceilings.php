@@ -7,30 +7,40 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Settings;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Psr\Clock\ClockInterface;
 
 /**
- * Les plafonds de dépense par jour : un pour tous les usages, et un par usage qui en déclare ; et
- * le frein d'une personne, qui compte ses appels partis dans l'heure.
+ * Les plafonds de dépense par jour : un pour tous les usages, et un par usage qui en déclare ; la
+ * réserve du plafond du jour, gardée pour certains usages ou étages ; et le frein d'une personne,
+ * qui compte ses appels partis dans l'heure.
  *
  * Le jour est celui du fuseau de l'horloge de l'application. Un plafond se compare à ce qui a
- * déjà été dépensé : l'appel qui le franchit part encore, celui d'après est refusé.
+ * déjà été dépensé, plus ce que l'appel annonce pouvoir coûter au plus : sans estimation, l'appel
+ * qui franchit le plafond part encore, celui d'après est refusé. Hors de la réserve, le plafond du
+ * jour s'arrête à la réserve.
  */
 final readonly class Ceilings
 {
     public function __construct(
         private CallLog $log,
         private ClockInterface $clock,
+        private ?SettingsStore $settings = null,
     ) {
     }
 
     /**
+     * @param Money|null  $estimate ce que l'appel peut coûter au plus, dans la monnaie des plafonds
+     * @param string|null $stage    l'étage de l'usage, pour la réserve
+     *
      * @throws CeilingReached
      */
-    public function check(Settings $settings, Purpose $purpose, ?string $account = null): void
+    public function check(Settings $settings, Purpose $purpose, ?string $account = null, ?Money $estimate = null, ?string $stage = null): void
     {
         $hourly = $settings->personHourlyCalls();
 
@@ -43,13 +53,23 @@ final readonly class Ceilings
             }
         }
 
-        $startOfDay = $this->clock->now()->setTime(0, 0);
+        $startOfDay = $this->startOfDay();
         $reference = $settings->exchange->reference;
+        $estimate ??= Money::zero($reference);
 
         if (null !== $settings->daily) {
             $spent = $this->log->spentSince($startOfDay, $reference);
+            $reserve = $settings->reserve();
 
-            if ($spent->isAtLeast($settings->daily)) {
+            if (null !== $reserve && !$settings->mayUseReserve($purpose, $stage)) {
+                $open = new Money(max(0, $settings->daily->micros - $reserve->micros), $reference);
+
+                if ($spent->plus($estimate)->isAtLeast($open)) {
+                    throw CeilingReached::reserved($spent, $open, $reserve);
+                }
+            }
+
+            if ($spent->plus($estimate)->isAtLeast($settings->daily)) {
                 throw CeilingReached::daily($spent, $settings->daily);
             }
         }
@@ -59,9 +79,87 @@ final readonly class Ceilings
         if (null !== $ceiling) {
             $spent = $this->log->spentSince($startOfDay, $reference, $purpose);
 
-            if ($spent->isAtLeast($ceiling)) {
+            if ($spent->plus($estimate)->isAtLeast($ceiling)) {
                 throw CeilingReached::dailyFor($purpose, $spent, $ceiling);
             }
         }
+    }
+
+    /**
+     * Si un appel de cet usage, qui peut coûter au plus cette somme, partirait maintenant : la même
+     * question que la porte pose avant chaque appel, pour qu'une tâche renonce avant de préparer son
+     * travail. Rien ne s'écrit au journal.
+     *
+     * @param float|Money|null $estimate ce que l'appel peut coûter au plus ; un nombre se lit dans la monnaie des plafonds
+     *
+     * @throws NoSettings quand le paquet n'a pas de réglages
+     */
+    public function affords(Purpose $purpose, float|Money|null $estimate = null, ?string $account = null, ?string $stage = null): bool
+    {
+        $settings = $this->current();
+
+        try {
+            $this->check($settings, $purpose, $account, self::moneyOf($estimate, $settings), $stage);
+        } catch (CeilingReached) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Ce qui a été dépensé aujourd'hui, dans la monnaie des plafonds : en tout, pour un usage, pour
+     * une personne, ou pour les deux à la fois. Les refus et les échecs ne coûtent rien.
+     *
+     * @throws NoSettings quand le paquet n'a pas de réglages
+     */
+    public function spentToday(?Purpose $purpose = null, ?string $account = null): Money
+    {
+        $reference = $this->current()->exchange->reference;
+
+        if (null === $account) {
+            return $this->log->spentSince($this->startOfDay(), $reference, $purpose);
+        }
+
+        $spent = Money::zero($reference);
+        $offset = 0;
+
+        do {
+            $records = $this->log->search(new CallQuery(purpose: null === $purpose ? null : (string) $purpose->value, since: $this->startOfDay(), account: $account), 500, $offset);
+
+            foreach ($records as $record) {
+                if ($record->referenceCurrency === $reference) {
+                    $spent = $spent->plus(new Money($record->referenceCostMicros, $reference));
+                }
+            }
+
+            $offset += 500;
+        } while (500 === \count($records));
+
+        return $spent;
+    }
+
+    /**
+     * Une estimation donnée à la porte, dans la monnaie des plafonds.
+     */
+    public static function moneyOf(float|Money|null $estimate, Settings $settings): ?Money
+    {
+        return match (true) {
+            null === $estimate => null,
+            $estimate instanceof Money => $settings->exchange->toReference($estimate),
+            default => Money::of(max(0.0, $estimate), $settings->exchange->reference),
+        };
+    }
+
+    public function startOfDay(): \DateTimeImmutable
+    {
+        return $this->clock->now()->setTime(0, 0);
+    }
+
+    private function current(): Settings
+    {
+        $settings = $this->settings?->current()?->settings();
+
+        return $settings ?? throw NoSettings::yet();
     }
 }

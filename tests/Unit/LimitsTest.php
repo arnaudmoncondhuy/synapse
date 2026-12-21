@@ -1,0 +1,315 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
+
+use ArnaudMoncondhuy\Synapse\ActingAccount;
+use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
+use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
+use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryGestures;
+use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use PHPUnit\Framework\TestCase;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Bridge\Anthropic\Factory as AnthropicFactory;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
+use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
+use Symfony\AI\Platform\Platform;
+use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Test\MockModelClient;
+use Symfony\AI\Platform\Test\MockResultConverter;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Component\HttpClient\MockHttpClient;
+
+/**
+ * Les limites que l'application déclare et que Synapse fait respecter : l'estimation d'un appel,
+ * la réserve du plafond du jour, l'appel coupé, les gestes comptés et le compte pour lequel
+ * l'application agit.
+ */
+final class LimitsTest extends TestCase
+{
+    private MockClock $clock;
+
+    private InMemoryCallLog $log;
+
+    private InMemorySettingsStore $store;
+
+    private MockModelClient $client;
+
+    protected function setUp(): void
+    {
+        $this->clock = new MockClock('2026-12-21 10:00:00');
+        $this->log = new InMemoryCallLog();
+        $this->store = new InMemorySettingsStore();
+    }
+
+    public function testAnEstimateCountsWithWhatIsSpentBeforeTheCallLeaves(): void
+    {
+        $gateway = $this->gateway(['daily' => 3.0]);
+        $gateway->ask(TestPurpose::Sorting, 'Un');
+        $gateway->ask(TestPurpose::Sorting, 'Deux');
+
+        $refused = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Trop cher', [Gateway::ESTIMATE => 1.5]));
+        $gateway->ask(TestPurpose::Sorting, 'Assez petit', [Gateway::ESTIMATE => 0.5]);
+
+        self::assertInstanceOf(CeilingReached::class, $refused);
+        self::assertCount(3, $this->client->getCalls(), 'l\'appel trop cher n\'est pas parti');
+        self::assertSame(Outcome::Refused, $this->log->records()[2]->outcome);
+        self::assertArrayNotHasKey(Gateway::ESTIMATE, $this->client->getCalls()[2]['options'], 'l\'estimation ne part pas chez le fournisseur');
+    }
+
+    public function testATaskAsksWhetherItsCallWouldLeaveWithoutCallingNorWriting(): void
+    {
+        $gateway = $this->gateway(['daily' => 3.0, 'purposes' => ['chat' => 1.2]]);
+        $gateway->ask(TestPurpose::Sorting, 'Un');
+        $gateway->ask(TestPurpose::Chat, 'Deux');
+        $ceilings = $this->ceilings();
+
+        self::assertTrue($ceilings->affords(TestPurpose::Sorting, 0.5));
+        self::assertFalse($ceilings->affords(TestPurpose::Sorting, 1.0));
+        self::assertFalse($ceilings->affords(TestPurpose::Chat, 0.5), 'le plafond de l\'usage compte aussi');
+        self::assertTrue($ceilings->affords(TestPurpose::Research), 'sans estimation, seul le déjà dépensé compte');
+        self::assertCount(2, $this->log->records(), 'la question ne s\'écrit pas au journal');
+    }
+
+    public function testTheReserveOfTheDailyCeilingIsKeptForItsPurposesAndStages(): void
+    {
+        $gateway = $this->gateway(['daily' => 3.0, 'reserve' => ['amount' => 1.0, 'purposes' => ['chat']]]);
+        $gateway->ask(TestPurpose::Sorting, 'Un');
+        $gateway->ask(TestPurpose::Sorting, 'Deux');
+
+        $refused = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Hors de la réserve'));
+        $gateway->ask(TestPurpose::Chat, 'Dans la réserve');
+
+        self::assertInstanceOf(CeilingReached::class, $refused);
+        self::assertStringContainsString('réserve', $refused->getMessage());
+        self::assertCount(3, $this->client->getCalls());
+        self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, 'Au-delà du plafond')), 'la réserve s\'arrête au plafond du jour');
+
+        $settings = $this->settingsWith(['daily' => 3.0, 'reserve' => ['amount' => 1.0, 'stages' => ['wake' => ['thinking']]]]);
+        self::assertTrue($settings->mayUseReserve(StagedTestPurpose::Wake, 'thinking'));
+        self::assertFalse($settings->mayUseReserve(StagedTestPurpose::Wake, 'triage'));
+        self::assertFalse($settings->mayUseReserve(StagedTestPurpose::Wake));
+    }
+
+    public function testAReserveMustFitUnderADailyCeilingAndNameWhatTheApplicationDeclares(): void
+    {
+        $faults = static fn (array $ceilings): array => SettingsFaults::of(self::document($ceilings), StagedTestPurpose::class, ['mock']);
+
+        self::assertContains('La réserve ne sert que sous un plafond du jour : en fixer un, ou retirer la réserve.', $faults(['reserve' => ['amount' => 1.0]]));
+        self::assertContains('La réserve (4) dépasse le plafond du jour (3).', $faults(['daily' => 3.0, 'reserve' => ['amount' => 4.0]]));
+        self::assertContains('La réserve vise l\'usage « inconnu », que l\'application ne déclare pas.', $faults(['daily' => 3.0, 'reserve' => ['amount' => 1.0, 'purposes' => ['inconnu']]]));
+        self::assertContains('La réserve vise l\'étage « soir » de l\'usage « wake », qu\'il ne déclare pas.', $faults(['daily' => 3.0, 'reserve' => ['amount' => 1.0, 'stages' => ['wake' => ['soir']]]]));
+        self::assertSame([], $faults(['daily' => 3.0, 'reserve' => ['amount' => 1.0, 'purposes' => ['chat'], 'stages' => ['wake' => ['thinking']]]]));
+    }
+
+    public function testACallCutAfterItLeftIsWrittenAtItsEstimateSoTheCeilingSeesIt(): void
+    {
+        $gateway = $this->claudeGateway(static fn () => throw new TransportException('Idle timeout reached for "https://api.anthropic.com/v1/messages".'));
+
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Bonjour')), [Gateway::ESTIMATE => 0.25]));
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Bonjour'))));
+
+        [$estimated, $longest] = $this->log->records();
+        self::assertSame(Outcome::Interrupted, $estimated->outcome);
+        self::assertSame(250_000, $estimated->referenceCostMicros, 'au prix annoncé');
+        self::assertSame('unreachable', $estimated->error);
+        self::assertSame(16_000 * 10, $longest->referenceCostMicros, 'sans estimation, au prix de tout ce qu\'il pouvait écrire');
+        self::assertSame(410_000, $this->log->spentSince($this->clock->now()->setTime(0, 0), Currency::Usd)->micros);
+    }
+
+    public function testACallThatCouldNotConnectSentNothingAndCostsNothing(): void
+    {
+        $gateway = $this->claudeGateway(static fn () => throw new TransportException('Could not resolve host: api.anthropic.com'));
+
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Bonjour')), [Gateway::ESTIMATE => 0.25]));
+
+        self::assertSame(Outcome::Failed, $this->log->records()[0]->outcome);
+        self::assertSame(0, $this->log->records()[0]->referenceCostMicros);
+    }
+
+    public function testAGestureIsCountedPerPersonOverTheDayOrOverSlidingHours(): void
+    {
+        $this->settingsWith(['gestures' => ['check_note' => ['max' => 2], 'write_note' => ['max' => 1, 'hours' => 24]]]);
+        $quota = $this->quota();
+
+        self::assertTrue($quota->take('check_note', 'anne'));
+        self::assertTrue($quota->take('check_note', 'anne'));
+        self::assertFalse($quota->take('check_note', 'anne'));
+        self::assertTrue($quota->allows('check_note', 'paul'), 'chaque personne a sa limite');
+        self::assertSame(2, $quota->count('check_note', 'anne'));
+        self::assertTrue($quota->take('write_note', 'anne'));
+        self::assertTrue($quota->allows('sans_limite', 'anne'));
+        $quota->record('sans_limite', 'anne');
+        self::assertSame(0, $quota->count('sans_limite', 'anne'), 'un geste sans limite ne se compte pas');
+
+        $this->clock->modify('+15 hours');
+        self::assertTrue($quota->allows('check_note', 'anne'), 'un nouveau jour, à minuit');
+        self::assertFalse($quota->allows('write_note', 'anne'), 'vingt-quatre heures glissantes');
+        $this->clock->modify('+10 hours');
+        self::assertTrue($quota->allows('write_note', 'anne'));
+        self::assertSame([['gesture' => 'check_note', 'max' => 2, 'hours' => null, 'taken' => []], ['gesture' => 'write_note', 'max' => 1, 'hours' => 24, 'taken' => []]], $quota->overview());
+    }
+
+    public function testAnActionOfTheAssistantStopsAtItsLimitAndTheModelIsTold(): void
+    {
+        $this->settingsWith(['gestures' => ['look_up' => ['max' => 1]]]);
+        $tool = new LookUpTool();
+        $toolbox = new GuardedToolbox(new Toolbox([$tool]), new PermissionToolAccess(), context: new CallContext(account: 'anne'), quota: $this->quota());
+
+        $first = $toolbox->execute(new ToolCall('1', 'look_up', ['name' => 'Paul']));
+        $second = $toolbox->execute(new ToolCall('2', 'look_up', ['name' => 'Léa']));
+
+        self::assertSame('Fiche de Paul', $first->getResult());
+        self::assertSame(\sprintf(GuardedToolbox::GESTURE_LIMIT, 'look_up', 1, 'par jour'), $second->getResult());
+        self::assertSame(['Paul'], $tool->asked);
+    }
+
+    public function testACallWithoutAccountTakesTheOneTheApplicationActsForAndAGivenOneWins(): void
+    {
+        $acting = new class implements ActingAccount {
+            public function actingId(): string
+            {
+                return 'anne';
+            }
+        };
+        $gateway = $this->gateway(['person_hourly' => 2], $acting);
+
+        $gateway->ask(TestPurpose::Sorting, 'Un');
+        $gateway->ask(TestPurpose::Sorting, 'Deux', context: new CallContext(account: 'paul'));
+        $gateway->ask(TestPurpose::Sorting, 'Trois');
+        $refused = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Quatre'));
+
+        self::assertSame(['anne', 'paul', 'anne', 'anne'], array_map(static fn ($record): ?string => $record->account, $this->log->records()));
+        self::assertInstanceOf(CeilingReached::class, $refused, 'le frein d\'une personne joue sans que chaque appel la nomme');
+    }
+
+    public function testTheSpendingOfTodayReadsInAllForAPurposeAndForAPerson(): void
+    {
+        $gateway = $this->gateway([]);
+        $gateway->ask(TestPurpose::Sorting, 'Un', context: new CallContext(account: 'anne'));
+        $gateway->ask(TestPurpose::Chat, 'Deux', context: new CallContext(account: 'anne'));
+        $gateway->ask(TestPurpose::Chat, 'Trois', context: new CallContext(account: 'paul'));
+        $ceilings = $this->ceilings();
+
+        self::assertSame(3_000_000, $ceilings->spentToday()->micros);
+        self::assertSame(2_000_000, $ceilings->spentToday(TestPurpose::Chat)->micros);
+        self::assertSame(2_000_000, $ceilings->spentToday(account: 'anne')->micros);
+        self::assertSame(1_000_000, $ceilings->spentToday(TestPurpose::Chat, 'paul')->micros);
+        self::assertSame(1_000_000, Ceilings::moneyOf(new Money(1_000_000, Currency::Usd), $this->store->current()?->settings() ?? self::fail())?->micros);
+    }
+
+    public function testImportingTheDeclarationAddsTheReserveAndTheGesturesThatAreMissing(): void
+    {
+        $current = self::document(['daily' => 3.0]);
+        $file = self::document(['daily' => 5.0, 'reserve' => ['amount' => 1.0, 'purposes' => ['chat']], 'gestures' => ['check_note' => ['max' => 3]]]);
+
+        $merged = MissingSettings::merge($file, $current, [new SettingsVersion('v1', new \DateTimeImmutable(), 'console:import', null, $current)]);
+
+        self::assertSame(3.0, $merged['document']['ceilings']['daily'], 'une valeur déjà là ne change pas');
+        self::assertSame(1.0, $merged['document']['ceilings']['reserve']['amount']);
+        self::assertSame(3, $merged['document']['ceilings']['gestures']['check_note']['max']);
+    }
+
+    /**
+     * @param array<string, mixed> $ceilings
+     */
+    private function gateway(array $ceilings, ?ActingAccount $acting = null): Gateway
+    {
+        $this->settingsWith($ceilings);
+        $this->client = new MockModelClient(static function (): TextResult {
+            $result = new TextResult('ok');
+            $result->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 1_000_000, completionTokens: 0));
+
+            return $result;
+        });
+        $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+
+        return new Gateway($this->store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $this->ceilings(), $this->log, $this->clock, acting: $acting);
+    }
+
+    private function claudeGateway(\Closure $http): Gateway
+    {
+        $this->store->add(new SettingsVersion('v1', $this->clock->now(), 'test', null, SettingsSchema::normalize([
+            'currency' => 'USD',
+            'zones' => ['default' => 'any'],
+            'roles' => ['light' => ['model' => 'claude'], 'standard' => ['model' => 'claude'], 'strong' => ['model' => 'claude']],
+            'models' => ['claude' => ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+        ])));
+        $client = new MockHttpClient($http);
+
+        return new Gateway($this->store, new ServiceLocator(['anthropic' => static fn (): PlatformInterface => AnthropicFactory::createPlatform('cle-test', $client)]), $this->ceilings(), $this->log, $this->clock);
+    }
+
+    private function ceilings(): Ceilings
+    {
+        return new Ceilings($this->log, $this->clock, $this->store);
+    }
+
+    private function quota(): GestureQuota
+    {
+        return new GestureQuota(new InMemoryGestures(), $this->store, $this->clock);
+    }
+
+    /**
+     * @param array<string, mixed> $ceilings
+     */
+    private function settingsWith(array $ceilings): \ArnaudMoncondhuy\Synapse\Settings
+    {
+        $version = new SettingsVersion('v'.(\count($this->store->history()) + 1), $this->clock->now(), 'test', null, self::document($ceilings));
+        $this->store->add($version);
+
+        return $version->settings();
+    }
+
+    /**
+     * @param array<string, mixed> $ceilings
+     *
+     * @return array<string, mixed>
+     */
+    private static function document(array $ceilings): array
+    {
+        return SettingsSchema::normalize([
+            'currency' => 'USD',
+            'zones' => ['default' => 'any'],
+            'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
+            'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+            'ceilings' => $ceilings,
+        ]);
+    }
+
+    private static function failureOf(\Closure $call): ?\Throwable
+    {
+        try {
+            $call();
+        } catch (\Throwable $failure) {
+            return $failure;
+        }
+
+        return null;
+    }
+}

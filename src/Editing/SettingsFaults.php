@@ -175,6 +175,60 @@ final class SettingsFaults
             }
         }
 
+        return [...$faults, ...self::reserveFaults($document, $purposes)];
+    }
+
+    /**
+     * La réserve tient dans le plafond du jour et ne vise que des usages et des étages que
+     * l'application déclare.
+     *
+     * @param array<string, mixed>  $document
+     * @param class-string<Purpose> $purposes
+     *
+     * @return list<string>
+     */
+    private static function reserveFaults(array $document, string $purposes): array
+    {
+        $reserve = $document['ceilings']['reserve'] ?? null;
+
+        if (!\is_array($reserve)) {
+            return [];
+        }
+
+        $faults = [];
+        $daily = $document['ceilings']['daily'] ?? null;
+        $amount = $reserve['amount'] ?? 0.0;
+
+        if (null === $daily) {
+            $faults[] = 'La réserve ne sert que sous un plafond du jour : en fixer un, ou retirer la réserve.';
+        } elseif (\is_float($daily) && \is_float($amount) && $amount > $daily) {
+            $faults[] = \sprintf('La réserve (%s) dépasse le plafond du jour (%s).', $amount, $daily);
+        }
+
+        foreach (\is_array($reserve['purposes'] ?? null) ? $reserve['purposes'] : [] as $value) {
+            if (null === $purposes::tryFrom((string) $value)) {
+                $faults[] = \sprintf('La réserve vise l\'usage « %s », que l\'application ne déclare pas.', $value);
+            }
+        }
+
+        foreach (\is_array($reserve['stages'] ?? null) ? $reserve['stages'] : [] as $value => $stages) {
+            $case = $purposes::tryFrom((string) $value);
+
+            if (null === $case) {
+                $faults[] = \sprintf('La réserve vise l\'usage « %s », que l\'application ne déclare pas.', $value);
+
+                continue;
+            }
+
+            $declared = array_map(static fn (Stage $stage): string => $stage->name, Stage::of($case));
+
+            foreach (\is_array($stages) ? $stages : [] as $stage) {
+                if (!\in_array((string) $stage, $declared, true)) {
+                    $faults[] = \sprintf('La réserve vise l\'étage « %s » de l\'usage « %s », qu\'il ne déclare pas.', $stage, $value);
+                }
+            }
+        }
+
         return $faults;
     }
 

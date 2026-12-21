@@ -15,7 +15,13 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le journal des appels** (`synapse_model_call`) : l'usage, le modèle, la zone, la durée,
   l'issue, les tokens par sorte, le coût dans la monnaie de la facture et dans celle des plafonds,
   le compte et l'objet concernés (des identifiants, jamais des noms ni des contenus).
-- **Les limites de dépense par jour**, pour toutes les tâches et par tâche (le plafond, dans les réglages).
+- **Les limites de dépense par jour**, pour toutes les tâches et par tâche (le plafond, dans les
+  réglages), comptées avec ce qu'un appel annonce pouvoir coûter (`Gateway::ESTIMATE`), et une
+  **réserve** du plafond du jour gardée pour certains usages ou étages (`ceilings.reserve`). Voir
+  « Les limites » plus bas.
+- **Les gestes comptés** : au plus tant de fois un geste par personne, sur le jour ou sur des heures
+  glissantes (`ceilings.gestures`), pour les actions de l'assistant comme pour les gestes qu'une
+  application fait sans lui (`GestureQuota`), dans la table `synapse_gesture`.
 - **Les limites d'utilisation** : au plus tant de demandes à l'assistant par personne et par heure
   (`ceilings.person_hourly`), au plus tant d'appels d'outils par minute pour un agent MCP au nom
   d'une personne (`ceilings.mcp_per_minute`). Vides par défaut ; un refus n'y compte pas.
@@ -215,7 +221,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    laquelle un appel qui nomme un étage ne peut pas s'écrire au journal. La 0.9 ne change aucune
    table : le niveau « empreintes » s'écrit `embedding` dans la colonne `role`, qui le contient. La
    0.10 et la 0.11 non plus. La 0.12 ajoute la table `synapse_model_rest`, où la porte compte les
-   échecs de suite de chaque modèle.
+   échecs de suite de chaque modèle. La 0.13 ajoute la table `synapse_gesture`, où se comptent les
+   gestes bornés.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -301,8 +308,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
      (`openai/gpt-oss-120b-maas`) passe par la porte compatible OpenAI de la région, avec la
      famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
    - **Les recherches.** `purposes.<usage>.searches` borne les recherches sur internet d'une
-     réponse de cet usage, quand le fournisseur sait les compter (Claude) ; l'option
-     `Gateway::MAX_SEARCHES` d'un appel passe avant.
+     réponse de cet usage, toute la réponse comprise ; l'option `Gateway::MAX_SEARCHES` d'un
+     appel peut en demander moins, jamais plus (voir « Les limites »).
    - **La mise de côté.** `set_aside.after` (3 par défaut) dit après combien d'échecs de suite
      chez son fournisseur un modèle est mis de côté, `set_aside.minutes` (`[5, 15, 60, 240]` par
      défaut) la pause de chaque nouvel échec, la dernière servant ensuite (voir « Les préréglages »).
@@ -464,6 +471,58 @@ synapse:
   par les mêmes secours, et que seules des importations ont changé cette liste. Une importation se
   reconnaît à son auteur, qui commence par `console:` (celui que la commande donne quand
   `--author` n'est pas dit).
+
+## Les limites
+
+Une application ne tient plus son propre compte de dépense ni ses propres limites : elle les
+déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les fait respecter.
+
+```json
+"ceilings": {
+    "daily": 2.0,
+    "purposes": {"note_care": 0.5},
+    "reserve": {"amount": 0.4, "purposes": ["urgent"], "stages": {"wake": ["evening"]}},
+    "gestures": {"check_note": {"max": 3}, "write_note": {"max": 10, "hours": 24}},
+    "person_hourly": 60
+}
+```
+
+- **Une estimation avant l'appel.** `Gateway::ESTIMATE` (un nombre dans la monnaie des plafonds,
+  ou une `Money`) dit ce que l'appel peut coûter au plus : il est refusé quand le déjà dépensé plus
+  cette somme atteint un plafond. Sans elle, seul le déjà dépensé compte, comme avant. Pour renoncer
+  avant de préparer son travail, une tâche demande `Ceilings::affords($purpose, $estimate,
+  $account, $stage)` : la même question, sans appel ni écriture au journal.
+- **La réserve.** `ceilings.reserve.amount` est gardé, sous le plafond du jour, pour les usages de
+  `purposes` et les étages de `stages` : les autres s'arrêtent à `daily - amount`, eux vont jusqu'à
+  `daily`. Sans plafond du jour, la réserve est refusée.
+- **L'appel coupé.** Un appel parti puis coupé par le délai d'attente a pu être facturé : il
+  s'écrit au journal comme interrompu, à son estimation, sinon au prix de tout ce qu'il pouvait
+  écrire (son plafond d'écriture), et les plafonds le voient. Une connexion qui n'a pas abouti ne
+  coûte rien.
+- **Les gestes comptés.** `ceilings.gestures.<nom>` borne un geste à `max` fois par personne, sur
+  le jour (minuit dans le fuseau de l'application) ou sur `hours` heures glissantes. Une action de
+  l'assistant de ce nom se refuse au-delà, et le modèle l'apprend. Un geste que l'application fait
+  sans l'assistant passe par le service `GestureQuota` : `allows($nom, $compte)` avant,
+  `record($nom, $compte)` après, ou `take($nom, $compte)` pour les deux ; `count()` et `left()`
+  disent où il en est.
+- **Lire la dépense.** `Ceilings::spentToday(?$purpose, ?$account)` rend ce qui est dépensé
+  aujourd'hui, en tout, par usage, par personne ou les deux ; `CallLog::breakdown()` regroupe par
+  jour, usage, compte ou modèle. Un appel que la porte ne voit pas peut s'écrire par
+  `CallLog::record()`, mais tout ce qui passe par l'IA passe désormais par la porte.
+- **Pour quel compte l'application agit.** Un service de l'application qui implémente
+  `ActingAccount` (`actingId(): ?string`) donne son compte à tout appel qui n'en dit pas : la porte,
+  la recherche sur internet et les gestes comptés le prennent. Un compte donné par l'appel passe
+  avant. Le frein d'une personne (`person_hourly`) joue alors sans que chaque appel la nomme.
+- **Les recherches d'une réponse.** `purposes.<usage>.searches` vaut pour toute la réponse (son
+  `run`) : ce que ses appels du même usage ont déjà cherché s'en retire, un appel peut demander
+  moins (`Gateway::MAX_SEARCHES`), jamais plus, et celui qui n'en a plus part sans chercher.
+  Claude borne chaque appel ; Gemini ne sait pas le faire, mais ne cherche plus une fois la borne
+  atteinte.
+
+`synapse:declaration:check` refuse une réserve sans plafond du jour, plus grande que lui, ou qui
+nomme un usage ou un étage que le code ne déclare pas. La page « Limites » montre la dépense du jour
+face au plafond et à la réserve, celle de chaque usage qui a son plafond, et chaque geste compté,
+par personne.
 
 ## Les outils
 
@@ -876,7 +935,8 @@ $finding->model;         // le modèle qui a cherché ; inputTokens, cachedToken
 
 `Agent\WebResearch` est un service public. L'appel passe par la porte sous l'usage donné (son
 modèle, ses plafonds, son journal), avec la recherche sur internet seule, bornée à trois
-recherches (cinquième argument, `$searches`, tenu chez Claude ; Gemini cherche à son idée). La
+recherches (cinquième argument, `$searches`, tenu chez Claude ; Gemini cherche à son idée), et
+jamais plus que ce que `purposes.<usage>.searches` laisse à la réponse. La
 question tient en 300 caractères, la recherche en 120. Le résumé est jeté quand il ferait appeler,
 écrire ou aller quelque part (`PublicText::asksToContact()`), et quand le moteur n'a rendu aucune
 page. Une panne ou un plafond atteint lèvent l'exception de la porte.

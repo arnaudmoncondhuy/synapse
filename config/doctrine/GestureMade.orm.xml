@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des gestes faits que les réglages bornent par personne. Le paquet y écrit par la
+    connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\GestureMade" table="synapse_gesture" read-only="true">
+        <indexes>
+            <index name="synapse_gesture_count" columns="gesture,account,done_at"/>
+        </indexes>
+        <id name="id" type="string" column="id" length="36"/>
+        <field name="gesture" type="string" column="gesture" length="64"/>
+        <field name="account" type="string" column="account" length="190" nullable="true"/>
+        <field name="doneAt" type="datetime_immutable" column="done_at"/>
+    </entity>
+</doctrine-mapping>

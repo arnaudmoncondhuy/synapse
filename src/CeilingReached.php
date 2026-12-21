@@ -20,6 +20,19 @@ final class CeilingReached extends \RuntimeException
         ));
     }
 
+    public static function reserved(Money $spent, Money $open, Money $reserve): self
+    {
+        return new self(\sprintf(
+            'Le plafond du jour est atteint hors de sa réserve : %.2f %s dépensés pour %.2f %s permis, les %.2f %s restants étant gardés pour les usages qui y ont droit.',
+            $spent->amount(),
+            $spent->currency->value,
+            $open->amount(),
+            $open->currency->value,
+            $reserve->amount(),
+            $reserve->currency->value,
+        ));
+    }
+
     public static function personRate(int $limit): self
     {
         return new self(\sprintf('Vous avez fait %d demandes à l\'assistant dans l\'heure, le plus que permettent les réglages. Réessayez un peu plus tard.', $limit));

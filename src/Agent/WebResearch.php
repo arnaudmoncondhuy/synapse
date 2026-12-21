@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\ActingAccount;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -71,6 +72,7 @@ final readonly class WebResearch
         private Gateway $gateway,
         private ?PrivateNames $privateNames = null,
         private ?string $manner = null,
+        private ?ActingAccount $acting = null,
     ) {
     }
 
@@ -85,6 +87,7 @@ final readonly class WebResearch
      */
     public function find(Purpose $purpose, string $question, string $query, CallContext $context = new CallContext(), int $searches = self::SEARCHES): ResearchFinding
     {
+        $context = $context->actingFor($this->acting);
         $question = self::oneLine($question);
         $query = self::oneLine($query);
 

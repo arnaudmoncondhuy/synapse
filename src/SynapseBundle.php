@@ -26,6 +26,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFeatureChoices;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineGestures;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineInitiatives;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMemories;
@@ -74,6 +75,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
 use ArnaudMoncondhuy\Synapse\Schedule\DueTasks;
@@ -200,6 +202,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('model_rests')
                     ->info('Le service où la porte compte les échecs de suite de chaque modèle et note ceux qu\'elle met de côté. Par défaut, la table du paquet.')
                     ->defaultValue('synapse.model_rests.doctrine')
+                ->end()
+                ->scalarNode('gestures')
+                    ->info('Le service où se comptent les gestes que les réglages bornent par personne (ceilings.gestures). Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.gestures.doctrine')
                 ->end()
                 ->scalarNode('referenced_files')
                     ->info('Le service de l\'application qui laisse citer ses fichiers dans une discussion (ReferencedFiles) : le fichier reste chez elle, et elle le rouvre à chaque réponse. Aucun par défaut.')
@@ -455,7 +461,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, feature_choices: string, initiatives: string, mcp_calls: string, conversations: string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -544,7 +550,8 @@ final class SynapseBundle extends AbstractBundle
             ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional]);
 
         $services->set('synapse.ceilings', Ceilings::class)
-            ->args([service(CallLog::class), $clock]);
+            ->args([service(CallLog::class), $clock, service(SettingsStore::class)]);
+        $services->alias(Ceilings::class, 'synapse.ceilings')->public();
 
         $services->set(Gateway::class)
             ->args([
@@ -560,6 +567,7 @@ final class SynapseBundle extends AbstractBundle
                 service(FoundSources::class),
                 service(PrivateNames::class)->nullOnInvalid(),
                 service(ModelRests::class),
+                service(ActingAccount::class)->nullOnInvalid(),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
@@ -567,11 +575,18 @@ final class SynapseBundle extends AbstractBundle
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(ModelRests::class, $config['model_rests']);
 
+        $services->set('synapse.gestures.doctrine', DoctrineGestures::class)
+            ->args([service('doctrine.dbal.default_connection')]);
+        $services->alias(Gestures::class, $config['gestures']);
+        $services->set(GestureQuota::class)
+            ->public()
+            ->args([service(Gestures::class), service(SettingsStore::class), $clock, service(ActingAccount::class)->nullOnInvalid()]);
+
         $services->set(FoundSources::class)->tag('kernel.reset', ['method' => 'reset']);
         $services->set(CallPatience::class);
         $services->set(WebResearch::class)
             ->public()
-            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid(), $config['web_research']['manner']]);
+            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid(), $config['web_research']['manner'], service(ActingAccount::class)->nullOnInvalid()]);
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
@@ -794,6 +809,7 @@ final class SynapseBundle extends AbstractBundle
                 service(Features::class),
                 service(OutputGuard::class),
                 service(FoundSources::class),
+                service(GestureQuota::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
@@ -1151,6 +1167,7 @@ final class SynapseBundle extends AbstractBundle
                 service(Features::class),
                 service(PurposeNames::class),
                 service(ModelRests::class),
+                service(GestureQuota::class),
             ]);
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);

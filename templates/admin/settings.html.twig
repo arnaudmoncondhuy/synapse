@@ -211,6 +211,27 @@
             <p class="app-muted">Une réponse fait au plus {{ rounds }} allers-retours avec les actions de l'assistant. {{ zone == 'Europe' ? 'Par défaut, les données restent en Europe.' : 'Par défaut, les données sont traitées là où le fournisseur le décide, n\'importe où dans le monde.' }}{% if rates is not empty %} Taux : {% for code, rate in rates %}1 {{ code }} = {{ rate|replace({'.': ','}) }} {{ currency }}{{ loop.last ? '' : ', ' }}{% endfor %}.{% endif %}</p>
         </section>
 
+        {% if taken %}
+        <section class="app-card">
+            <div>
+                <h2 class="app-card-title">Pris aujourd'hui</h2>
+                <p class="app-card-meta">Ce que chaque limite a déjà pris. La réserve, les plafonds par tâche et les gestes comptés se règlent dans la déclaration de l'application ou dans le document des réglages.</p>
+            </div>
+            <ul class="app-stack">
+                <li>Dépense du jour : {{ taken.spent|number_format(2, ',', ' ') }} {{ taken.currency }}{% if taken.daily is not null %} sur {{ taken.daily|number_format(2, ',', ' ') }} {{ taken.currency }}{% else %}, sans plafond{% endif %}.</li>
+                {% if taken.reserve is not null %}
+                    <li>Réserve : {{ taken.reserve|number_format(2, ',', ' ') }} {{ taken.currency }} gardés pour {{ taken.reserved_for is empty ? 'aucune tâche' : taken.reserved_for|join(', ') }} ; les autres tâches s'arrêtent à {{ taken.open|number_format(2, ',', ' ') }} {{ taken.currency }}.</li>
+                {% endif %}
+                {% for row in taken.purposes %}
+                    <li>{{ row.name }} : {{ row.spent|number_format(2, ',', ' ') }} {{ taken.currency }} sur {{ row.ceiling|number_format(2, ',', ' ') }} {{ taken.currency }}.</li>
+                {% endfor %}
+                {% for row in taken.gestures %}
+                    <li><code>{{ row.gesture }}</code> : au plus {{ row.max }} fois {{ row.window }} par personne ; {{ row.taken }} fait{{ row.taken > 1 ? 's' : '' }}{% if row.people|length > 1 or (row.people|length == 1 and row.people|keys|first != '') %} ({% for account, made in row.people %}{{ account == '' ? 'sans compte' : account }} : {{ made }}{{ loop.last ? '' : ', ' }}{% endfor %}){% endif %}.</li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
+
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Les limites d'utilisation</h2>

@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\MissingReport;
@@ -125,6 +126,7 @@ final readonly class AdminScreen
         private ?Features $features = null,
         private PurposeNames $names = new PurposeNames(),
         private ?ModelRests $rests = null,
+        private ?GestureQuota $quota = null,
     ) {
     }
 
@@ -820,6 +822,65 @@ final readonly class AdminScreen
             ),
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
+            'taken' => $this->takenView(),
+        ];
+    }
+
+    /**
+     * Ce que chaque limite a pris aujourd'hui : la dépense du jour face à son plafond et à sa
+     * réserve, celle de chaque usage qui a son plafond, et chaque geste borné, par personne.
+     *
+     * @return array{currency: string, spent: float, daily: ?float, reserve: ?float, open: ?float, reserved_for: list<string>, purposes: list<array{name: string, spent: float, ceiling: float}>, gestures: list<array{gesture: string, max: int, window: string, taken: int, people: array<string, int>}>}|null
+     */
+    private function takenView(): ?array
+    {
+        $settings = $this->settings();
+
+        if (null === $settings) {
+            return null;
+        }
+
+        $reference = $settings->exchange->reference;
+        $today = $this->today();
+        $reserve = $settings->reserve();
+        $document = $settings->document;
+        $reservedFor = [];
+
+        foreach (\is_array($document['ceilings']['reserve']['purposes'] ?? null) ? $document['ceilings']['reserve']['purposes'] : [] as $value) {
+            $reservedFor[] = $this->names->name((string) $value);
+        }
+
+        foreach (\is_array($document['ceilings']['reserve']['stages'] ?? null) ? $document['ceilings']['reserve']['stages'] : [] as $value => $stages) {
+            foreach (\is_array($stages) ? $stages : [] as $stage) {
+                $reservedFor[] = $this->names->stage((string) $value, (string) $stage);
+            }
+        }
+
+        $purposes = [];
+
+        foreach ($this->purposes::cases() as $purpose) {
+            $ceiling = $settings->ceilingFor($purpose);
+
+            if (null !== $ceiling) {
+                $purposes[] = ['name' => $this->names->name((string) $purpose->value), 'spent' => $this->log->spentSince($today, $reference, $purpose)->amount(), 'ceiling' => $ceiling->amount()];
+            }
+        }
+
+        return [
+            'currency' => $reference->value,
+            'spent' => $this->log->spentSince($today, $reference)->amount(),
+            'daily' => $settings->daily?->amount(),
+            'reserve' => $reserve?->amount(),
+            'open' => null === $reserve || null === $settings->daily ? null : max(0.0, $settings->daily->amount() - $reserve->amount()),
+            'reserved_for' => $reservedFor,
+            'purposes' => $purposes,
+            'gestures' => array_map(static fn (array $row): array => [
+                'gesture' => $row['gesture'],
+                'max' => $row['max'],
+                'window' => null === $row['hours'] ? 'par jour' : \sprintf('en %d heures', $row['hours']),
+                'taken' => array_sum($row['taken']),
+                'people' => $row['taken'],
+            ], $this->quota?->overview() ?? []),
         ];
     }
 

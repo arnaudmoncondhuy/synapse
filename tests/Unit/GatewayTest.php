@@ -285,7 +285,7 @@ final class GatewayTest extends TestCase
         self::assertSame('denied', $this->log->records()[0]->error);
     }
 
-    public function testTheSearchBoundOfATaskInTheSettingsAppliesWhenTheCallSaysNone(): void
+    public function testTheSearchBoundOfATaskInTheSettingsIsAMostThatACallMayLowerButNeverRaise(): void
     {
         $bodies = [];
         $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
@@ -295,10 +295,30 @@ final class GatewayTest extends TestCase
         });
         $gateway = $this->gatewayToTheProviders($http, ['research' => ['searches' => 2]]);
 
-        $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Le prix du pain')), capabilities: [Capability::WebSearch]);
-        $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Le prix du pain')), [Gateway::MAX_SEARCHES => 5], capabilities: [Capability::WebSearch]);
+        foreach ([[], [Gateway::MAX_SEARCHES => 5], [Gateway::MAX_SEARCHES => 1]] as $options) {
+            $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Le prix du pain')), $options, capabilities: [Capability::WebSearch]);
+        }
 
-        self::assertSame([2, 5], array_map(static fn (array $body): mixed => $body['tools'][0]['max_uses'] ?? null, $bodies), 'la borne de l\'appel passe avant celle des réglages');
+        self::assertSame([2, 2, 1], array_map(static fn (array $body): mixed => $body['tools'][0]['max_uses'] ?? null, $bodies), 'un appel peut chercher moins que la borne des réglages, jamais plus');
+    }
+
+    public function testTheSearchBoundOfATaskHoldsForAWholeAnswerAndTheCallThatHasNoneLeftGoesWithoutSearching(): void
+    {
+        $bodies = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
+            $bodies[] = json_decode((string) ($options['body'] ?? '{}'), true);
+
+            return new JsonMockResponse(['id' => 'm', 'type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1, 'server_tool_use' => ['web_search_requests' => 2]]]);
+        });
+        $gateway = $this->gatewayToTheProviders($http, ['research' => ['searches' => 3]]);
+        $answer = new CallContext(run: 'reponse-1');
+
+        foreach ([$answer, $answer, $answer, new CallContext(run: 'reponse-2')] as $context) {
+            $gateway->ask(TestPurpose::Research, new MessageBag(Message::ofUser('Le prix du pain')), context: $context, capabilities: [Capability::WebSearch]);
+        }
+
+        self::assertSame([3, 1, null, 3], array_map(static fn (array $body): mixed => $body['tools'][0]['max_uses'] ?? null, $bodies), 'deux recherches faites, une reste, puis plus aucune ; une autre réponse repart de la borne');
+        self::assertArrayNotHasKey('tools', $bodies[2]);
     }
 
     public function testNoMoreToolsKeepsTheToolsDeclaredAndForbidsClaudeToCallThem(): void

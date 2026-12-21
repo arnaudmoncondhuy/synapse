@@ -15,7 +15,10 @@ enum Outcome: string
     /** Le modèle a répondu, mais la réponse n'a pas pu être lue. Payé quand même. */
     case Unreadable = 'unreadable';
 
-    /** La réponse en flux s'est arrêtée avant sa fin. Payé pour ce qui a été relevé. */
+    /**
+     * La réponse en flux s'est arrêtée avant sa fin, payée pour ce qui a été relevé ; ou l'appel,
+     * parti, a été coupé par le délai d'attente, compté à son coût estimé.
+     */
     case Interrupted = 'interrupted';
 
     /** Le fournisseur a renvoyé une erreur. Non payé. */

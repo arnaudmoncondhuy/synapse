@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ModelRests;
@@ -249,6 +250,26 @@ final class AdminPagesTest extends TestCase
         self::assertSame('Un modèle plus fort pour la discussion', $current->note);
         self::assertSame('scripted-strong', $current->settings()->route(Role::Standard)?->name);
         self::assertSame(2_500_000, $current->settings()->daily?->micros);
+    }
+
+    public function testTheLimitsPageShowsWhatEachLimitHasTakenTodayAndTheReserve(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['ceilings'] = ['daily' => 1.5, 'reserve' => ['amount' => 0.5, 'purposes' => ['chat']], 'purposes' => ['sorting' => 0.8], 'gestures' => ['check_note' => ['max' => 3], 'write_note' => ['max' => 10, 'hours' => 24]]];
+        $this->boot(settings: $settings);
+        $this->record('sorting', 'scripted-light', Outcome::Answered, 300_000);
+        $this->service(GestureQuota::class, GestureQuota::class)->record('check_note', 'anne');
+
+        $this->browser->request('GET', '/ia/reglages/limites');
+        $limits = $this->content();
+
+        self::assertStringContainsString('Pris aujourd\'hui', $limits);
+        self::assertStringContainsString('Dépense du jour : 0,30 USD sur 1,50 USD', $limits);
+        self::assertStringContainsString('Réserve : 0,50 USD gardés pour', $limits);
+        self::assertStringContainsString('les autres tâches s\'arrêtent à 1,00 USD', $limits);
+        self::assertStringContainsString('0,30 USD sur 0,80 USD', $limits);
+        self::assertStringContainsString('<code>check_note</code> : au plus 3 fois par jour par personne ; 1 fait (anne : 1)', $limits);
+        self::assertStringContainsString('<code>write_note</code> : au plus 10 fois en 24 heures par personne ; 0 fait', $limits);
     }
 
     public function testTheSettingsAreSplitIntoModelsLimitsAndFeaturesTabsAndEachShowsOnlyItsOwn(): void

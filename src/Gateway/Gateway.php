@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Gateway;
 
+use ArnaudMoncondhuy\Synapse\ActingAccount;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -54,6 +56,7 @@ use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\StreamResult;
@@ -119,10 +122,18 @@ final readonly class Gateway
 
     /**
      * L'option d'un appel qui borne ses recherches sur internet, quand le fournisseur sait les
-     * compter (Claude) ; un autre cherche à son idée. Sans elle, la borne de l'usage dans les
-     * réglages (`purposes.<usage>.searches`) s'applique.
+     * compter (Claude) ; un autre cherche à son idée. La borne de l'usage dans les réglages
+     * (`purposes.<usage>.searches`) vaut pour toute la réponse : l'appel peut demander moins que ce
+     * qu'il en reste, jamais plus.
      */
     public const string MAX_SEARCHES = 'synapse_max_searches';
+
+    /**
+     * L'option d'un appel qui dit ce qu'il peut coûter au plus : un nombre dans la monnaie des
+     * plafonds, ou une somme (`Money`) qui s'y ramène. Les plafonds la comptent avant que l'appel
+     * parte, avec ce qui est déjà dépensé ; un appel coupé après son envoi se compte à ce prix.
+     */
+    public const string ESTIMATE = 'synapse_estimate';
 
     /**
      * L'option d'un appel qui interdit au modèle d'appeler un outil pour cette réponse, les outils
@@ -149,6 +160,7 @@ final readonly class Gateway
         private ?FoundSources $found = null,
         private ?PrivateNames $privateNames = null,
         private ?ModelRests $rests = null,
+        private ?ActingAccount $acting = null,
     ) {
     }
 
@@ -169,15 +181,23 @@ final readonly class Gateway
      */
     public function ask(Purpose $purpose, array|string|object $input, array $options = [], CallContext $context = new CallContext(), array $capabilities = []): ResultInterface
     {
+        $context = $context->actingFor($this->acting);
         $options = ['stream' => false] + $options;
+        $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
 
-        return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities): ResultInterface {
+        return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): ResultInterface {
             $deferred = $this->send($call, $input, $options, $capabilities);
 
             try {
                 $result = $deferred->getResult();
             } catch (\Throwable $failure) {
+                if (FailureReading::cutAfterSending($failure)) {
+                    $this->closeCut($call, $failure, $estimate, $options);
+
+                    throw $failure;
+                }
+
                 $usage = $this->usageOfUnreadable($deferred, $options);
                 $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
 
@@ -193,7 +213,7 @@ final readonly class Gateway
             $result->getMetadata()->add(self::FOUND, FamilyDialect::sources($call->route->family, $raw));
 
             return $result;
-        });
+        }, $estimate);
     }
 
     /**
@@ -214,16 +234,22 @@ final readonly class Gateway
      */
     public function stream(Purpose $purpose, array|string|object $input, array $options = [], CallContext $context = new CallContext(), array $capabilities = []): StreamResult
     {
+        $context = $context->actingFor($this->acting);
         $options = ['stream' => true] + $options;
+        $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
 
-        return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities): StreamResult {
+        return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): StreamResult {
             $deferred = $this->send($call, $input, $options, $capabilities);
 
             try {
                 $result = $deferred->getResult();
             } catch (\Throwable $failure) {
-                $this->close($call, Outcome::Failed, null, $failure);
+                if (FailureReading::cutAfterSending($failure)) {
+                    $this->closeCut($call, $failure, $estimate, $options);
+                } else {
+                    $this->close($call, Outcome::Failed, null, $failure);
+                }
 
                 throw $failure;
             }
@@ -248,7 +274,7 @@ final readonly class Gateway
             ));
 
             return $result;
-        });
+        }, $estimate);
     }
 
     /**
@@ -274,6 +300,7 @@ final readonly class Gateway
      */
     public function embed(Purpose $purpose, array $texts, EmbeddingTask $task = EmbeddingTask::Document, ?int $dimensions = null, CallContext $context = new CallContext()): EmbeddingResult
     {
+        $context = $context->actingFor($this->acting);
         $items = self::embeddingTexts($texts, $task);
 
         if (null !== $dimensions && $dimensions < 1) {
@@ -322,6 +349,7 @@ final readonly class Gateway
      */
     public function routeFor(Purpose $purpose, CallContext $context = new CallContext()): ModelRoute
     {
+        $context = $context->actingFor($this->acting);
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
@@ -389,13 +417,13 @@ final readonly class Gateway
      * @throws ModelUnavailable
      * @throws NoAbleModel
      */
-    private function attempt(Purpose $purpose, CallContext $context, \Closure $call): mixed
+    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->startingPresetOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
-        $this->guard($purpose, $routes[0] ?? $first, $settings, $context);
+        $this->guard($purpose, $routes[0] ?? $first, $settings, $context, $estimate);
 
         if ([] === $routes) {
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
@@ -409,10 +437,10 @@ final readonly class Gateway
      *
      * @throws CeilingReached
      */
-    private function guard(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): void
+    private function guard(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, float|Money|null $estimate = null): void
     {
         try {
-            $this->ceilings->check($settings, $purpose, $context->account);
+            $this->ceilings->check($settings, $purpose, $context->account, Ceilings::moneyOf($estimate, $settings), $context->stage);
         } catch (CeilingReached $refusal) {
             $this->close($this->callOn($purpose, $route, $settings, $context), Outcome::Refused, null, $refusal);
 
@@ -805,6 +833,8 @@ final readonly class Gateway
     private function send(OpenCall $call, array|string|object $input, array $options, array $capabilities): DeferredResult
     {
         $route = $call->route;
+        $estimate = self::estimateOf($options);
+        unset($options[self::ESTIMATE]);
 
         // La recherche sur internet aide une réponse sans la conditionner : un modèle qui ne sait
         // pas chercher répond sans, et le journal de l'application le dit.
@@ -814,9 +844,14 @@ final readonly class Gateway
         }
 
         $options = FamilyDialect::canonicalOptions($options);
+        $bound = \in_array(Capability::WebSearch, $capabilities, true) ? $this->searchBound($call, $options[self::MAX_SEARCHES] ?? null) : null;
+        unset($options[self::MAX_SEARCHES]);
 
-        if (null !== $call->searches && !\array_key_exists(self::MAX_SEARCHES, $options)) {
-            $options[self::MAX_SEARCHES] = $call->searches;
+        if (0 === $bound) {
+            $capabilities = array_values(array_filter($capabilities, static fn (Capability $capability): bool => Capability::WebSearch !== $capability));
+            $this->logger->warning('L\'usage {purpose} a fait toutes les recherches sur internet que permet une réponse : il répond sans chercher.', ['purpose' => $call->purpose->value]);
+        } elseif (null !== $bound) {
+            $options[self::MAX_SEARCHES] = $bound;
         }
 
         try {
@@ -833,10 +868,40 @@ final readonly class Gateway
 
             return $platform->invoke($route->model, $prepared, $final);
         } catch (\Throwable $failure) {
-            $this->close($call, Outcome::Failed, null, $failure);
+            if (FailureReading::cutAfterSending($failure)) {
+                $this->closeCut($call, $failure, $estimate, $options);
+            } else {
+                $this->close($call, Outcome::Failed, null, $failure);
+            }
 
             throw $failure;
         }
+    }
+
+    /**
+     * Combien de recherches l'appel peut encore faire : la borne de l'usage dans les réglages vaut
+     * pour toute la réponse — ce que ses appels du même usage ont déjà cherché s'en retire —, et
+     * l'appel peut en demander moins, jamais plus. Nulle quand rien ne borne l'appel.
+     */
+    private function searchBound(OpenCall $call, mixed $asked): ?int
+    {
+        $asked = \is_int($asked) && $asked > 0 ? $asked : null;
+
+        if (null === $call->searches) {
+            return $asked;
+        }
+
+        $used = 0;
+
+        if (null !== $call->context->run) {
+            foreach ($this->log->search(new CallQuery(purpose: (string) $call->purpose->value, run: $call->context->run), 500) as $record) {
+                $used += $record->searches;
+            }
+        }
+
+        $left = max(0, $call->searches - $used);
+
+        return null === $asked ? $left : min($asked, $left);
     }
 
     /**
@@ -1085,11 +1150,51 @@ final readonly class Gateway
     }
 
     /**
+     * Un appel parti puis coupé, son délai dépassé, a pu être facturé : il s'écrit au journal comme
+     * interrompu, au prix que l'appel a annoncé, sinon à celui de tout ce qu'il pouvait écrire,
+     * pour que les plafonds le voient.
+     *
+     * @param array<string, mixed> $options
+     */
+    private function closeCut(OpenCall $call, \Throwable $failure, float|Money|null $estimate, array $options): void
+    {
+        $route = $call->route;
+        $settings = $this->settings->current()?->settings();
+        $charged = null === $settings ? null : Ceilings::moneyOf($estimate, $settings);
+
+        if (null === $charged) {
+            $longest = FamilyDialect::canonicalOptions($options)[PlatformOptions::MAX_OUTPUT_TOKENS] ?? FamilyDialect::defaultOptions($route->family)[PlatformOptions::MAX_OUTPUT_TOKENS] ?? null;
+            $price = $route->tariff->at($call->startedAt);
+            $charged = \is_int($longest) && null !== $price ? $price->cost(new Usage(output: $longest)) : null;
+        }
+
+        if (null === $charged) {
+            $this->logger->warning('Un appel au modèle {model} a été coupé après son envoi sans estimation ni plafond d\'écriture : il est compté à zéro.', ['model' => $route->model]);
+        }
+
+        $this->close($call, Outcome::Interrupted, null, $failure, null, $charged);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private static function estimateOf(array $options): float|Money|null
+    {
+        $estimate = $options[self::ESTIMATE] ?? null;
+
+        return match (true) {
+            $estimate instanceof Money => $estimate,
+            \is_int($estimate), \is_float($estimate) => (float) $estimate,
+            default => null,
+        };
+    }
+
+    /**
      * @param array<mixed>|null $raw la réponse brute entière, ou ce qu'un flux en a relevé
      *
      * @return array{0: Money, 1: Money} ce que l'appel a coûté, dans la monnaie de sa facture puis dans celle des plafonds
      */
-    private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null): array
+    private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null, ?Money $charged = null): array
     {
         $route = $call->route;
         $usage = null === $reported || !$outcome->isBilled()
@@ -1101,7 +1206,9 @@ final readonly class Gateway
             $this->found->add($call->context->run, FamilyDialect::sources($route->family, $raw));
         }
 
-        if (null === $price) {
+        if (null !== $charged) {
+            $cost = $charged;
+        } elseif (null === $price) {
             $this->logger->warning('Aucun prix connu pour le modèle {model} à la date de l\'appel : il est compté à zéro.', ['model' => $route->model]);
             $cost = Money::zero($call->exchange->reference);
         } else {
