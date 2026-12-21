@@ -453,7 +453,8 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/');
         $line = $this->browser->getCrawler()->filter('[data-slot="rests"] [data-model="scripted-strong"]');
-        self::assertStringContainsString('scripted-strong mis de côté jusqu\'à '.$now->modify('+1 hour')->format('G \h i').' après 1 échec de suite', $line->text());
+        $until = $now->modify('+1 hour');
+        self::assertStringContainsString('scripted-strong mis de côté jusqu\'à '.$until->format($until->format('Y-m-d') === $now->format('Y-m-d') ? 'G \h i' : 'd/m à G \h i').' après 1 échec de suite', $line->text(), 'le jour se dit quand la pause finit le lendemain');
 
         $this->browser->request('GET', '/ia/reglages');
         self::assertStringContainsString('mis de côté', $this->browser->getCrawler()->filter('tr[data-preset="strong"]')->text(), 'le préréglage qui le nomme le dit');
