@@ -31,6 +31,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -38,6 +39,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -286,6 +288,22 @@ final class AdminPagesTest extends TestCase
             self::assertStringStartsWith('Détail : ', (string) $crawler->filter('[data-limit="'.$key.'"] button')->attr('aria-label'), 'sans crayon : '.$key);
             self::assertCount(0, $crawler->filter('dialog#synapse-limit-'.str_replace('_', '-', $key).' input'));
         }
+    }
+
+    public function testAGestureCountedByThePackageReadsInFrenchAndTheApplicationMayRenameIt(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['ceilings'] = ['gestures' => ['facts_person_changes' => ['max' => 5], 'leave_question' => ['max' => 2], 'Peut-être cocher une note' => ['max' => 3], 'look_up' => ['max' => 9]]];
+        $names = fn (): array => $this->browser->getCrawler()->filter('[data-limit^="gesture-"] .synapse-limit-name')->each(static fn ($node): string => trim($node->text()));
+
+        $this->boot(settings: $settings);
+        $this->browser->request('GET', '/ia/reglages/limites');
+        self::assertEqualsCanonicalizing(['Informations corrigées par l\'assistant', 'Questions laissées par l\'assistant', 'Peut-être cocher une note', 'Look up'], $names(), 'un nom qui est déjà une phrase reste tel quel');
+
+        $this->kernel->shutdown();
+        $this->boot(synapse: ['gesture_names' => ['facts_person_changes' => 'Ce que je sais de toi, corrigé', 'look_up' => 'Fiches ouvertes']], settings: $settings);
+        $this->browser->request('GET', '/ia/reglages/limites');
+        self::assertEqualsCanonicalizing(['Ce que je sais de toi, corrigé', 'Questions laissées par l\'assistant', 'Peut-être cocher une note', 'Fiches ouvertes'], $names());
     }
 
     public function testAGaugeTurnsOrangeThenRedAsItsLimitComesNear(): void
@@ -925,6 +943,24 @@ final class AdminPagesTest extends TestCase
         self::assertSame($first, $reviewed, 'les outils à revoir passent en tête');
     }
 
+    public function testAToolServedOnlyToTheMcpServerIsShownAsReservedToConnectedServices(): void
+    {
+        $this->boot(services: ['app.mcp_tools' => OwnMcpToolbox::class]);
+
+        $this->browser->request('GET', '/ia/outils');
+
+        $rows = $this->browser->getCrawler()->filter('details.app-accordion');
+        $row = static fn (string $name) => $rows->reduce(static fn ($row): bool => $name === $row->filter('summary code')->text());
+        self::assertCount(1, $row('undeclared'));
+        self::assertStringContainsString('réservée aux services reliés', $row('undeclared')->filter('summary')->text());
+        self::assertStringContainsString('décidée par le serveur MCP de l\'application', $row('undeclared')->text(), 'ses droits ne sont pas ceux de l\'assistant');
+        self::assertCount(1, $row('look_up'), 'un outil que l\'assistant a déjà ne se montre qu\'une fois');
+        self::assertStringNotContainsString('réservée aux services reliés', $row('look_up')->filter('summary')->text());
+
+        $offered = array_map(static fn ($tool): string => $tool->getName(), $this->service('test.toolbox', ToolboxInterface::class)->getTools());
+        self::assertNotContains('undeclared', $offered, 'se montrer n\'offre rien à l\'assistant');
+    }
+
     public function testTheToolsPageShowsWhereEachToolIsOfferedWhenTheApplicationPlacesThem(): void
     {
         $this->boot();
@@ -1223,10 +1259,11 @@ final class AdminPagesTest extends TestCase
      * @param array<string, mixed>        $synapse  le reste de la configuration du paquet
      * @param bool|class-string<TaskList> $tasks    vrai pour que l'application déclare ses tâches d'essai, ou la liste de ses tâches
      * @param array<string, mixed>|null   $settings les premiers réglages ; nuls, ceux de l'essai
+     * @param array<string, class-string> $services des services de l'application
      */
-    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool|string $tasks = false, ?array $settings = null): void
+    private function boot(?array $admin = null, array $traces = [], bool $debug = true, array $synapse = [], bool|string $tasks = false, ?array $settings = null, array $services = []): void
     {
-        $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug, withTasks: $tasks);
+        $this->kernel = new SynapseTestKernel(['admin' => $admin ?? ['role' => null], 'traces' => $traces] + $synapse, withChat: true, debug: $debug, withTasks: $tasks, services: $services);
         $this->kernel->boot();
 
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);

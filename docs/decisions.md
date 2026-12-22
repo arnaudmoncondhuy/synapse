@@ -709,6 +709,16 @@ Le détail de chaque règle est ce que fait le code aujourd'hui.
 | 22/12/2026 | L'application peut donner l'heure d'un passage ; les limites de dépense et de gestes gardent leur horloge. | `TwoStageWakerTest::testThePassHappensAtTheTimeTheApplicationGives` |
 | 22/12/2026 | Un mot gardé attend une heure ou un départ : avec les deux, il est retenu, et la raison le dit (0.27.1). | `TwoStageWakerTest::testAKeptWordWaitsForAnHourOrADepartureNeverBoth` |
 
+## Ce qui est prévu, et ce qui se montre (0.28)
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Un geste compté se lit en français** : le nom que l'application lui donne (`synapse.gesture_names`), sinon celui de l'action qui le porte, sinon celui du paquet ; un nom qui est déjà une phrase reste tel quel. | `AdminPagesTest::testAGestureCountedByThePackageReadsInFrenchAndTheApplicationMayRenameIt` |
+| 22/12/2026 | **Un outil servi au seul serveur MCP se voit dans l'onglet « Actions »**, marqué comme réservé aux services reliés ; se montrer ne l'offre pas à l'assistant. | `AdminPagesTest::testAToolServedOnlyToTheMcpServerIsShownAsReservedToConnectedServices` |
+| 22/12/2026 | **Ce qui va se passer seul pour une personne se lit en une liste** : son nom, sa prochaine heure, sa fréquence en français, et si elle peut l'arrêter. L'application y ajoute le sien par `PlannedSource`. | `UpcomingTest::testOneListTellsWhatWillHappenAloneByItsNextHourWithItsFrequencyAndWhetherItStops`, `BundleTest::testTheSourcesOfTheApplicationJoinWhatIsPlannedByTheirInterfaceAlone` |
+| 22/12/2026 | Ce qui n'arrivera plus n'est pas annoncé : une tâche arrêtée, un mot tombé ou dont la journée est finie, un mot gardé quand les réveils sont coupés. | `UpcomingTest::testWhatWillNotHappenAnyMoreIsNotPlanned`, `UpcomingTest::testAPersonWhoSwitchedTheWakesOffHasNoKeptWordPlanned` |
+| 22/12/2026 | Une personne ne voit et n'arrête que ce qui est à elle. | `UpcomingTest::testAPersonSeesAndStopsOnlyWhatIsTheirs` |
+
 ## Les tables
 
 | Date | Règle | Test |

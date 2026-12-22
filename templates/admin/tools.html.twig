@@ -19,12 +19,17 @@
             <p class="app-muted">{{ tools|length }} action{{ tools|length > 1 ? 's' : '' }}, toutes décrites assez pour que le modèle sache s'en servir.</p>
         {% endif %}
 
+        {% if tools|filter(tool => tool.mcp_only) is not empty %}
+            <p class="app-muted">« Réservée aux services reliés » : l'assistant ne la voit pas. Seuls les services qui se connectent au serveur MCP de l'application peuvent s'en servir.</p>
+        {% endif %}
+
         <div>
         {% for tool in tools %}
             <details class="app-accordion">
                 <summary><span class="app-row">
                     <strong>{{ tool.label }}</strong> <code class="app-muted">{{ tool.name }}</code>
                     {% if tool.tone %}<span class="app-badge" data-tone="{{ tool.tone }}">{{ tool.effect }}</span>{% else %}<span class="app-badge">{{ tool.effect }}</span>{% endif %}
+                    {% if tool.mcp_only %}<span class="app-badge" data-tone="info">réservée aux services reliés</span>{% endif %}
                     {% if tool.confirmed %}<span class="app-badge">demande confirmation</span>{% endif %}
                     {% if tool.alerts is not empty %}<span class="app-badge" data-tone="warning">à revoir</span>{% endif %}
                     {% if tool.switched_off %}<span class="app-badge" data-tone="danger">désactivée</span>{% endif %}

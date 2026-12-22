@@ -107,8 +107,9 @@ final readonly class AdminScreen
     ];
 
     /**
-     * @param class-string<Purpose> $purposes
-     * @param array<string, string> $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
+     * @param class-string<Purpose>      $purposes
+     * @param array<string, string>      $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
+     * @param iterable<ToolboxInterface> $mcpToolboxes    les boîtes que l'application ne sert qu'à son serveur MCP
      */
     public function __construct(
         private CallLog $log,
@@ -129,6 +130,7 @@ final readonly class AdminScreen
         private ?ModelRests $rests = null,
         private ?GestureQuota $quota = null,
         private ?LimitCards $limits = null,
+        private iterable $mcpToolboxes = [],
     ) {
     }
 
@@ -502,84 +504,118 @@ final readonly class AdminScreen
 
     /**
      * Les outils que l'application propose au modèle, tels qu'il les voit : leur description, leurs
-     * paramètres et le droit qu'ils demandent, avec ce qui risque de l'égarer.
+     * paramètres et le droit qu'ils demandent, avec ce qui risque de l'égarer. Ceux que
+     * l'application ne sert qu'à son serveur MCP y sont, et le disent (`mcp_only`).
      *
      * @return list<array<string, mixed>>
      */
     public function tools(): array
     {
-        if (null === $this->toolbox) {
-            return [];
-        }
-
-        $tools = array_map(function (Tool $tool): array {
-            $class = $tool->getReference()->getClass();
-            $parameters = $tool->getParameters() ?? [];
-            /** @var array<string, array<string, mixed>> $properties */
-            $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
-            /** @var list<string> $required */
-            $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
-            $permission = $this->toolPermissions[$tool->getName()] ?? self::permissionOf($class);
-            $permission = ToolPermission::ANYONE === $permission ? null : $permission;
-            $rows = [];
-            $alerts = [];
-
-            foreach ($properties as $name => $property) {
-                $description = \is_string($property['description'] ?? null) ? trim($property['description']) : '';
-                $rows[] = [
-                    'name' => $name,
-                    'type' => \is_string($property['type'] ?? null) ? $property['type'] : (\is_array($property['type'] ?? null) ? implode(' ou ', $property['type']) : '—'),
-                    'values' => \is_array($property['enum'] ?? null) ? implode(', ', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $property['enum'])) : null,
-                    'required' => \in_array($name, $required, true),
-                    'default' => \array_key_exists('default', $property) ? json_encode($property['default'], \JSON_UNESCAPED_UNICODE) : null,
-                    'description' => $description,
-                ];
-
-                if ('' === $description) {
-                    $alerts[] = \sprintf('Le paramètre « %s » n\'a pas de description : le modèle devine ce qu\'il attend.', $name);
-                }
-            }
-
-            if (mb_strlen(trim($tool->getDescription())) < self::THIN_DESCRIPTION) {
-                $alerts[] = 'Sa description est trop maigre pour que le modèle sache quand s\'en servir.';
-            }
-
-            $hints = $tool->getEffectHints();
-
-            if (true === $hints->destructiveHint && true !== $hints->readOnlyHint && null === $permission) {
-                $alerts[] = 'Il peut détruire, et aucun droit ne le garde.';
-            }
-
-            return [
-                'name' => $tool->getName(),
-                'label' => self::toolLabel($tool),
-                'description' => $tool->getDescription(),
-                'class' => $class.'::'.$tool->getReference()->getMethod(),
-                'permission' => $permission,
-                'allowed' => $this->access?->allows($tool->getName(), $class),
-                'effect' => match (true) {
-                    true === $hints->readOnlyHint => 'lit seulement',
-                    true === $hints->destructiveHint => 'peut détruire',
-                    false === $hints->destructiveHint => 'écrit',
-                    default => 'effet inconnu',
-                },
-                'tone' => match (true) {
-                    true === $hints->readOnlyHint => 'success',
-                    true === $hints->destructiveHint => 'danger',
-                    false === $hints->destructiveHint => 'info',
-                    default => null,
-                },
-                'confirmed' => is_subclass_of($class, Gesture::class),
-                'feature' => is_subclass_of($class, NeedsFeature::class) ? $class::feature()->label() : null,
-                'switched_off' => false === $this->features?->toolOn($tool->getName()) || (is_subclass_of($class, NeedsFeature::class) && FeatureMode::Off === $this->features?->modeOf($class::feature())),
-                'parameters' => $rows,
-                'alerts' => $alerts,
-            ];
-        }, $this->toolbox->getTools());
+        $offered = $this->toolbox?->getTools() ?? [];
+        $tools = [
+            ...array_map(fn (Tool $tool): array => $this->toolRow($tool), $offered),
+            ...array_map(fn (Tool $tool): array => $this->toolRow($tool, true), $this->mcpOnlyTools(array_map(static fn (Tool $tool): string => $tool->getName(), array_values($offered)))),
+        ];
 
         usort($tools, static fn (array $a, array $b): int => [[] === $a['alerts'], $a['label']] <=> [[] === $b['alerts'], $b['label']]);
 
         return $tools;
+    }
+
+    /**
+     * Les outils des boîtes réservées au serveur MCP, sans ceux que l'assistant a déjà sous le même
+     * nom : la même action ne se montre qu'une fois.
+     *
+     * @param list<string> $known
+     *
+     * @return list<Tool>
+     */
+    private function mcpOnlyTools(array $known): array
+    {
+        $tools = [];
+
+        foreach ($this->mcpToolboxes as $toolbox) {
+            foreach ($toolbox->getTools() as $tool) {
+                if (!\in_array($tool->getName(), $known, true)) {
+                    $known[] = $tool->getName();
+                    $tools[] = $tool;
+                }
+            }
+        }
+
+        return $tools;
+    }
+
+    /**
+     * @param bool $mcpOnly vrai pour un outil que seul le serveur MCP de l'application sert : ses droits se décident là-bas
+     *
+     * @return array<string, mixed>
+     */
+    private function toolRow(Tool $tool, bool $mcpOnly = false): array
+    {
+        $class = $tool->getReference()->getClass();
+        $parameters = $tool->getParameters() ?? [];
+        /** @var array<string, array<string, mixed>> $properties */
+        $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
+        /** @var list<string> $required */
+        $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
+        $permission = $this->toolPermissions[$tool->getName()] ?? self::permissionOf($class);
+        $permission = ToolPermission::ANYONE === $permission ? null : $permission;
+        $rows = [];
+        $alerts = [];
+
+        foreach ($properties as $name => $property) {
+            $description = \is_string($property['description'] ?? null) ? trim($property['description']) : '';
+            $rows[] = [
+                'name' => $name,
+                'type' => \is_string($property['type'] ?? null) ? $property['type'] : (\is_array($property['type'] ?? null) ? implode(' ou ', $property['type']) : '—'),
+                'values' => \is_array($property['enum'] ?? null) ? implode(', ', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $property['enum'])) : null,
+                'required' => \in_array($name, $required, true),
+                'default' => \array_key_exists('default', $property) ? json_encode($property['default'], \JSON_UNESCAPED_UNICODE) : null,
+                'description' => $description,
+            ];
+
+            if ('' === $description) {
+                $alerts[] = \sprintf('Le paramètre « %s » n\'a pas de description : le modèle devine ce qu\'il attend.', $name);
+            }
+        }
+
+        if (mb_strlen(trim($tool->getDescription())) < self::THIN_DESCRIPTION) {
+            $alerts[] = 'Sa description est trop maigre pour que le modèle sache quand s\'en servir.';
+        }
+
+        $hints = $tool->getEffectHints();
+
+        if (true === $hints->destructiveHint && true !== $hints->readOnlyHint && null === $permission && !$mcpOnly) {
+            $alerts[] = 'Il peut détruire, et aucun droit ne le garde.';
+        }
+
+        return [
+            'name' => $tool->getName(),
+            'label' => self::toolLabel($tool),
+            'description' => $tool->getDescription(),
+            'class' => $class.'::'.$tool->getReference()->getMethod(),
+            'permission' => $permission,
+            'allowed' => $mcpOnly ? null : $this->access?->allows($tool->getName(), $class),
+            'effect' => match (true) {
+                true === $hints->readOnlyHint => 'lit seulement',
+                true === $hints->destructiveHint => 'peut détruire',
+                false === $hints->destructiveHint => 'écrit',
+                default => 'effet inconnu',
+            },
+            'tone' => match (true) {
+                true === $hints->readOnlyHint => 'success',
+                true === $hints->destructiveHint => 'danger',
+                false === $hints->destructiveHint => 'info',
+                default => null,
+            },
+            'confirmed' => is_subclass_of($class, Gesture::class),
+            'feature' => is_subclass_of($class, NeedsFeature::class) ? $class::feature()->label() : null,
+            'switched_off' => false === $this->features?->toolOn($tool->getName()) || (is_subclass_of($class, NeedsFeature::class) && FeatureMode::Off === $this->features?->modeOf($class::feature())),
+            'mcp_only' => $mcpOnly,
+            'parameters' => $rows,
+            'alerts' => $alerts,
+        ];
     }
 
     /**

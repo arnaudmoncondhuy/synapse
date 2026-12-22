@@ -63,9 +63,11 @@ use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Planned;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Role;
+use ArnaudMoncondhuy\Synapse\Schedule\Upcoming;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -79,6 +81,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlannedReminders;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
@@ -123,6 +126,16 @@ final class BundleTest extends TestCase
     {
         $this->kernel?->shutdown();
         new Filesystem()->remove(sys_get_temp_dir().'/synapse-test');
+    }
+
+    public function testTheSourcesOfTheApplicationJoinWhatIsPlannedByTheirInterfaceAlone(): void
+    {
+        $this->boot(new SynapseTestKernel(withClock: true, services: ['app.reminders' => PlannedReminders::class]));
+        $upcoming = $this->kernel->getContainer()->get(Upcoming::class);
+        self::assertInstanceOf(Upcoming::class, $upcoming);
+
+        self::assertSame(['Le dentiste', 'La veille du colis'], array_map(static fn (Planned $one): string => $one->title, $upcoming->of('anne')));
+        self::assertSame([], $upcoming->of('paul'));
     }
 
     public function testTheTablesAreDescribedToDoctrineAndPassItsValidation(): void

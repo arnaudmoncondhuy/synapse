@@ -394,6 +394,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    La 0.27.1 ne change aucune table : un mot gardé qui donne à la fois une heure (`at`) et un départ
    (`leaving`) est retenu, avec sa raison ; l'heure l'emportait sans le dire.
 
+   La 0.28 ne change aucune table. Les gestes comptés par le paquet se lisent en français sur la page
+   « Limites », et `synapse.gesture_names` les renomme. L'onglet « Actions » montre les outils que
+   l'application ne sert qu'à son serveur MCP, quand leur boîte porte l'étiquette
+   `synapse.mcp_toolbox`. `Schedule\Upcoming` rend ce qui est prévu pour une personne, et
+   `PlannedSource` y ajoute ce que l'application prévoit.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -693,7 +699,9 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
   l'assistant de ce nom se refuse au-delà, et le modèle l'apprend. Un geste que l'application fait
   sans l'assistant passe par le service `GestureQuota` : `allows($nom, $compte)` avant,
   `record($nom, $compte)` après, ou `take($nom, $compte)` pour les deux ; `count()` et `left()`
-  disent où il en est.
+  disent où il en est. La page « Limites » montre l'action qui porte ce nom, sinon le nom lui-même ;
+  `synapse.gesture_names` (`facts_person_changes: Ce que je sais de toi, corrigé`) passe avant, y
+  compris pour les gestes que le paquet compte seul (`facts_person_changes`, `leave_question`).
 - **Lire la dépense.** `Ceilings::spentToday(?$purpose, ?$account)` rend ce qui est dépensé
   aujourd'hui, en tout, par usage, par personne ou les deux ; `CallLog::breakdown()` regroupe par
   jour, usage, compte ou modèle. Un appel que la porte ne voit pas peut s'écrire par
@@ -1954,6 +1962,29 @@ avant de partir : elle ne part jamais en double. Une tâche prise puis interromp
 repart pas — une fois de moins plutôt qu'une fois de trop. Les passages manqués pendant un arrêt ne
 se rattrapent pas un à un : un seul passage, puis la grille reprend.
 
+### Ce qui est prévu pour une personne
+
+`Schedule\Upcoming` (service public) rend tout ce qui va se passer seul pour un compte, en une
+liste : les tâches posées et les mots gardés du paquet, et ce que l'application annonce.
+
+```php
+foreach ($upcoming->of($compte) as $prevu) {   // list<Planned>, le plus proche d'abord
+    $prevu->title;      // son nom
+    $prevu->at;         // sa prochaine heure, ou nul ; $timing->moment($prevu->at, $now) la dit en mots
+    $prevu->frequency;  // « chaque jour », « tous les 3 jours », ou nul pour une seule fois
+    $prevu->leaving;    // la clé du lieu dont le départ le déclenche, ou nul
+    $prevu->stoppable;  // si la personne peut l'arrêter
+}
+
+$upcoming->stop($compte, $prevu->source, $prevu->id);   // faux quand rien n'a été arrêté
+```
+
+L'application y ajoute ses rappels, ses veilles ou ses réveils par un service qui implémente
+`PlannedSource` (`name`, `planned`, `stop`) ; l'interface suffit. `Trigger::inWords('P3D')` et
+`Timing::describe()` écrivent une fréquence en français. Un mot gardé n'y est pas quand la personne
+a coupé les réveils, ni une fois sa journée finie. Une source qui échoue fait échouer la liste : une
+liste incomplète ne se donne pas pour complète.
+
 ## Ce que l'application appelle elle-même
 
 Six pièces que l'application branche là où elle en a besoin, hors de la discussion.
@@ -2337,6 +2368,18 @@ synapse_admin:
 
 Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body` : les pages y
 posent leur titre, leur petite feuille de style et leur contenu.
+
+**Les outils réservés au serveur MCP.** Une application qui sert à son serveur MCP une boîte
+d'outils à part la montre dans l'onglet « Actions » en l'étiquetant ; ses outils y sont marqués
+« réservée aux services reliés », et rien n'est offert de plus à l'assistant. Un outil que
+l'assistant a déjà sous le même nom n'y paraît qu'une fois.
+
+```yaml
+services:
+    app.connector.toolbox:
+        class: Symfony\AI\Agent\Toolbox\Toolbox
+        tags: ['synapse.mcp_toolbox']
+```
 
 **Les onglets de l'application.** Une application ajoute ses propres pages au suivi, en onglets
 placés après ceux du paquet, chacun nommé et menant à une de ses routes, sans paramètres :

@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
+use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
+use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
@@ -34,8 +36,15 @@ final readonly class LimitCards
 
     public const int DANGER = 90;
 
+    /** Le nom des gestes que le paquet compte lui-même, sans qu'une action de l'assistant le porte. */
+    public const array GESTURES = [
+        RevisionBounds::PERSON_CHANGES => 'Informations corrigées par l\'assistant',
+        QuestionQueue::GESTURE => 'Questions laissées par l\'assistant',
+    ];
+
     /**
      * @param class-string<Purpose> $purposes
+     * @param array<string, string> $gestureNames le nom que l'application donne à un geste, par son nom compté
      */
     public function __construct(
         private SettingsStore $store,
@@ -46,6 +55,7 @@ final readonly class LimitCards
         private PurposeNames $names = new PurposeNames(),
         private ?ToolboxInterface $toolbox = null,
         private Timing $timing = new Timing(),
+        private array $gestureNames = [],
     ) {
     }
 
@@ -306,16 +316,28 @@ final readonly class LimitCards
         return [] === $names ? 'aucune tâche' : implode(', ', $names);
     }
 
+    /**
+     * Le nom lisible d'un geste compté : celui que l'application lui donne, sinon celui de l'action
+     * qui le porte, sinon celui du paquet. Un nom qui est déjà une phrase se montre tel quel.
+     */
     private function gestureName(string $gesture): string
     {
+        if (isset($this->gestureNames[$gesture])) {
+            return $this->gestureNames[$gesture];
+        }
+
         foreach ($this->toolbox?->getTools() ?? [] as $tool) {
             if ($tool->getName() === $gesture) {
                 $class = $tool->getReference()->getClass();
 
-                return is_subclass_of($class, Labeled::class) ? $class::label() : ucfirst(str_replace(['_', '-'], ' ', $gesture));
+                if (is_subclass_of($class, Labeled::class)) {
+                    return $class::label();
+                }
+
+                break;
             }
         }
 
-        return ucfirst(str_replace(['_', '-'], ' ', $gesture));
+        return self::GESTURES[$gesture] ?? (str_contains($gesture, ' ') ? $gesture : ucfirst(str_replace(['_', '-'], ' ', $gesture)));
     }
 }

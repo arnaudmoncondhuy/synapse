@@ -286,7 +286,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.memory_index', MemoryIndex::class)->public();
 
         foreach ($this->services as $id => $class) {
-            $services->set($id, $class)->public();
+            $services->set($id, $class)->autoconfigure()->public();
         }
 
         foreach ($this->aliases as $id => $target) {

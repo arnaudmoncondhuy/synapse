@@ -118,8 +118,11 @@ use ArnaudMoncondhuy\Synapse\Memory\MemoryIndex;
 use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
 use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
 use ArnaudMoncondhuy\Synapse\Schedule\DueTasks;
+use ArnaudMoncondhuy\Synapse\Schedule\PlannedTasks;
+use ArnaudMoncondhuy\Synapse\Schedule\PlannedWords;
 use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
+use ArnaudMoncondhuy\Synapse\Schedule\Upcoming;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
@@ -203,6 +206,11 @@ final class SynapseBundle extends AbstractBundle
 
     public const string TRIAL_CALL_TAG = 'synapse.trial_call';
 
+    public const string PLANNED_TAG = 'synapse.planned_source';
+
+    /** À poser sur une boîte d'outils que l'application ne sert qu'à son serveur MCP. */
+    public const string MCP_TOOLBOX_TAG = 'synapse.mcp_toolbox';
+
     protected string $extensionAlias = 'synapse';
 
     public function configure(DefinitionConfigurator $definition): void
@@ -253,6 +261,12 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('gestures')
                     ->info('Le service où se comptent les gestes que les réglages bornent par personne (ceilings.gestures). Par défaut, la table du paquet.')
                     ->defaultValue('synapse.gestures.doctrine')
+                ->end()
+                ->arrayNode('gesture_names')
+                    ->info('Le nom lisible des gestes comptés (ceilings.gestures), par leur nom : « facts_person_changes: Ce que je sais de toi, corrigé ». Il passe avant celui de l\'action et celui du paquet.')
+                    ->useAttributeAsKey('name')
+                    ->normalizeKeys(false)
+                    ->scalarPrototype()->cannotBeEmpty()->end()
                 ->end()
                 ->scalarNode('referenced_files')
                     ->info('Le service de l\'application qui laisse citer ses fichiers dans une discussion (ReferencedFiles) : le fichier reste chez elle, et elle le rouvre à chaque réponse. Aucun par défaut.')
@@ -703,7 +717,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -854,7 +868,7 @@ final class SynapseBundle extends AbstractBundle
         }
 
         $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
-        $this->loadAdmin($config['admin'], $config['purposes'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
+        $this->loadAdmin($config['admin'], $config['purposes'], $config['gesture_names'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
 
         $services->set('synapse.command.declaration_check', CheckDeclarationCommand::class)
             ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox.local')->nullOnInvalid()])
@@ -955,6 +969,7 @@ final class SynapseBundle extends AbstractBundle
         $container->registerForAutoconfiguration(TaskRunner::class)->addTag(self::TASK_RUNNER_TAG);
         $container->registerForAutoconfiguration(TaskShowcase::class)->addTag(self::TASK_SHOWCASE_TAG);
         $container->registerForAutoconfiguration(TaskDelivery::class)->addTag(self::TASK_DELIVERY_TAG);
+        $container->registerForAutoconfiguration(PlannedSource::class)->addTag(self::PLANNED_TAG);
         $container->registerForAutoconfiguration(TrialCall::class)->addTag(self::TRIAL_CALL_TAG);
         $container->addCompilerPass(new RefuseDelegateWithoutHelpersPass(self::HELPER_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
@@ -1199,6 +1214,16 @@ final class SynapseBundle extends AbstractBundle
                 service(ActsForAccount::class)->nullOnInvalid(),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set('synapse.planned.tasks', PlannedTasks::class)
+            ->args([service(ScheduledTasks::class)])
+            ->tag(self::PLANNED_TAG);
+        $services->set('synapse.planned.words', PlannedWords::class)
+            ->args([service(KeptWords::class), service(Features::class)])
+            ->tag(self::PLANNED_TAG);
+        $services->set(Upcoming::class)
+            ->public()
+            ->args([tagged_iterator(self::PLANNED_TAG), $clock]);
 
         $services->set('synapse.command.tasks_run', RunTasksCommand::class)
             ->args([service(DueTasks::class), '%kernel.cache_dir%/synapse_tasks.lock'])
@@ -1704,10 +1729,11 @@ final class SynapseBundle extends AbstractBundle
      * Les pages de suivi, quand l'application a de quoi les rendre.
      *
      * @param array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>} $admin
+     * @param array<string, string>                                                                 $gestureNames
      * @param array<string, string>                                                                 $toolPermissions
      * @param bool                                                                                  $scheduling      vrai quand l'assistant peut poser des tâches
      */
-    private function loadAdmin(array $admin, string $purposes, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $scheduling = false): void
+    private function loadAdmin(array $admin, string $purposes, array $gestureNames, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $scheduling = false): void
     {
         if (!class_exists(Environment::class) || !interface_exists(CsrfTokenManagerInterface::class) || !interface_exists(UrlGeneratorInterface::class)) {
             return;
@@ -1736,9 +1762,10 @@ final class SynapseBundle extends AbstractBundle
                 service(ModelRests::class),
                 service(GestureQuota::class),
                 service(LimitCards::class),
+                tagged_iterator(self::MCP_TOOLBOX_TAG),
             ]);
         $services->set(LimitCards::class)
-            ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class)]);
+            ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
         $services->set(AdminController::class)

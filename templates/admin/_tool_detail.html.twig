@@ -9,9 +9,9 @@
     <pre class="synapse-code">{{ tool.description }}</pre>
 </div>
 <dl class="app-dl">
-    <dt>Réglage</dt><dd>{% if tool.feature %}commandée par la fonction « {{ tool.feature }} »{% else %}réglée une à une{% endif %}{% if tool.switched_off %} : <strong>désactivée</strong>, l'assistant ne la voit pas{% endif %}{% if not in_settings|default(false) %} · <a href="{{ path('synapse_admin_features') }}">régler dans les fonctions</a>{% endif %}</dd>
+    <dt>Réglage</dt><dd>{% if tool.mcp_only %}servie seulement aux services reliés, par le serveur MCP de l'application{% elseif tool.feature %}commandée par la fonction « {{ tool.feature }} »{% else %}réglée une à une{% endif %}{% if tool.switched_off %} : <strong>désactivée</strong>, {{ tool.mcp_only ? 'elle n\'est plus servie' : 'l\'assistant ne la voit pas' }}{% endif %}{% if not in_settings|default(false) and not tool.mcp_only %} · <a href="{{ path('synapse_admin_features') }}">régler dans les fonctions</a>{% endif %}</dd>
     <dt>Son effet</dt><dd>{{ tool.tone ? tool.effect : 'l\'action ne dit pas s\'il lit, écrit ou détruit' }}{% if tool.confirmed %}, et la personne confirme chaque geste avant qu'il parte{% endif %}</dd>
-    <dt>Autorisation requise</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% else %}aucun : ouvert à toute personne qui parle à l'assistant{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
+    <dt>Autorisation requise</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% elseif tool.mcp_only %}décidée par le serveur MCP de l'application{% else %}aucun : ouvert à toute personne qui parle à l'assistant{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
     <dt>Détail technique</dt><dd><code>{{ tool.class }}</code></dd>
 </dl>
 {% if tool.parameters is not empty %}
