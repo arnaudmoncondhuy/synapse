@@ -23,6 +23,7 @@ final readonly class WakeRules
      * @param int               $stepTokens   ce qu'une étape de la réflexion envoie au moins, pour l'estimer avant l'appel
      * @param int               $thinkTokens  ce que la réflexion entière envoie au plus, pour l'estimer avant de la commencer
      * @param int               $maxTokens    ce que le modèle écrit au plus à chaque appel, hors la réflexion d'un modèle qui réfléchit toujours
+     * @param int|null          $stepOutput   ce qu'un appel écrit d'ordinaire au plus, réflexion comprise, pour l'estimer avant l'appel ; nul : tout ce qu'il a le droit d'écrire. Le plafond d'écriture envoyé au modèle n'en dépend pas
      */
     public function __construct(
         public int $gap = 20,
@@ -37,6 +38,7 @@ final readonly class WakeRules
         public int $stepTokens = 15000,
         public int $thinkTokens = 40000,
         public int $maxTokens = 4000,
+        public ?int $stepOutput = null,
     ) {
         foreach (['gap' => $gap, 'words' => $words, 'waiting' => $waiting, 'reads' => $reads, 'handCalls' => $handCalls] as $name => $value) {
             if ($value < 0) {
@@ -44,7 +46,7 @@ final readonly class WakeRules
             }
         }
 
-        foreach (['leadLength' => $leadLength, 'textLength' => $textLength, 'triageTokens' => $triageTokens, 'stepTokens' => $stepTokens, 'thinkTokens' => $thinkTokens, 'maxTokens' => $maxTokens] as $name => $value) {
+        foreach (['leadLength' => $leadLength, 'textLength' => $textLength, 'triageTokens' => $triageTokens, 'stepTokens' => $stepTokens, 'thinkTokens' => $thinkTokens, 'maxTokens' => $maxTokens, 'stepOutput' => $stepOutput ?? 1] as $name => $value) {
             if ($value < 1) {
                 throw new \InvalidArgumentException(\sprintf('La borne « %s » d\'un réveil compte au moins 1.', $name));
             }

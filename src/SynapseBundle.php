@@ -920,6 +920,7 @@ final class SynapseBundle extends AbstractBundle
                 service(ToolChoices::class),
                 service(ActsForAccount::class)->nullOnInvalid(),
                 service('logger')->nullOnInvalid(),
+                service(CallLog::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 

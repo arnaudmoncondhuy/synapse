@@ -17,7 +17,10 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CallGroup;
+use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CallTally;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -62,6 +65,7 @@ use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Reliability;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -510,6 +514,19 @@ final class BundleTest extends TestCase
         $kept = $this->service('test.conversations', Conversations::class);
         self::assertSame(['Bonjour'], array_map(static fn (Conversation $found): string => $found->title, $kept->latest('compte-1', 'devis:12')));
         self::assertSame([MessageRole::User, MessageRole::Assistant], array_map(static fn (ConversationMessage $message): MessageRole => $message->role, $chat->messages($thread)));
+    }
+
+    public function testTheCallsOfOneStageAreAddedUpByAnswerInTheDatabase(): void
+    {
+        $this->boot();
+        $log = $this->service('test.call_log', CallLog::class);
+        $at = new \DateTimeImmutable('2026-12-21 10:00:00');
+
+        foreach ([['r1', 'triage', 5], ['r1', 'thinking', 30], ['r1', 'thinking', 40], ['r2', 'thinking', 90], ['r3', 'triage', 500], [null, 'thinking', 900]] as [$run, $stage, $micros]) {
+            $log->record(new CallRecord(Uuid::v7()->toRfc4122(), 'watch', Role::Strong, 'm', null, $at, 10, Outcome::Answered, 1, 0, 0, 1, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, 'anne', null, $run, $stage));
+        }
+
+        self::assertSame(['r2' => 90, 'r1' => 70], array_column(array_map(static fn (CallGroup $group): array => [$group->key, $group->spent->micros], $log->breakdown(new CallQuery(stage: 'thinking'), CallGrouping::Run)), 1, 0), 'la réponse la plus chère d\'abord');
     }
 
     public function testAnAttachmentIsKeptApartFromItsMessageAndComesBackWholeForTheModel(): void

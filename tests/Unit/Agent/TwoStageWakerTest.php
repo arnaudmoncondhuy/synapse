@@ -10,6 +10,8 @@ use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
 use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\CallRecord;
+use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureChoice;
@@ -20,6 +22,8 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Initiative;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
+use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
@@ -46,14 +50,18 @@ use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ThinkingResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Les réveils à deux étages : le premier tri léger, la réflexion bornée et son geste, les gardes du
@@ -283,6 +291,163 @@ final class TwoStageWakerTest extends TestCase
         self::assertFalse($passes[0]->looked());
         self::assertSame([], $waker->run(), 'une fois par jour');
         self::assertSame([], $this->client->getCalls());
+    }
+
+    public function testWhatAStepUsuallyWritesChangesTheEstimatesAndNeverTheWritingLimit(): void
+    {
+        $limited = ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.05]]]];
+        $script = static fn (): array => [self::triage(true, 'Un mail.'), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])];
+
+        self::assertSame(InitiativeOutcome::Braked, $this->waker(self::wake(), $script(), $limited)->run()[0]->outcome, 'au pire (0,08), la réflexion ne tient pas sous 0,05');
+
+        $this->clock->modify('+30 minutes');
+        $wake = self::wake(rules: new WakeRules(stepOutput: 500));
+        $wake->lines = ['Un autre mail.'];
+        self::assertSame(InitiativeOutcome::Silent, $this->waker($wake, $script(), $limited)->run()[0]->outcome, 'estimée à ce qu\'elle écrit d\'ordinaire (0,045), elle part');
+        self::assertSame([4000, 4000], array_map(static fn (array $call): mixed => $call['options'][PlatformOptions::MAX_OUTPUT_TOKENS] ?? null, $this->client->getCalls()));
+
+        $this->clock->modify('+30 minutes');
+        $wake = self::wake(rules: new WakeRules(stepOutput: 90000));
+        $wake->lines = ['Encore un mail.'];
+        self::assertSame(InitiativeOutcome::Silent, $this->waker($wake, $script(), ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.09]]]])->run()[0]->outcome, 'jamais plus que ce qu\'elle a le droit d\'écrire');
+
+        $this->expectException(\InvalidArgumentException::class);
+        new WakeRules(stepOutput: 0);
+    }
+
+    public function testAReflectionIsEstimatedFromTheCostliestOfTheLastSevenDaysAtLeastAStepAndAtMostTheWorst(): void
+    {
+        $leaves = function (float $ceiling): bool {
+            $this->clock->modify('+30 minutes');
+            $wake = self::wake();
+            $wake->lines = [$this->clock->now()->format('H:i')];
+            $pass = $this->waker($wake, [self::triage(true, 'Un mail.'), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => $ceiling]]]])->run()[0];
+
+            return InitiativeOutcome::Silent === $pass->outcome;
+        };
+
+        self::assertFalse($leaves(0.07), 'sans réflexion connue, le pire (0,08)');
+
+        $this->thought(0.06, wake: 'autre');
+        $this->thought(0.06, account: 'bruno');
+        $this->thought(0.06, days: 8);
+        $this->thought(0.06, stage: TwoStageWake::TRIAGE);
+        self::assertFalse($leaves(0.07), 'ni celle d\'un autre réveil, d\'une autre personne ou d\'il y a huit jours, ni un tri');
+
+        $this->thought(0.001);
+        self::assertFalse($leaves(0.052), 'au moins une étape (0,055)');
+        self::assertTrue($leaves(0.058));
+
+        $this->thought(0.03, 0.035);
+        self::assertFalse($leaves(0.062), 'tous les appels de la plus chère (0,065)');
+        self::assertTrue($leaves(0.07));
+
+        $this->thought(0.5);
+        self::assertFalse($leaves(0.078));
+        self::assertTrue($leaves(0.082), 'au plus le pire (0,08)');
+    }
+
+    public function testTheToolsOfAReflectionStayTheSameToItsEndSoThatItsThoughtsGoBackToTheModel(): void
+    {
+        $wake = self::wake(rules: new WakeRules(reads: 1, handCalls: 1));
+        $wake->hands = [$hand = new TestHand()];
+        $thinks = static fn (string $thought, ToolCall $call): MultiPartResult => new MultiPartResult([new ThinkingResult($thought, 'signature-'.$thought), new ToolCallResult([$call])]);
+        $claude = ['models' => ['m' => ['model' => 'claude-opus-5-6', 'platform' => 'mock', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]]];
+        $this->waker($wake, [
+            self::triage(true, 'Des notes.'),
+            $thinks('réflexion une', new ToolCall('c1', 'write_note', ['text' => 'un'])),
+            $thinks('réflexion deux', new ToolCall('c2', 'write_note', ['text' => 'deux'])),
+            $thinks('réflexion trois', new ToolCall('c3', 'read_inbox', [])),
+            self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.']),
+        ], $claude)->run();
+
+        $tools = array_map(static fn (array $call): string => serialize($call['options']['tools'] ?? null), \array_slice($this->client->getCalls(), 1));
+        self::assertCount(4, $tools);
+        self::assertCount(1, array_unique($tools), 'une main qui a épuisé ses appels et la dernière étape n\'y changent rien');
+        self::assertSame(1, $hand->made());
+        self::assertStringContainsString(TwoStageWaker::HAND_SPENT, self::sent($this->client, 3));
+
+        $last = serialize($this->client->getCalls()[4]);
+
+        foreach (['réflexion une', 'réflexion deux', 'réflexion trois'] as $thought) {
+            self::assertTrue(str_contains($last, $thought), $thought.' repart au modèle');
+        }
+
+        self::assertStringContainsString(TwoStageWaker::LAST_CALL, $last);
+    }
+
+    public function testOnceToldToDecideTheModelHasTwoCallsAndNothingOpensAnyMore(): void
+    {
+        $wake = self::wake(rules: new WakeRules(reads: 1));
+        $wake->hands = [$hand = new TestHand()];
+        $read = static fn (): ToolCallResult => new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
+        $write = new ToolCall('c-note', 'write_note', ['text' => 'un']);
+
+        $pass = $this->waker($wake, [self::triage(true, 'Un mail.'), $read(), $read(), new ToolCallResult([$write])])->run()[0];
+
+        self::assertSame(TwoStageWaker::UNDECIDED, $pass->reason);
+        self::assertCount(4, $this->client->getCalls(), 'le tri, la lecture, puis deux appels pour décider');
+        self::assertSame([1, 0], [$this->inbox->read, $hand->made()], 'ni lecture ni geste de plus');
+
+        $this->clock->modify('+30 minutes');
+        $wake->lines = ['Un autre mail.'];
+        $wake->hands = [$hand = new TestHand()];
+        $this->waker($wake, [self::triage(true, 'Une note.'), new ToolCallResult([new ToolCall('c-lit', 'look_up', [])]), new ToolCallResult([$write, new ToolCall('c-fin', 'decide', ['gesture' => 'nothing', 'text' => '', 'why' => 'Noté.'])])])->run();
+        self::assertSame(1, $hand->made(), 'un geste demandé avec la décision ne se perd pas');
+    }
+
+    public function testAReflectionThatNoLongerFitsUnderTheCeilingIsToldToDecide(): void
+    {
+        $read = new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
+        $read->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 30000, completionTokens: 0));
+        $pass = $this->waker(self::wake(), [self::triage(true, 'Un mail.'), $read, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.11]], 'urgent' => 0.02]])->run()[0];
+
+        self::assertSame('Rien.', $pass->reason);
+        self::assertStringContainsString(TwoStageWaker::LAST_CALL, serialize($this->client->getCalls()[2]), 'une étape ordinaire de plus (0,07) prendrait sur ce qui est gardé pour l\'urgent');
+    }
+
+    public function testThePassHappensAtTheTimeTheApplicationGives(): void
+    {
+        $wake = self::wake(rules: new WakeRules(words: 1));
+        $moment = new WakeMoment('arrival', 'tu viens d\'arriver');
+        $at = new \DateTimeImmutable('2026-12-20 15:00:00', new \DateTimeZone('Europe/Paris'));
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Un.'), self::decide(['gesture' => 'keep', 'text' => 'Le badge.', 'why' => 'À rendre.', 'at' => '17:00']),
+            self::triage(true, 'Deux.'), self::decide(['gesture' => 'say', 'text' => 'Le colis.', 'why' => 'Il attend.']),
+            self::triage(true, 'Trois.'), self::decide(['gesture' => 'keep', 'text' => 'Le dossier.', 'why' => 'Demain.', 'leaving' => 'Travail']),
+        ]);
+
+        $pass = $waker->wake('veille', 'anne', $moment, now: $at);
+        self::assertSame(InitiativeOutcome::Kept, $pass?->outcome);
+        self::assertSame('2026-12-20 14:00 UTC', $pass->at->format('Y-m-d H:i e'), 'au fuseau de l\'horloge');
+        self::assertStringContainsString('2026-12-20, il est 14:00', self::sent($this->client, 0));
+
+        $wake->lines = ['Deux.'];
+        self::assertNull($waker->wake('veille', 'anne', $moment, now: $at->modify('+10 minutes')), 'l\'écart se compte à ce moment-là');
+        self::assertSame(InitiativeOutcome::Held, $waker->wake('veille', 'anne', $moment, now: $at->modify('+30 minutes'))?->outcome, 'le mot du jour est déjà gardé');
+
+        self::assertSame([0, 0], [$waker->ring(), $waker->ring(now: $at->modify('+2 hours'))], 'ni à l\'heure de l\'horloge, ni avant la sienne');
+        self::assertSame(1, $waker->ring(now: $at->modify('+3 hours')));
+
+        $wake->lines = ['Trois.'];
+        self::assertSame(InitiativeOutcome::Kept, $waker->wake('veille', 'anne', $moment, now: $at->modify('+1 day'))?->outcome, 'un autre jour, un autre mot');
+        self::assertSame(1, $waker->left('anne', 'lieu-travail', $at->modify('+1 day +1 hour')));
+        self::assertSame('2026-12-21 15:00', $this->kept->since('anne', $at)[0]->rungAt?->format('Y-m-d H:i'));
+    }
+
+    /**
+     * Une réflexion passée, au journal des initiatives et à celui des appels.
+     */
+    private function thought(float $cost, float $then = 0.0, string $wake = 'veille', string $account = 'anne', int $days = 2, string $stage = TwoStageWake::THINKING): void
+    {
+        $run = Uuid::v7()->toRfc4122();
+        $at = $this->clock->now()->modify('-'.$days.' days');
+        $this->journal->add(new Initiative(Uuid::v7()->toRfc4122(), $wake, $account, $at, InitiativeOutcome::Silent, run: $run, worth: true));
+
+        foreach ([$cost, $then] as $spent) {
+            $micros = (int) round($spent * 1_000_000);
+            $this->log->record(new CallRecord(Uuid::v7()->toRfc4122(), 'watch', Role::Strong, 'm', null, $at, 10, Outcome::Answered, 1, 0, 0, 1, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, $run, $stage));
+        }
     }
 
     public function testAWakeSaysOnlyWhatItsGesturesPermitAndNeverAContact(): void
@@ -588,6 +753,7 @@ final class TwoStageWakerTest extends TestCase
             $approvals,
             $this->choices,
             $acting,
+            log: $this->log,
         );
     }
 

@@ -20,6 +20,7 @@ final readonly class CallQuery
         public ?string $run = null,
         public ?string $model = null,
         public ?string $account = null,
+        public ?string $stage = null,
     ) {
     }
 
@@ -31,6 +32,7 @@ final readonly class CallQuery
             && (null === $this->until || $record->startedAt < $this->until)
             && (null === $this->run || $record->run === $this->run)
             && (null === $this->model || $record->model === $this->model)
-            && (null === $this->account || $record->account === $this->account);
+            && (null === $this->account || $record->account === $this->account)
+            && (null === $this->stage || $record->stage === $this->stage);
     }
 }

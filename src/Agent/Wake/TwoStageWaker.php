@@ -11,7 +11,11 @@ use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
 use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\CallGrouping;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
@@ -159,6 +163,12 @@ final readonly class TwoStageWaker
     /** Celle que prend la réflexion d'un appel qui lit, agit et décide. */
     private const int THINKING_ROOM = 12000;
 
+    /** Les jours dont les réflexions passées disent ce que la prochaine coûtera. */
+    private const int EXPERIENCE_DAYS = 7;
+
+    /** Les appels laissés au modèle pour décider, une fois qu'il lui a été dit de le faire. */
+    private const int CALLS_TO_DECIDE = 2;
+
     private const array DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
     private const array TRIAGE_SCHEMA = [
@@ -193,6 +203,7 @@ final readonly class TwoStageWaker
         private ?ToolChoices $choices = null,
         private ?ActsForAccount $acting = null,
         private ?LoggerInterface $logger = null,
+        private ?CallLog $log = null,
     ) {
     }
 
@@ -249,20 +260,23 @@ final readonly class TwoStageWaker
      *
      * @phpstan-impure
      *
+     * @param \DateTimeImmutable|null $now le moment du passage, que suivent la nuit, l'écart, les mots du jour et le journal ; nul : maintenant. Les limites de dépense et de gestes gardent leur horloge
+     *
      * @return Initiative|null le passage, ou nul quand rien ne l'a inscrit au journal (la nuit, trop tôt après le dernier regard, une situation déjà retenue)
      *
      * @throws \InvalidArgumentException quand l'application ne déclare pas ce réveil
      */
-    public function wake(string $wake, string $account, WakeMoment $moment, bool $force = false): ?Initiative
+    public function wake(string $wake, string $account, WakeMoment $moment, bool $force = false, ?\DateTimeImmutable $now = null): ?Initiative
     {
         $declared = $this->named($wake) ?? throw new \InvalidArgumentException(\sprintf('Aucun réveil à deux étages ne s\'appelle « %s ».', $wake));
+        $now = $this->at($now);
 
-        return $this->forAccount($account, function () use ($declared, $account, $moment, $force): ?Initiative {
+        return $this->forAccount($account, function () use ($declared, $account, $moment, $force, $now): ?Initiative {
             if (false === $this->features?->enabled(Feature::Wakes, $account)) {
                 return null;
             }
 
-            return $this->pass($declared, $account, $moment, $this->clock->now(), $force);
+            return $this->pass($declared, $account, $moment, $now, $force);
         });
     }
 
@@ -272,13 +286,14 @@ final readonly class TwoStageWaker
      *
      * @phpstan-impure
      *
-     * @param string|null $only les mots de ce seul réveil
+     * @param string|null             $only les mots de ce seul réveil
+     * @param \DateTimeImmutable|null $now  le moment où ils sonnent ; nul : maintenant
      *
      * @return int combien de mots ont sonné
      */
-    public function ring(?string $only = null): int
+    public function ring(?string $only = null, ?\DateTimeImmutable $now = null): int
     {
-        $now = $this->clock->now();
+        $now = $this->at($now);
         $ready = [];
 
         foreach ($this->kept->due($now) as $word) {
@@ -318,13 +333,14 @@ final readonly class TwoStageWaker
      *
      * @phpstan-impure
      *
-     * @param string $place la clé du lieu, celle que le réveil rend pour son nom ({@see KeepsWords::place()})
+     * @param string                  $place la clé du lieu, celle que le réveil rend pour son nom ({@see KeepsWords::place()})
+     * @param \DateTimeImmutable|null $now   le moment du départ ; nul : maintenant
      *
      * @return int combien de mots ont sonné
      */
-    public function left(string $account, string $place): int
+    public function left(string $account, string $place, ?\DateTimeImmutable $now = null): int
     {
-        $now = $this->clock->now();
+        $now = $this->at($now);
         $rung = 0;
 
         foreach ($this->wakes as $wake) {
@@ -352,6 +368,17 @@ final readonly class TwoStageWaker
         }
 
         return $rung;
+    }
+
+    /**
+     * Le moment donné, dans le fuseau de l'horloge comme tout ce que les journaux gardent ; à
+     * défaut, maintenant.
+     */
+    private function at(?\DateTimeImmutable $now): \DateTimeImmutable
+    {
+        $clock = $this->clock->now();
+
+        return $now?->setTimezone($clock->getTimezone()) ?? $clock;
     }
 
     private function timed(TwoStageWake $wake, string $account, bool $force): ?Initiative
@@ -429,7 +456,7 @@ final readonly class TwoStageWaker
             return $this->think($wake, $purpose, $context, $pass->triaged(true, $situation->direct, false), $situation, $day, $gestures, $hands, $message, null, $rules);
         }
 
-        $estimate = $this->estimate($purpose, new Usage(input: $rules->triageTokens, output: $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM)), $context->atStage(TwoStageWake::TRIAGE));
+        $estimate = $this->estimate($purpose, new Usage(input: $rules->triageTokens, output: self::written($rules, $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM))), $context->atStage(TwoStageWake::TRIAGE));
         $refusal = $this->ceilings->refusal($purpose, $estimate, $account, TwoStageWake::TRIAGE);
 
         if (null !== $refusal) {
@@ -513,7 +540,7 @@ final readonly class TwoStageWaker
         $account = $pass->account;
         $thinking = $context->atStage(TwoStageWake::THINKING);
         $reserve = $urgent ? null : $this->current()?->urgentReserve();
-        $estimate = $this->estimate($purpose, new Usage(input: $rules->thinkTokens, output: $this->ceiling($purpose, $thinking, $rules, self::THINKING_ROOM)), $thinking);
+        $estimate = $this->thinkEstimate($purpose, $thinking, $pass, $rules);
         $refusal = $this->ceilings->refusal($purpose, self::plus($estimate, $reserve), $account, TwoStageWake::THINKING);
 
         if (null !== $refusal) {
@@ -539,7 +566,9 @@ final readonly class TwoStageWaker
 
     /**
      * La boucle bornée de la réflexion : quelques outils de lecture, les mains prêtées, puis
-     * « decide ». À la dernière étape, seul « decide » reste offert.
+     * « decide ». Les outils offerts restent les mêmes du début à la fin : une réflexion ne repart
+     * au modèle que derrière les outils qu'elle suivait. Quand il ne reste qu'à décider, le dernier
+     * résultat d'outil le dit, et plus rien ne s'ouvre.
      *
      * @param list<WakeGesture> $gestures
      * @param list<WakeHand>    $hands
@@ -570,15 +599,16 @@ final readonly class TwoStageWaker
         $input = 0;
         $ceiling = $this->ceiling($purpose, $context, $rules, self::THINKING_ROOM);
         $steps = $rules->reads + $rules->handCalls * \count($lent);
+        $offered = 0 === $rules->reads ? [$decide] : [...$reading, ...array_values(array_map(static fn (array $pair): Tool => $pair[1], $lent)), $decide];
+        $closed = 0 === $rules->reads;
+        $left = self::CALLS_TO_DECIDE;
+        $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling);
 
-        for ($step = 0; $step <= $steps + 1; ++$step) {
-            $estimate = $this->estimate($purpose, new Usage(input: max($rules->stepTokens, $input), output: $ceiling), $context);
-            $last = $looked >= $rules->reads || $step > $steps || (0 < $step && !$this->ceilings->affords($purpose, self::plus($estimate, $reserve), $account, TwoStageWake::THINKING));
-            $offered = $last ? [$decide] : [
-                ...$reading,
-                ...array_values(array_map(static fn (array $pair): Tool => $pair[1], array_filter($lent, static fn (array $pair, string $name): bool => ($used[$name] ?? 0) < $rules->handCalls, \ARRAY_FILTER_USE_BOTH))),
-                $decide,
-            ];
+        for ($step = 0; !$closed || $left > 0; ++$step) {
+            if ($closed) {
+                --$left;
+            }
+
             $result = $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $ceiling, Gateway::ESTIMATE => $estimate], $context));
             $usage = $result->getMetadata()->get('token_usage');
             $input = $usage instanceof TokenUsageInterface ? ($usage->getPromptTokens() ?? 0) : $input;
@@ -605,26 +635,35 @@ final readonly class TwoStageWaker
                 return new Thought(self::jsonOf($result), $made);
             }
 
-            $messages = $messages->with(Message::ofAssistant($result));
+            $told = [];
 
             foreach ($calls as $call) {
                 if (isset($lent[$call->getName()])) {
-                    $messages = $messages->with(Message::ofToolCall($call, $this->lend($lent[$call->getName()][0], $call, $context, $outside, $used, $made, $rules, $now)));
+                    $told[] = $closed ? self::LAST_CALL : $this->lend($lent[$call->getName()][0], $call, $context, $outside, $used, $made, $rules, $now);
 
                     continue;
                 }
 
                 ++$looked;
 
-                if ($looked > $rules->reads || !\in_array($call->getName(), $readable, true)) {
-                    $messages = $messages->with(Message::ofToolCall($call, self::LAST_CALL));
+                if ($closed || $looked > $rules->reads || !\in_array($call->getName(), $readable, true)) {
+                    $told[] = self::LAST_CALL;
 
                     continue;
                 }
 
-                $told = (string) $this->scope->during($purpose, $context, static fn (): ?string => $converter->convert($executor->execute($call)));
-                $outside = $outside || Fence::framed($told);
-                $messages = $messages->with(Message::ofToolCall($call, $looked === $rules->reads ? $told."\n\n".self::LAST_CALL : $told));
+                $read = (string) $this->scope->during($purpose, $context, static fn (): ?string => $converter->convert($executor->execute($call)));
+                $outside = $outside || Fence::framed($read);
+                $told[] = $read;
+            }
+
+            $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling, $input);
+            $closed = $closed || $looked >= $rules->reads || $step >= $steps || !$this->ceilings->affords($purpose, self::plus($estimate, $reserve), $account, TwoStageWake::THINKING);
+            $messages = $messages->with(Message::ofAssistant($result));
+
+            foreach ($calls as $rank => $call) {
+                $final = $closed && $rank === array_key_last($calls) && self::LAST_CALL !== $told[$rank];
+                $messages = $messages->with(Message::ofToolCall($call, $final ? $told[$rank]."\n\n".self::LAST_CALL : $told[$rank]));
             }
         }
 
@@ -1085,6 +1124,67 @@ final readonly class TwoStageWaker
         } catch (\Throwable) {
             return $rules->maxTokens;
         }
+    }
+
+    /**
+     * Ce que le modèle écrit d'ordinaire au plus à un appel, pour l'estimer.
+     */
+    private static function written(WakeRules $rules, int $ceiling): int
+    {
+        return min($rules->stepOutput ?? $ceiling, $ceiling);
+    }
+
+    /**
+     * Ce que coûtera un appel de la réflexion : au moins une étape ordinaire, et tout ce que le
+     * dernier appel a lu.
+     */
+    private function stepEstimate(StagedPurpose $purpose, CallContext $context, WakeRules $rules, int $ceiling, int $input = 0): ?Money
+    {
+        return $this->estimate($purpose, new Usage(input: max($rules->stepTokens, $input), output: self::written($rules, $ceiling)), $context);
+    }
+
+    /**
+     * Ce que coûtera la réflexion entière : la plus chère des derniers jours pour ce réveil et cette
+     * personne, au moins une étape, au plus le pire. Sans réflexion connue, le pire. Celle qui
+     * coûterait plus s'arrête d'elle-même avant l'étape de trop.
+     */
+    private function thinkEstimate(StagedPurpose $purpose, CallContext $context, PassDraft $pass, WakeRules $rules): ?Money
+    {
+        $ceiling = $this->ceiling($purpose, $context, $rules, self::THINKING_ROOM);
+        $worst = $this->estimate($purpose, new Usage(input: $rules->thinkTokens, output: self::written($rules, $ceiling)), $context);
+        $known = null === $worst ? null : $this->costliestThought($purpose, $pass, $worst->currency);
+
+        if (null === $worst || null === $known) {
+            return $worst;
+        }
+
+        $step = $this->stepEstimate($purpose, $context, $rules, $ceiling);
+        $known = null !== $step && $step->isAtLeast($known) ? $step : $known;
+
+        return $known->isAtLeast($worst) ? $worst : $known;
+    }
+
+    /**
+     * La réflexion la plus chère des derniers jours pour ce réveil et cette personne, tous ses
+     * appels ensemble ; nulle quand aucune n'a coûté.
+     */
+    private function costliestThought(StagedPurpose $purpose, PassDraft $pass, Currency $currency): ?Money
+    {
+        if (null === $this->log) {
+            return null;
+        }
+
+        $since = \sprintf('-%d days', self::EXPERIENCE_DAYS);
+        $runs = array_map(static fn (Initiative $initiative): ?string => $initiative->run, $this->journal->since($pass->account, $pass->at->modify($since), $pass->wake));
+
+        // La plus grosse dépense vient d'abord.
+        foreach ($this->log->breakdown(new CallQuery(purpose: (string) $purpose->value, since: $this->clock->now()->modify($since), account: $pass->account, stage: TwoStageWake::THINKING), CallGrouping::Run) as $thought) {
+            if ($thought->spent->currency === $currency && $thought->spent->micros > 0 && \in_array($thought->key, $runs, true)) {
+                return $thought->spent;
+            }
+        }
+
+        return null;
     }
 
     private function estimate(StagedPurpose $purpose, Usage $usage, CallContext $context): ?Money

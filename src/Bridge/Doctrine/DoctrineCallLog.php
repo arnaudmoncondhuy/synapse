@@ -200,6 +200,10 @@ final readonly class DoctrineCallLog implements CallLog
             $builder->andWhere('account = :account')->setParameter('account', $query->account);
         }
 
+        if (null !== $query->stage) {
+            $builder->andWhere('stage = :stage')->setParameter('stage', $query->stage);
+        }
+
         return $builder;
     }
 

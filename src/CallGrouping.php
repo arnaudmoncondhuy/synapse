@@ -22,6 +22,8 @@ enum CallGrouping: string
     case Module = 'module';
     /** Par compte ; les appels sans compte se rangent sous une clé vide. */
     case Account = 'account';
+    /** Par réponse, tous ses appels ensemble ; les appels sans réponse nommée ne comptent pas. */
+    case Run = 'run';
     /** Par raison d'échec ; seuls comptent les appels restés sans réponse. */
     case Failure = 'failure';
 
@@ -34,6 +36,7 @@ enum CallGrouping: string
             self::Purpose => $record->purpose,
             self::Module => explode('.', $record->purpose, 2)[0],
             self::Account => $record->account ?? '',
+            self::Run => $record->run,
             self::Failure => Outcome::Answered === $record->outcome ? null : ($record->error ?? $record->outcome->value),
         };
     }

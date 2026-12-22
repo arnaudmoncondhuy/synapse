@@ -698,6 +698,16 @@ Le détail de chaque règle est ce que fait le code aujourd'hui.
 |---|---|---|
 | 22/12/2026 | **L'ordre d'une liste ne dépend pas de la base** : un tri ne porte pas sur une colonne qui peut être nulle sans dire où vont les valeurs nulles, ou les écarter. Le fil principal vient en premier sous PostgreSQL comme ailleurs. | `ConversationSearchTest::testTheMainThreadComesFirstWhereverTheDatabasePutsNullValues`, `ConversationSearchTest::testTheThreadsAreFoundTheSameWayInPostgres` |
 
+## L'estimation et l'heure des réveils à deux étages (0.27)
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Une réflexion s'estime d'après l'expérience** : la plus chère des sept derniers jours pour ce réveil et cette personne (ses appels de l'étage `thinking`, sans le tri, déjà payé), au moins une étape, au plus le pire ; sans réflexion connue, le pire. Précise la règle du 21/12 sur l'estimation de chaque étage. | `TwoStageWakerTest::testAReflectionIsEstimatedFromTheCostliestOfTheLastSevenDaysAtLeastAStepAndAtMostTheWorst`, `BundleTest::testTheCallsOfOneStageAreAddedUpByAnswerInTheDatabase` |
+| 22/12/2026 | Ce qu'un appel écrit d'ordinaire (`WakeRules::$stepOutput`) ne change que les estimations, jamais le plafond d'écriture envoyé au modèle. | `TwoStageWakerTest::testWhatAStepUsuallyWritesChangesTheEstimatesAndNeverTheWritingLimit` |
+| 22/12/2026 | **Les outils d'une réflexion restent les mêmes du début à la fin**, une main épuisée et la dernière étape comprises : sinon ses réflexions ne repartent pas au modèle. | `TwoStageWakerTest::testTheToolsOfAReflectionStayTheSameToItsEndSoThatItsThoughtsGoBackToTheModel` |
+| 22/12/2026 | Quand il ne reste qu'à décider (lectures épuisées, ou étape de trop pour les plafonds), le dernier résultat d'outil le dit, plus rien ne s'ouvre, et la réflexion s'arrête après deux appels. Une main demandée avec la décision agit encore, sous ses bornes. | `TwoStageWakerTest::testOnceToldToDecideTheModelHasTwoCallsAndNothingOpensAnyMore`, `TwoStageWakerTest::testAReflectionThatNoLongerFitsUnderTheCeilingIsToldToDecide` |
+| 22/12/2026 | L'application peut donner l'heure d'un passage ; les limites de dépense et de gestes gardent leur horloge. | `TwoStageWakerTest::testThePassHappensAtTheTimeTheApplicationGives` |
+
 ## Les tables
 
 | Date | Règle | Test |

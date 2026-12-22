@@ -384,6 +384,13 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    La 0.26.1 ne change aucune table : sous PostgreSQL, une recherche de fils avec `mainFirst` rend
    bien le fil principal en premier ; il venait en dernier.
 
+   La 0.27 ne change aucune table. Une réflexion de réveil s'estime d'après les précédentes, et
+   `WakeRules::$stepOutput` dit ce qu'un appel écrit d'ordinaire ; `TwoStageWaker::wake()`, `ring()`
+   et `left()` prennent un moment (`now`). Le journal des appels s'additionne par réponse
+   (`CallGrouping::Run`) et se cherche par étage (`CallQuery::$stage`) : une application qui
+   implémente elle-même `CallLog` les honore, et celle qui construit elle-même `TwoStageWaker` lui
+   donne ce journal en dernier (`log`), sans quoi une réflexion s'estime toujours au pire.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1787,8 +1794,14 @@ Le paquet tient les bornes, chacune écrite au journal quand elle joue :
 - **Les mots du jour** : au plus `WakeRules::$words` mots dits ou gardés par jour ; au-delà, le geste
   n'est plus proposé, et une réflexion qui le choisit quand même est retenue.
 - **Le plafond** : chaque étage s'estime avant son appel (`triageTokens`, `stepTokens`,
-  `thinkTokens`, au prix du modèle qui servirait) et ne part que sous les plafonds, ceux de la
-  personne compris. Un réveil ordinaire s'arrête en laissant `ceilings.urgent` à un réveil que le
+  `thinkTokens`, et `stepOutput` pour ce qu'un appel écrit d'ordinaire au plus, réflexion comprise ;
+  sans lui, tout ce qu'il a le droit d'écrire) au prix du modèle qui servirait, et ne part que sous
+  les plafonds, ceux de la personne compris. La réflexion entière s'estime à la plus chère des sept
+  derniers jours pour ce réveil et cette personne, au moins une étape, au plus le pire
+  (`thinkTokens`) ; sans réflexion connue, le pire. Une réflexion qui dépasse s'arrête avant l'étape
+  de trop : le dernier résultat d'outil lui dit de décider, plus rien ne s'ouvre, et elle a deux
+  appels pour le faire. Ses outils restent offerts jusqu'au bout, sans quoi ses réflexions ne
+  repartiraient pas au modèle. Un réveil ordinaire s'arrête en laissant `ceilings.urgent` à un réveil que le
   tri dit urgent. Un tri arrêté par un plafond s'écrit une fois par jour, et ne compte pas comme un
   regard.
 - **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web est retenu.
@@ -1816,6 +1829,9 @@ service sous `synapse.kept_words` (interface `KeptWords`).
 l'heure est venue (`TwoStageWaker::run()` et `ring()`). Un événement que l'application voit (un
 changement de lieu, des mails arrivés) réveille un réveil pour une seule personne par
 `TwoStageWaker::wake($reveil, $compte, new WakeMoment('arrivee', 'tu viens d\'arriver au travail'))`.
+`wake()`, `ring()` et `left()` prennent en dernier le moment du passage (`now`) : le journal, l'écart,
+la nuit, les mots du jour et les mots gardés le suivent ; sans lui, c'est l'heure de l'horloge. Les
+limites de dépense et de gestes gardent toujours leur horloge.
 
 Le journal des initiatives garde, pour chaque passage, son moment, le verdict du tri et sa raison,
 l'urgence, le geste choisi, l'empreinte de ce qu'il a vu et ce que les mains ont fait ; les issues
