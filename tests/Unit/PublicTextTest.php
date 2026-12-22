@@ -71,4 +71,68 @@ final class PublicTextTest extends TestCase
         self::assertTrue(PublicText::disguisedContact('anne arobase exemple'));
         self::assertFalse(PublicText::disguisedContact('Rendez-vous mardi à 14 h.'));
     }
+
+    public function testADateOrAPeriodOfTwoYearsIsNotANumberToCall(): void
+    {
+        foreach ([
+            'Votre attestation 2026-2027 est arrivée.',
+            'Votre attestation (2026-2027) est arrivée.',
+            'À rendre avant le 2026-12-30.',
+            'À rendre le 30.12.2026',
+            '30-12-2026 : dernier jour',
+            'Du 2026-12-30 au 2027-01-05, puis du 01.02.2027 au 28.02.2027',
+            'Le contrat 1999-2000, signé le 1999-01-31',
+            'Départ 2026-12-30T14:30',
+        ] as $text) {
+            self::assertFalse(PublicText::asksToContact($text), $text);
+            self::assertFalse(PublicText::disguisedContact($text), $text);
+        }
+    }
+
+    public function testANumberStaysANumberEvenWhenADateTouchesItOrLooksLikeIt(): void
+    {
+        foreach ([
+            'huit chiffres' => 'Appelez le 12 34 56 78',
+            'huit chiffres collés' => 'Appelez le 12345678',
+            'neuf chiffres' => 'Appelez le 612-345-678',
+            'dix chiffres' => 'Appelez le 0612345678',
+            'dix chiffres et des points' => 'Appelez le 06.12.34.56.78',
+            'plus de dix chiffres' => 'Appelez le +33 6 12 34 56 78',
+            'un numéro après une date' => 'Le 2026-12-30, appelez le 06 12 34 56 78',
+            'un numéro avant une période' => 'Appelez le 06 12 34 56 78 pour 2026-2027',
+            'des chiffres avant une date' => 'Appelez le 06 2026-12-30',
+            'des chiffres avant une date, un point' => 'Appelez le 06.20.12.2026',
+            'des chiffres avant une date, une espace insécable' => "Appelez le 06\u{A0}20.12.2026",
+            'des chiffres avant une date, plusieurs espaces' => 'Appelez le 06     2026-12-30',
+            'des chiffres avant une date, une parenthèse' => 'Appelez le 06 (2026-12-30)',
+            'des chiffres avant une date, à la ligne' => "Appelez le 06\n2026-12-30",
+            'des chiffres après une date' => 'Appelez le 20-12-2026 06',
+            'des chiffres après une période' => 'Appelez le 2026-2027-06',
+            'un indicatif' => 'Appelez le +2026-2027',
+            'deux dates qui se touchent' => 'Appelez le 2026-12-30 2027-01-05',
+            'une date sans séparateur' => 'Appelez le 20261230',
+            'une date aux séparateurs mêlés' => 'Appelez le 30.12-2026',
+            'deux années séparées par une espace' => 'Appelez le 2026 2027',
+            'un mois impossible' => 'Appelez le 2026-13-30',
+            'un jour impossible' => 'Appelez le 32.12.2026',
+            'une année trop loin' => 'Appelez le 30-12-2126',
+            'une période hors des années' => 'Appelez le 2026-3027',
+            'un courriel' => 'Avant le 2026-12-30, écrivez à contact@exemple.fr',
+            'un courriel fait d\'une période' => 'Écrivez à 2026-2027@exemple.fr',
+            'un lien' => 'Voir https://exemple.fr/2026-2027',
+            'une adresse web faite d\'une période' => 'Voir 2026-2027.fr',
+        ] as $case => $text) {
+            self::assertTrue(PublicText::asksToContact($text), $case);
+            self::assertTrue(PublicText::disguisedContact($text), $case);
+        }
+
+        self::assertTrue(PublicText::disguisedContact('Appelez le 06/12/34/56/78 avant le 2026-12-30'));
+        self::assertTrue(PublicText::disguisedContact('Pour 2026-2027, voir exemple point fr'));
+    }
+
+    public function testADateStillStaysOutOfAWebSearch(): void
+    {
+        self::assertFalse(PublicText::allows('horoscope né le 1984-03-12'));
+        self::assertFalse(PublicText::allows('horoscope né le 12.03.1984'));
+    }
 }

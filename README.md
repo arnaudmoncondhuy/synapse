@@ -440,6 +440,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    quelques mots quand la réflexion ne connaît pas d'identifiant : une application qui refuse tout ce
    qu'elle ne connaît pas retient ces mots-là.
 
+   La 0.32.1 ne change aucune table : une date (« 2026-12-30 », « 30.12.2026 ») ou une période de
+   deux années (« 2026-2027 ») n'est plus prise pour un numéro par `PublicText::asksToContact()` et
+   `PublicText::disguisedContact()`. Un mot de l'assistant ou un résumé de recherche qui en porte une
+   n'est donc plus retenu pour cela.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1699,7 +1704,10 @@ la casse : « Hélène » donné par l'application arrête aussi « helene ». P
 lisiblement, une recherche dont les mots ne sont pas publics, l'application les juge avant l'appel
 par `PublicText::allows($mots, $nomsPrivés)`. `PublicText::asksToContact()` et
 `PublicText::disguisedContact()` reconnaissent un texte trouvé qui ferait appeler, écrire ou aller
-quelque part, même déguisé (« exemple point fr », « 06/12/34/56/78 »).
+quelque part, même déguisé (« exemple point fr », « 06/12/34/56/78 »). Une date (« 2026-12-30 »,
+« 30.12.2026 », « 30-12-2026 ») ou une période de deux années (« 2026-2027 ») n'y est pas un numéro,
+sauf quand d'autres chiffres la touchent, même à travers des espaces ou des séparateurs
+(« 06 2026-12-30 », mais aussi « 2026-12-30 14:30 »).
 
 ### La recherche qui ne reçoit que ses propres mots
 
@@ -1867,7 +1875,8 @@ Le paquet tient les bornes, chacune écrite au journal quand elle joue :
   repartiraient pas au modèle. Un réveil ordinaire s'arrête en laissant `ceilings.urgent` à un réveil que le
   tri dit urgent. Un tri arrêté par un plafond s'écrit une fois par jour, et ne compte pas comme un
   regard.
-- **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web est retenu.
+- **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web est retenu ; une
+  date ou une période de deux années n'est pas un numéro.
 
 Le réveil peut **prêter des mains** à la réflexion en implémentant aussi `LendsHands` : des
 `WakeHand`, des gestes qui agissent (écrire une note), présentés comme des outils. Chaque main sert

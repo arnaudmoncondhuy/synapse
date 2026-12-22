@@ -27,6 +27,12 @@ final class PublicText
     /** Un courriel, un lien, un numéro de cinq chiffres ou plus, ou de huit chiffres séparés. */
     private const string CONTACT_OR_NUMBER = '/@|https?:|www\.|\d{5,}|\d(?:[\s.-]?\d){7,}/u';
 
+    /** Une suite entière de chiffres, avec tout ce qui les relie : « 06 12 34 56 78 », « 06 (2026-12-30) ». */
+    private const string DIGIT_RUN = '~\+?\d(?:[\s./()_-]*+\d)*+~u';
+
+    /** Une date (« 2026-12-30 », « 30.12.2026 », « 30-12-2026 ») ou une période de deux années (« 2026-2027 »), et rien d'autre. */
+    private const string DATE_OR_YEARS = '/^(?:(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])([.-])(?:0[1-9]|1[0-2])\1(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}-(?:19|20)[0-9]{2})$/D';
+
     /** Les petits mots qui ne nomment rien : un nom ne se reconnaît pas à eux. */
     private const array SMALL_WORDS = ['les', 'des', 'chez', 'mon', 'mes', 'une', 'aux', 'sur', 'pour'];
 
@@ -70,10 +76,14 @@ final class PublicText
     /**
      * Un texte trouvé sur internet qui ferait appeler, écrire ou aller quelque part : un numéro, un
      * courriel ou une adresse web. Il ne se montre pas au nom de l'assistant.
+     *
+     * Une date ou une période de deux années n'est pas un numéro, sauf quand d'autres chiffres la
+     * touchent, même à travers des séparateurs (« 06 2026-12-30 »).
      */
     public static function asksToContact(string $text): bool
     {
-        return 1 === preg_match('/@|https?:|www\.|\b[\p{L}\d-]+\.(?:fr|com|net|org|eu|io|info|biz)\b|\d(?:[\s.-]?\d){7,}/iu', $text);
+        return 1 === preg_match('/@|https?:|www\.|\b[\p{L}\d-]+\.(?:fr|com|net|org|eu|io|info|biz)\b/iu', $text)
+            || 1 === preg_match('/\d(?:[\s.-]?\d){7,}/u', self::withoutDates($text));
     }
 
     /**
@@ -88,6 +98,14 @@ final class PublicText
             || 1 === preg_match('~\d(?:[\s./()_-]{0,3}\d){8,}~u', $text)
             || 1 === preg_match('~\b(?:point|dot)\s*(?:'.self::DOMAINS.')\b|\s\.(?:'.self::DOMAINS.')\b~iu', $text)
             || 1 === preg_match('~[(\[]\s*(?:at|arobase)\s*[)\]]|\barobase\b~iu', $text);
+    }
+
+    /**
+     * Le texte sans les dates ni les périodes de deux années que rien ne relie à d'autres chiffres.
+     */
+    private static function withoutDates(string $text): string
+    {
+        return preg_replace_callback(self::DIGIT_RUN, static fn (array $run): string => 1 === preg_match(self::DATE_OR_YEARS, $run[0]) ? '' : $run[0], $text) ?? $text;
     }
 
     /**
