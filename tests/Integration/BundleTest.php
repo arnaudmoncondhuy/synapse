@@ -212,8 +212,8 @@ final class BundleTest extends TestCase
         self::assertNull($journal->lastLooked('veille', 'paul'));
 
         $words = $this->service('test.kept_words', KeptWords::class);
-        $leaving = new KeptWord('0193d6a0-0000-7000-8000-000000000011', 'veille', 'anne', $kept->id, 'Prends le dossier 14.', $at, null, 'lieu-travail', 'note-7', $at->setTime(22, 0));
-        $timed = new KeptWord('0193d6a0-0000-7000-8000-000000000012', 'veille', 'anne', $kept->id, 'Le rendez-vous.', $at, $at->setTime(15, 0), null, null, $at->setTime(22, 0));
+        $leaving = new KeptWord('0193d6a0-0000-7000-8000-000000000011', 'veille', 'anne', $kept->id, 'Prends le dossier 14.', $at, null, 'lieu-travail', ['note-7', 'dossier 14, relance'], $at->setTime(22, 0));
+        $timed = new KeptWord('0193d6a0-0000-7000-8000-000000000012', 'veille', 'anne', $kept->id, 'Le rendez-vous.', $at, $at->setTime(15, 0), null, [], $at->setTime(22, 0));
         $words->keep($leaving);
         $words->keep($timed);
 
@@ -227,6 +227,22 @@ final class BundleTest extends TestCase
         self::assertTrue($words->fall($timed->id, $at->setTime(15, 0), 'la note est faite'));
         self::assertSame([], $words->waiting('anne'));
         self::assertSame(['la note est faite', null], array_map(static fn (KeptWord $word): ?string => $word->fell, $words->since('anne', $at)));
+    }
+
+    public function testAKeptWordWrittenWithASingleThingIsReadBackAsAList(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $words = $this->service('test.kept_words', KeptWords::class);
+        $at = new \DateTimeImmutable('2026-12-18 10:00:00');
+        $id = '0193d6a0-0000-7000-8000-000000000011';
+        $words->keep(new KeptWord($id, 'veille', 'anne', '0193d6a0-0000-7000-8000-000000000001', 'Prends le dossier 14.', $at, null, 'lieu-travail', [], $at->setTime(22, 0)));
+
+        self::assertNull($connection->fetchOne('SELECT about FROM synapse_kept_word'), 'sans rien à nommer, la colonne reste vide');
+
+        foreach (['note-7' => ['note-7'], '42' => ['42'], '"note-7"' => ['note-7'], '["note-7","note-9"]' => ['note-7', 'note-9']] as $written => $read) {
+            $connection->update('synapse_kept_word', ['about' => (string) $written], ['id' => $id]);
+            self::assertSame($read, $words->waiting('anne')[0]->about);
+        }
     }
 
     public function testACallThroughTheGatewayIsWrittenToTheDatabase(): void

@@ -425,6 +425,21 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    avant de conclure (`worth`). Il concluait d'abord, et disait trop souvent oui : un réveil devrait
    donc réfléchir moins souvent pour rien.
 
+   La 0.32 change une colonne : `about`, de `synapse_kept_word`, garde une liste au lieu d'une seule
+   chaîne. Pour PostgreSQL, à écrire telle quelle dans la migration, Doctrine ne sachant pas
+   convertir les lignes déjà là :
+
+   ```sql
+   ALTER TABLE synapse_kept_word ALTER about DROP DEFAULT, ALTER about TYPE JSON USING CASE WHEN about IS NULL THEN NULL ELSE json_build_array(about) END;
+   ```
+
+   Chaque parole d'un réveil à deux étages nomme maintenant ce dont elle parle : `WakeWord::$about`
+   le donne pour un mot dit ou une question, et `KeptWord::$about` passe de `?string` à une liste, que
+   lisent `KeepsWords::falls()`, `KeepsWords::ring()` et une application qui implémente elle-même
+   `KeptWords`. `KeepsWords::about()` reste demandé par chose, mais reçoit aussi une étiquette de
+   quelques mots quand la réflexion ne connaît pas d'identifiant : une application qui refuse tout ce
+   qu'elle ne connaît pas retient ces mots-là.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1823,6 +1838,13 @@ qu'elle permet maintenant (`gestures()`), la journée de la personne (`day()`, u
 fin, nuit), ses bornes (`rules()`, un `WakeRules`) et la remise de ce qui est dit ou demandé
 (`deliver()`, qui reçoit un `WakeWord` et rend nul, ou la raison pour laquelle elle le retient).
 
+Chaque parole nomme ce dont elle parle (`about`), avant d'être écrite : l'identifiant de chaque chose,
+tel que le résumé ou un outil le donne, ou une étiquette de deux ou trois mots quand elle n'en a pas ;
+dix au plus, de 190 octets chacune (`WakeWord::ABOUT`, `WakeWord::ABOUT_LENGTH`). L'application la
+relie ainsi à ses propres objets, et sait plus tard ce qui a déjà été dit. Elle vérifie elle-même ces
+noms : le paquet ne sait pas ce qui existe. Pour être reconnue, une chose porte donc son identifiant
+dans le résumé.
+
 Le paquet tient les bornes, chacune écrite au journal quand elle joue :
 
 - **La nuit**, rien ne passe, sauf un moment `early`. Un mot dit la nuit ou avant le début de la
@@ -1861,10 +1883,11 @@ quand il sonnera, à une heure de la journée (`at`) ou au départ d'un lieu (`l
 `place()` rend la clé), jamais les deux. Au plus `WakeRules::$waiting` mots attendent à la fois. Un mot gardé sonne
 une seule fois, sans que l'assistant se réveille (`KeepsWords::ring()`, qui reçoit ensemble ceux
 de la même personne) ; il tombe à la fin de la journée, quand ce dont il parle n'en a plus besoin
-(`about`, jugé par `about()` puis `falls()`), quand la personne part la nuit, ou quand elle a coupé
-les réveils. L'application signale les départs par `TwoStageWaker::left($compte, $lieu)`. Les mots
-se gardent dans la table `synapse_kept_word` ; une application qui les tient ailleurs nomme son
-service sous `synapse.kept_words` (interface `KeptWords`).
+(jugé par `falls()`), quand la personne part la nuit, ou quand elle a coupé les réveils. `about()`
+juge, avant de le garder, chaque chose dont il parle : le premier refus le retient. L'application
+signale les départs par `TwoStageWaker::left($compte, $lieu)`. Les mots se gardent dans la table
+`synapse_kept_word` ; une application qui les tient ailleurs nomme son service sous
+`synapse.kept_words` (interface `KeptWords`).
 
 `synapse:wake` fait passer les réveils à deux étages dont c'est l'heure, puis sonner les mots dont
 l'heure est venue (`TwoStageWaker::run()` et `ring()`). Un événement que l'application voit (un

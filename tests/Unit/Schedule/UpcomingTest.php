@@ -124,6 +124,6 @@ final class UpcomingTest extends TestCase
     {
         $at = static fn (string $time): \DateTimeImmutable => new \DateTimeImmutable($time, new \DateTimeZone('UTC'));
 
-        return new KeptWord($id, 'day', $account, 'i1', $text, $this->clock->now(), null === $ringAt ? null : $at($ringAt), $leaving, null, $at($until));
+        return new KeptWord($id, 'day', $account, 'i1', $text, $this->clock->now(), null === $ringAt ? null : $at($ringAt), $leaving, [], $at($until));
     }
 }

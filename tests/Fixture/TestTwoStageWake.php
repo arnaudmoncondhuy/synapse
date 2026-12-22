@@ -51,7 +51,7 @@ final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
     /** @var array<string, string> pourquoi un mot ne peut pas parler de cette chose, par son identifiant */
     public array $refusedAbout = [];
 
-    /** @var array<string, string> pourquoi un mot gardé tombe, par ce dont il parle */
+    /** @var array<string, string> pourquoi un mot gardé tombe, par une chose dont il parle */
     public array $falling = [];
 
     /** @var list<array{account: string, word: WakeWord, initiative: Initiative}> */
@@ -152,7 +152,7 @@ final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
 
     public function falls(string $account, KeptWord $word, \DateTimeImmutable $now): ?string
     {
-        return $this->falling[$word->about ?? ''] ?? null;
+        return array_values(array_intersect_key($this->falling, array_flip($word->about)))[0] ?? null;
     }
 
     /**

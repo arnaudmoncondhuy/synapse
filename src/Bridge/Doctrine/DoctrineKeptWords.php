@@ -37,7 +37,7 @@ final readonly class DoctrineKeptWords implements KeptWords
             'kept_at' => $word->keptAt,
             'ring_at' => $word->ringAt,
             'leaving' => $word->leaving,
-            'about' => $word->about,
+            'about' => [] === $word->about ? null : $word->about,
             'until_at' => $word->until,
             'rung_at' => $word->rungAt,
             'fell_at' => $word->fellAt,
@@ -45,6 +45,7 @@ final readonly class DoctrineKeptWords implements KeptWords
         ], [
             'kept_at' => Types::DATETIME_IMMUTABLE,
             'ring_at' => Types::DATETIME_IMMUTABLE,
+            'about' => Types::JSON,
             'until_at' => Types::DATETIME_IMMUTABLE,
             'rung_at' => Types::DATETIME_IMMUTABLE,
             'fell_at' => Types::DATETIME_IMMUTABLE,
@@ -156,12 +157,28 @@ final readonly class DoctrineKeptWords implements KeptWords
                 $keptAt,
                 $moment($row['ring_at']),
                 null === $row['leaving'] ? null : (string) $row['leaving'],
-                null === $row['about'] ? null : (string) $row['about'],
+                self::aboutOf($row['about']),
                 $until,
                 $moment($row['rung_at']),
                 $moment($row['fell_at']),
                 null === $row['fell'] ? null : (string) $row['fell'],
             );
         }, $query->fetchAllAssociative()));
+    }
+
+    /**
+     * Ce dont parle un mot : une liste, ou une chaîne seule, écrite telle quelle ou en JSON.
+     *
+     * @return list<string>
+     */
+    private static function aboutOf(mixed $value): array
+    {
+        if (!\is_string($value)) {
+            return [];
+        }
+
+        $about = json_decode($value, true);
+
+        return \is_array($about) ? array_values(array_filter($about, \is_string(...))) : [\is_string($about) ? $about : $value];
     }
 }

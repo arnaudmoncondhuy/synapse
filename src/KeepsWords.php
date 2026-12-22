@@ -22,7 +22,10 @@ interface KeepsWords
 
     /**
      * Pourquoi un mot ne peut pas parler de cette chose (inconnue, faite, secrète), ou nul quand il
-     * peut : un mot qui en parle tombe quand elle n'en a plus besoin.
+     * peut : un mot qui en parle tombe quand elle n'en a plus besoin. Demandé pour chaque chose dont
+     * il parle : le premier refus retient le mot.
+     *
+     * @param string $id son identifiant, ou une étiquette de quelques mots quand la réflexion ne lui en connaît pas
      */
     public function about(string $account, string $id): ?string;
 

@@ -22,6 +22,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Initiative;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
+use ArnaudMoncondhuy\Synapse\KeptWord;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -511,6 +512,77 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame(WakeGesture::Ask, $held->gesture);
     }
 
+    public function testTheReflectionNamesWhatItSpeaksOfBeforeItsWordsAndOnlyWhenItMaySpeak(): void
+    {
+        $nothing = self::decide(['gesture' => 'nothing', 'about' => [], 'text' => '', 'why' => 'Rien.']);
+
+        foreach ([WakeGesture::Say, WakeGesture::Ask, WakeGesture::Keep] as $gesture) {
+            $wake = self::wake();
+            $wake->gestures = [$gesture];
+            $wake->lines = [$gesture->value];
+            $this->waker($wake, [self::triage(true, 'Un mail.'), $nothing])->run(force: true);
+            $schema = $this->decideSchema();
+
+            self::assertSame(['gesture', 'about', 'text', 'why'], \array_slice(array_keys($schema['properties']), 0, 4), 'le modèle écrit ses champs dans cet ordre');
+            self::assertSame(['gesture', 'about', 'text', 'why'], $schema['required']);
+            self::assertSame(['array', ['type' => 'string']], [$schema['properties']['about']['type'] ?? null, $schema['properties']['about']['items'] ?? null]);
+            self::assertStringContainsString(TwoStageWaker::ABOUT_RULE, self::sent($this->client, 1));
+        }
+
+        $wake = self::wake();
+        $wake->gestures = [];
+        $wake->hands = [new TestHand()];
+        $this->waker($wake, [self::triage(true, 'Une note.'), $nothing])->run(force: true);
+
+        self::assertSame(['gesture', 'text', 'why'], array_keys($this->decideSchema()['properties']), 'sans rien à dire, rien à nommer');
+        self::assertSame(['gesture', 'text', 'why'], $this->decideSchema()['required']);
+        self::assertStringNotContainsString(TwoStageWaker::ABOUT_RULE, self::sent($this->client, 1));
+    }
+
+    public function testAWordSaidOrAskedCarriesEveryThingItSpeaksOf(): void
+    {
+        $long = str_repeat('é', 95);
+        $many = array_map(static fn (int $rank): string => 'note-'.$rank, range(1, 12));
+        $given = [
+            [['note-7', ' mail-3 ', '', 'note-7', $long, $long.'x', 42], ['note-7', 'mail-3', $long]],
+            ['note-7', ['note-7']],
+            [[...$many], \array_slice($many, 0, 10)],
+            [[$long.'x', ...$many], \array_slice($many, 0, 10)],
+            [[], []],
+            [' ', []],
+            [null, []],
+        ];
+
+        foreach (['say', 'ask'] as $gesture) {
+            foreach ($given as [$about, $carried]) {
+                $wake = self::wake();
+                $pass = $this->waker($wake, [self::triage(true, 'Un.'), self::decide(['gesture' => $gesture, 'about' => $about, 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.'])])->run(force: true)[0];
+
+                self::assertContains($pass->outcome, [InitiativeOutcome::Spoke, InitiativeOutcome::Asked]);
+                self::assertSame($carried, $wake->delivered[0]['word']->about);
+                $this->journal = new InMemoryInitiatives();
+            }
+        }
+    }
+
+    public function testAKeptWordIsHeldAsSoonAsOneThingItSpeaksOfIsRefused(): void
+    {
+        $keeps = function (mixed $about): Initiative {
+            $wake = self::wake(rules: new WakeRules(words: 9, waiting: 9));
+            $wake->refusedAbout = ['note-8' => 'la note 8 est secrète', 'note-9' => 'la note 9 est faite'];
+
+            return $this->waker($wake, [self::triage(true, 'Un.'), self::decide(['gesture' => 'keep', 'about' => $about, 'text' => 'Le dossier 14.', 'why' => 'Ce soir.', 'at' => '17:00'])])->run(force: true)[0];
+        };
+
+        self::assertSame(TwoStageWaker::HELD.'la note 8 est secrète ; Ce soir.', $keeps(['note-7', 'note-8', 'note-9'])->reason, 'le premier refus le retient');
+        self::assertSame(TwoStageWaker::HELD.'ce dont il parle n\'est pas connu ; Ce soir.', $keeps(['note-7', str_repeat('a', 191)])->reason);
+        self::assertSame([], $this->kept->waiting('anne'));
+
+        self::assertSame(InitiativeOutcome::Kept, $keeps(['note-7', 'relance du client'])->outcome);
+        self::assertSame(InitiativeOutcome::Kept, $keeps([])->outcome);
+        self::assertSame([['note-7', 'relance du client'], []], array_map(static fn (KeptWord $word): array => $word->about, $this->kept->waiting('anne')));
+    }
+
     public function testAKeptWordRingsOnceAtItsHourOrOnLeavingAndFallsOtherwise(): void
     {
         $wake = self::wake(rules: new WakeRules(words: 9, waiting: 5));
@@ -544,7 +616,7 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame(1, $waker->ring());
         self::assertSame(0, $waker->ring());
         self::assertSame(['Ton rendez-vous est dans un quart d\'heure.'], $wake->rungLast());
-        self::assertSame('note-7', $this->kept->since('anne', $this->clock->now()->setTime(0, 0))[0]->about, 'le plus récent d\'abord');
+        self::assertSame(['note-7'], $this->kept->since('anne', $this->clock->now()->setTime(0, 0))[0]->about, 'le plus récent d\'abord');
     }
 
     public function testAKeptWordWaitsForAnHourOrADepartureNeverBoth(): void
@@ -607,7 +679,7 @@ final class TwoStageWakerTest extends TestCase
         $waker = $this->waker($wake, [
             self::triage(true, 'Des notes à écrire.'),
             $calls('un', 'deux', 'trois', 'quatre'),
-            self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien à dire.']),
+            self::decide(['gesture' => 'nothing', 'about' => ['note-7'], 'text' => '', 'why' => 'Rien à dire.']),
             self::triage(true, 'Encore.'),
             self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.']),
         ], ['ceilings' => ['gestures' => ['write_note' => ['max' => 3]]]]);
@@ -619,6 +691,7 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame(InitiativeOutcome::Spoke, $pass->outcome, 'ce que ses mains ont fait se dit');
         self::assertSame('J\'ai noté « un ». J\'ai noté « deux ». J\'ai noté « trois ».', $pass->said);
         self::assertSame(TwoStageWaker::HANDS_TOLD, $pass->reason);
+        self::assertSame(['note-7'], $wake->delivered[0]['word']->about, 'avec ce que la réflexion en a nommé');
         self::assertSame(['J\'ai noté « un ».', 'J\'ai noté « deux ».', 'J\'ai noté « trois ».'], $pass->made);
         self::assertStringContainsString('Une note à écrire vaut aussi la peine.', self::sent($this->client, 0));
         self::assertStringContainsString('write_note avant de décider', self::sent($this->client, 0));
@@ -798,6 +871,18 @@ final class TwoStageWakerTest extends TestCase
     private static function decide(array $arguments): ToolCallResult
     {
         return new ToolCallResult([new ToolCall('decide-'.md5(serialize($arguments)), 'decide', $arguments)]);
+    }
+
+    /**
+     * Le schéma de « decide » tel que la réflexion l'a reçu.
+     *
+     * @return array{properties: array<string, array<string, mixed>>, required: list<string>}
+     */
+    private function decideSchema(): array
+    {
+        $offered = array_column($this->client->getCalls()[1]['options']['tools'] ?? [], 'function');
+
+        return array_column($offered, 'parameters', 'name')['decide'];
     }
 
     private static function sent(MockModelClient $client, int $index): string

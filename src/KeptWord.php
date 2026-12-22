@@ -14,7 +14,7 @@ final readonly class KeptWord
      * @param string                  $initiative le passage qui l'a gardé
      * @param \DateTimeImmutable|null $ringAt     l'heure où il sonne ; nulle quand c'est un départ
      * @param string|null             $leaving    la clé du lieu dont le départ le fait sonner
-     * @param string|null             $about      ce dont il parle, pour l'application : il tombe quand elle n'en a plus besoin
+     * @param list<string>            $about      ce dont il parle, pour l'application, comme {@see WakeWord::$about} : il tombe quand cela n'en a plus besoin
      * @param \DateTimeImmutable      $until      la fin de la journée : il tombe s'il n'a pas sonné
      * @param \DateTimeImmutable|null $rungAt     quand il a sonné
      * @param \DateTimeImmutable|null $fellAt     quand il est tombé
@@ -29,7 +29,7 @@ final readonly class KeptWord
         public \DateTimeImmutable $keptAt,
         public ?\DateTimeImmutable $ringAt,
         public ?string $leaving,
-        public ?string $about,
+        public array $about,
         public \DateTimeImmutable $until,
         public ?\DateTimeImmutable $rungAt = null,
         public ?\DateTimeImmutable $fellAt = null,

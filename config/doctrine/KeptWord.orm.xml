@@ -20,7 +20,7 @@
         <field name="keptAt" type="datetime_immutable" column="kept_at"/>
         <field name="ringAt" type="datetime_immutable" column="ring_at" nullable="true"/>
         <field name="leaving" type="string" column="leaving" length="190" nullable="true"/>
-        <field name="about" type="string" column="about" length="190" nullable="true"/>
+        <field name="about" type="json" column="about" nullable="true"/>
         <field name="until" type="datetime_immutable" column="until_at"/>
         <field name="rungAt" type="datetime_immutable" column="rung_at" nullable="true"/>
         <field name="fellAt" type="datetime_immutable" column="fell_at" nullable="true"/>
