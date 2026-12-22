@@ -537,6 +537,15 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame('note-7', $this->kept->since('anne', $this->clock->now()->setTime(0, 0))[0]->about, 'le plus récent d\'abord');
     }
 
+    public function testAKeptWordWaitsForAnHourOrADepartureNeverBoth(): void
+    {
+        $pass = $this->waker(self::wake(), [self::triage(true, 'Un.'), self::decide(['gesture' => 'keep', 'text' => 'Rends le badge.', 'why' => 'À rendre.', 'at' => '15:00', 'leaving' => 'Travail'])])->run()[0];
+
+        self::assertSame(InitiativeOutcome::Held, $pass->outcome);
+        self::assertSame(TwoStageWaker::HELD.'un mot gardé attend une heure ou un départ, l\'un des deux ; À rendre.', $pass->reason);
+        self::assertSame([], $this->kept->waiting('anne'));
+    }
+
     public function testAKeptWordFallsWhenItsDayEndsWhenItsThingNeedsItNoMoreOrWhenThePersonLeavesAtNight(): void
     {
         $wake = self::wake(rules: new WakeRules(words: 9, waiting: 3));

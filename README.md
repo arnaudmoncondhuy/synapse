@@ -391,6 +391,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    implémente elle-même `CallLog` les honore, et celle qui construit elle-même `TwoStageWaker` lui
    donne ce journal en dernier (`log`), sans quoi une réflexion s'estime toujours au pire.
 
+   La 0.27.1 ne change aucune table : un mot gardé qui donne à la fois une heure (`at`) et un départ
+   (`leaving`) est retenu, avec sa raison ; l'heure l'emportait sans le dire.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1817,7 +1820,7 @@ se dit à la personne : une réflexion qui agit sans rien dire le dit quand mêm
 
 Il peut **garder des mots** en implémentant aussi `KeepsWords` : la réflexion écrit le mot, et dit
 quand il sonnera, à une heure de la journée (`at`) ou au départ d'un lieu (`leaving`, dont
-`place()` rend la clé). Au plus `WakeRules::$waiting` mots attendent à la fois. Un mot gardé sonne
+`place()` rend la clé), jamais les deux. Au plus `WakeRules::$waiting` mots attendent à la fois. Un mot gardé sonne
 une seule fois, sans que l'assistant se réveille (`KeepsWords::ring()`, qui reçoit ensemble ceux
 de la même personne) ; il tombe à la fin de la journée, quand ce dont il parle n'en a plus besoin
 (`about`, jugé par `about()` puis `falls()`), quand la personne part la nuit, ou quand elle a coupé

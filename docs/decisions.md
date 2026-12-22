@@ -707,6 +707,7 @@ Le détail de chaque règle est ce que fait le code aujourd'hui.
 | 22/12/2026 | **Les outils d'une réflexion restent les mêmes du début à la fin**, une main épuisée et la dernière étape comprises : sinon ses réflexions ne repartent pas au modèle. | `TwoStageWakerTest::testTheToolsOfAReflectionStayTheSameToItsEndSoThatItsThoughtsGoBackToTheModel` |
 | 22/12/2026 | Quand il ne reste qu'à décider (lectures épuisées, ou étape de trop pour les plafonds), le dernier résultat d'outil le dit, plus rien ne s'ouvre, et la réflexion s'arrête après deux appels. Une main demandée avec la décision agit encore, sous ses bornes. | `TwoStageWakerTest::testOnceToldToDecideTheModelHasTwoCallsAndNothingOpensAnyMore`, `TwoStageWakerTest::testAReflectionThatNoLongerFitsUnderTheCeilingIsToldToDecide` |
 | 22/12/2026 | L'application peut donner l'heure d'un passage ; les limites de dépense et de gestes gardent leur horloge. | `TwoStageWakerTest::testThePassHappensAtTheTimeTheApplicationGives` |
+| 22/12/2026 | Un mot gardé attend une heure ou un départ : avec les deux, il est retenu, et la raison le dit (0.27.1). | `TwoStageWakerTest::testAKeptWordWaitsForAnHourOrADepartureNeverBoth` |
 
 ## Les tables
 

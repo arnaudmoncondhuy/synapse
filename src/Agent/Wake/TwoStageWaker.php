@@ -842,6 +842,10 @@ final readonly class TwoStageWaker
         $ringAt = null;
         $place = null;
 
+        if ('' !== $at && '' !== $leaving) {
+            return 'un mot gardé attend une heure ou un départ, l\'un des deux';
+        }
+
         if ('' !== $at) {
             if (1 !== preg_match('/^([01]?\d|2[0-3]):([0-5]\d)$/', $at, $match)) {
                 return \sprintf('l\'heure « %s » ne se lit pas (HH:MM)', mb_substr($at, 0, 20));
