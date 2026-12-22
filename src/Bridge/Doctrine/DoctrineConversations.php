@@ -231,7 +231,8 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
         $this->saying($select, $query->words);
 
         if ($query->mainFirst) {
-            $select->addOrderBy('main', 'DESC');
+            // `main` est nul pour les autres fils, et chaque base range les valeurs nulles à sa façon.
+            $select->addOrderBy('CASE WHEN main = :main THEN 0 ELSE 1 END', 'ASC')->setParameter('main', true, Types::BOOLEAN);
         }
 
         $select->addOrderBy(ThreadState::Trashed === $query->threads ? 'trashed_at' : 'last_active_at', 'DESC')->addOrderBy('id', 'DESC');

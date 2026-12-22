@@ -381,6 +381,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    `Conversations` n'a rien à changer ; si elle implémente aussi `RecentMessages`, la fin d'un fil se
    lit sans le reste.
 
+   La 0.26.1 ne change aucune table : sous PostgreSQL, une recherche de fils avec `mainFirst` rend
+   bien le fil principal en premier ; il venait en dernier.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

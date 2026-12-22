@@ -692,6 +692,12 @@ Le détail de chaque règle est ce que fait le code aujourd'hui.
 | 22/12/2026 | **Une réponse garde ses outils, ses choix et ses images où que le fil soit coupé.** | `ApiTest::testAnAnswerKeepsItsToolsItsChoicesAndItsImagesWhereverTheThreadIsCut` |
 | 22/12/2026 | La mise en forme d'un message ne se calcule pas pour l'API, qui n'en rend que le texte. | `ApiTest::testTheHtmlOfTheMessagesIsNotMadeForAnApplicationThatDrawsThemItself` |
 
+## Le fil principal d'abord, dans toute base (0.26.1)
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **L'ordre d'une liste ne dépend pas de la base** : un tri ne porte pas sur une colonne qui peut être nulle sans dire où vont les valeurs nulles, ou les écarter. Le fil principal vient en premier sous PostgreSQL comme ailleurs. | `ConversationSearchTest::testTheMainThreadComesFirstWhereverTheDatabasePutsNullValues`, `ConversationSearchTest::testTheThreadsAreFoundTheSameWayInPostgres` |
+
 ## Les tables
 
 | Date | Règle | Test |
