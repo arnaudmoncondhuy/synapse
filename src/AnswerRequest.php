@@ -32,6 +32,7 @@ final readonly class AnswerRequest
      * @param list<string>|null   $tools        les outils permis ; nul, tous ceux que la personne a le droit d'utiliser
      * @param string|null         $purpose      la valeur de l'usage que l'application donne au fil ; nulle, celui qu'il garde
      * @param array<string, bool> $decisions    pour une reprise, chaque geste en attente, accepté ou non
+     * @param string|null         $message      le message de la personne auquel elle répond : sa place peut changer pendant qu'elle attend, pas lui
      */
     public function __construct(
         public string $conversation,
@@ -42,6 +43,7 @@ final readonly class AnswerRequest
         public ?array $tools = null,
         public ?string $purpose = null,
         public array $decisions = [],
+        public ?string $message = null,
     ) {
         if (!\in_array($kind, [self::SAY, self::DECIDE, self::RETRY], true)) {
             throw new \InvalidArgumentException(\sprintf('Une demande de réponse ne sait pas « %s ».', $kind));

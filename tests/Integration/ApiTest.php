@@ -4,17 +4,27 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallQuery;
+use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\ShownData;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnAnswerQueue;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\ReportOnlyData;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\VoicePurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\Uid\Uuid;
 
 final class ApiTest extends TestCase
 {
@@ -24,7 +34,16 @@ final class ApiTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->kernel = new SynapseTestKernel(withChat: true);
+        $this->start();
+    }
+
+    /**
+     * @param array<string, mixed>        $synapse
+     * @param array<string, class-string> $services
+     */
+    private function start(array $synapse = [], array $services = []): void
+    {
+        $this->kernel = new SynapseTestKernel($synapse, withChat: true, services: $services);
         $this->kernel->boot();
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);
         new SchemaTool($manager)->createSchema($manager->getMetadataFactory()->getAllMetadata());
@@ -183,6 +202,275 @@ final class ApiTest extends TestCase
 
         $this->get('/api/assistant/fils/'.$id);
         self::assertSame([['user', true], ['assistant', false], ['user', false], ['assistant', false]], array_map(static fn (array $message): array => [$message['role'], $message['dictated']], $this->json()['messages']));
+    }
+
+    public function testTheApplicationSetsWhichFilesAreJoinedHereAndInTheWindowAndTheSettingsSayTheRealLimits(): void
+    {
+        $this->attach('/api/assistant/fils', 'une note', 'note.txt');
+        self::assertSame(422, $this->code(), 'sans réglage, le paquet s\'en tient à ses types');
+
+        $this->start(['chat' => ['files' => ['max_bytes' => 2048, 'types' => ['*/*']]]]);
+        $this->get('/api/assistant/reglages');
+        self::assertSame(2048, $this->json()['files']['maxBytes']);
+        self::assertContains('*/*', $this->json()['files']['types']);
+
+        $this->attach('/api/assistant/fils', 'une note', 'note.txt');
+        self::assertSame(200, $this->code(), $this->browser->getInternalResponse()->getContent());
+        $id = (string) $this->browser->getResponse()->headers->get('Synapse-Conversation');
+        $this->get('/api/assistant/fils/'.$id);
+        $file = $this->json()['messages'][0]['files'][0];
+        self::assertSame(['note.txt', 'text/plain', false], [$file['name'], $file['format'], $file['image']]);
+        $this->get($file['url']);
+        self::assertSame([200, 'une note'], [$this->code(), $this->browser->getInternalResponse()->getContent()]);
+        self::assertStringStartsWith('attachment', (string) $this->browser->getResponse()->headers->get('Content-Disposition'));
+
+        $this->attach('/api/assistant/fils', str_repeat('x', 2049), 'lourd.txt');
+        self::assertSame(422, $this->code());
+        self::assertStringContainsString('2 Ko', $this->json()['message']);
+
+        self::assertNull($this->browser->request('GET', '/assistant/')->filter('input[type=file]')->attr('accept'), 'la fenêtre suit le même réglage : tout s\'y choisit');
+        $this->start(['chat' => ['files' => ['types' => ['text/*']]]]);
+        self::assertStringContainsString('text/*', (string) $this->browser->request('GET', '/assistant/')->filter('input[type=file]')->attr('accept'));
+    }
+
+    public function testAThreadWrittenToWithoutItsSubjectKeepsItAndAClosedSubjectClosesEveryAddress(): void
+    {
+        $chat = $this->service('test.chat', Chat::class);
+        $mine = $chat->open(TestPurpose::Chat, 'anne', 'projet:1');
+        $this->post('/api/assistant/fils', ['conversation' => $mine->id, 'message' => 'Salut']);
+        self::assertSame([200, $mine->id], [$this->code(), $this->browser->getResponse()->headers->get('Synapse-Conversation')]);
+        self::assertCount(2, $chat->messages($mine));
+        $this->post('/api/assistant/fils', ['conversation' => $mine->id, 'subject' => 'projet:2', 'message' => 'Salut']);
+        self::assertSame(404, $this->code(), 'un sujet donné doit être le sien');
+
+        $closed = $chat->trash($chat->open(TestPurpose::Chat, 'anne', TestChatSetup::CLOSED));
+        $theirs = $chat->trash($chat->open(TestPurpose::Chat, 'paul', null));
+        $answers = [];
+
+        foreach (['fermé' => $closed, 'à un autre' => $theirs] as $why => $thread) {
+            $said = $chat->restore($thread);
+            $chat->post($said, 'Une réponse gardée.', id: $message = (string) Uuid::v7(), spoken: 'Une réponse.');
+            $chat->keepVoice($said, $message, 'RIFF');
+            $chat->trash($said);
+            $base = '/api/assistant/fils/'.$thread->id;
+            $requests = [
+                ['GET', $base], ['DELETE', $base], ['POST', $base.'/nom'], ['POST', $base.'/corbeille'], ['POST', $base.'/retour'],
+                ['POST', $base.'/arret'], ['POST', $base.'/reprise'], ['POST', $base.'/decisions'], ['POST', $base.'/messages/'.$message.'/oubli'],
+                ['GET', $base.'/messages/'.$message.'/voix'], ['GET', $base.'/messages/'.$message.'/fichiers/0'],
+            ];
+
+            foreach ($requests as [$method, $uri]) {
+                $this->browser->request($method, $uri, server: ['HTTP_SYNAPSE_CONTRACT' => '1', 'CONTENT_TYPE' => 'application/json'], content: '{}');
+                self::assertSame(404, $this->code(), $why.' : '.$method.' '.$uri);
+                $answers[] = $this->browser->getInternalResponse()->getContent();
+            }
+
+            $this->post('/api/assistant/fils', ['conversation' => $thread->id, 'message' => 'Salut']);
+            self::assertSame(404, $this->code(), $why);
+        }
+
+        $this->get('/api/assistant/fils/'.Uuid::v7());
+        self::assertSame($this->browser->getInternalResponse()->getContent(), $answers[0], 'un fil fermé ne se distingue pas d\'un fil absent');
+        self::assertSame($answers[0], $answers[11], 'ni celui d\'un autre');
+        self::assertCount(1, $chat->messages($theirs));
+    }
+
+    public function testEveryThreadOfThePersonIsListedWithItsSubjectExceptThoseOfAClosedOne(): void
+    {
+        $chat = $this->service('test.chat', Chat::class);
+        $free = $chat->open(TestPurpose::Chat, 'anne', null);
+        $project = $chat->open(TestPurpose::Chat, 'anne', 'projet:1');
+        $closed = $chat->open(TestPurpose::Chat, 'anne', TestChatSetup::CLOSED);
+        $chat->open(TestPurpose::Chat, 'paul', null);
+        $trashed = $chat->trash($chat->open(TestPurpose::Chat, 'anne', 'projet:2'));
+        $chat->rename($project, 'Le devis');
+
+        $this->get('/api/assistant/fils?all=1');
+        $listed = array_column($this->json()['conversations'], 'subject', 'id');
+        ksort($listed);
+        $expected = [$free->id => null, $project->id => 'projet:1'];
+        ksort($expected);
+        self::assertSame($expected, $listed);
+        $this->get('/api/assistant/fils?all=1&q=devis');
+        self::assertSame([$project->id], array_column($this->json()['conversations'], 'id'));
+        $this->get('/api/assistant/fils?all=1&trash=1');
+        self::assertSame([$trashed->id], array_column($this->json()['conversations'], 'id'));
+        $this->get('/api/assistant/fils');
+        self::assertSame([$free->id], array_column($this->json()['conversations'], 'id'), 'sans `all`, le sujet demandé seulement');
+        self::assertNotSame($closed->id, $free->id);
+    }
+
+    public function testEveryThreadComesOutPageByPageWithoutAGapWhereAClosedSubjectStands(): void
+    {
+        $chat = $this->service('test.chat', Chat::class);
+        $expected = [];
+
+        for ($i = 0; $i < 70; ++$i) {
+            $thread = $chat->open(TestPurpose::Chat, 'anne', 0 === $i % 3 ? TestChatSetup::CLOSED : 'projet:'.$i);
+
+            if (0 !== $i % 3) {
+                $expected[] = $thread->id;
+            }
+        }
+
+        $seen = [];
+        $page = 0;
+
+        do {
+            $this->get('/api/assistant/fils?all=1&page='.(++$page));
+            $answer = $this->json();
+            $seen = [...$seen, ...array_column($answer['conversations'], 'id')];
+        } while ($answer['more'] && $page < 20);
+
+        self::assertCount(\count($expected), $seen);
+        self::assertEqualsCanonicalizing($expected, $seen);
+    }
+
+    public function testAThreadSaysWhenItWasTrashedAndOnlyThenIsErasedForGood(): void
+    {
+        $chat = $this->service('test.chat', Chat::class);
+        $thread = $chat->open(TestPurpose::Chat, 'anne', null);
+        $this->get('/api/assistant/fils/'.$thread->id);
+        self::assertSame([false, null], [$this->json()['trashed'], $this->json()['trashedAt']]);
+
+        $this->delete('/api/assistant/fils/'.$thread->id);
+        self::assertSame([409, ApiController::NOT_TRASHED], [$this->code(), $this->json()['message']]);
+
+        $this->post('/api/assistant/fils/'.$thread->id.'/corbeille', []);
+        self::assertTrue($this->json()['trashed']);
+        self::assertSame($chat->find($thread->id, 'anne')?->trashedAt?->format(\DATE_ATOM), $this->json()['trashedAt']);
+
+        $this->delete('/api/assistant/fils/'.$thread->id);
+        self::assertSame(204, $this->code());
+        self::assertNull($chat->find($thread->id, 'anne'));
+        $this->delete('/api/assistant/fils/'.$thread->id);
+        self::assertSame(404, $this->code());
+    }
+
+    public function testTheApplicationChoosesWhatIsShownOfTheDataOfItsMessages(): void
+    {
+        $data = ['report' => ['Noté'], 'trace_interne' => 'secret'];
+
+        foreach ([[[], $data], [[ShownData::class => ReportOnlyData::class], ['report' => ['Noté']]]] as [$services, $shown]) {
+            $this->start(services: $services);
+            $chat = $this->service('test.chat', Chat::class);
+            $thread = $chat->open(TestPurpose::Chat, 'anne', null);
+            $chat->post($thread, 'C\'est noté.', $data);
+            $chat->post($thread, 'Autre chose.', ['trace_interne' => 'secret']);
+            $this->get('/api/assistant/fils/'.$thread->id);
+            self::assertSame($shown, $this->json()['messages'][0]['data']);
+            self::assertSame([] === $services ? ['trace_interne' => 'secret'] : null, $this->json()['messages'][1]['data']);
+        }
+    }
+
+    public function testWithTheVoiceClosedTheApiServesKeptSoundsAndNeverMakesTheProviderSpeak(): void
+    {
+        foreach ([true, false] as $open) {
+            $this->start(['purposes' => VoicePurpose::class, 'speech_purpose' => 'speech', 'chat' => ['api' => ['speak' => $open]]]);
+            $chat = $this->service('test.chat', Chat::class);
+            $thread = $chat->open(VoicePurpose::Chat, 'anne', null);
+            [$kept, $silent] = [(string) Uuid::v7(), (string) Uuid::v7()];
+            $chat->post($thread, 'Un.', id: $kept, spoken: 'Un.');
+            $chat->post($thread, 'Deux.', id: $silent, spoken: 'Deux.');
+            self::assertTrue($chat->keepVoice($thread, $kept, 'RIFF-son'));
+            $base = '/api/assistant/fils/'.$thread->id;
+
+            $this->get('/api/assistant/reglages');
+            self::assertSame([true, $open], [$this->json()['voice'], $this->json()['speak']]);
+            $this->get($base);
+            self::assertSame([true, $open], array_map(static fn (array $message): bool => null !== $message['voice'], $this->json()['messages']), 'une voix qui ne se fera pas ne s\'annonce pas');
+            $this->get($base.'/messages/'.$kept.'/voix');
+            self::assertSame([200, 'RIFF-son'], [$this->code(), $this->browser->getInternalResponse()->getContent()]);
+
+            $spent = \count($this->service('test.call_log', CallLog::class)->search(new CallQuery()));
+            $this->post('/api/assistant/voix', ['text' => 'Bonjour']);
+            $codes = [$this->code()];
+            $this->get($base.'/messages/'.$silent.'/voix');
+            $codes[] = $this->code();
+            $calls = \count($this->service('test.call_log', CallLog::class)->search(new CallQuery())) - $spent;
+
+            if ($open) {
+                self::assertNotSame([404, 404], $codes);
+                self::assertGreaterThan(0, $calls);
+            } else {
+                self::assertSame([404, 404], $codes);
+                self::assertSame(0, $calls);
+            }
+        }
+    }
+
+    public function testTheLastLineSaysAloudWhatAnApplicationThatAnswersItselfKeptWithItsMessage(): void
+    {
+        $this->start(['answer_queue' => OwnAnswerQueue::class], [OwnAnswerQueue::class => OwnAnswerQueue::class]);
+        $chat = $this->service('test.chat', Chat::class);
+        $this->service(OwnAnswerQueue::class, OwnAnswerQueue::class)->answer = static function (AnswerRequest $request) use ($chat): void {
+            $thread = $chat->find($request->conversation, 'anne') ?? throw new \LogicException();
+            $chat->post($thread, 'Tu as **deux** rendez-vous.', spoken: 'Deux rendez-vous.', during: $request);
+            $chat->answered($request);
+        };
+
+        $done = $this->answerTo(['message' => 'Et demain ?']);
+        self::assertSame(['done', 'Tu as **deux** rendez-vous.', 'Deux rendez-vous.'], [$done['type'], $done['answer'], $done['spoken']]);
+    }
+
+    public function testAMessageIsAcceptedDuringAnAnswerOnlyWhereTheApplicationSaysSo(): void
+    {
+        foreach ([false, true] as $allowed) {
+            $this->start(['answer_queue' => OwnAnswerQueue::class, 'chat' => ['while_answering' => $allowed]], [OwnAnswerQueue::class => OwnAnswerQueue::class]);
+            $chat = $this->service('test.chat', Chat::class);
+            $thread = $chat->open(TestPurpose::Chat, 'anne', null);
+            $first = $chat->sayLater($thread, 'Un');
+            $this->get('/api/assistant/reglages');
+            self::assertSame($allowed, $this->json()['whileAnswering']);
+            $this->service(OwnAnswerQueue::class, OwnAnswerQueue::class)->answer = static function (AnswerRequest $request) use ($chat, $thread, $first): void {
+                $chat->post($thread, 'Réponse deux', during: $request);
+                $chat->answered($request);
+                $chat->post($thread, 'Réponse un', during: $first);
+                $chat->answered($first);
+            };
+
+            if (!$allowed) {
+                $this->post('/api/assistant/fils', ['conversation' => $thread->id, 'message' => 'Deux']);
+                self::assertSame([409, AnswerFailed::BUSY], [$this->code(), $this->json()['message']]);
+
+                continue;
+            }
+
+            $done = $this->answerTo(['conversation' => $thread->id, 'message' => 'Deux']);
+            self::assertSame(['done', 'Réponse deux'], [$done['type'], $done['answer']]);
+            self::assertSame($chat->messages($thread)[3]->id, $done['message'], 'la réponse à ce message, pas la dernière arrivée');
+            self::assertSame(['Un', 'Réponse un', 'Deux', 'Réponse deux'], array_column($chat->messages($thread), 'text'));
+        }
+    }
+
+    /**
+     * La dernière ligne de la réponse à ce message.
+     *
+     * @param array<string, mixed> $body
+     *
+     * @return array<string, mixed>
+     */
+    private function answerTo(array $body): array
+    {
+        $this->post('/api/assistant/fils', $body);
+        $lines = array_values(array_filter(explode("\n", $this->browser->getInternalResponse()->getContent())));
+        $done = json_decode((string) end($lines), true);
+        self::assertIsArray($done, $this->browser->getInternalResponse()->getContent());
+
+        /* @var array<string, mixed> $done */
+        return $done;
+    }
+
+    private function attach(string $uri, string $bytes, string $name): void
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'synapse');
+        file_put_contents($file, $bytes);
+        $this->browser->request('POST', $uri, ['message' => 'Regarde'], ['files' => [new UploadedFile($file, $name, null, null, true)]], ['HTTP_SYNAPSE_CONTRACT' => '1', 'CONTENT_TYPE' => 'multipart/form-data; boundary=x']);
+    }
+
+    private function delete(string $uri): void
+    {
+        $this->browser->request('DELETE', $uri, server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
     }
 
     public function testABodyThatIsNotJsonIsRefusedInASentence(): void

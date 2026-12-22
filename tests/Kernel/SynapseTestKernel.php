@@ -84,6 +84,7 @@ final class SynapseTestKernel extends Kernel
      * @param bool|class-string<TaskList> $withTasks vrai pour les tâches d'essai, ou la liste de tâches à déclarer
      * @param array<string, class-string> $services  des services de l'application, publics, par leur identifiant
      * @param array<string, string>       $aliases   des alias de l'application, comme dans son services_test.yaml
+     * @param string                      $database  l'adresse de la base : en mémoire, ou un fichier que plusieurs processus se partagent
      */
     public function __construct(
         private readonly array $synapse = [],
@@ -97,6 +98,7 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withMcp = false,
         private readonly array $services = [],
         private readonly array $aliases = [],
+        private readonly string $database = 'sqlite:///:memory:',
     ) {
         parent::__construct('test', $debug);
     }
@@ -127,7 +129,7 @@ final class SynapseTestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases, $this->database]));
     }
 
     public function getProjectDir(): string
@@ -208,7 +210,7 @@ final class SynapseTestKernel extends Kernel
         ]);
 
         $container->extension('doctrine', [
-            'dbal' => ['url' => 'sqlite:///:memory:'],
+            'dbal' => ['url' => $this->database],
             'orm' => ['use_schema_editor_api' => true, 'auto_mapping' => true, 'validate_xml_mapping' => true],
         ]);
 

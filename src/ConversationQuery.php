@@ -21,8 +21,10 @@ final readonly class ConversationQuery
      * @param string|null             $purpose        ceux de cet usage, par sa valeur
      * @param bool                    $mainFirst      le fil principal d'abord, puis les autres dans l'ordre
      * @param int|null                $limit          au plus tant de fils ; nul, tous
+     * @param string                  $words          ceux dont le titre ou un message contient ces mots ; vides, tous
+     * @param int                     $offset         sans les premiers, tant de fils
      *
-     * @throws \InvalidArgumentException quand le nombre au plus n'est pas positif, ou qu'une fiche est demandée avec les fils sans fiche
+     * @throws \InvalidArgumentException quand le nombre au plus n'est pas positif, que le nombre passé est négatif, ou qu'une fiche est demandée avec les fils sans fiche
      */
     public function __construct(
         public ThreadState $threads = ThreadState::Kept,
@@ -32,9 +34,15 @@ final readonly class ConversationQuery
         public ?string $purpose = null,
         public bool $mainFirst = false,
         public ?int $limit = null,
+        public string $words = '',
+        public int $offset = 0,
     ) {
         if (null !== $limit && $limit < 1) {
             throw new \InvalidArgumentException('Une recherche de fils en rend au moins un.');
+        }
+
+        if ($offset < 0) {
+            throw new \InvalidArgumentException('Une recherche de fils commence au premier, ou plus loin.');
         }
 
         if (null !== $subject && $withoutSubject) {
@@ -43,7 +51,7 @@ final readonly class ConversationQuery
     }
 
     /**
-     * Si ce fil répond à la recherche ; le compte, lui, se juge à part.
+     * Si ce fil répond à la recherche ; le compte et les mots, eux, se jugent à part.
      */
     public function matches(Conversation $conversation): bool
     {
@@ -66,6 +74,6 @@ final readonly class ConversationQuery
         $trashed = ThreadState::Trashed === $this->threads;
         usort($conversations, fn (Conversation $a, Conversation $b): int => [$this->mainFirst && $b->main, $trashed ? $b->trashedAt : $b->lastActiveAt, $b->id] <=> [$this->mainFirst && $a->main, $trashed ? $a->trashedAt : $a->lastActiveAt, $a->id]);
 
-        return null === $this->limit ? $conversations : \array_slice($conversations, 0, $this->limit);
+        return \array_slice($conversations, $this->offset, $this->limit);
     }
 }

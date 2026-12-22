@@ -16,11 +16,12 @@ use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
-use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatFiles;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\ShownData;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Log\LoggerInterface;
@@ -57,10 +58,15 @@ final readonly class ApiController
 
     public const string BUSY_THREAD = 'Une réponse se fait ou attend votre accord dans cette conversation : aucun message ne s\'y efface pour l\'instant.';
 
+    public const string NOT_TRASHED = 'Seule une conversation à la corbeille s\'efface pour de bon : mettez-la d\'abord à la corbeille.';
+
     public const string NOT_AN_ID = 'L\'identifiant d\'un message ou d\'une conversation choisi par l\'application est un UUID.';
 
     public const string NOT_JSON = 'Le corps de la requête n\'est pas un objet JSON.';
 
+    /**
+     * @param bool $speaks faux, l'API ne fait jamais parler la voix : elle ne rend que les sons déjà gardés
+     */
     public function __construct(
         private Chat $chat,
         private ChatScreen $screen,
@@ -71,7 +77,9 @@ final readonly class ApiController
         private LoggerInterface $logger = new NullLogger(),
         private ?Speaker $speaker = null,
         private ?Features $features = null,
-        private ?FileReading $reading = null,
+        private ChatFiles $files = new ChatFiles(),
+        private bool $speaks = true,
+        private ?ShownData $shown = null,
     ) {
     }
 
@@ -88,23 +96,31 @@ final readonly class ApiController
                 'minimum' => self::MINIMUM,
                 'subject' => $view->subject,
                 'voice' => $view->voice,
+                'speak' => $view->voice && $this->speaks,
                 'voiceConversation' => $view->voiceConversation,
                 'paces' => array_map(static fn (PaceChoice $pace): array => ['key' => $pace->key, 'label' => $pace->label, 'chosen' => $pace->chosen, 'europe' => $pace->europe], $view->paces),
                 'openings' => array_map(static fn (\ArnaudMoncondhuy\Synapse\ChatOpening $opening): array => ['label' => $opening->label, 'message' => $opening->message], $view->openings),
                 'abilities' => $view->abilities,
-                'files' => ['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => ChatController::MAX_BYTES, 'types' => ChatController::acceptedFormats(audio: true)],
+                'files' => ['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => $this->files->maxBytes, 'types' => $this->files->accepted(sounds: true)],
+                'whileAnswering' => $view->whileAnswering,
                 'references' => array_map(static fn (array $file): array => ['reference' => $file['reference'], 'name' => $file['name'], 'format' => $file['format']], $view->references),
             ]);
         });
     }
 
     /**
-     * Les fils de la personne sur ce sujet, page par page, avec une recherche.
+     * Les fils de la personne sur ce sujet, page par page, avec une recherche ; avec `all`, ceux de
+     * tous les sujets dont elle peut parler.
      */
     public function threads(Request $request): Response
     {
         return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
-            $found = $this->screen->threads(self::subjectOf($request->query->getString('subject')), trim($request->query->getString('q')), max(1, $request->query->getInt('page', 1)), $request->query->getBoolean('trash')) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+            $words = trim($request->query->getString('q'));
+            $page = max(1, $request->query->getInt('page', 1));
+            $trashed = $request->query->getBoolean('trash');
+            $found = $request->query->getBoolean('all')
+                ? $this->screen->allThreads($words, $page, $trashed)
+                : $this->screen->threads(self::subjectOf($request->query->getString('subject')), $words, $page, $trashed) ?? throw new Refused(Response::HTTP_NOT_FOUND);
 
             return new JsonResponse([
                 'conversations' => array_map(self::summary(...), $found['conversations']),
@@ -145,7 +161,7 @@ final readonly class ApiController
             'doing' => $this->chat->answeringNow($conversation) ? $conversation->doing : null,
             'failure' => $conversation->failure,
             'retriable' => $this->screen->retriable($conversation),
-            'messages' => array_map(fn (Bubble $bubble): array => $this->message($bubble, $conversation->id), $this->screen->bubblesOf($conversation)),
+            'messages' => array_map(fn (Bubble $bubble): array => $this->message($bubble, $conversation), $this->screen->bubblesOf($conversation)),
             'pending' => null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], PausedAnswer::pending($conversation->paused)),
         ]);
     }
@@ -158,9 +174,13 @@ final readonly class ApiController
     {
         return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
             $body = $this->body($request);
+            $id = self::string($body, 'conversation');
             $subject = self::subjectOf(self::string($body, 'subject'));
+            $conversation = '' === $id ? null : $this->addressed($id, $subject);
+            // Un fil désigné sans son sujet garde le sien.
+            $subject = null === $conversation ? $subject : $conversation->subject;
             $text = trim(self::string($body, 'message'));
-            $contents = ChatController::attachments($request, audio: true, reading: $this->reading);
+            $contents = ChatController::attachments($request, audio: true, files: $this->files);
 
             if (\is_string($contents)) {
                 throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, $contents);
@@ -179,14 +199,11 @@ final readonly class ApiController
                 throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, ChatController::EMPTY);
             }
 
-            $id = self::string($body, 'conversation');
             $message = '' === self::string($body, 'id') ? null : self::string($body, 'id');
 
             if (null !== $message && !Uuid::isValid($message)) {
                 throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, self::NOT_AN_ID);
             }
-
-            $conversation = '' === $id ? null : $this->screen->find($id, $subject);
 
             // Un fil inconnu, désigné par un UUID, est un fil que le téléphone a ouvert hors ligne ; un
             // identifiant déjà pris par le fil d'un autre ne se distingue pas d'un fil introuvable.
@@ -219,11 +236,28 @@ final readonly class ApiController
             $said = Message::ofUser(...('' === $text ? $contents : [$text, ...$contents]));
 
             if ($this->chat->answersLater()) {
-                return $this->live($this->chat->follow($this->later(fn () => $this->chosen(fn (): AnswerRequest => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message, $dictated)))), $conversation);
+                $queued = $this->later(fn () => $this->chosen(fn (): AnswerRequest => $this->chat->sayLater($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message, $dictated)));
+
+                return $this->live($this->chat->follow($queued), $conversation, $queued);
             }
 
             return $this->live($this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), $message, $dictated), $conversation);
         });
+    }
+
+    /**
+     * Le fil où la personne écrit, s'il est à elle, hors de la corbeille, et qu'elle peut parler de
+     * son sujet ; un sujet donné doit être le sien.
+     */
+    private function addressed(string $id, ?string $subject): ?Conversation
+    {
+        if (null !== $subject) {
+            return $this->screen->find($id, $subject);
+        }
+
+        $conversation = $this->screen->owned($id);
+
+        return null === $conversation?->trashedAt ? $conversation : null;
     }
 
     /**
@@ -247,7 +281,9 @@ final readonly class ApiController
             }
 
             if ($this->chat->answersLater()) {
-                return $this->live($this->chat->follow($this->later(fn () => $this->chat->decideLater($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)))), $conversation);
+                $queued = $this->later(fn () => $this->chat->decideLater($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)));
+
+                return $this->live($this->chat->follow($queued), $conversation, $queued);
             }
 
             return $this->live($this->chat->decide($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject)), $conversation);
@@ -264,7 +300,9 @@ final readonly class ApiController
             }
 
             if ($this->chat->answersLater()) {
-                return $this->live($this->chat->follow($this->later(fn () => $this->chat->retryLater($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)))), $conversation);
+                $queued = $this->later(fn () => $this->chat->retryLater($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)));
+
+                return $this->live($this->chat->follow($queued), $conversation, $queued);
             }
 
             return $this->live($this->chat->retry($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject)), $conversation);
@@ -308,6 +346,24 @@ final readonly class ApiController
     }
 
     /**
+     * Efface pour de bon un fil de la corbeille, avec ses messages et leurs pièces jointes.
+     */
+    public function remove(Request $request, string $id): Response
+    {
+        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
+            $conversation = $this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND);
+
+            if (null === $conversation->trashedAt) {
+                throw new Refused(Response::HTTP_CONFLICT, self::NOT_TRASHED);
+            }
+
+            $this->chat->remove($conversation);
+
+            return new Response(null, Response::HTTP_NO_CONTENT);
+        });
+    }
+
+    /**
      * Efface un message du fil — une réponse, entière. Un message déjà effacé l'est encore : le
      * téléphone peut redemander.
      */
@@ -328,7 +384,8 @@ final readonly class ApiController
 
     /**
      * Le son de la phrase qu'une réponse dit à voix haute : celui qui est gardé, ou celui que la voix
-     * fait la première fois, et qui se garde alors.
+     * fait la première fois, et qui se garde alors ; là où l'API ne fait pas parler la voix, le son
+     * gardé seulement.
      */
     public function voice(Request $request, string $id, string $message): Response
     {
@@ -375,7 +432,7 @@ final readonly class ApiController
     {
         $account = $this->setup->account();
 
-        if (null === $this->speaker || false === $this->features?->enabled(Feature::Voice, $account)) {
+        if (!$this->speaks || null === $this->speaker || false === $this->features?->enabled(Feature::Voice, $account)) {
             throw new Refused(Response::HTTP_NOT_FOUND);
         }
 
@@ -424,9 +481,6 @@ final readonly class ApiController
     }
 
     /**
-     * Le refus d'une requête qui ne dit pas sa révision, ou en dit une trop ancienne.
-     */
-    /**
      * Confie la réponse à la file ; une réponse déjà en cours dans le fil se dit en refus.
      *
      * @param \Closure(): AnswerRequest $queue
@@ -440,6 +494,9 @@ final readonly class ApiController
         }
     }
 
+    /**
+     * Le refus d'une requête qui ne dit pas sa révision, ou en dit une trop ancienne.
+     */
     private function refusal(Request $request): ?Response
     {
         $revision = $request->headers->get(self::HEADER);
@@ -470,25 +527,28 @@ final readonly class ApiController
     /**
      * @param \Generator<int, object, mixed, Answer> $live
      */
-    private function live(\Generator $live, Conversation $conversation): Response
+    private function live(\Generator $live, Conversation $conversation, ?AnswerRequest $queued = null): Response
     {
         $chat = $this->chat;
         $id = $conversation->id;
-        $response = LiveAnswer::lines($live, static function (Answer $answer) use ($chat, $id, $conversation): array {
+        $response = LiveAnswer::lines($live, static function (Answer $answer) use ($chat, $id, $conversation, $queued): array {
             $kept = $chat->find($id, $conversation->account);
 
-            $last = null;
+            // La personne a pu écrire depuis : la réponse demandée n'est alors plus la dernière du fil.
+            $last = null === $queued ? null : $chat->answerTo($queued);
+            $spoken = $last?->spoken();
 
-            foreach (null === $kept ? [] : $chat->messages($kept, false) as $row) {
-                $last = MessageRole::Assistant === $row->role ? $row->id : $last;
+            foreach (null === $kept || null !== $last ? [] : $chat->messages($kept, false) as $row) {
+                $last = MessageRole::Assistant === $row->role ? $row : $last;
+                $spoken = MessageRole::Tool === $row->role ? $spoken : $row->spoken();
             }
 
             return [
                 'answer' => VoiceLine::removedFrom($answer->text()),
-                'spoken' => VoiceLine::of($answer->text()),
+                'spoken' => VoiceLine::of($answer->text()) ?? $spoken,
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
-                'message' => $last,
+                'message' => $last?->id,
             ];
         }, $this->logger, $this->pulse);
         $response->headers->set('Synapse-Conversation', $id);
@@ -499,8 +559,10 @@ final readonly class ApiController
     /**
      * @return array<string, mixed>
      */
-    private function message(Bubble $bubble, string $conversation): array
+    private function message(Bubble $bubble, Conversation $conversation): array
     {
+        $data = [] === $bubble->data || null === $bubble->id ? $bubble->data : ($this->shown?->shown($conversation, $bubble->id, $bubble->data) ?? $bubble->data);
+
         return [
             'id' => $bubble->id,
             'role' => $bubble->role,
@@ -514,10 +576,10 @@ final readonly class ApiController
                 'url' => $file->url ?? $this->urls->generate('synapse_api_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]),
             ], $bubble->files),
             'spoken' => $bubble->spoken,
-            'voice' => null === $bubble->spoken || null === $bubble->id ? null : $this->urls->generate('synapse_api_voice', ['id' => $conversation, 'message' => $bubble->id]),
+            'voice' => null === $bubble->spoken || null === $bubble->id || !($this->speaks || $bubble->voiced) ? null : $this->urls->generate('synapse_api_voice', ['id' => $conversation->id, 'message' => $bubble->id]),
             'posted' => $bubble->posted,
             'dictated' => $bubble->dictated,
-            'data' => [] === $bubble->data ? null : $bubble->data,
+            'data' => [] === $data ? null : $data,
             'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state], $bubble->trace),
             'sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $bubble->sources),
             'choices' => $bubble->choices,
@@ -526,7 +588,7 @@ final readonly class ApiController
     }
 
     /**
-     * @return array{id: string, title: string, subject: ?string, lastActiveAt: string, trashed: bool, main: bool}
+     * @return array{id: string, title: string, subject: ?string, lastActiveAt: string, trashed: bool, trashedAt: ?string, main: bool}
      */
     private static function summary(Conversation $conversation): array
     {
@@ -536,6 +598,7 @@ final readonly class ApiController
             'subject' => $conversation->subject,
             'lastActiveAt' => $conversation->lastActiveAt->format(\DATE_ATOM),
             'trashed' => null !== $conversation->trashedAt,
+            'trashedAt' => $conversation->trashedAt?->format(\DATE_ATOM),
             'main' => $conversation->main,
         ];
     }

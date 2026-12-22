@@ -863,6 +863,18 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('Aucune initiative ne s\'appelle « matin »', $named->getDisplay());
     }
 
+    public function testWritingDuringAnAnswerIsRefusedAtStartWithoutAnAnswerQueue(): void
+    {
+        $this->kernel = new SynapseTestKernel(['chat' => ['while_answering' => true]], withChat: true);
+
+        try {
+            $this->kernel->boot();
+            self::fail('Sans file de réponses, l\'application ne doit pas démarrer.');
+        } catch (InvalidConfigurationException $refusal) {
+            self::assertStringContainsString('answer_queue', $refusal->getMessage());
+        }
+    }
+
     public function testTheDelegateToolNeedsAHelperAndListsTheHelpersOfTheApplication(): void
     {
         $this->kernel = new SynapseTestKernel(['common_tools' => ['delegate']]);

@@ -58,12 +58,13 @@
               placeholder="Écrivez votre message…" data-synapse-chat-target="input"
               data-action="keydown->synapse-chat#keydown input->synapse-chat#typed paste->synapse-chat#paste"></textarea>
 
+    {% set join_label = chat.acceptsMore ? 'Joindre un fichier' : 'Joindre une image ou un PDF' %}
     <div class="app-chat-composer-bar">
         <div class="app-row">
-            <button type="button" class="app-btn" data-variant="ghost" data-icon aria-label="Joindre une image ou un PDF" data-tooltip="Joindre une image ou un PDF"
+            <button type="button" class="app-btn" data-variant="ghost" data-icon aria-label="{{ join_label }}" data-tooltip="{{ join_label }}"
                     data-action="synapse-chat#browse">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'paperclip'}, with_context = false) }}</button>
             <input class="app-sr-only" type="file" multiple tabindex="-1" aria-hidden="true"
-                   accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"
+                   {%- if chat.choosable is not empty %} accept="{{ chat.choosable }}"{% endif %}
                    data-synapse-chat-target="files" data-action="change->synapse-chat#choose">
             {% if chat.references is not empty %}
                 <details class="app-menu synapse-cite" data-controller="menu" data-drop="up" data-align="start">

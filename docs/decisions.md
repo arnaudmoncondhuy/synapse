@@ -210,7 +210,7 @@ avec ce qu'elle remplace.
 | 18/12/2026 | La corbeille se regarde à part, sur la page de tous les fils, et ses fils se restaurent par lot — seulement ceux de la personne, et avec le jeton du formulaire. | `ChatPagesTest::testTrashedThreadsAreListedApartAndComeBackOnlyForTheirOwnerWithTheFormToken` |
 | 18/12/2026 | Chaque réponse garde le tour qui l'a faite ; un lien « Voir les appels » y mène dans les pages de suivi, montré seulement à qui peut les ouvrir. | `ChatPagesTest::testAnAnswerKeepsItsRunAndLinksToItsCallsOnlyForWhoCanOpenTheFollowUpPages` |
 | 17/12/2026 | Tout ce qui écrit demande le jeton du formulaire. | `ChatPagesTest::testEverythingThatWritesAsksForTheFormToken` |
-| 17/12/2026 | Seules les images (JPEG, PNG, GIF, WebP) et les PDF se joignent, cinq au plus, de 10 Mo chacun. | `ChatPagesTest::testOnlyImagesAndPdfCanBeAttached` |
+| 17/12/2026 | Sans réglage de l'application (`synapse.chat.files`, 0.25), seules les images (JPEG, PNG, GIF, WebP) et les PDF se joignent, cinq au plus, de 10 Mo chacun. | `ChatPagesTest::testOnlyImagesAndPdfCanBeAttached` |
 | 17/12/2026 | Une décision qui laisse un geste sans réponse est refusée avant que rien ne commence : le geste attend toujours. | `ChatPagesTest::testADecisionThatLeavesAGestureUndecidedIsRefusedBeforeAnythingStarts` |
 | 17/12/2026 | Après avoir renommé ou jeté un fil, on revient à la page d'où vient le formulaire, jamais à une adresse d'un autre site. | `ChatPagesTest::testRenamingAndTrashingGoBackToThePageTheFormCameFrom` |
 
@@ -490,8 +490,9 @@ Points ouverts, à trancher plus tard :
   veut les faire lire au modèle les met dans le texte.
 - La fenêtre du site ne montre ni la voix gardée, ni les données posées, ni l'effacement d'un
   message, ni le texte déjà lu : seule l'API du téléphone les donne pour l'instant.
-- `keepVoice()` ne garde rien pendant qu'une réponse se fait dans le fil, pour ne pas réécrire ses
-  messages en même temps qu'elle ; la voix se refait alors à la demande suivante.
+- `keepVoice()` ne garde rien pendant qu'une réponse se fait dans le fil, sauf pour le message que
+  l'application pose elle-même comme cette réponse (`during`, 0.25) ; la voix se refait sinon à la
+  demande suivante.
 
 ## Le choix de chaque personne pour chaque outil
 
@@ -633,6 +634,35 @@ Points ouverts, à trancher plus tard :
   certitude, ni les faits fermés.
 - La correspondance de l'ancienne table `synapse_memory` reste décrite à Doctrine, pour qu'une
   migration ne l'efface pas avant la reprise ; elle partira dans une version suivante.
+
+## L'application qui répond elle-même, et l'API réglable (0.25)
+
+Demandé pour Jarvis le 22/12/2026, en restant général : sans réglage, rien ne change. Sauf ce qui
+était demandé, ce sont ce que fait le code aujourd'hui, à revoir par Arnaud.
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Les fichiers joints se règlent** (`synapse.chat.files` : le poids, les types admis en plus) ; sans réglage, rien ne change. Un type admis que le paquet ne connaît pas se garde comme un fichier générique. La fenêtre et l'API suivent le même réglage, et `GET /reglages` dit les vraies limites. | `ChatFilesTest::testWithoutSettingsOnlyWhatThePackageKnowsIsAcceptedUpToTenMegabytes`, `ChatFilesTest::testTheApplicationAdmitsOtherTypesAsGenericFilesAndSetsTheirWeight`, `ApiTest::testTheApplicationSetsWhichFilesAreJoinedHereAndInTheWindowAndTheSettingsSayTheRealLimits` |
+| 22/12/2026 | Un vocal `.m4a` pris pour une vidéo MP4 est un son : son nom ne change que ce qui ressemble à une vidéo MP4. | `ChatFilesTest::testAVocalThatLooksLikeAVideoIsASoundWhenItsNameSaysSo` |
+| 22/12/2026 | Un fichier devient une part de message par une seule méthode, dans une requête ou en dehors (`ChatFiles::content`). | `ChatFilesTest::testOneFileBecomesAPartOfAMessageOutsideAnyRequestWithWhatWasReadInIt` |
+| 22/12/2026 | **Une application peut répondre elle-même** : elle dit ses étapes (`working`), pose son message et sa voix (`during`), puis dit la réponse finie (`answered`), une seule fois. | `ChatTest::testAnApplicationThatAnswersItselfSaysItsStepsPostsItsAnswerThenSaysItIsDone` |
+| 22/12/2026 | **Une demande d'arrêt n'est jamais effacée par une étape.** | `ChatTest::testAnApplicationThatAnswersItselfLearnsThatAStopWasAskedAndNeverErasesIt` |
+| 22/12/2026 | La dernière ligne d'une réponse porte la phrase à dire gardée avec le message quand son texte n'en a pas. | `ApiTest::testTheLastLineSaysAloudWhatAnApplicationThatAnswersItselfKeptWithItsMessage` |
+| 22/12/2026 | **On n'écrit pendant une réponse que là où l'application le dit** (`synapse.chat.while_answering`, éteint par défaut, refusé sans file). Chaque message attend sa propre réponse, qui se range sous lui ; la fin ou l'échec d'une autre ne la finit pas. | `ApiTest::testAMessageIsAcceptedDuringAnAnswerOnlyWhereTheApplicationSaysSo`, `BundleTest::testWritingDuringAnAnswerIsRefusedAtStartWithoutAnAnswerQueue`, `ChatTest::testAMessageWrittenDuringAnAnswerWaitsForItsOwnWhichTheFirstOneDoesNotEnd`, `ChatTest::testAMessageWrittenDuringAnAnswerIsToldItsOwnFailureAndGivesUpWhenNothingMoves`, `ChatTest::testTheEngineAnswersEachMessageWithoutSeeingNorErasingTheOnesWrittenSince`, `ChatTest::testAMessageWrittenDuringAnAnswerThatEndsOnAGestureRefusesItWhenItsTurnComes` |
+| 22/12/2026 | **Deux écritures simultanées dans un fil ne partagent pas une place et ne s'écrasent pas** (`Conversations::locked`). | `ConcurrentWritingTest::testMessagesWrittenAtTheSameTimeNeitherShareAPlaceNorEraseEachOtherInAFile`, `ConcurrentWritingTest::testMessagesWrittenAtTheSameTimeNeitherShareAPlaceNorEraseEachOtherInPostgres` |
+| 22/12/2026 | Ce que la personne fait au fil pendant une réponse (le renommer, le jeter, l'arrêter) n'est pas défait par elle. | `ChatTest::testWhatThePersonDoesToTheThreadDuringAnAnswerIsNotUndoneByIt` |
+| 22/12/2026 | **`ChatSetup::allows()` garde chaque adresse de l'API** : un fil au sujet fermé ne se distingue pas d'un fil absent, pas plus que celui d'un autre compte. Un fil désigné sans son sujet garde le sien. | `ApiTest::testAThreadWrittenToWithoutItsSubjectKeepsItAndAClosedSubjectClosesEveryAddress` |
+| 22/12/2026 | L'API liste les fils de tous les sujets permis (`all=1`), chacun avec le sien ; un sujet fermé n'y laisse pas de trou. | `ApiTest::testEveryThreadOfThePersonIsListedWithItsSubjectExceptThoseOfAClosedOne`, `ApiTest::testEveryThreadComesOutPageByPageWithoutAGapWhereAClosedSubjectStands` |
+| 22/12/2026 | **Un fil ne s'efface pour de bon par l'API que depuis la corbeille** ; il dit quand il y est entré. | `ApiTest::testAThreadSaysWhenItWasTrashedAndOnlyThenIsErasedForGood` |
+| 22/12/2026 | L'application choisit ce que l'API montre des données de ses messages (`ShownData`) ; sans elle, tout. | `ApiTest::testTheApplicationChoosesWhatIsShownOfTheDataOfItsMessages` |
+| 22/12/2026 | **Une API fermée à la voix ne fait jamais parler le fournisseur** (`synapse.chat.api.speak`) : elle rend les sons gardés, et n'annonce que ceux-là. | `ApiTest::testWithTheVoiceClosedTheApiServesKeptSoundsAndNeverMakesTheProviderSpeak` |
+
+Points ouverts, à trancher plus tard :
+
+- Plusieurs workers peuvent faire en même temps deux réponses d'un même fil : la seconde ne lit
+  alors pas la première.
+- Un fichier admis en plus et que rien n'a lu part tel quel au modèle, qui peut le refuser.
+- L'arrêt vaut pour la réponse en cours ; celles qui attendent se font.
 
 ## Les tables
 

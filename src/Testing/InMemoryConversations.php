@@ -41,6 +41,19 @@ final class InMemoryConversations implements Conversations
         return $this->conversations[$id] ?? null;
     }
 
+    public function locked(string $conversation, \Closure $change): mixed
+    {
+        $before = [$this->conversations, $this->messages];
+
+        try {
+            return $change();
+        } catch (\Throwable $failure) {
+            [$this->conversations, $this->messages] = $before;
+
+            throw $failure;
+        }
+    }
+
     public function main(?string $account): ?Conversation
     {
         foreach ($this->conversations as $conversation) {
@@ -86,7 +99,7 @@ final class InMemoryConversations implements Conversations
 
     public function findConversations(?string $account, ConversationQuery $query): array
     {
-        return $query->ordered(array_values(array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && $query->matches($conversation))));
+        return $query->ordered(array_values(array_filter($this->conversations, fn (Conversation $conversation): bool => $conversation->account === $account && $query->matches($conversation) && $this->says($conversation, $query->words))));
     }
 
     public function replaceData(string $message, array $data): bool
@@ -95,6 +108,21 @@ final class InMemoryConversations implements Conversations
             foreach ($messages as $position => $kept) {
                 if ($kept->id === $message) {
                     $this->messages[$conversation][$position] = $kept->withData($data);
+
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public function annotate(string $message, array $marks): bool
+    {
+        foreach ($this->messages as $conversation => $messages) {
+            foreach ($messages as $position => $kept) {
+                if ($kept->id === $message) {
+                    $this->messages[$conversation][$position] = $kept->withContent(array_filter($marks, static fn (mixed $mark): bool => null !== $mark) + array_diff_key($kept->content, $marks));
 
                     return true;
                 }
@@ -114,17 +142,23 @@ final class InMemoryConversations implements Conversations
 
     public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0, bool $trashed = false): array
     {
-        $words = mb_strtolower(trim($words));
         $kept = array_filter($this->conversations, static fn (Conversation $conversation): bool => $conversation->account === $account && $trashed === (null !== $conversation->trashedAt) && $conversation->subject === $subject);
         usort($kept, static fn (Conversation $a, Conversation $b): int => [$b->lastActiveAt, $b->id] <=> [$a->lastActiveAt, $a->id]);
-        $found = array_filter(
-            $kept,
-            fn (Conversation $conversation): bool => '' === $words
-                || str_contains(mb_strtolower($conversation->title), $words)
-                || [] !== array_filter($this->messages[$conversation->id] ?? [], static fn (ConversationMessage $message): bool => str_contains(mb_strtolower((string) json_encode($message->withData([])->content, \JSON_UNESCAPED_UNICODE)), $words)),
-        );
+        $found = array_filter($kept, fn (Conversation $conversation): bool => $this->says($conversation, $words));
 
         return \array_slice(array_values($found), $offset, $limit);
+    }
+
+    /**
+     * Si le titre du fil ou l'un de ses messages contient ces mots.
+     */
+    private function says(Conversation $conversation, string $words): bool
+    {
+        $words = mb_strtolower(trim($words));
+
+        return '' === $words
+            || str_contains(mb_strtolower($conversation->title), $words)
+            || [] !== array_filter($this->messages[$conversation->id] ?? [], static fn (ConversationMessage $message): bool => str_contains(mb_strtolower((string) json_encode($message->withData([])->content, \JSON_UNESCAPED_UNICODE)), $words));
     }
 
     public function messages(string $conversation, int $from = 0, bool $files = true): array

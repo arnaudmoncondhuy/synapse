@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\ThreadState;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\DBAL\Types\Types;
 
 /**
@@ -74,6 +75,24 @@ final readonly class DoctrineConversations implements Conversations
         $row = $this->select()->where('id = :id')->setParameter('id', $id)->fetchAssociative();
 
         return false === $row ? null : $this->conversation($row);
+    }
+
+    public function locked(string $conversation, \Closure $change): mixed
+    {
+        return $this->connection->transactional(function () use ($conversation, $change): mixed {
+            $this->lock($conversation);
+
+            return $change();
+        });
+    }
+
+    /**
+     * Retient la ligne du fil jusqu'à la fin de la transaction : écrire la même valeur suffit, dans
+     * toute base, et passe avant toute lecture.
+     */
+    private function lock(string $conversation): void
+    {
+        $this->connection->executeStatement('UPDATE '.self::TABLE.' SET id = id WHERE id = ?', [$conversation]);
     }
 
     public function main(?string $account): ?Conversation
@@ -208,6 +227,8 @@ final readonly class DoctrineConversations implements Conversations
             $select->andWhere('purpose = :purpose')->setParameter('purpose', $query->purpose);
         }
 
+        $this->saying($select, $query->words);
+
         if ($query->mainFirst) {
             $select->addOrderBy('main', 'DESC');
         }
@@ -217,6 +238,8 @@ final readonly class DoctrineConversations implements Conversations
         if (null !== $query->limit) {
             $select->setMaxResults($query->limit);
         }
+
+        $select->setFirstResult($query->offset);
 
         return array_values(array_map($this->conversation(...), $select->fetchAllAssociative()));
     }
@@ -251,6 +274,24 @@ final readonly class DoctrineConversations implements Conversations
             [[] === $changed->data() ? null : $changed->data(), $changed->dataKeys, $changed->id],
             [Types::JSON, Types::TEXT, Types::GUID],
         );
+
+        return true;
+    }
+
+    public function annotate(string $message, array $marks): bool
+    {
+        if (1 !== preg_match(self::UUID, $message)) {
+            return false;
+        }
+
+        $content = $this->connection->fetchOne('SELECT content FROM '.self::MESSAGES.' WHERE id = ?', [$message]);
+
+        if (false === $content) {
+            return false;
+        }
+
+        $content = array_filter($marks, static fn (mixed $mark): bool => null !== $mark) + array_diff_key(self::map($this->connection->convertToPHPValue($content, Types::JSON)), $marks);
+        $this->connection->update(self::MESSAGES, ['content' => $content], ['id' => $message], ['content' => Types::JSON]);
 
         return true;
     }
@@ -337,6 +378,16 @@ final readonly class DoctrineConversations implements Conversations
             $query->andWhere('subject = :subject')->setParameter('subject', $subject);
         }
 
+        $this->saying($query, $words);
+
+        return array_values(array_map($this->conversation(...), $query->fetchAllAssociative()));
+    }
+
+    /**
+     * Ne garde que les fils dont le titre ou un message contient ces mots ; sans mots, tous.
+     */
+    private function saying(QueryBuilder $query, string $words): void
+    {
         $words = mb_strtolower(trim($words));
 
         if ('' !== $words) {
@@ -353,8 +404,6 @@ final readonly class DoctrineConversations implements Conversations
                 ->setParameter('plain', '%'.self::likeless($words).'%')
                 ->setParameter('escaped', '%'.self::likeless($escaped).'%');
         }
-
-        return array_values(array_map($this->conversation(...), $query->fetchAllAssociative()));
     }
 
     public function messages(string $conversation, int $from = 0, bool $files = true): array
@@ -459,6 +508,7 @@ final readonly class DoctrineConversations implements Conversations
     public function remove(string $conversation): void
     {
         $this->connection->transactional(function () use ($conversation): void {
+            $this->lock($conversation);
             $this->connection->delete(self::ATTACHMENTS, ['conversation' => $conversation]);
             $this->connection->delete(self::MESSAGES, ['conversation' => $conversation]);
             $this->connection->delete(self::TABLE, ['id' => $conversation]);
@@ -569,7 +619,7 @@ final readonly class DoctrineConversations implements Conversations
         return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $words);
     }
 
-    private function select(): \Doctrine\DBAL\Query\QueryBuilder
+    private function select(): QueryBuilder
     {
         return $this->connection->createQueryBuilder()
             ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused', 'pace', 'unread_since', 'failure', 'main')

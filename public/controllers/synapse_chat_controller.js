@@ -50,10 +50,12 @@ export default class extends Controller {
         retryUrl: String,
         token: String,
         offline: String,
+        whileAnswering: Boolean,
     };
 
     connect() {
         this.busy = false;
+        this.streams = 0;
         this.pending = [];
         this.fillBack();
 
@@ -238,11 +240,19 @@ export default class extends Controller {
         return new File([file], `capture-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.${extension}`, { type: file.type });
     }
 
+    /*
+     * Pendant une réponse, un autre message ne part que si l'application l'accepte, et une fois que
+     * la conversation a son identifiant : avant, il en ouvrirait une autre.
+     */
+    held() {
+        return this.busy && !(this.whileAnsweringValue && this.conversationValue !== '');
+    }
+
     refresh() {
-        this.sendButtonTarget.disabled = this.busy || (this.inputTarget.value.trim() === '' && this.pending.length === 0);
+        this.sendButtonTarget.disabled = this.held() || (this.inputTarget.value.trim() === '' && this.pending.length === 0);
 
         if (this.hasStopButtonTarget) {
-            this.sendButtonTarget.hidden = this.busy;
+            this.sendButtonTarget.hidden = this.busy && !this.whileAnsweringValue;
             this.stopButtonTarget.hidden = !this.busy;
             this.stopButtonTarget.disabled = false;
         }
@@ -539,7 +549,7 @@ export default class extends Controller {
         const text = this.inputTarget.value.trim();
         const files = [...this.pending];
 
-        if (this.busy || (text === '' && files.length === 0)) {
+        if (this.held() || (text === '' && files.length === 0)) {
             return;
         }
 
@@ -564,7 +574,8 @@ export default class extends Controller {
         this.grow();
         this.forgetDraft();
 
-        this.stream(fetch(this.formTarget.action, { method: 'POST', body, headers: { Accept: 'text/event-stream' } }), () => {
+        const request = fetch(this.formTarget.action, { method: 'POST', body, headers: { Accept: 'text/event-stream' } });
+        const refused = () => {
             // Refusé avant d'être lu : le message n'a pas été gardé, il revient dans la saisie.
             bubble.remove();
             this.inputTarget.value = text;
@@ -572,7 +583,32 @@ export default class extends Controller {
             this.drawPending();
             this.grow();
             this.keepDraft();
-        });
+        };
+
+        this.following ? this.join(request, refused) : this.stream(request, refused);
+    }
+
+    /*
+     * La page relit déjà le fil jusqu'à ce que plus rien ne s'y fasse : la réponse à ce message y
+     * viendra avec les autres.
+     */
+    async join(request, refused) {
+        this.scrollDown();
+
+        try {
+            const response = await request;
+
+            if (!response.ok) {
+                this.fail(await this.refusal(response));
+                refused();
+
+                return;
+            }
+
+            await response.body?.cancel();
+        } catch {
+            this.fail(this.offlineValue);
+        }
     }
 
     /*
@@ -727,6 +763,7 @@ export default class extends Controller {
     }
 
     async stream(request, refused = null) {
+        this.streams += 1;
         this.setBusy(true);
         this.startClock();
         this.errorTarget.hidden = true;
@@ -737,7 +774,10 @@ export default class extends Controller {
 
         this.scrollDown();
 
-        const state = { bubble: null, text: '', finished: false };
+        // La réponse se range sous le message auquel elle répond, même si un autre l'a suivi.
+        const asked = this.whileAnsweringValue ? this.stepTarget.previousElementSibling : null;
+        const state = { bubble: null, text: '', finished: false, asked, speak: this.speakNext };
+        this.speakNext = false;
 
         try {
             const response = await request;
@@ -779,13 +819,17 @@ export default class extends Controller {
         } catch {
             this.fail(this.offlineValue);
         } finally {
-            this.stopClock();
+            this.streams -= 1;
+
             if (state.bubble && state.bubble.querySelector('[data-slot="text"]').innerHTML.trim() === '') {
                 state.bubble.remove();
             }
 
-            this.stepTarget.hidden = true;
-            this.setBusy(false);
+            if (this.streams === 0) {
+                this.stopClock();
+                this.stepTarget.hidden = true;
+                this.setBusy(false);
+            }
         }
     }
 
@@ -801,7 +845,7 @@ export default class extends Controller {
                 this.keepLast(this.stepTarget);
                 break;
             case 'text':
-                state.bubble ??= this.bubble(this.theirsTemplateTarget);
+                state.bubble ??= this.bubble(this.theirsTemplateTarget, state.asked);
                 state.text += event.data.text;
                 state.bubble.querySelector('[data-slot="text"]').innerHTML = shown(state.text);
                 this.stepTarget.hidden = true;
@@ -811,7 +855,7 @@ export default class extends Controller {
                 this.stepTarget.hidden = true;
 
                 if ((event.data.html ?? '').trim() !== '' && (event.data.text ?? '').trim() !== '') {
-                    state.bubble ??= this.bubble(this.theirsTemplateTarget);
+                    state.bubble ??= this.bubble(this.theirsTemplateTarget, state.asked);
                     state.bubble.querySelector('[data-slot="text"]').innerHTML = event.data.html;
 
                     state.bubble.querySelector('[data-slot="trace"]').innerHTML = event.data.trace ?? '';
@@ -829,11 +873,9 @@ export default class extends Controller {
 
                 (event.data.pending ?? []).forEach((gesture) => this.addGesture(gesture));
 
-                if (this.speakNext && event.data.spoken) {
+                if (state.speak && event.data.spoken) {
                     this.speak(event.data.spoken);
                 }
-
-                this.speakNext = false;
 
                 if (event.data.title) {
                     this.retitle(event.data.title);
@@ -843,6 +885,8 @@ export default class extends Controller {
                 break;
             case 'error':
                 state.finished = true;
+                // La réponse refaite se lira aussi.
+                this.speakNext = state.speak;
                 this.fail(event.data.message, true);
                 break;
             default:
@@ -860,6 +904,7 @@ export default class extends Controller {
         this.conversationValue = conversation;
         this.conversationFieldTarget.value = conversation;
         this.fresh = true;
+        this.refresh();
     }
 
     async retitle(title) {
@@ -913,9 +958,9 @@ export default class extends Controller {
         this.stepTarget.before(card);
     }
 
-    bubble(template) {
+    bubble(template, after = null) {
         const bubble = template.content.firstElementChild.cloneNode(true);
-        this.stepTarget.before(bubble);
+        after?.isConnected ? after.after(bubble) : this.stepTarget.before(bubble);
 
         return bubble;
     }

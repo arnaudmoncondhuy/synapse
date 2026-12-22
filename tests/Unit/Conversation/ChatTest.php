@@ -605,6 +605,192 @@ final class ChatTest extends TestCase
         self::assertCount(2, $chat->messages($thread));
     }
 
+    public function testAnApplicationThatAnswersItselfSaysItsStepsPostsItsAnswerThenSaysItIsDone(): void
+    {
+        $chat = $this->chat([], queue: new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Et demain ?');
+        $this->clock->sleep(Chat::GONE_AFTER - 1);
+
+        self::assertTrue($chat->working($request, 'Je regarde ton agenda'));
+        self::assertSame('Je regarde ton agenda', $this->conversations->find($thread->id)?->doing);
+        $this->clock->sleep(Chat::GONE_AFTER - 1);
+        self::assertTrue($chat->answeringNow($chat->find($thread->id, 'compte-1') ?? $thread), 'chaque étape dit que la réponse se fait encore');
+
+        try {
+            $chat->post($thread, 'Un message venu d\'ailleurs.');
+            self::fail('Un autre message couperait la réponse.');
+        } catch (\LogicException) {
+        }
+
+        $id = '0193f3a4-0000-7000-8000-000000000c01';
+        $chat->post($thread, 'Tu as **deux** rendez-vous.', ['gestures' => []], $id, 'Deux rendez-vous.', $request);
+        $posted = $chat->messages($thread)[1];
+        self::assertSame([$id, true, 'Deux rendez-vous.'], [$posted->id, $posted->posted(), $posted->spoken()]);
+        self::assertNotNull($this->conversations->find($thread->id)?->doing, 'poser la réponse ne la dit pas finie');
+
+        self::assertFalse($chat->keepVoice($thread, $id, 'RIFF'), 'sans nommer la réponse, sa voix attend');
+        self::assertTrue($chat->keepVoice($thread, $id, 'RIFF-son', spoken: 'Demain, deux rendez-vous.', during: $request));
+        self::assertSame(['RIFF-son', 'Demain, deux rendez-vous.'], [$chat->voice($thread, $id)?->bytes, $chat->messages($thread)[1]->spoken()]);
+
+        $chat->answered($request);
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertSame('Tu as **deux** rendez-vous.', self::drain($chat->follow($request))->text());
+        self::assertFalse($chat->working($request, 'Trop tard'), 'une réponse finie ne recommence pas');
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+
+        $chat->sayLater($thread, 'Et après ?');
+        $chat->answered($request);
+        self::assertSame(Chat::WAITING, $this->conversations->find($thread->id)?->doing, 'dite finie deux fois, elle ne touche pas à la suivante');
+    }
+
+    public function testAnApplicationThatAnswersItselfLearnsThatAStopWasAskedAndNeverErasesIt(): void
+    {
+        $chat = $this->chat([], queue: new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Bonjour');
+        self::assertFalse($chat->stopRequested($request));
+
+        self::assertTrue($chat->stop($thread));
+
+        self::assertTrue($chat->stopRequested($request));
+        self::assertFalse($chat->working($request, 'Je continue'));
+        self::assertSame(Chat::STOPPING, $this->conversations->find($thread->id)?->doing);
+        $chat->answered($request);
+        self::assertFalse($chat->stopRequested($request));
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+    }
+
+    public function testAMessageWrittenDuringAnAnswerWaitsForItsOwnWhichTheFirstOneDoesNotEnd(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue, whileAnswering: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $first = $chat->sayLater($thread, 'Un');
+        self::assertTrue($chat->working($first, 'Je cherche'));
+
+        $second = $chat->sayLater($thread, 'Deux');
+        self::assertCount(2, $queue->waiting(), 'les deux réponses sont confiées');
+        self::assertSame('Je cherche', $this->conversations->find($thread->id)?->doing, 'la première se fait toujours');
+
+        $chat->post($thread, 'Réponse un', during: $first);
+        self::assertSame(['Un', 'Réponse un', 'Deux'], array_column($chat->messages($thread), 'text'), 'elle se range sous son message');
+        self::assertSame([0, 1, 2], array_column($chat->messages($thread), 'position'));
+
+        $steps = 0;
+        $follow = $chat->follow($second, static function () use (&$steps, $chat, $thread, $first, $second): void {
+            match (++$steps) {
+                1 => $chat->answered($first),
+                2 => $chat->answered($first),
+                3 => $chat->working($second, 'Je réfléchis'),
+                4 => $chat->post($thread, 'Réponse deux', during: $second),
+                5 => $chat->answered($second),
+                default => self::fail('Le suivi doit être fini.'),
+            };
+        });
+        self::assertSame('Réponse deux', self::drain($follow)->text());
+        self::assertSame(5, $steps, 'la fin de la première ne finit pas la seconde');
+        self::assertSame('Réponse un', self::drain($chat->follow($first, static fn () => self::fail('La première est finie.')))->text());
+        self::assertSame(['Un', 'Réponse un', 'Deux', 'Réponse deux'], array_column($chat->messages($thread), 'text'));
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertTrue($chat->keepVoice($thread, $chat->answerTo($first)->id ?? '', 'RIFF', during: $first));
+    }
+
+    public function testAMessageWrittenDuringAnAnswerIsToldItsOwnFailureAndGivesUpWhenNothingMoves(): void
+    {
+        $chat = $this->chat([], queue: new InMemoryAnswerQueue(), whileAnswering: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $first = $chat->sayLater($thread, 'Un');
+        $second = $chat->sayLater($thread, 'Deux');
+
+        $chat->failed($first, 'La première a manqué.');
+        self::assertSame('La première a manqué.', self::failureOf($chat->follow($first)));
+        self::assertSame(AnswerFailed::GONE, self::failureOf($chat->follow($second, fn () => $this->clock->sleep(Chat::GONE_AFTER))), 'la seconde attend la sienne, pas plus longtemps que toute réponse');
+
+        $third = $chat->sayLater($thread, 'Trois');
+        $chat->post($thread, 'Réponse trois', during: $third);
+        $chat->answered($third);
+        self::assertNull($this->conversations->find($thread->id)?->doing, 'une réponse perdue ne fait plus attendre le fil');
+        self::assertSame(AnswerFailed::GONE, self::failureOf($chat->follow($second)));
+        self::assertSame('Réponse trois', self::drain($chat->follow($third))->text());
+    }
+
+    public function testTheEngineAnswersEachMessageWithoutSeeingNorErasingTheOnesWrittenSince(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue, whileAnswering: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $first = $chat->sayLater($thread, 'Montre Paul');
+        $second = $chat->sayLater($thread, Message::ofUser('Et Anne ?', new Image(self::PNG, 'image/png', 'anne.png')));
+
+        $worker = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')], queue: $queue, whileAnswering: true);
+        $worker->answerQueued($first);
+        self::assertStringNotContainsString('Et Anne', self::sent($this->client->getCalls()[0]), 'le modèle ne voit que le message auquel il répond');
+        self::assertSame(Chat::WAITING, $this->conversations->find($thread->id)?->doing, 'la seconde réponse attend encore');
+
+        $this->chat([new TextResult('Voici Anne.')], queue: $queue, whileAnswering: true)->answerQueued($second);
+        self::assertStringContainsString('Voici Paul', self::sent($this->client->getCalls()[0]));
+        self::assertSame(['Montre Paul', '', '', 'Voici Paul.', 'Et Anne ?', 'Voici Anne.'], array_column($chat->messages($thread), 'text'));
+        self::assertSame(range(0, 5), array_column($chat->messages($thread), 'position'));
+        self::assertNotNull($chat->attachment($thread, $chat->messages($thread)[4]->id, 1), 'décalé, le message garde sa pièce jointe');
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertSame(['Voici Paul.', 'Voici Anne.'], [self::drain($chat->follow($first))->text(), self::drain($chat->follow($second))->text()]);
+    }
+
+    public function testAMessageWrittenDuringAnAnswerThatEndsOnAGestureRefusesItWhenItsTurnComes(): void
+    {
+        $queue = new InMemoryAnswerQueue();
+        $chat = $this->chat([], queue: $queue, whileAnswering: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $first = $chat->sayLater($thread, 'Supprime la note 42');
+        $second = $chat->sayLater($thread, 'Finalement non');
+
+        $this->chat([self::calls('delete_note', ['id' => 42])], queue: $queue, whileAnswering: true)->answerQueued($first);
+        self::assertNotNull($this->conversations->find($thread->id)?->paused);
+        $this->chat([new TextResult('Bien.')], queue: $queue, whileAnswering: true)->answerQueued($second);
+
+        self::assertNull($chat->find($thread->id, 'compte-1')?->paused);
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertSame('Bien.', self::drain($chat->follow($second))->text());
+    }
+
+    public function testWritingDuringAnAnswerAsksForAQueue(): void
+    {
+        $this->expectException(\LogicException::class);
+
+        $this->chat([], whileAnswering: true);
+    }
+
+    public function testWhatThePersonDoesToTheThreadDuringAnAnswerIsNotUndoneByIt(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new TextResult('Voici Paul.')]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $renamed = false;
+
+        foreach ($chat->say($thread, 'Montre Paul') as $ignored) {
+            if (!$renamed) {
+                $renamed = true;
+                $chat->rename($thread, 'Le dossier de Paul');
+            }
+        }
+
+        self::assertSame('Le dossier de Paul', $this->conversations->find($thread->id)?->title);
+    }
+
+    /**
+     * @param \Generator<int, Step|Text, mixed, Answer> $live
+     */
+    private static function failureOf(\Generator $live): string
+    {
+        try {
+            self::drain($live);
+        } catch (AnswerFailed $failure) {
+            return $failure->getMessage();
+        }
+
+        self::fail('La réponse devait manquer.');
+    }
+
     public function testWithoutAQueueNothingIsHandedLater(): void
     {
         $chat = $this->chat([]);
@@ -1027,7 +1213,7 @@ final class ChatTest extends TestCase
     /**
      * @param list<ResultInterface|\Throwable> $script
      */
-    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null): Chat
+    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null, bool $whileAnswering = false): Chat
     {
         $this->script = $script;
         $this->client = new MockModelClient(function ($model, $payload, array $options): ResultInterface {
@@ -1053,7 +1239,7 @@ final class ChatTest extends TestCase
         $scope = new RunScope();
         $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);
 
-        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events);
+        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events, whileAnswering: $whileAnswering);
     }
 
     private static function streamed(ResultInterface $result): StreamResult

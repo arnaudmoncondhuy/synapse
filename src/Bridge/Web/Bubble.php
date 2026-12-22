@@ -34,6 +34,7 @@ final readonly class Bubble
      * @param bool             $posted   pour une réponse, vrai quand l'application l'a écrite elle-même
      * @param array<mixed>     $data     les données que l'application a jointes au message
      * @param bool             $dictated pour un message de la personne, vrai quand elle l'a dicté
+     * @param bool             $voiced   pour une réponse, vrai quand le son de la phrase dite est gardé
      */
     public function __construct(
         public string $role,
@@ -51,6 +52,7 @@ final readonly class Bubble
         public bool $posted = false,
         public array $data = [],
         public bool $dictated = false,
+        public bool $voiced = false,
     ) {
     }
 

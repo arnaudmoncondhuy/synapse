@@ -355,6 +355,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    désormais avant le dernier dixième des plafonds du jour de l'usage des empreintes, gardé aux
    recherches (`synapse.memory.search_share`).
 
+   La 0.25 ne change aucune table, et sans réglage la discussion fait ce qu'elle faisait. S'y
+   ajoutent les réglages `synapse.chat.files`, `synapse.chat.while_answering` et
+   `synapse.chat.api.speak`, ce qu'il faut à une application qui répond elle-même
+   (`Chat::working()`, `answered()`, `stopRequested()`), et l'effacement d'un fil par l'API, dont
+   la révision reste 1. Une application qui implémente elle-même `Conversations` lui ajoute deux
+   méthodes, `locked()` et `annotate()`, et lit `ConversationQuery::$words` et `$offset` ; celle qui
+   construit elle-même `Bridge\Web\ChatController` lui donne un `Conversation\ChatFiles` à la place
+   du `FileReading`. Le fil se relit désormais à chaque écriture d'une réponse : un nom, une
+   corbeille ou un arrêt donnés pendant qu'elle se fait ne sont plus écrasés par elle.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -877,8 +887,64 @@ Une réponse qui échoue ne se rejoue pas — un outil a pu agir — : le fil ga
 (colonne `failure` de `synapse_conversation`), que le suivi rend en `error`, et le message suivant
 l'efface. L'API mobile la donne aussi dans un fil (`failure`), avec l'étape en cours (`doing`).
 Une demande de réponse ne porte que l'identifiant du fil et la façon de répondre. Une seconde
-réponse demandée pendant qu'une autre se fait est refusée (`AnswerFailed::BUSY`, 409). Pour ses
-tests, une application prend `Testing\InMemoryAnswerQueue`.
+réponse demandée pendant qu'une autre se fait est refusée (`AnswerFailed::BUSY`, 409), sauf là où
+l'application l'accepte (voir « Écrire pendant une réponse »). Pour ses tests, une application prend
+`Testing\InMemoryAnswerQueue`.
+
+### L'application qui répond elle-même
+
+Une `AnswerQueue` de l'application peut donner la réponse sans le moteur du paquet
+(`answerQueued()`), en disant elle-même où elle en est :
+
+```php
+$fil = $chat->find($demande->conversation, $compte);
+
+if (!$chat->working($demande, 'Je regarde ton agenda')) {
+    return $chat->answered($demande);   // un arrêt est demandé, ou la réponse est déjà finie
+}
+
+$chat->post($fil, $texte, $donnees, $id, spoken: $phrase, during: $demande);
+$chat->answered($demande);              // qui suit le fil reçoit la réponse
+$chat->keepVoice($fil, $id, $son, during: $demande);
+```
+
+- `working($demande, $etape)` dit l'étape en cours et relance le délai au bout duquel une réponse
+  passe pour perdue (`Chat::GONE_AFTER`, dix minutes). Elle n'écrit jamais par-dessus une demande
+  d'arrêt : elle rend alors faux, comme quand la réponse est déjà finie.
+- `stopRequested($demande)` dit si la personne a demandé l'arrêt.
+- `answered($demande)` dit la réponse finie ; dite deux fois, elle ne touche à rien. Une réponse
+  manquée se dit par `failed($demande, $phrase)`.
+- `post()` et `keepVoice()` refusent d'ordinaire pendant qu'une réponse se fait ; `during` leur dit
+  que c'est celle-là. `spoken` range la phrase à dire avec le message, et `done` la redonne. Le
+  message se pose avant `answered()` ; la voix peut suivre.
+
+### Écrire pendant une réponse
+
+```yaml
+synapse:
+    answer_queue: messenger
+    chat:
+        while_answering: true   # faux par défaut ; refusé au démarrage sans answer_queue
+```
+
+La personne peut alors écrire pendant qu'une réponse se fait — par `Chat::sayLater()`, l'API et la
+fenêtre, dont le bouton d'envoi reste à côté de « Arrêter ». Le message se garde à la suite et sa
+réponse est confiée à la file aussitôt.
+
+**Comment `follow()` reconnaît la bonne réponse** : `AnswerRequest::$message` nomme le message
+auquel elle répond, et ce message porte une marque tant que sa réponse est attendue. `follow()`
+attend que la marque de *son* message parte — par `answered()`, ou à la fin de `answerQueued()` —,
+ou qu'elle dise un échec (`failed()`), quoi qu'il se fasse d'autre dans le fil. La réponse se range
+sous le message auquel elle répond, avant ceux écrits depuis, qui se décalent : `follow()` lit ce
+qui se trouve entre ce message et le suivant de la personne. Quand une réponse finit et qu'une
+autre est attendue, le fil redit « Votre message attend sa réponse ». Si plus rien ne bouge dans le
+fil pendant `Chat::GONE_AFTER`, le suivi rend un échec.
+
+L'arrêt vaut pour la réponse en cours, pas pour celles qui attendent. Le moteur ne voit, pour
+répondre à un message, que ce qui le précède. Une file à plusieurs workers peut commencer la seconde
+réponse avant la fin de la première, qui n'y est alors pas lue : une application qui veut l'ordre
+les prend une à une. Deux écritures simultanées dans un fil passent l'une après l'autre
+(`Conversations::locked()`).
 
 ### Ce qui part au modèle, préparé par l'application
 
@@ -969,11 +1035,41 @@ dans le cadre d'une donnée venue du dehors. Un vocal seul nomme le fil par ce q
 La phrase qu'une réponse écrit pour être dite (`<voix>…</voix>`) se garde avec elle
 (`ConversationMessage::spoken()`), à part du texte que le modèle relit. Son son se garde par
 `Chat::keepVoice($fil, $message, $octets)` et se relit par `Chat::voice($fil, $message)`, comme une
-pièce jointe (place `ConversationMessage::VOICE`) : la voix ne se refait pas.
+pièce jointe (place `ConversationMessage::VOICE`) : la voix ne se refait pas. `spoken` range en
+même temps la phrase que ce son dit, et `during` garde la voix d'une réponse que l'application
+donne elle-même.
+
+### Un fichier, une part de message
+
+`Conversation\ChatFiles`, un service du paquet, fait d'un fichier du serveur ce que la discussion
+garde et montre au modèle, hors de toute requête web :
+
+```php
+$part = $files->content('/chemin/du/vocal.m4a', 'vocal.m4a');          // Audio, en audio/mp4
+$part = $files->content($chemin, 'devis.pdf', read: $texteDejaLu);     // ReadFile
+$chat->say($fil, Message::ofUser('Regarde', $part));
+```
+
+Une image devient une `Image`, un PDF un `Document`, un son un `Audio`, un autre type admis un
+`File`. Un fichier trop lourd ou d'un type refusé lève `Conversation\FileRefused`, dont la phrase se
+montre telle quelle. Un `.m4a`, que PHP prend pour une vidéo MP4, est un son (`m4a`, `aac`, `mp4a`).
+
+```yaml
+synapse:
+    chat:
+        files:
+            max_bytes: 52428800      # 10 Mio par défaut
+            types: ['text/*']        # admis en plus ; '*/*' pour tout ; aucun par défaut
+```
+
+La fenêtre, l'API et `ChatFiles` suivent ce réglage, et `GET /reglages` annonce les vraies limites.
+PHP garde les siennes (`upload_max_filesize`, `post_max_size`, `memory_limit`). Un type admis en
+plus part tel quel au modèle, qui peut ne pas savoir le lire : l'application le lit d'abord
+(`ReadFile`, `file_text.chat`) ou le remplace (`ChatPreparation`).
 
 ### Ce que l'application écrit elle-même
 
-`Chat::post($fil, $texte, $donnees, $id)` pose dans un fil un message que l'application a produit
+`Chat::post($fil, $texte, $donnees, $id, $spoken)` pose dans un fil un message que l'application a produit
 sans le moteur — le compte rendu du matin —, marqué non lu, avec des données jointes (un compte
 rendu, des gestes faits ; 64 Kio en JSON au plus). Le modèle relit le texte, jamais les données,
 qui sont à l'application (`ConversationMessage::data()`, `posted()`).
@@ -1066,6 +1162,8 @@ $chat->findConversations($compte, new ConversationQuery(
     trashedBefore: null,               // jetés avant ce moment (exclu)
     purpose: null,                     // ceux d'un usage
     mainFirst: true,                   // le fil principal d'abord
+    words: '',                         // dont le nom ou un message contient ces mots
+    offset: 0,                         // sans les premiers
     limit: 20,                         // au plus tant de fils
 ));
 ```
@@ -1165,7 +1263,8 @@ message), `_composer` (la saisie et les pièces jointes), `_list` et `_list_draw
 jeter), `_panel_toggle` et `_panel_head`, `_note`, `_avatar` (la pastille de l'assistant), `_icon` (les icônes de Lucide employées). Un cadre qui les porte reçoit ses attributs de
 `@Synapse/chat/_wiring.html.twig`.
 
-Seules les images et les PDF se joignent. La démonstration, sur un faux modèle, se lance par
+Seules les images et les PDF se joignent, sauf réglage (`synapse.chat.files`, voir « Un fichier, une
+part de message »). La démonstration, sur un faux modèle, se lance par
 `demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090> : « L'Atelier du Pont », un réparateur
 d'électroménager inventé, dont la page d'accueil montre chaque possibilité du paquet et où
 l'essayer — ses réparations, leurs fiches, ses créneaux, son aide « devis », son réveil du matin ;
@@ -2051,8 +2150,8 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 
 | Échange | Requête | Réponse |
 |---|---|---|
-| Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix, pistes, fichiers admis, fichiers citables |
-| Les fils | `GET /fils?subject=&q=&page=&trash=` | `conversations`, `more` |
+| Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix (`voice`) et si l'API la fait parler (`speak`), pistes, fichiers admis et leur poids (`files`), écrire pendant une réponse (`whileAnswering`), fichiers citables |
+| Les fils | `GET /fils?subject=&q=&page=&trash=`, ou `all=1` pour ceux de tous les sujets permis | `conversations` (chacun avec son `subject`, `trashed` et `trashedAt`, la date ou nul), `more` |
 | Le fil principal | `GET /fils/principal` | comme un fil, ouvert au premier appel |
 | Un fil | `GET /fils/<id>` | ses messages (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), ce qui attend l'accord |
 | Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
@@ -2060,9 +2159,10 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 | Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
 | Arrêter | `POST /fils/<id>/arret` | `202`, ou `204` si rien ne se faisait |
 | Renommer, jeter, reprendre | `POST /fils/<id>/nom` — `{title}`, `POST /fils/<id>/corbeille`, `POST /fils/<id>/retour` | le fil |
+| Effacer un fil pour de bon | `DELETE /fils/<id>` | `204`, ou `409` s'il n'est pas à la corbeille |
 | Effacer un message | `POST /fils/<id>/messages/<m>/oubli` | `204`, ou `409` pendant une réponse |
 | Un fichier joint | `GET /fils/<id>/messages/<m>/fichiers/<n>` | le fichier |
-| La voix d'une réponse | `GET /fils/<id>/messages/<m>/voix` | le son gardé, ou fait et gardé la première fois |
+| La voix d'une réponse | `GET /fils/<id>/messages/<m>/voix` | le son gardé, ou fait et gardé la première fois (`404` si l'API ne fait pas parler la voix) |
 | Faire dire une phrase | `POST /voix` — `{text}` | `audio/wav` |
 
 Le flux (`application/x-ndjson`) porte une ligne par événement : `step`, `text`, puis `done`
@@ -2072,7 +2172,15 @@ les dix secondes. Un refus est un objet `{message}` en français.
 
 Le téléphone peut joindre des sons en plus des images et des PDF (un vocal), et choisir lui-même
 l'identifiant du fil (`conversation`) et du message (`id`), des UUID : un fil inconnu sous un UUID
-s'ouvre, et un message renvoyé ne se double pas. Un fil d'un autre compte reste introuvable.
+s'ouvre, et un message renvoyé ne se double pas. Un fil d'un autre compte reste introuvable, comme
+un fil dont `ChatSetup::allows()` refuse le sujet. Un message envoyé dans un fil sans redire son
+sujet y va ; un autre sujet que le sien ne le trouve pas.
+
+`synapse.chat.api.speak: false` ferme `POST /voix` et garde l'API d'appeler le fournisseur de voix :
+elle ne sert plus que les sons déjà gardés, et n'annonce que ceux-là.
+
+Un service de l'application qui implémente `ShownData` choisit ce que l'API montre de `data`
+(`shown($fil, $message, $donnees)`) ; sans lui, les données sortent telles quelles.
 
 ## Les pages de suivi
 

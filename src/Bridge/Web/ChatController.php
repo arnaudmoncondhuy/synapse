@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
+use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\CallContext;
@@ -15,9 +16,10 @@ use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatFiles;
 use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
+use ArnaudMoncondhuy\Synapse\Conversation\FileRefused;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
-use ArnaudMoncondhuy\Synapse\Conversation\ReadFile;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageThumbnail;
@@ -25,10 +27,7 @@ use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
-use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
-use Symfony\AI\Platform\Message\Content\Document;
-use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -54,7 +53,7 @@ final readonly class ChatController
 
     public const int MAX_FILES = 5;
 
-    public const int MAX_BYTES = 10 * 1024 * 1024;
+    public const int MAX_BYTES = ChatFiles::MAX_BYTES;
 
     public const string EMPTY = 'Écrivez un message ou joignez un fichier.';
 
@@ -62,38 +61,15 @@ final readonly class ChatController
 
     public const string TOO_MANY = 'Vous pouvez joindre cinq fichiers au plus à un message.';
 
-    public const string NOT_ACCEPTED = 'Ce fichier ne peut pas être joint : seules les images (JPEG, PNG, GIF, WebP) et les PDF de 10 Mo au plus le peuvent.';
+    public const string NOT_ACCEPTED = ChatFiles::NOT_ACCEPTED;
 
-    public const string NOT_ACCEPTED_WITH_AUDIO = 'Ce fichier ne peut pas être joint : seuls les images (JPEG, PNG, GIF, WebP), les PDF et les sons (MP3, M4A, AAC, Ogg, Opus, WebM, WAV, FLAC) de 10 Mo au plus le peuvent.';
+    public const string NOT_ACCEPTED_WITH_AUDIO = ChatFiles::NOT_ACCEPTED_WITH_SOUNDS;
 
     public const string NOT_OFFERED = 'Ce fichier ne peut pas être joint : il n\'est pas proposé ici, ou vous n\'y avez plus accès.';
 
     public const string NOTHING_WAITING = 'Rien n\'attend plus votre accord dans cette conversation : rechargez la page.';
 
     public const string NOTHING_TO_RETRY = 'Il n\'y a rien à refaire dans cette conversation : rechargez la page.';
-
-    /** Les formats qu'un fichier joint peut avoir, et ce qu'il devient pour le modèle. */
-    private const array ACCEPTED = [
-        'image/jpeg' => Image::class,
-        'image/png' => Image::class,
-        'image/gif' => Image::class,
-        'image/webp' => Image::class,
-        'application/pdf' => Document::class,
-    ];
-
-    /** Les sons qu'une application de téléphone peut joindre en plus : un vocal enregistré. */
-    private const array AUDIO = [
-        'audio/mpeg' => Audio::class,
-        'audio/mp4' => Audio::class,
-        'audio/x-m4a' => Audio::class,
-        'audio/aac' => Audio::class,
-        'audio/ogg' => Audio::class,
-        'audio/opus' => Audio::class,
-        'audio/webm' => Audio::class,
-        'audio/wav' => Audio::class,
-        'audio/x-wav' => Audio::class,
-        'audio/flac' => Audio::class,
-    ];
 
     /**
      * @param string $layout le gabarit que la page entière étend
@@ -111,7 +87,7 @@ final readonly class ChatController
         private ?Speaker $speaker = null,
         private ?Features $features = null,
         private ClockInterface $clock = new NativeClock(),
-        private ?FileReading $reading = null,
+        private ChatFiles $files = new ChatFiles(),
     ) {
     }
 
@@ -173,14 +149,14 @@ final readonly class ChatController
     }
 
     /**
-     * Le fichier joint à un message, pour le montrer ou l'ouvrir. Un format que la fenêtre
-     * n'accepte pas ne s'ouvre pas dans la page : il se télécharge. Avec « vignette », une image
+     * Le fichier joint à un message, pour le montrer ou l'ouvrir. Un format que le paquet
+     * ne connaît pas ne s'ouvre pas dans la page : il se télécharge. Avec « vignette », une image
      * vient en petite copie.
      */
     public function file(Request $request, string $id, string $message, int $place): Response
     {
         $attachment = $this->screen->attachment($id, $message, $place) ?? throw new NotFoundHttpException();
-        $shown = \array_key_exists($attachment->format, self::ACCEPTED + self::AUDIO);
+        $shown = ChatFiles::known($attachment->format);
         $thumbnail = $shown && $attachment->image() && $request->query->getBoolean('vignette') ? ImageThumbnail::of($attachment->bytes) : null;
         $response = new Response($thumbnail['bytes'] ?? $attachment->bytes, Response::HTTP_OK, [
             'Content-Type' => $thumbnail['format'] ?? ($shown ? $attachment->format : 'application/octet-stream'),
@@ -202,7 +178,7 @@ final readonly class ChatController
 
         $subject = self::subjectOf($request->request->getString('subject'));
         $text = trim($request->request->getString('message'));
-        $contents = self::attachments($request, reading: $this->reading);
+        $contents = self::attachments($request, files: $this->files);
 
         if (\is_string($contents)) {
             return self::refused($contents);
@@ -252,7 +228,7 @@ final readonly class ChatController
                 return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
             }
 
-            return $this->live($this->chat->follow($queued), $conversation);
+            return $this->live($this->chat->follow($queued), $conversation, $queued);
         }
 
         $live = $this->chat->say($conversation, $said, $instructions, $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject), dictated: $dictated);
@@ -283,7 +259,9 @@ final readonly class ChatController
 
         if ($this->chat->answersLater()) {
             try {
-                return $this->live($this->chat->follow($this->chat->decideLater($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject))), $conversation);
+                $queued = $this->chat->decideLater($conversation, $decisions, $this->setup->instructions($conversation), $this->setup->purpose($conversation->subject));
+
+                return $this->live($this->chat->follow($queued), $conversation, $queued);
             } catch (AnswerFailed $busy) {
                 return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
             }
@@ -324,7 +302,9 @@ final readonly class ChatController
 
         if ($this->chat->answersLater()) {
             try {
-                return $this->live($this->chat->follow($this->chat->retryLater($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject))), $conversation);
+                $queued = $this->chat->retryLater($conversation, $this->setup->instructions($conversation), $this->setup->capabilities($conversation), $this->setup->tools($conversation), $this->setup->purpose($conversation->subject));
+
+                return $this->live($this->chat->follow($queued), $conversation, $queued);
             } catch (AnswerFailed $busy) {
                 return self::refused($busy->getMessage(), Response::HTTP_CONFLICT);
             }
@@ -441,24 +421,26 @@ final readonly class ChatController
     /**
      * @param \Generator<int, object, mixed, Answer> $live
      */
-    private function live(\Generator $live, Conversation $conversation): Response
+    private function live(\Generator $live, Conversation $conversation, ?AnswerRequest $queued = null): Response
     {
         $screen = $this->screen;
         $chat = $this->chat;
         $twig = $this->twig;
         $id = $conversation->id;
-        $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation): array {
+        $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation, $queued): array {
             $kept = $chat->find($id, $conversation->account);
 
             if (null !== $kept && !connection_aborted()) {
                 $chat->markRead($kept);
             }
 
-            $last = null === $kept ? null : $screen->lastAnswer($kept);
+            // La personne a pu écrire depuis : la réponse demandée n'est alors plus la dernière du fil.
+            $given = null === $queued ? null : $chat->answerTo($queued)?->id;
+            $last = null === $kept ? null : $screen->lastAnswer($kept, $given);
 
             return [
                 'html' => $screen->answerHtml(VoiceLine::removedFrom($answer->text())),
-                'spoken' => VoiceLine::of($answer->text()),
+                'spoken' => VoiceLine::of($answer->text()) ?? $last?->spoken,
                 'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $last->sources ?? []]),
                 'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
                 'drawn' => self::drawn($twig, $last->files ?? []),
@@ -466,7 +448,7 @@ final readonly class ChatController
                     'html' => $bubble->html,
                     'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $bubble->trace]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $bubble->sources]),
                     'drawn' => self::drawn($twig, $bubble->files),
-                ], null === $kept ? [] : $screen->earlierAnswers($kept)),
+                ], null === $kept ? [] : $screen->earlierAnswers($kept, $given)),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
             ];
@@ -542,41 +524,38 @@ final readonly class ChatController
      * lu (`read[]`, à la même place) : il part alors au modèle à la place du fichier. Sans texte
      * donné, un PDF est lu sur le serveur quand la discussion le demande (`$reading`).
      *
-     * @param bool $audio les sons sont admis aussi
+     * @param bool           $audio les sons sont admis aussi
+     * @param ChatFiles|null $files la règle de l'application ; nulle, celle du paquet
      *
      * @return list<ContentInterface>|string les pièces jointes, ou la phrase qui dit pourquoi elles sont refusées
      */
-    public static function attachments(Request $request, bool $audio = false, ?FileReading $reading = null): array|string
+    public static function attachments(Request $request, bool $audio = false, ?FileReading $reading = null, ?ChatFiles $files = null): array|string
     {
-        $accepted = $audio ? self::ACCEPTED + self::AUDIO : self::ACCEPTED;
+        $files ??= new ChatFiles($reading);
         $read = $request->request->all('read');
-        $files = array_values(array_filter($request->files->all('files'), static fn (mixed $file): bool => $file instanceof UploadedFile));
+        $sent = array_values(array_filter($request->files->all('files'), static fn (mixed $file): bool => $file instanceof UploadedFile));
 
-        if (\count($files) > self::MAX_FILES) {
+        if (\count($sent) > self::MAX_FILES) {
             return self::TOO_MANY;
         }
 
         $contents = [];
 
-        foreach ($files as $place => $file) {
-            $format = $file->isValid() && $file->getSize() <= self::MAX_BYTES ? mime_content_type($file->getPathname()) : false;
-            $class = false === $format ? null : ($accepted[$format] ?? null);
-
-            if (null === $class) {
-                return $audio ? self::NOT_ACCEPTED_WITH_AUDIO : self::NOT_ACCEPTED;
+        foreach ($sent as $place => $file) {
+            try {
+                // Un envoi que PHP a coupé n'a pas de fichier : son chemin vide est refusé de même.
+                $contents[] = $files->content($file->isValid() ? $file->getPathname() : '', $file->getClientOriginalName(), $audio, \is_string($read[$place] ?? null) ? $read[$place] : '');
+            } catch (FileRefused $refused) {
+                return $refused->getMessage();
             }
-
-            // Le chemin ne sert qu'à garder le nom du fichier tel que la personne l'a choisi.
-            $content = new $class((string) file_get_contents($file->getPathname()), $format, $file->getClientOriginalName());
-            $text = \is_string($read[$place] ?? null) ? trim($read[$place]) : '';
-            $contents[] = '' !== $text ? new ReadFile($content, $text) : ($reading?->read($content) ?? $content);
         }
 
         return $contents;
     }
 
     /**
-     * Les formats qu'un fichier joint peut avoir.
+     * Les formats qu'un fichier joint peut avoir sans réglage de l'application ; avec, ceux de
+     * {@see ChatFiles::accepted()}.
      *
      * @param bool $audio avec les sons, qu'une application de téléphone peut joindre
      *
@@ -584,7 +563,7 @@ final readonly class ChatController
      */
     public static function acceptedFormats(bool $audio = false): array
     {
-        return array_keys($audio ? self::ACCEPTED + self::AUDIO : self::ACCEPTED);
+        return new ChatFiles()->accepted($audio);
     }
 
     private static function subjectOf(string $subject): ?string

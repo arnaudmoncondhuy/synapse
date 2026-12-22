@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Poppler\PopplerFileText;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bursts;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatFiles;
 use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\FileText;
 use ArnaudMoncondhuy\Synapse\McpAgents;
@@ -145,7 +146,9 @@ final class ApplicationServicesTest extends TestCase
 
     private static function readingOf(object $controller): ?FileReading
     {
-        $reading = new \ReflectionProperty($controller, 'reading')->getValue($controller);
+        $files = new \ReflectionProperty($controller, 'files')->getValue($controller);
+        \assert($files instanceof ChatFiles);
+        $reading = new \ReflectionProperty($files, 'reading')->getValue($files);
 
         return $reading instanceof FileReading ? $reading : null;
     }

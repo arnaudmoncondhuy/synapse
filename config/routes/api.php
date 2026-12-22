@@ -20,6 +20,7 @@ return static function (RoutingConfigurator $routes): void {
     $routes->add('synapse_api_send', '/fils')->controller([ApiController::class, 'send'])->methods(['POST']);
     $routes->add('synapse_api_main', '/fils/principal')->controller([ApiController::class, 'main'])->methods(['GET']);
     $routes->add('synapse_api_thread', '/fils/{id}')->controller([ApiController::class, 'thread'])->methods(['GET']);
+    $routes->add('synapse_api_remove', '/fils/{id}')->controller([ApiController::class, 'remove'])->methods(['DELETE']);
     $routes->add('synapse_api_decide', '/fils/{id}/decisions')->controller([ApiController::class, 'decide'])->methods(['POST']);
     $routes->add('synapse_api_retry', '/fils/{id}/reprise')->controller([ApiController::class, 'retry'])->methods(['POST']);
     $routes->add('synapse_api_stop', '/fils/{id}/arret')->controller([ApiController::class, 'stop'])->methods(['POST']);

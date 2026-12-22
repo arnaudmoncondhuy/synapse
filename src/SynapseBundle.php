@@ -88,6 +88,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatFiles;
 use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
 use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
@@ -521,6 +522,30 @@ final class SynapseBundle extends AbstractBundle
                             ->defaultValue('base.html.twig')
                             ->cannotBeEmpty()
                         ->end()
+                        ->booleanNode('while_answering')
+                            ->info('Si la personne peut écrire pendant qu\'une réponse se fait dans le fil : chaque message attend la sienne. Demande synapse.answer_queue. Faux : un message envoyé pendant une réponse est refusé.')
+                            ->defaultFalse()
+                        ->end()
+                        ->arrayNode('files')
+                            ->info('Les fichiers joints à la discussion, dans la fenêtre comme par l\'API du téléphone.')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->integerNode('max_bytes')->info('Ce qu\'un fichier pèse au plus, en octets. PHP doit en laisser passer autant (upload_max_filesize, post_max_size).')->defaultValue(ChatFiles::MAX_BYTES)->min(1)->end()
+                                ->arrayNode('types')
+                                    ->info('Les types admis en plus des images, des PDF et des sons du téléphone : « text/plain », « text/* », ou « */* » pour tous. Le modèle reçoit le fichier tel quel, sauf si l\'application l\'a lu.')
+                                    ->scalarPrototype()
+                                        ->validate()->ifTrue(static fn (mixed $type): bool => !\is_string($type) || 1 !== preg_match('#^(\*/\*|[a-z0-9][a-z0-9.+-]*/(\*|[a-z0-9][a-z0-9.+-]*))$#', $type))->thenInvalid('%s n\'est pas un type de fichier : « text/plain », « text/* » ou « */* », en minuscules.')->end()
+                                    ->end()
+                                ->end()
+                            ->end()
+                        ->end()
+                        ->arrayNode('api')
+                            ->info('L\'API du téléphone.')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->booleanNode('speak')->info('Si l\'API fait parler la voix à la demande : POST /voix, et la voix d\'une réponse la première fois qu\'on la demande. Faux : elle ne rend que les sons déjà gardés.')->defaultTrue()->end()
+                            ->end()
+                        ->end()
                     ->end()
                 ->end()
                 ->arrayNode('traces')
@@ -677,7 +702,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -1203,7 +1228,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock, ContainerBuilder $builder): void
     {
@@ -1395,6 +1420,10 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set(Pulse::class)->tag('kernel.reset', ['method' => 'reset']);
 
+        if ($config['chat']['while_answering'] && null === $config['answer_queue']) {
+            throw new InvalidConfigurationException('synapse.chat.while_answering demande une file pour les réponses : réglez synapse.answer_queue.');
+        }
+
         $services->set(Chat::class)
             ->args([
                 service(Assistant::class),
@@ -1408,7 +1437,11 @@ final class SynapseBundle extends AbstractBundle
                 null === $config['answer_queue'] ? null : service(AnswerQueue::class),
                 service(ChatPreparation::class)->nullOnInvalid(),
                 service('event_dispatcher')->nullOnInvalid(),
+                $config['chat']['while_answering'],
             ]);
+
+        $services->set(ChatFiles::class)
+            ->args([service(FileReading::class)->nullOnInvalid(), $config['chat']['files']['max_bytes'], $config['chat']['files']['types']]);
 
         if (null !== $config['answer_queue']) {
             $this->loadAnswerQueue($config['answer_queue'], $services);
@@ -1535,11 +1568,11 @@ final class SynapseBundle extends AbstractBundle
     /**
      * La fenêtre de discussion, quand l'application a dit qui parle et de quoi.
      *
-     * @param array{setup: ?string, layout: string} $chat
-     * @param string|null                           $adminRole       le rôle qui ouvre les pages de suivi
-     * @param bool                                  $memory          vrai quand l'application offre la mémoire
-     * @param string|null                           $referencedFiles le service qui laisse citer les fichiers de l'application
-     * @param bool                                  $scheduling      vrai quand l'assistant peut poser des tâches
+     * @param array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}} $chat
+     * @param string|null                                                                                                                              $adminRole       le rôle qui ouvre les pages de suivi
+     * @param bool                                                                                                                                     $memory          vrai quand l'application offre la mémoire
+     * @param string|null                                                                                                                              $referencedFiles le service qui laisse citer les fichiers de l'application
+     * @param bool                                                                                                                                     $scheduling      vrai quand l'assistant peut poser des tâches
      */
     private function loadChat(array $chat, ?string $adminRole, bool $memory, ?string $referencedFiles, ServicesConfigurator $services, bool $scheduling = false): void
     {
@@ -1561,7 +1594,7 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(ChatSetup::class, $chat['setup']);
         $services->set(Markdown::class);
         $services->set(ChatScreen::class)
-            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid(), null === $referencedFiles ? null : service($referencedFiles)]);
+            ->args([service(Chat::class), service(ChatSetup::class), service(Markdown::class), service(ChatOpenings::class)->nullOnInvalid(), service(Features::class), service(SettingsStore::class), service(Speaker::class)->nullOnInvalid(), null === $referencedFiles ? null : service($referencedFiles), service(ChatFiles::class)]);
         $services->set(ChatExtension::class)
             ->args([service(ChatScreen::class), service('security.csrf.token_manager'), service('router'), $adminRole, service('security.authorization_checker')->nullOnInvalid()])
             ->tag('twig.extension');
@@ -1580,7 +1613,7 @@ final class SynapseBundle extends AbstractBundle
                 service(Speaker::class)->nullOnInvalid(),
                 service(Features::class),
                 service(UseApplicationClockPass::CLOCK),
-                service(FileReading::class)->nullOnInvalid(),
+                service(ChatFiles::class),
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);
@@ -1597,7 +1630,9 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 service(Speaker::class)->nullOnInvalid(),
                 service(Features::class),
-                service(FileReading::class)->nullOnInvalid(),
+                service(ChatFiles::class),
+                $chat['api']['speak'],
+                service(ShownData::class)->nullOnInvalid(),
             ])
             ->tag('controller.service_arguments')
             ->tag('monolog.logger', ['channel' => 'synapse']);

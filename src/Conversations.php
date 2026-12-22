@@ -20,6 +20,22 @@ interface Conversations
     public function find(string $id): ?Conversation;
 
     /**
+     * Fait ce changement seul dans ce fil : un autre processus qui le demande au même moment attend
+     * qu'il soit fini, puis lit le fil tel qu'il le laisse. Deux messages écrits à la fois ne
+     * prennent donc jamais la même place, et aucun n'efface l'autre.
+     *
+     * Un changement qui échoue ne laisse rien. Il est court : ni modèle ni réseau n'y attendent. Il
+     * peut en contenir un autre, sur le même fil.
+     *
+     * @template T
+     *
+     * @param \Closure(): T $change
+     *
+     * @return T
+     */
+    public function locked(string $conversation, \Closure $change): mixed;
+
+    /**
      * Le fil principal du compte, hors de la corbeille ; nul quand il n'en a pas.
      */
     public function main(?string $account): ?Conversation;
@@ -60,6 +76,16 @@ interface Conversations
      * @return bool faux quand aucun message ne porte cet identifiant
      */
     public function replaceData(string $message, array $data): bool;
+
+    /**
+     * Pose ces clés dans le contenu d'un message, à la place des leurs ; une clé nulle s'en va. Le
+     * reste du message, ses pièces jointes et ses données ne changent pas.
+     *
+     * @param array<string, mixed> $marks
+     *
+     * @return bool faux quand aucun message ne porte cet identifiant
+     */
+    public function annotate(string $message, array $marks): bool;
 
     /**
      * Les fils d'un compte sur un sujet, du plus récemment actif au plus ancien, hors corbeille.

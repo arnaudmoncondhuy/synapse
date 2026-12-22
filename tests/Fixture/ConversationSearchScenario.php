@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Fixture;
 
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\ThreadState;
 use PHPUnit\Framework\Assert;
 
@@ -53,6 +55,8 @@ final class ConversationSearchScenario
         ] as [$id, $account, $subject, $purpose, $active, $trashed, $main]) {
             $kept->add(new Conversation($id, $account, $subject, $purpose, 'Fil', $at('07:00'), $at($active), null === $trashed ? null : $at($trashed), main: $main));
         }
+
+        $kept->replaceFrom(self::CARD, 0, [new ConversationMessage('0193f3a4-0000-7000-8000-00000000e101', self::CARD, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Le devis de l\'été']]], $at('12:00'))]);
     }
 
     public static function find(Conversations $kept): void
@@ -69,6 +73,10 @@ final class ConversationSearchScenario
         Assert::assertSame([self::TRASHED_PLAIN], $ids(new ConversationQuery(ThreadState::Any, trashedBefore: new \DateTimeImmutable('2026-12-21 13:30'))), 'un fil hors de la corbeille n\'a pas été jeté');
         Assert::assertSame([self::SORTING], $ids(new ConversationQuery(purpose: 'sorting')));
         Assert::assertSame([self::CARD, self::SORTING], $ids(new ConversationQuery(limit: 2)));
+        Assert::assertSame([self::SORTING, self::SAME_TIME], $ids(new ConversationQuery(limit: 2, offset: 1)), 'la suite, sans les premiers');
+        Assert::assertSame([self::SAME_TIME, self::MAIN], $ids(new ConversationQuery(offset: 2)));
+        Assert::assertSame([self::CARD], $ids(new ConversationQuery(words: ' ÉTÉ ')), 'des mots d\'un message, sur toutes les fiches');
+        Assert::assertSame([self::CARD, self::SORTING, self::SAME_TIME, self::MAIN], $ids(new ConversationQuery(words: 'fil')), 'ou du titre');
         Assert::assertSame([self::MAIN], $ids(new ConversationQuery(withoutSubject: true, mainFirst: true, limit: 1)), 'le fil principal, ou à défaut le dernier sans fiche');
         Assert::assertSame([self::OTHER_ACCOUNT], $ids(new ConversationQuery(), 'compte-2'), 'chaque compte ne lit que ses fils');
         Assert::assertSame([self::NO_ACCOUNT], $ids(new ConversationQuery(), null), 'nul : les fils sans compte');

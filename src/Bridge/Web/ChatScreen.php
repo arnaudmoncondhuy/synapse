@@ -12,10 +12,12 @@ use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatFiles;
 use ArnaudMoncondhuy\Synapse\Conversation\CitedFile;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
+use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
@@ -25,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\ThreadState;
 use ArnaudMoncondhuy\Synapse\WebSource;
 
 /**
@@ -41,6 +44,9 @@ final readonly class ChatScreen
     /** Les fils d'une page de la liste de tous les fils. */
     public const int PER_PAGE = 50;
 
+    /** Les fils lus à la fois quand ceux dont le sujet est fermé s'écartent. */
+    private const int READ_AT_ONCE = 200;
+
     public function __construct(
         private Chat $chat,
         private ChatSetup $setup,
@@ -50,6 +56,7 @@ final readonly class ChatScreen
         private ?SettingsStore $settings = null,
         private ?Speaker $speaker = null,
         private ?ReferencedFiles $referenced = null,
+        private ChatFiles $files = new ChatFiles(),
     ) {
     }
 
@@ -90,6 +97,8 @@ final readonly class ChatScreen
             null !== $this->speaker && false !== $this->features?->enabled(Feature::Voice, $this->setup->account()),
             null !== $this->speaker && false !== $this->features?->enabled(Feature::VoiceConversation, $this->setup->account()),
             array_map(fn (FileReference $file): array => ['reference' => $file->reference, 'name' => $file->name, 'format' => $file->format, 'url' => $this->referenced?->url($file->reference)], $this->offeredFiles($subject)),
+            $this->files->accepted(),
+            $this->chat->acceptsWhileAnswering(),
         );
     }
 
@@ -205,6 +214,35 @@ final readonly class ChatScreen
         $found = $this->chat->search($this->setup->account(), $subject, $words, self::PER_PAGE + 1, (max(1, $page) - 1) * self::PER_PAGE, $trashed);
 
         return ['conversations' => \array_slice($found, 0, self::PER_PAGE), 'more' => \count($found) > self::PER_PAGE];
+    }
+
+    /**
+     * Une page de tous les fils de la personne, quel que soit leur sujet, sauf ceux dont elle ne peut
+     * plus parler.
+     *
+     * @return array{conversations: list<Conversation>, more: bool}
+     */
+    public function allThreads(string $words, int $page, bool $trashed = false): array
+    {
+        $allowed = [];
+        $shown = [];
+        $passed = (max(1, $page) - 1) * self::PER_PAGE;
+        $offset = 0;
+
+        do {
+            $read = $this->chat->findConversations($this->setup->account(), new ConversationQuery($trashed ? ThreadState::Trashed : ThreadState::Kept, limit: self::READ_AT_ONCE, words: $words, offset: $offset));
+            $offset += self::READ_AT_ONCE;
+
+            foreach ($read as $conversation) {
+                $key = null === $conversation->subject ? '' : 's:'.$conversation->subject;
+
+                if ($allowed[$key] ??= $this->setup->allows($conversation->subject)) {
+                    $shown[] = $conversation;
+                }
+            }
+        } while (self::READ_AT_ONCE === \count($read) && \count($shown) <= $passed + self::PER_PAGE);
+
+        return ['conversations' => \array_slice($shown, $passed, self::PER_PAGE), 'more' => \count($shown) > $passed + self::PER_PAGE];
     }
 
     /**
@@ -360,7 +398,7 @@ final readonly class ChatScreen
 
             $bubbles[] = MessageRole::User === $message->role
                 ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text, id: $message->id, data: $message->data(), dictated: $message->dictated())
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))), id: $message->id, spoken: $message->spoken(), posted: $message->posted(), data: $message->data());
+                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))), id: $message->id, spoken: $message->spoken(), posted: $message->posted(), data: $message->data(), voiced: null !== $message->voice());
             $trace = [];
             $choices = [];
             $drawn = [];
@@ -369,7 +407,7 @@ final readonly class ChatScreen
         // Seule la dernière question attend encore sa réponse : les choix des autres sont passés.
         foreach ($bubbles as $index => $bubble) {
             if ([] !== $bubble->choices && $index !== \count($bubbles) - 1) {
-                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text, sources: $bubble->sources, id: $bubble->id, spoken: $bubble->spoken, posted: $bubble->posted, data: $bubble->data, dictated: $bubble->dictated);
+                $bubbles[$index] = new Bubble($bubble->role, $bubble->html, $bubble->files, $bubble->at, $bubble->trace, run: $bubble->run, text: $bubble->text, sources: $bubble->sources, id: $bubble->id, spoken: $bubble->spoken, posted: $bubble->posted, data: $bubble->data, dictated: $bubble->dictated, voiced: $bubble->voiced);
             }
         }
 
@@ -388,10 +426,12 @@ final readonly class ChatScreen
 
     /**
      * La dernière réponse du fil, pour l'événement qui la clôt en direct.
+     *
+     * @param string|null $message la réponse à rendre, quand la personne a pu écrire depuis ; nul, la dernière
      */
-    public function lastAnswer(Conversation $conversation): ?Bubble
+    public function lastAnswer(Conversation $conversation, ?string $message = null): ?Bubble
     {
-        $bubbles = $this->bubbles($conversation);
+        $bubbles = self::through($this->bubbles($conversation), $message);
         $last = $bubbles[\count($bubbles) - 1] ?? null;
 
         return null === $last || Bubble::THEIRS !== $last->role ? null : $last;
@@ -403,15 +443,33 @@ final readonly class ChatScreen
      *
      * @return list<Bubble>
      */
-    public function earlierAnswers(Conversation $conversation): array
+    public function earlierAnswers(Conversation $conversation, ?string $message = null): array
     {
         $earlier = [];
 
-        foreach ($this->bubbles($conversation) as $bubble) {
+        foreach (self::through($this->bubbles($conversation), $message) as $bubble) {
             $earlier = Bubble::THEIRS === $bubble->role ? [...$earlier, $bubble] : [];
         }
 
         return \array_slice($earlier, 0, -1);
+    }
+
+    /**
+     * Les bulles du fil jusqu'à celle de ce message, comprise ; toutes, s'il n'en a pas.
+     *
+     * @param list<Bubble> $bubbles
+     *
+     * @return list<Bubble>
+     */
+    private static function through(array $bubbles, ?string $message): array
+    {
+        foreach ($bubbles as $index => $bubble) {
+            if (null !== $message && $bubble->id === $message) {
+                return \array_slice($bubbles, 0, $index + 1);
+            }
+        }
+
+        return $bubbles;
     }
 
     /**

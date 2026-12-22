@@ -10,7 +10,8 @@ namespace ArnaudMoncondhuy\Synapse;
  *
  * Le sujet est un texte que l'application choisit et pose sur la page — « projet:42 », « espace »
  * —, et que les fils gardent : un fil ouvert sur un sujet ne se montre que là. Sans sujet, la
- * liste montre tous les fils du compte.
+ * liste montre les fils qui ne portent sur aucun. L'API du téléphone les donne tous à la fois avec
+ * `all=1`, chacun avec son sujet, sauf ceux dont {@see allows()} refuse le sujet.
  *
  * L'application nomme son service dans la clé `synapse.chat.setup`. Sans elle, les pages de
  * discussion ne répondent pas.

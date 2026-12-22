@@ -29,6 +29,13 @@ final readonly class ConversationMessage
      */
     public const int VOICE = -1;
 
+    /**
+     * La clé que porte un message de la personne quand sa réponse a été confiée à la file d'une
+     * application qui en accepte plusieurs à la fois : elle attend tant que `failure` y est nul, elle
+     * a manqué quand il porte une phrase, et la clé s'en va quand elle est faite.
+     */
+    public const string HANDED = 'handed';
+
     /** Ce que pèsent au plus, en JSON, les données qu'une application joint à un message. */
     public const int DATA_BYTES = 65_536;
 
@@ -188,6 +195,25 @@ final readonly class ConversationMessage
     public function dictated(): bool
     {
         return MessageRole::User === $this->role && true === ($this->content['dictated'] ?? null);
+    }
+
+    /**
+     * Si la réponse à ce message, confiée à la file, attend encore d'être faite.
+     */
+    public function awaitsAnswer(): bool
+    {
+        return \is_array($this->content[self::HANDED] ?? null) && null === $this->answerFailure();
+    }
+
+    /**
+     * La phrase qui dit pourquoi la réponse confiée à la file pour ce message a manqué ; nulle sans
+     * échec.
+     */
+    public function answerFailure(): ?string
+    {
+        $handed = $this->content[self::HANDED] ?? null;
+
+        return \is_array($handed) && \is_string($handed['failure'] ?? null) ? $handed['failure'] : null;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\ChatOpening;
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversation\ChatFiles;
 
 /**
  * Tout ce qu'une fenêtre de discussion montre, prêt pour les éléments qui la dessinent.
@@ -29,6 +30,8 @@ final readonly class ChatView
      * @param bool                                                                       $voice             la personne peut dicter, et entendre la réponse
      * @param bool                                                                       $voiceConversation le micro se rouvre après chaque réponse lue
      * @param list<array{reference: string, name: string, format: string, url: ?string}> $references        les fichiers de l'application que la personne peut citer ici
+     * @param list<string>                                                               $accepted          les types de fichiers qu'elle peut joindre ; vide, ceux que le paquet admet d'office
+     * @param bool                                                                       $whileAnswering    elle peut écrire pendant qu'une réponse se fait
      */
     public function __construct(
         public ?string $subject,
@@ -46,6 +49,8 @@ final readonly class ChatView
         public bool $voice = false,
         public bool $voiceConversation = false,
         public array $references = [],
+        public array $accepted = [],
+        public bool $whileAnswering = false,
     ) {
     }
 
@@ -78,6 +83,24 @@ final readonly class ChatView
         }
 
         return array_map(static fn (string $label, array $conversations): array => ['label' => $label, 'conversations' => $conversations], array_keys($periods), array_values($periods));
+    }
+
+    /**
+     * Les types à proposer dans le choix d'un fichier ; vide quand tous le sont.
+     */
+    public function choosable(): string
+    {
+        $accepted = [] === $this->accepted ? new ChatFiles()->accepted() : $this->accepted;
+
+        return \in_array(ChatFiles::ANY, $accepted, true) ? '' : implode(',', $accepted);
+    }
+
+    /**
+     * Si d'autres fichiers que les images et les PDF se joignent ici.
+     */
+    public function acceptsMore(): bool
+    {
+        return [] !== array_diff($this->accepted, new ChatFiles()->accepted());
     }
 
     /**
