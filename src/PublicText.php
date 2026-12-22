@@ -36,7 +36,7 @@ final class PublicText
      * Si le texte peut partir vers un moteur de recherche.
      *
      * Un nom privé fait de plusieurs mots ne bloque que s'ils y sont tous, dans n'importe quel
-     * ordre ; un mot de deux lettres ou moins ne compte pas.
+     * ordre ; ni les accents ni la casse ne comptent ; un mot de deux lettres ou moins ne compte pas.
      *
      * @param list<string> $private les noms qui désignent la personne, comme son prénom
      */
@@ -91,13 +91,14 @@ final class PublicText
     }
 
     /**
-     * Les mots d'un texte, en minuscules, sans les petits mots qui ne nomment rien.
+     * Les mots d'un texte, sans accents ni majuscules ({@see MemoryWords::fold()}), sans les petits
+     * mots qui ne nomment rien.
      *
      * @return list<string>
      */
     private static function words(string $text): array
     {
-        $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text), -1, \PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = array_map(MemoryWords::fold(...), preg_split('/[^\p{L}\p{N}]+/u', $text, -1, \PREG_SPLIT_NO_EMPTY) ?: []);
 
         return array_values(array_unique(array_filter($words, static fn (string $word): bool => mb_strlen($word) > 2 && !\in_array($word, self::SMALL_WORDS, true))));
     }

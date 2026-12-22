@@ -48,6 +48,16 @@ final class PublicTextTest extends TestCase
         self::assertFalse(PublicText::allows('cadeau anniversaire pour Jean', ['Jean']), 'un nom donné par l\'application le désigne');
     }
 
+    public function testAPrivateNameIsRecognisedWithOrWithoutItsAccents(): void
+    {
+        self::assertFalse(PublicText::allows('Helene Dupont pharmacie', ['Hélène']), 'nom privé accentué, texte sans accent');
+        self::assertFalse(PublicText::allows('Hélène Dupont pharmacie', ['Helene']), 'nom privé sans accent, texte accentué');
+        self::assertFalse(PublicText::allows('HELENE pharmacie', ['Hélène']), 'ni les accents ni la casse ne comptent');
+        self::assertFalse(PublicText::allows('avis Lefevre Jerome plombier', ['Jérôme Lefèvre']), 'un nom de plusieurs mots, sans ses accents et dans le désordre');
+
+        self::assertTrue(PublicText::allows('pharmacie de garde ce soir', ['Hélène']), 'un mot sans rapport passe toujours');
+    }
+
     public function testAFoundTextThatWouldMakeSomeoneCallWriteOrGoSomewhereIsToldApart(): void
     {
         self::assertTrue(PublicText::asksToContact('Appelez le 02 35 90 12 34'));

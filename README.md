@@ -342,6 +342,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    déjà un). La table des morceaux où l'on cherche, elle, n'est pas décrite à Doctrine : voir « La
    mémoire à faits ».
 
+   La 0.23.1 ne change aucune table : un nom privé (`PrivateNames`) s'y reconnaît sans tenir
+   compte des accents ni de la casse, et « Helene » ne part plus vers un moteur de recherche quand
+   l'application a donné « Hélène ».
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1449,9 +1453,10 @@ final class AccountPrivateNames implements PrivateNames
 
 Le service se déclare sous le nom de l'interface
 (`ArnaudMoncondhuy\Synapse\PrivateNames: '@App\…\AccountPrivateNames'` dans `services.yaml`) ;
-sans lui, la porte juge les seuls motifs. Pour refuser elle-même, lisiblement, une
-recherche dont les mots ne sont pas publics, l'application les juge avant l'appel par
-`PublicText::allows($mots, $nomsPrivés)`. `PublicText::asksToContact()` et
+sans lui, la porte juge les seuls motifs. Un nom se reconnaît sans tenir compte des accents ni de
+la casse : « Hélène » donné par l'application arrête aussi « helene ». Pour refuser elle-même,
+lisiblement, une recherche dont les mots ne sont pas publics, l'application les juge avant l'appel
+par `PublicText::allows($mots, $nomsPrivés)`. `PublicText::asksToContact()` et
 `PublicText::disguisedContact()` reconnaissent un texte trouvé qui ferait appeler, écrire ou aller
 quelque part, même déguisé (« exemple point fr », « 06/12/34/56/78 »).
 
