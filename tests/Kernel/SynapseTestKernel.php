@@ -30,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\KeptWords;
 use ArnaudMoncondhuy\Synapse\McpAgents;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\Memory\FactRevision;
+use ArnaudMoncondhuy\Synapse\Memory\MemoryIndex;
 use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MissingReports;
@@ -81,6 +82,8 @@ final class SynapseTestKernel extends Kernel
     /**
      * @param array<string, mixed>        $synapse   ce qui remplace ou complète la configuration de base
      * @param bool|class-string<TaskList> $withTasks vrai pour les tâches d'essai, ou la liste de tâches à déclarer
+     * @param array<string, class-string> $services  des services de l'application, publics, par leur identifiant
+     * @param array<string, string>       $aliases   des alias de l'application, comme dans son services_test.yaml
      */
     public function __construct(
         private readonly array $synapse = [],
@@ -92,6 +95,8 @@ final class SynapseTestKernel extends Kernel
         private readonly bool $withOauth = false,
         private readonly bool|string $withTasks = false,
         private readonly bool $withMcp = false,
+        private readonly array $services = [],
+        private readonly array $aliases = [],
     ) {
         parent::__construct('test', $debug);
     }
@@ -122,7 +127,7 @@ final class SynapseTestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases]));
     }
 
     public function getProjectDir(): string
@@ -276,6 +281,16 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.fact_revision', FactRevision::class)->public();
         $services->alias('test.memory_search', MemorySearch::class)->public();
         $services->alias('test.memory_chunks', MemoryChunks::class)->public();
+        $services->alias('test.memory_index', MemoryIndex::class)->public();
+
+        foreach ($this->services as $id => $class) {
+            $services->set($id, $class)->public();
+        }
+
+        foreach ($this->aliases as $id => $target) {
+            $services->alias($id, $target);
+        }
+
         $services->set(LookUpTool::class)->autoconfigure();
 
         if ($this->withChat) {

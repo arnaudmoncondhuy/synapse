@@ -61,6 +61,25 @@ final class CeilingReached extends \RuntimeException
         ));
     }
 
+    /**
+     * Le plafond du jour d'un usage, ou de la personne pour cet usage, est atteint hors de la part
+     * qu'il garde à d'autres appels du même usage (les recherches, quand la mémoire se range).
+     */
+    public static function keptFor(Purpose $purpose, Money $spent, Money $ceiling, Money $kept, bool $person = false): self
+    {
+        return new self(\sprintf(
+            'Le plafond du jour de l\'usage « %s »%s est atteint hors de la part gardée : %.2f %s dépensés pour %.2f %s permis, les %.2f %s restants étant gardés pour d\'autres appels de cet usage.',
+            $purpose->value,
+            $person ? ' pour cette personne' : '',
+            $spent->amount(),
+            $spent->currency->value,
+            max(0, $ceiling->micros - $kept->micros) / 1_000_000,
+            $ceiling->currency->value,
+            $kept->amount(),
+            $kept->currency->value,
+        ));
+    }
+
     public static function dailyFor(Purpose $purpose, Money $spent, Money $ceiling): self
     {
         return new self(\sprintf(

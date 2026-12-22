@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Memory\GatewayMemoryEmbeddings;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
@@ -39,7 +40,29 @@ final class ThemedEmbeddings
 
     public bool $failing = false;
 
+    /**
+     * Les empreintes de la mémoire par cette porte, sous l'usage {@see EmbeddingPurpose::Memory}.
+     *
+     * @param array<string, float>                                          $purposes le plafond du jour de chaque usage
+     * @param array{daily?: float, purposes?: array<string, float>}|array{} $accounts les plafonds du jour de chaque personne
+     */
+    public function embeddings(ClockInterface $clock, InMemoryCallLog $log = new InMemoryCallLog(), ?float $daily = null, array $purposes = [], array $accounts = [], float $share = GatewayMemoryEmbeddings::SEARCH_SHARE): GatewayMemoryEmbeddings
+    {
+        $store = self::store($clock, $daily, $purposes, $accounts);
+
+        return new GatewayMemoryEmbeddings($this->gatewayOn($store, $clock, $log), EmbeddingPurpose::Memory, self::DIMENSIONS, new Ceilings($log, $clock, $store), $share);
+    }
+
     public function gateway(ClockInterface $clock, InMemoryCallLog $log = new InMemoryCallLog(), ?float $daily = null): Gateway
+    {
+        return $this->gatewayOn(self::store($clock, $daily), $clock, $log);
+    }
+
+    /**
+     * @param array<string, float>                                          $purposes
+     * @param array{daily?: float, purposes?: array<string, float>}|array{} $accounts
+     */
+    private static function store(ClockInterface $clock, ?float $daily, array $purposes = [], array $accounts = []): InMemorySettingsStore
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 0.20, 'output' => 0.0]];
         $store = new InMemorySettingsStore();
@@ -48,9 +71,14 @@ final class ThemedEmbeddings
             'zones' => ['default' => 'any'],
             'roles' => ['light' => ['model' => 'empreintes'], 'embedding' => ['model' => 'empreintes']],
             'models' => ['empreintes' => ['model' => 'gemini-embedding-2', 'platform' => 'vertex', 'family' => 'gemini', 'region' => 'global', 'prices' => $price]],
-            'ceilings' => ['daily' => $daily, 'purposes' => []],
+            'ceilings' => ['daily' => $daily, 'purposes' => $purposes, ...([] === $accounts ? [] : ['accounts' => $accounts])],
         ])));
 
+        return $store;
+    }
+
+    private function gatewayOn(InMemorySettingsStore $store, ClockInterface $clock, InMemoryCallLog $log): Gateway
+    {
         $http = new MockHttpClient(function (string $method, string $url, array $options): JsonMockResponse {
             if ($this->failing) {
                 return new JsonMockResponse(['error' => ['message' => 'En panne.']], ['http_code' => 503]);

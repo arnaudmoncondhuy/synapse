@@ -146,6 +146,50 @@ final readonly class Ceilings
     }
 
     /**
+     * Le plafond qui refuserait maintenant un appel de cet usage tenu de laisser cette part de ses
+     * plafonds du jour à d'autres appels du même usage — le plafond de l'usage, et celui de la
+     * personne pour cet usage —, ou nul quand il partirait sans y toucher : avec une part de 0,1, il
+     * s'arrête dès que la dépense du jour atteint les neuf dixièmes. Un usage sans plafond à lui ne
+     * garde rien. Les autres plafonds ne sont pas regardés ici : la porte les tient à chaque appel.
+     * Rien ne s'écrit au journal.
+     *
+     * @param float $share la part gardée, entre 0 (rien) et 1 (tout)
+     *
+     * @throws NoSettings quand le paquet n'a pas de réglages
+     */
+    public function shareRefusal(Purpose $purpose, float $share, ?string $account = null): ?CeilingReached
+    {
+        if ($share <= 0.0) {
+            return null;
+        }
+
+        $settings = $this->current();
+        $reference = $settings->exchange->reference;
+        $share = min(1.0, $share);
+        $ceiling = $settings->ceilingFor($purpose);
+
+        if (null !== $ceiling) {
+            $kept = self::part($ceiling, $share);
+            $spent = $this->log->spentSince($this->startOfDay(), $reference, $purpose);
+
+            if ($spent->plus($kept)->isAtLeast($ceiling)) {
+                return CeilingReached::keptFor($purpose, $spent, $ceiling, $kept);
+            }
+        }
+
+        $mine = null === $account ? null : $settings->accountCeilingFor($purpose);
+
+        if (null === $account || null === $mine) {
+            return null;
+        }
+
+        $kept = self::part($mine, $share);
+        $spent = $this->spentBy($purpose, $account, $reference);
+
+        return $spent->plus($kept)->isAtLeast($mine) ? CeilingReached::keptFor($purpose, $spent, $mine, $kept, person: true) : null;
+    }
+
+    /**
      * Ce qui a été dépensé aujourd'hui, dans la monnaie des plafonds : en tout, pour un usage, pour
      * une personne, ou pour les deux à la fois. Les refus et les échecs ne coûtent rien.
      *
@@ -195,6 +239,11 @@ final readonly class Ceilings
             $estimate instanceof Money => $settings->exchange->toReference($estimate),
             default => Money::of(max(0.0, $estimate), $settings->exchange->reference),
         };
+    }
+
+    private static function part(Money $ceiling, float $share): Money
+    {
+        return new Money((int) round($ceiling->micros * $share), $ceiling->currency);
     }
 
     public function startOfDay(): \DateTimeImmutable

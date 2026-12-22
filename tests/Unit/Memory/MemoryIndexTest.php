@@ -17,7 +17,6 @@ use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryFacts;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
-use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ThemedEmbeddings;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
@@ -79,7 +78,7 @@ final class MemoryIndexTest extends TestCase
         self::assertSame(1, $this->index()->sense('anne'), 'le passage suivant rattrape');
 
         $log = new InMemoryCallLog();
-        $capped = new MemoryIndex($this->chunks, $this->sense->gateway($this->clock, $log, daily: 0.0), EmbeddingPurpose::Memory, ThemedEmbeddings::DIMENSIONS);
+        $capped = new MemoryIndex($this->chunks, $this->sense->embeddings($this->clock, $log, daily: 0.0), ThemedEmbeddings::DIMENSIONS);
         $capped->refresh('anne', [self::note('n-1', 'Vidange jeudi.'), self::note('n-3', 'Four à nettoyer.')]);
         self::assertSame(1, $this->chunks->counts('anne')['awaiting']);
     }
@@ -123,7 +122,7 @@ final class MemoryIndexTest extends TestCase
 
     private function index(): MemoryIndex
     {
-        return new MemoryIndex($this->chunks, $this->sense->gateway($this->clock), EmbeddingPurpose::Memory, ThemedEmbeddings::DIMENSIONS);
+        return new MemoryIndex($this->chunks, $this->sense->embeddings($this->clock), ThemedEmbeddings::DIMENSIONS);
     }
 
     private static function note(string $id, string $text): MemoryChunk

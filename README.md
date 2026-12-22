@@ -91,14 +91,15 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   déclarées par l'application ; un fait qui ne vaut plus se ferme, il ne s'efface pas ; la révision
   bornée d'un verdict du modèle (`Memory\FactRevision`) ; la mémoire simple (`remember`) posée
   dessus. Et **la mémoire où l'on cherche** par les mots et par le sens (`Memory\MemorySearch`,
-  outil `search_memory`), en mémoire pour les tests ou dans PostgreSQL avec pgvector. Voir « La
-  mémoire à faits ».
+  outil `search_memory`), en mémoire pour les tests ou dans PostgreSQL avec pgvector, ses empreintes
+  calculées par la porte ou par l'application (`MemoryEmbeddings`). Voir « La mémoire à faits ».
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
   `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`, `Testing\InMemoryInitiatives`,
   `Testing\InMemoryKeptWords`, `Testing\InMemoryQuestions`, `Testing\InMemoryBursts`,
   `Testing\InMemoryMcpAgents`, `Testing\InMemoryFacts`, `Testing\InMemoryMemories`,
-  `Testing\InMemoryMemoryChunks`, et `Testing\TinyPdf` pour écrire un PDF d'essai),
+  `Testing\InMemoryMemoryChunks`, `Testing\ScriptedMemoryEmbeddings` pour des empreintes de la
+  mémoire sans réseau, et `Testing\TinyPdf` pour écrire un PDF d'essai),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
 ## Brancher le paquet
@@ -345,6 +346,14 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    La 0.23.1 ne change aucune table : un nom privé (`PrivateNames`) s'y reconnaît sans tenir
    compte des accents ni de la casse, et « Helene » ne part plus vers un moteur de recherche quand
    l'application a donné « Hélène ».
+
+   La 0.24 ne change aucune table. Les empreintes de la mémoire passent par une porte remplaçable,
+   `MemoryEmbeddings` (voir « Chercher dans la mémoire ») : une application qui construit elle-même
+   `Memory\MemoryIndex` ou `Memory\MemorySearch` leur donne un `MemoryEmbeddings` (par exemple
+   `new Memory\GatewayMemoryEmbeddings($gateway, $usage, 3072, $ceilings)`) à la place de la porte et
+   de l'usage ; celle qui les prend du conteneur n'a rien à changer. Le rangement s'arrête
+   désormais avant le dernier dixième des plafonds du jour de l'usage des empreintes, gardé aux
+   recherches (`synapse.memory.search_share`).
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1369,7 +1378,8 @@ La mémoire où l'on cherche est faite de **morceaux** (`MemoryChunk`) de ce que
 — une note, un mail, un message — et des faits (`Memory\FactChunks`). L'application les range par
 `Memory\MemoryIndex::refresh($account, $chunks)` (sa nuit, ses changements) : seul ce qui a changé
 se refait et se paie, ce qui n'existe plus s'oublie, puis les empreintes qui manquent se calculent
-par la porte, comptées et plafonnées. Un morceau ne porte jamais de secret (`Memory\ChunkText::safe`).
+(par défaut par la porte, comptées et plafonnées). Un morceau ne porte jamais de secret
+(`Memory\ChunkText::safe`).
 
 `Memory\MemorySearch` cherche par les mots et par le sens à la fois, chaque classement fusionné par
 ses places, et **revérifie chaque résultat à sa source** avant de le rendre ; l'outil
@@ -1380,6 +1390,8 @@ synapse:
     common_tools: [search_memory]
     memory:
         purpose: memory              # l'usage des empreintes, au rôle « embedding » ; sans, par les mots seuls
+        embeddings: ~                # un service de l'application qui implémente MemoryEmbeddings ; sans, la porte
+        search_share: 0.1            # la part des plafonds du jour des empreintes gardée aux recherches
         sources: App\Memory\Sources  # MemorySources ; sans, les faits du paquet seuls
         chunks: synapse.memory_chunks.postgres
         table: synapse_memory_chunk
@@ -1394,6 +1406,50 @@ encore (`shown`) et ce qui vient d'autres (`outside` : rendu au modèle comme un
 faits du paquet (sorte `fact`, que l'application nomme dans `labels()` pour qu'ils se cherchent) se revérifient par le paquet lui-même. Une recherche qui contient un
 secret ne part pas chez le fournisseur des empreintes ; un fournisseur en panne laisse chercher par
 les mots seuls.
+
+**Les empreintes** se demandent à `MemoryEmbeddings`, une porte que l'application peut remplacer :
+
+```php
+interface MemoryEmbeddings
+{
+    /** @param non-empty-list<EmbeddingText> $texts */
+    public function documents(string $account, array $texts): EmbeddingResult; // les morceaux à ranger, dans l'ordre
+    public function query(string $account, string $text): EmbeddingResult;     // une recherche
+}
+```
+
+Elles lèvent `CeilingReached` quand un plafond les empêche, et toute autre exception sur une
+panne : le rangement attend alors le passage suivant, la recherche se fait par les mots seuls. Une
+empreinte d'une autre longueur que `synapse.memory.dimensions`, ou pas une empreinte par morceau,
+compte comme une panne : rien ne se range ni ne se compare. Par défaut, quand `purpose` est réglé,
+c'est la porte (`Memory\GatewayMemoryEmbeddings`, service `synapse.memory_embeddings.gateway`) :
+l'usage, la longueur rangée, `EmbeddingTask::Document` ou `Query`, le compte de la mémoire. Un
+service de l'application se nomme sous `embeddings` ; il peut s'appuyer sur
+`synapse.memory_embeddings.gateway` pour ajouter son propre relevé avant ou après la porte.
+
+**Une part des plafonds est gardée aux recherches.** Un jour de rattrapage, le rangement par la
+porte s'arrête avant d'avoir usé le plafond du jour de l'usage des empreintes : il laisse
+`search_share` de ce plafond (un dixième par défaut, entre 0 et 1), et de celui de la personne
+pour cet usage (`ceilings.accounts.purposes`), puis reprend le lendemain. Les recherches du jour
+gardent ainsi le sens au lieu de retomber sur les mots seuls ; elles ne sont arrêtées que par les
+plafonds eux-mêmes. Un usage sans plafond à lui ne garde rien (le plafond de tous les usages a sa
+réserve, `ceilings.reserve`). `Gateway\Ceilings::shareRefusal($usage, $part, $compte)` pose la même
+question pour un autre usage.
+
+**Dans les tests de l'application**, `Testing\ScriptedMemoryEmbeddings` rend des empreintes sans
+réseau ni coût, toujours les mêmes pour un même texte (deux textes qui partagent des mots se
+ressemblent), de la longueur donnée (`3072` par défaut), garde ce qui lui a été envoyé (`$sent` :
+le texte de chaque morceau, précédé de son titre et d'un saut de ligne, et chaque recherche), et
+échoue à la demande (`reachCeiling()`, `breakDown()`, puis `recover()`) :
+
+```yaml
+# config/services_test.yaml
+services:
+    ArnaudMoncondhuy\Synapse\Testing\ScriptedMemoryEmbeddings:
+        public: true
+        # arguments: [768]    # quand synapse.memory.dimensions n'est pas 3072
+    ArnaudMoncondhuy\Synapse\MemoryEmbeddings: '@ArnaudMoncondhuy\Synapse\Testing\ScriptedMemoryEmbeddings'
+```
 
 Les morceaux vivent dans PostgreSQL avec pgvector (0.7 au moins) — `Bridge\Doctrine\PostgresMemoryChunks`
 — ou en mémoire pour les tests (`Testing\InMemoryMemoryChunks`, mêmes règles). Doctrine ne connaît

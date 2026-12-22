@@ -111,6 +111,7 @@ use ArnaudMoncondhuy\Synapse\Memory\FactChunks;
 use ArnaudMoncondhuy\Synapse\Memory\FactRevision;
 use ArnaudMoncondhuy\Synapse\Memory\FactSources;
 use ArnaudMoncondhuy\Synapse\Memory\FactUpkeep;
+use ArnaudMoncondhuy\Synapse\Memory\GatewayMemoryEmbeddings;
 use ArnaudMoncondhuy\Synapse\Memory\MemoryIndex;
 use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
 use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
@@ -317,6 +318,14 @@ final class SynapseBundle extends AbstractBundle
                         ->scalarNode('purpose')
                             ->info('La valeur de l\'usage qui calcule les empreintes de sens, dont le rôle est « embedding ». Nul : la mémoire se cherche par les mots seuls.')
                             ->defaultNull()
+                        ->end()
+                        ->scalarNode('embeddings')
+                            ->info('Le service de l\'application qui calcule les empreintes de la mémoire (MemoryEmbeddings). Nul : la porte, sous l\'usage synapse.memory.purpose (synapse.memory_embeddings.gateway) ; sans usage non plus, par les mots seuls.')
+                            ->defaultNull()
+                        ->end()
+                        ->floatNode('search_share')
+                            ->info('La part des plafonds du jour de l\'usage des empreintes que le rangement laisse aux recherches, entre 0 et 1 : passé ce point, il reprend le lendemain, et les recherches gardent le sens.')
+                            ->defaultValue(GatewayMemoryEmbeddings::SEARCH_SHARE)
                         ->end()
                         ->scalarNode('sources')
                             ->info('Le service de l\'application qui dit les sources de sa mémoire et les revérifie (MemorySources). Nul : les faits du paquet seuls.')
@@ -668,7 +677,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -1001,7 +1010,7 @@ final class SynapseBundle extends AbstractBundle
      * la mémoire simple posée dessus, la révision par le modèle, les morceaux, la recherche, et son
      * outil quand l'application l'offre.
      *
-     * @param array{purposes: string, common_tools: list<string>, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, sources: ?string, favoured: ?string, timezone: string}} $config
+     * @param array{purposes: string, common_tools: list<string>, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}} $config
      */
     private function loadMemory(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock): void
     {
@@ -1019,6 +1028,10 @@ final class SynapseBundle extends AbstractBundle
 
         if (!PostgresMemoryChunks::isName($memory['table']) || !PostgresMemoryChunks::isName($memory['text_search'])) {
             $fault = 'synapse.memory.table et synapse.memory.text_search s\'écrivent en lettres minuscules, chiffres et « _ ».';
+        }
+
+        if ($memory['search_share'] < 0.0 || $memory['search_share'] > 1.0) {
+            $fault = \sprintf('synapse.memory.search_share est la part des plafonds du jour gardée aux recherches, entre 0 et 1 : %s n\'en est pas une.', $memory['search_share']);
         }
 
         if (null !== $fault) {
@@ -1058,10 +1071,31 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.memory_sources.facts', FactSources::class);
         $services->alias(MemorySources::class, $memory['sources'] ?? 'synapse.memory_sources.facts');
 
-        $purpose = static fn () => null === $memory['purpose'] ? null : inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$memory['purpose']]);
+        // Les empreintes : le service de l'application, sinon la porte sous l'usage des empreintes,
+        // sinon rien (par les mots seuls). L'alias se remplace dans les tests de l'application ;
+        // celui de la porte reste nommé, pour qu'un service de l'application puisse s'y appuyer.
+        if (null !== $memory['purpose']) {
+            $services->set('synapse.memory_embeddings.gateway', GatewayMemoryEmbeddings::class)
+                ->args([
+                    service(Gateway::class),
+                    inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$memory['purpose']]),
+                    $memory['dimensions'],
+                    service('synapse.ceilings'),
+                    $memory['search_share'],
+                ]);
+        }
+
+        $chosen = $memory['embeddings'] ?? (null === $memory['purpose'] ? null : 'synapse.memory_embeddings.gateway');
+
+        if (null !== $chosen) {
+            $services->alias(MemoryEmbeddings::class, $chosen);
+        }
+
+        // Choisies, elles doivent exister ; sinon, une application peut encore en déclarer.
+        $embeddings = null === $chosen ? service(MemoryEmbeddings::class)->nullOnInvalid() : service(MemoryEmbeddings::class);
 
         $services->set(MemoryIndex::class)
-            ->args([service(MemoryChunks::class), service(Gateway::class), $purpose(), $memory['dimensions'], service('logger')->nullOnInvalid()])
+            ->args([service(MemoryChunks::class), $embeddings, $memory['dimensions'], service('logger')->nullOnInvalid()])
             ->tag('monolog.logger', ['channel' => 'synapse']);
         $services->set(MemorySearch::class)
             ->args([
@@ -1069,8 +1103,7 @@ final class SynapseBundle extends AbstractBundle
                 service(MemorySources::class),
                 service(Facts::class),
                 $clock,
-                service(Gateway::class),
-                $purpose(),
+                $embeddings,
                 $memory['dimensions'],
                 $resolver,
                 $memory['favoured'],

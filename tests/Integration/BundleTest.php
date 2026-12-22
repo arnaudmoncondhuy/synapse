@@ -45,9 +45,13 @@ use ArnaudMoncondhuy\Synapse\KeptWord;
 use ArnaudMoncondhuy\Synapse\KeptWords;
 use ArnaudMoncondhuy\Synapse\Memory;
 use ArnaudMoncondhuy\Synapse\Memory\FactRevision;
+use ArnaudMoncondhuy\Synapse\Memory\GatewayMemoryEmbeddings;
+use ArnaudMoncondhuy\Synapse\Memory\MemoryIndex;
 use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
 use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
+use ArnaudMoncondhuy\Synapse\MemoryChunk;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
+use ArnaudMoncondhuy\Synapse\MemoryEmbeddings;
 use ArnaudMoncondhuy\Synapse\MemoryOrigin;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
@@ -62,6 +66,8 @@ use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
+use ArnaudMoncondhuy\Synapse\Testing\ScriptedMemoryEmbeddings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
@@ -97,6 +103,7 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
+use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\Service\ResetInterface;
@@ -1103,7 +1110,7 @@ final class BundleTest extends TestCase
             'purposes' => EmbeddingPurpose::class,
             'common_tools' => ['search_memory'],
             'facts' => ['evidence_kinds' => ['note' => ['rank' => 'life', 'source' => true, 'label' => 'Une note']], 'revision' => ['retained' => 2]],
-            'memory' => ['purpose' => 'memory', 'text_search' => 'french', 'dimensions' => 768, 'favoured' => 'fact'],
+            'memory' => ['purpose' => 'memory', 'text_search' => 'french', 'dimensions' => 768, 'favoured' => 'fact', 'search_share' => 0.25],
         ]));
 
         self::assertInstanceOf(PostgresMemoryChunks::class, $this->service('test.memory_chunks', MemoryChunks::class));
@@ -1112,7 +1119,14 @@ final class BundleTest extends TestCase
         $search = $this->service('test.memory_search', MemorySearch::class);
         self::assertSame(['fact'], $search->allowed(null), 'sans sources de l\'application, les faits du paquet seuls');
         self::assertSame(768, new \ReflectionProperty($search, 'dimensions')->getValue($search));
-        self::assertSame(EmbeddingPurpose::Memory, new \ReflectionProperty($search, 'purpose')->getValue($search));
+        $embeddings = new \ReflectionProperty($search, 'embeddings')->getValue($search);
+        self::assertInstanceOf(GatewayMemoryEmbeddings::class, $embeddings, 'sans service de l\'application, les empreintes passent par la porte');
+        self::assertSame(EmbeddingPurpose::Memory, new \ReflectionProperty($embeddings, 'purpose')->getValue($embeddings));
+        self::assertSame(768, new \ReflectionProperty($embeddings, 'dimensions')->getValue($embeddings));
+        self::assertSame(0.25, new \ReflectionProperty($embeddings, 'searchShare')->getValue($embeddings));
+        self::assertNotNull(new \ReflectionProperty($embeddings, 'ceilings')->getValue($embeddings), 'la part des recherches se garde sur les plafonds du paquet');
+        $index = $this->service('test.memory_index', MemoryIndex::class);
+        self::assertSame($embeddings, new \ReflectionProperty($index, 'embeddings')->getValue($index), 'le rangement et la recherche ont les mêmes empreintes');
 
         $revision = $this->service('test.fact_revision', FactRevision::class);
         $bounds = new \ReflectionProperty($revision, 'bounds')->getValue($revision);
@@ -1123,11 +1137,54 @@ final class BundleTest extends TestCase
         self::assertSame(Reliability::Life, $kinds->find('note')?->rank);
     }
 
+    public function testTheMemoryTakesTheEmbeddingsOfTheApplicationAndItsTestsReplaceThemWithTheDouble(): void
+    {
+        $this->boot(new SynapseTestKernel(
+            ['memory' => ['embeddings' => 'app.embeddings', 'chunks' => 'app.chunks', 'dimensions' => 3072]],
+            services: ['app.embeddings' => ScriptedMemoryEmbeddings::class, 'app.chunks' => InMemoryMemoryChunks::class],
+        ));
+        $double = $this->service('app.embeddings', ScriptedMemoryEmbeddings::class);
+        $search = $this->service('test.memory_search', MemorySearch::class);
+
+        self::assertSame($double, new \ReflectionProperty($search, 'embeddings')->getValue($search), 'le service nommé par synapse.memory.embeddings calcule les empreintes, sans usage');
+        $index = $this->service('test.memory_index', MemoryIndex::class);
+        $index->refresh('anne', [new MemoryChunk('note', 'n-1', 0, new \DateTimeImmutable('2026-12-10 09:00'), 'Garage', 'Vidange jeudi.')]);
+        self::assertSame([], $search->search('anne', 'vidange'), 'les morceaux d\'une note ne se montrent que par les sources de l\'application');
+        self::assertSame(["Garage\nVidange jeudi.", 'vidange'], $double->sent);
+        $this->kernel->shutdown();
+
+        // Comme dans le services_test.yaml d'une application dont la mémoire passe par la porte.
+        $this->boot(new SynapseTestKernel(
+            ['purposes' => EmbeddingPurpose::class, 'memory' => ['purpose' => 'memory', 'chunks' => 'app.chunks']],
+            services: [ScriptedMemoryEmbeddings::class => ScriptedMemoryEmbeddings::class, 'app.chunks' => InMemoryMemoryChunks::class],
+            aliases: [MemoryEmbeddings::class => ScriptedMemoryEmbeddings::class],
+        ));
+        $search = $this->service('test.memory_search', MemorySearch::class);
+        self::assertSame($this->service(ScriptedMemoryEmbeddings::class, ScriptedMemoryEmbeddings::class), new \ReflectionProperty($search, 'embeddings')->getValue($search), 'l\'alias MemoryEmbeddings se remplace dans les tests de l\'application');
+        $this->kernel->shutdown();
+
+        $this->boot(new SynapseTestKernel(['memory' => ['chunks' => 'app.chunks']], services: ['app.chunks' => InMemoryMemoryChunks::class]));
+        $search = $this->service('test.memory_search', MemorySearch::class);
+        self::assertNull(new \ReflectionProperty($search, 'embeddings')->getValue($search), 'ni usage ni service : par les mots seuls');
+        $this->kernel->shutdown();
+
+        $this->kernel = new SynapseTestKernel(['memory' => ['embeddings' => 'app.absent']]);
+
+        try {
+            $this->kernel->boot();
+            self::fail('un service d\'empreintes qui n\'existe pas ne doit pas laisser démarrer');
+        } catch (ServiceNotFoundException $refusal) {
+            self::assertStringContainsString('app.absent', $refusal->getMessage());
+        }
+    }
+
     public function testTheMemoryRefusesToStartWhenItIsDeclaredWrong(): void
     {
         foreach ([
             [['purposes' => EmbeddingPurpose::class, 'memory' => ['purpose' => 'sorting']], 'doit demander le rôle « embedding »'],
             [['memory' => ['table' => 'memory; DROP TABLE x']], 'lettres minuscules'],
+            [['memory' => ['search_share' => 1.5]], 'synapse.memory.search_share est la part des plafonds du jour gardée aux recherches, entre 0 et 1'],
+            [['memory' => ['search_share' => -0.1]], 'entre 0 et 1'],
             [['facts' => ['evidence_kinds' => ['web' => ['rank' => 'life']]]], 'web'],
             [['memory' => ['timezone' => 'Lune/Mer']], 'mal déclarée'],
         ] as [$config, $expected]) {

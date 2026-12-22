@@ -21,7 +21,6 @@ use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryFacts;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
-use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ThemedEmbeddings;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
@@ -186,7 +185,7 @@ final class MemorySearchTest extends TestCase
      */
     private function keep(string $account, iterable $chunks): void
     {
-        new MemoryIndex($this->chunks, $this->sense->gateway($this->clock), EmbeddingPurpose::Memory, ThemedEmbeddings::DIMENSIONS)->refresh($account, $chunks);
+        new MemoryIndex($this->chunks, $this->sense->embeddings($this->clock), ThemedEmbeddings::DIMENSIONS)->refresh($account, $chunks);
     }
 
     private function search(?string $favoured = null): MemorySearch
@@ -244,7 +243,7 @@ final class MemorySearchTest extends TestCase
             }
         };
 
-        return new MemorySearch($this->chunks, $sources, $this->facts, $this->clock, $this->sense->gateway($this->clock, new InMemoryCallLog()), EmbeddingPurpose::Memory, ThemedEmbeddings::DIMENSIONS, $resolver, $favoured);
+        return new MemorySearch($this->chunks, $sources, $this->facts, $this->clock, $this->sense->embeddings($this->clock, new InMemoryCallLog()), ThemedEmbeddings::DIMENSIONS, $resolver, $favoured);
     }
 
     private function fact(string $id, string $statement, \DateTimeImmutable $at, string $note = 'n-1'): Fact

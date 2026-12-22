@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Memory;
 
-use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
-use ArnaudMoncondhuy\Synapse\EmbeddingTask;
+use ArnaudMoncondhuy\Synapse\EmbeddingMismatch;
+use ArnaudMoncondhuy\Synapse\EmbeddingResult;
 use ArnaudMoncondhuy\Synapse\EmbeddingText;
-use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
-use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\MemoryEmbeddings;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 /**
  * Tient à jour la mémoire d'un compte à partir des morceaux que l'application en fait : seul ce qui
  * a changé se refait (et son empreinte se recalcule), ce qui n'existe plus s'oublie, puis les
- * empreintes qui manquent se calculent par la porte, comptées et plafonnées. Un morceau vide ne se
- * range jamais.
+ * empreintes qui manquent se calculent ({@see MemoryEmbeddings} : par défaut la porte, comptées et
+ * plafonnées). Un morceau vide ne se range jamais ; une empreinte d'une autre longueur que celle
+ * que la mémoire range ne se range pas.
  *
  * Ce qui fait un morceau, et ce qui n'y entre pas (une note secrète), est l'affaire de
  * l'application ; les faits du paquet se découpent par {@see FactChunks}.
@@ -33,13 +33,12 @@ final readonly class MemoryIndex
     private const int BATCH = 200;
 
     /**
-     * @param ?Purpose $purpose    l'usage sous lequel se calculent les empreintes ; nul : par les mots seuls
-     * @param int      $dimensions la longueur d'empreinte que l'application range
+     * @param ?MemoryEmbeddings $embeddings ce qui calcule les empreintes ; nul : par les mots seuls
+     * @param int               $dimensions la longueur d'empreinte que l'application range
      */
     public function __construct(
         private MemoryChunks $chunks,
-        private ?Gateway $gateway = null,
-        private ?Purpose $purpose = null,
+        private ?MemoryEmbeddings $embeddings = null,
         private int $dimensions = 3072,
         private LoggerInterface $logger = new NullLogger(),
     ) {
@@ -82,7 +81,7 @@ final readonly class MemoryIndex
      */
     public function sense(string $account, int $limit = self::SENSE_PER_PASS): int
     {
-        if (null === $this->gateway || null === $this->purpose) {
+        if (null === $this->embeddings) {
             return 0;
         }
 
@@ -96,15 +95,10 @@ final readonly class MemoryIndex
             }
 
             try {
-                $answer = $this->gateway->embed(
-                    $this->purpose,
-                    array_map(static fn (array $row): EmbeddingText => new EmbeddingText($row['text'], '' === trim($row['title']) ? null : $row['title']), $waiting),
-                    EmbeddingTask::Document,
-                    $this->dimensions,
-                    new CallContext($account),
-                );
+                $answer = $this->embeddings->documents($account, array_map(static fn (array $row): EmbeddingText => new EmbeddingText($row['text'], '' === trim($row['title']) ? null : $row['title']), $waiting));
+                $this->check($answer, \count($waiting));
             } catch (CeilingReached) {
-                $this->logger->info('Les empreintes de la mémoire attendent : un plafond est atteint.');
+                $this->logger->info('Les empreintes de la mémoire attendent : un plafond est atteint, ou la part gardée aux recherches du jour.');
                 break;
             } catch (\Throwable $failure) {
                 $this->logger->warning('Les empreintes de la mémoire n\'ont pas pu se calculer : {error}.', ['error' => $failure::class]);
@@ -119,5 +113,24 @@ final readonly class MemoryIndex
         }
 
         return $done;
+    }
+
+    /**
+     * Une empreinte par morceau, chacune de la longueur rangée : la porte le vérifie déjà, une
+     * application qui fournit ses empreintes peut se tromper, et la table refuserait la ligne.
+     *
+     * @throws EmbeddingMismatch
+     */
+    private function check(EmbeddingResult $answer, int $expected): void
+    {
+        if (\count($answer->vectors) !== $expected) {
+            throw EmbeddingMismatch::count($answer->model, $expected, \count($answer->vectors));
+        }
+
+        foreach ($answer->vectors as $vector) {
+            if (\count($vector) !== $this->dimensions) {
+                throw EmbeddingMismatch::length($answer->model, $this->dimensions, \count($vector));
+            }
+        }
     }
 }

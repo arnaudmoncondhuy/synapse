@@ -4,21 +4,19 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Memory;
 
-use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\ChunkQuery;
-use ArnaudMoncondhuy\Synapse\EmbeddingTask;
+use ArnaudMoncondhuy\Synapse\EmbeddingMismatch;
 use ArnaudMoncondhuy\Synapse\EvidenceResolver;
 use ArnaudMoncondhuy\Synapse\Fact;
 use ArnaudMoncondhuy\Synapse\Facts;
 use ArnaudMoncondhuy\Synapse\FactStatus;
-use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
+use ArnaudMoncondhuy\Synapse\MemoryEmbeddings;
 use ArnaudMoncondhuy\Synapse\MemoryHit;
 use ArnaudMoncondhuy\Synapse\MemorySources;
 use ArnaudMoncondhuy\Synapse\MemoryWords;
-use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -26,15 +24,15 @@ use Psr\Log\NullLogger;
 
 /**
  * Cherche dans la mémoire d'un compte : par les mots, et par le sens quand l'empreinte de la
- * recherche se calcule par la porte, les deux classements fusionnés. Ne rend que ce que la personne
- * a le droit de lire ({@see MemorySources::readable()}), une seule fois par chose trouvée, et
- * revérifié à la source avant de sortir : ce que la source ne montre plus, un fait écarté ou qui
- * s'appuie sur une source qui ne se confie plus ne ressortent pas, même avant le prochain
- * rangement. Un fait fermé ressort : son histoire se cherche.
+ * recherche se calcule ({@see MemoryEmbeddings} : par défaut la porte), les deux classements
+ * fusionnés. Ne rend que ce que la personne a le droit de lire ({@see MemorySources::readable()}),
+ * une seule fois par chose trouvée, et revérifié à la source avant de sortir : ce que la source ne
+ * montre plus, un fait écarté ou qui s'appuie sur une source qui ne se confie plus ne ressortent
+ * pas, même avant le prochain rangement. Un fait fermé ressort : son histoire se cherche.
  *
  * Une recherche qui contient un secret ne part pas chez le fournisseur des empreintes ; une
- * empreinte qui ne se calcule pas (plafond atteint, fournisseur en panne) laisse chercher par les
- * mots seuls.
+ * empreinte qui ne se calcule pas (plafond atteint, fournisseur en panne, empreinte d'une autre
+ * longueur que celle rangée) laisse chercher par les mots seuls.
  */
 final readonly class MemorySearch
 {
@@ -45,17 +43,16 @@ final readonly class MemorySearch
     public const int MAX_SENSE = 1000;
 
     /**
-     * @param ?Purpose $purpose    l'usage sous lequel se calcule l'empreinte d'une recherche ; nul : par les mots seuls
-     * @param int      $dimensions la longueur d'empreinte rangée, qui se compare
-     * @param ?string  $favoured   une sorte de source qui garde au moins une place sur trois dans le classement mêlé, tant qu'il en reste qui répondent
+     * @param ?MemoryEmbeddings $embeddings ce qui calcule l'empreinte d'une recherche ; nul : par les mots seuls
+     * @param int               $dimensions la longueur d'empreinte rangée, qui se compare
+     * @param ?string           $favoured   une sorte de source qui garde au moins une place sur trois dans le classement mêlé, tant qu'il en reste qui répondent
      */
     public function __construct(
         private MemoryChunks $chunks,
         private MemorySources $sources,
         private Facts $facts,
         private ClockInterface $clock,
-        private ?Gateway $gateway = null,
-        private ?Purpose $purpose = null,
+        private ?MemoryEmbeddings $embeddings = null,
         private int $dimensions = 3072,
         private ?EvidenceResolver $resolver = null,
         private ?string $favoured = null,
@@ -293,12 +290,18 @@ final readonly class MemorySearch
     private function sense(string $account, string $query): ?array
     {
         // Un secret tapé dans la recherche ne part pas chez le fournisseur.
-        if (null === $this->gateway || null === $this->purpose || SecretMask::contains($query)) {
+        if (null === $this->embeddings || SecretMask::contains($query)) {
             return null;
         }
 
         try {
-            $answer = $this->gateway->embed($this->purpose, [mb_substr($query, 0, self::MAX_SENSE)], EmbeddingTask::Query, $this->dimensions, new CallContext($account));
+            $answer = $this->embeddings->query($account, mb_substr($query, 0, self::MAX_SENSE));
+            $vector = $answer->vectors[0];
+
+            // Une empreinte d'une autre longueur ne se compare pas à celles rangées.
+            if (\count($vector) !== $this->dimensions) {
+                throw EmbeddingMismatch::length($answer->model, $this->dimensions, \count($vector));
+            }
         } catch (CeilingReached) {
             $this->logger->info('L\'empreinte d\'une recherche dans la mémoire n\'est pas partie : un plafond est atteint. Recherche par les mots seuls.');
 
@@ -309,6 +312,6 @@ final readonly class MemorySearch
             return null;
         }
 
-        return $answer->vectors[0];
+        return $vector;
     }
 }
