@@ -99,7 +99,8 @@ final readonly class Assistant
 
     /**
      * Une réponse qui finit par une conclusion : mêmes outils et mêmes gardes, avec l'outil
-     * « conclude » en plus, et sans passage rapide, qui répondrait sans conclure.
+     * « conclude » en plus, et sans passage rapide, qui répondrait sans conclure. Elle cherche sur
+     * internet par l'outil de recherche ({@see self::searchThroughTool()}), sauf quand `$tools` l'écarte.
      *
      * @internal
      *
@@ -112,7 +113,13 @@ final readonly class Assistant
     {
         $conclusion = new Conclusion($this->tools, $this->access, $reads);
         $answer = new self($this->gateway, $conclusion, $conclusion, $this->settings, $this->log, $this->scope, $this->logger, $this->features, $this->guard, $this->found, $this->quota, $this->approvals, $this->choices, false)
-            ->answer($purpose, $messages, $context, [], null === $tools ? null : [...$tools, Conclusion::NAME]);
+            ->answer(
+                $purpose,
+                $messages,
+                $context,
+                null === $tools || \in_array(WebResearch::TOOL, $tools, true) ? $this->searchThroughTool() : [],
+                null === $tools ? null : [...$tools, Conclusion::NAME],
+            );
 
         return [$answer, $conclusion->concluded];
     }
@@ -376,6 +383,20 @@ final readonly class Assistant
         }
 
         return yield from $this->run(new Answer(Ending::Answered, null, $messages, $paused->asked, $paused->purpose, $paused->context, [], $made, null, $paused->capabilities, $paused->tools), $live);
+    }
+
+    /**
+     * Ce qu'il faut demander pour qu'une réponse faite sans la personne cherche sur internet par
+     * l'outil de recherche, quand l'application l'offre. Rien sinon : le fournisseur chercherait
+     * lui-même, avec sous les yeux tout ce que la réponse lui envoie.
+     *
+     * @internal
+     *
+     * @return list<Capability>
+     */
+    public function searchThroughTool(): array
+    {
+        return $this->searchesByTool() ? [Capability::WebSearch] : [];
     }
 
     /**

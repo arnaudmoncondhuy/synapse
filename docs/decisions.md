@@ -766,6 +766,15 @@ Points ouverts :
 - Le résultat d'un travail peut citer un texte venu du dehors, liens et numéros compris : la personne
   l'a demandé, il n'est pas retenu comme un mot que l'assistant dit de lui-même.
 
+## La recherche des travaux faits sans la personne (0.31)
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Un travail que la personne a demandé cherche sur internet par l'outil de recherche**, quand l'application l'offre : un pas d'un travail suivi, sauf quand ses bornes (`WorkRules::$tools`) l'écartent, et une tâche posée pour plus tard. | `SearchWebToolTest::testAStepOfAWorkIsOfferedTheSearchToolAndItsPrivateWordsStayOutOfTheSearch`, `SearchWebToolTest::testAStepSearchesOnlyWhenItsRulesLeaveTheToolIn`, `SearchWebToolTest::testATaskPosedForLaterIsOfferedTheSearchToolToo` |
+| 22/12/2026 | **Sans cet outil, il ne cherche pas** : le fournisseur ne cherche jamais lui-même avec ce que porte l'appel. | `SearchWebToolTest::testWithoutTheSearchToolNeitherAStepNorATaskMakesTheProviderSearch` |
+| 22/12/2026 | La recherche coupée par les réglages ou par la personne, interdite ou laissée sur demande, n'est offerte ni à l'un ni à l'autre. | `SearchWebToolTest::testASearchThePersonOrTheSettingsCloseIsOfferedToNoStepNorTask` |
+| 22/12/2026 | Un réveil simple ne reçoit pas l'outil : personne ne l'a demandé, il passe souvent, et chaque recherche se paie. Un réveil à deux étages a les outils de lecture que ses bornes lui laissent, celui-ci compris. | `SearchWebToolTest::testASimpleWakeIsNotOfferedTheSearchTool` |
+
 ## Les tables
 
 | Date | Règle | Test |

@@ -32,7 +32,8 @@ use Symfony\Component\Uid\Uuid;
  *
  * Une tâche posée par l'assistant passe au nom de la personne qui l'a posée, avec les droits
  * qu'elle prête et seulement pour lire, comme un réveil : elle ne voit donc jamais l'outil qui
- * pose une tâche, et ne peut pas en poser d'autres. Ce qu'elle dit arrive dans sa conversation ;
+ * pose une tâche, et ne peut pas en poser d'autres. Elle cherche sur internet par l'outil de
+ * recherche quand l'application l'offre, jamais autrement. Ce qu'elle dit arrive dans sa conversation ;
  * quand celle-ci n'existe plus, est à la corbeille ou attend un accord, dans une conversation
  * neuve. Chaque passage s'inscrit au journal des initiatives.
  *
@@ -171,6 +172,7 @@ final readonly class DueTasks
                 $purpose,
                 new MessageBag(Message::forSystem($instructions), Message::ofUser($brief)),
                 new CallContext(account: $task->account, subject: $task->subject, run: $run, conversation: $usable?->id, background: true),
+                $this->assistant->searchThroughTool(),
             )->text());
         } catch (CeilingReached $ceiling) {
             return new Initiative($id, $name, $task->account, $now, InitiativeOutcome::Braked, reason: mb_substr($ceiling->getMessage(), 0, Initiative::REASON_LENGTH), run: $run);

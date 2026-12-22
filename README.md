@@ -415,6 +415,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    La 0.30 ne change aucune table. `Schedule\WorkStep` fait un pas d'un travail que l'application
    suit elle-même, et `ScriptedPlatform` sait faire appeler un outil au modèle.
 
+   La 0.31 ne change aucune table. Un pas d'un travail suivi et une tâche posée par l'assistant
+   reçoivent l'outil `search_web` quand l'application l'offre ; ils ne le voyaient pas. Une
+   application qui l'offre déjà verra donc ces travaux chercher, et ces recherches se paient sous les
+   mêmes plafonds. Une application qui a son propre `ToolAccess` le permet aussi à une personne
+   absente (`LendsRights::allowsFor()`).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1724,6 +1730,10 @@ une recherche est refusée. L'outil suit l'interrupteur de la recherche sur inte
 (`features.web_search`) ; une réponse qui ne peut pas chercher ne le voit pas. Sur le serveur MCP,
 il suit le placement des outils (`tool_places`), comme les autres.
 
+Un pas d'un travail suivi et une tâche posée par l'assistant le reçoivent aussi : la personne les a
+demandés. Sans cet outil, ils ne cherchent pas : le fournisseur aurait sous les yeux tout ce que leur
+appel porte. Un réveil simple (`Wake`), que personne n'a demandé, ne le reçoit pas.
+
 Pouvoir chercher par cet outil ne demande plus, à lui seul, l'accord de la personne pour chaque
 geste : la réponse ne change rien sans accord qu'une fois une recherche faite, parce que le résumé
 rendu est un texte du dehors. Une réponse où le fournisseur cherche lui-même reste, dès le début,
@@ -2007,8 +2017,8 @@ $outcome = $step->take(new Work(
   l'instruction, et non dans les notes, que l'assistant ne suit pas ;
 - `Failed` : pourquoi cela ne se fera pas.
 
-Le pas a les outils d'une tâche posée : ceux de lecture que la personne prête, recherche sur
-internet comprise, et aucun qui écrit. Il finit par l'outil « conclude » ; sans lui, le travail
+Le pas a les outils d'une tâche posée : ceux de lecture que la personne prête, la
+recherche sur internet quand l'application offre `search_web`, et aucun qui écrit. Il finit par l'outil « conclude » ; sans lui, le travail
 n'est jamais dit fait : il est `Still`, et ce que l'assistant avait écrit passe en notes. Les notes
 peuvent recopier un mail ou une page : le pas suivant les lit comme une donnée à vérifier.
 `WorkRules` règle les bornes : le pas suivant entre une heure et sept jours, 8 outils ouverts par
