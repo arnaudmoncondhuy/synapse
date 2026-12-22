@@ -40,9 +40,11 @@ use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
 use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Message\ToolCallMessage;
+use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Uid\Uuid;
 
@@ -68,9 +70,16 @@ final readonly class Assistant
         Tu réponds ici vite, sans outil ni recherche : ce qui se répond en quelques secondes se répond tout de suite. Quand bien répondre au dernier message demande un outil, une recherche, la lecture d'un document en entier ou une vraie réflexion, réponds seulement « [relais] », sans rien d'autre : une réflexion plus poussée, qui a les outils, répondra à ta place. Ne dis jamais que tu n'as pas accès à quelque chose : passe la main.
         TXT;
 
+    private const string QUICK_SEEING_TOOLS = <<<'TXT'
+        Tu réponds ici vite : ce qui se répond en quelques secondes se répond tout de suite. Les outils que tu vois sont ceux d'une réflexion plus poussée : dès que bien répondre au dernier message en demande un, appelle-le, sans rien écrire, et elle prend la suite. Toi, tu ne fais rien d'autre que répondre : ne dis jamais que tu viens de faire quelque chose, ni que tu vas le faire. Quand il faut une recherche sur internet, la lecture d'un document en entier ou une vraie réflexion, réponds seulement « [relais] », sans rien d'autre : elle répondra à ta place. Ne dis jamais que tu n'as pas accès à quelque chose : passe la main.
+        TXT;
+
     private const string QUICK_WITH_TOOLS = <<<'TXT'
         Tu réponds ici vite. Ce qui se fait en quelques gestes avec tes outils — noter, dater, cocher, retrouver — se fait tout de suite, puis tu le dis en une ou deux phrases. Quand bien répondre au dernier message demande une recherche sur internet, la lecture d'un document en entier ou une vraie réflexion, réponds seulement « [relais] », sans rien d'autre : une réflexion plus poussée reprendra là où tu en es, sans refaire ce que tu as fait. Ne dis jamais que tu n'as pas accès à quelque chose : passe la main.
         TXT;
+
+    /** Ce que la consigne d'un passage rapide ajoute quand le modèle de l'usage peut chercher. */
+    private const string SEARCH_BEHIND = "\nLa réflexion plus poussée peut aussi chercher sur internet.";
 
     public const string REFUSED = 'La personne a refusé ce geste : il n\'a pas été fait.';
 
@@ -212,12 +221,12 @@ final readonly class Assistant
     }
 
     /**
-     * Le passage rapide, quand l'usage ou l'allure du fil en déclare un : son modèle répond sans
-     * outil ni capacité, ou passe la main. Sa dépense se compte dans la réponse, qu'il ait répondu
-     * ou non ; une panne laisse répondre le modèle de l'usage.
+     * Le passage rapide, quand l'usage ou l'allure du fil en déclare un : son modèle répond de
+     * lui-même, sans capacité, ou passe la main. Sa dépense se compte dans la réponse, qu'il ait
+     * répondu ou non ; une panne laisse répondre le modèle de l'usage.
      *
-     * Il sait ce que la réponse entière pourrait faire, pour passer la main plutôt que de dire
-     * qu'il ne le peut pas.
+     * Il voit les outils de la réponse entière, et n'en exécute aucun : en appeler un passe la main,
+     * et ce qu'il a écrit à côté se perd. Le modèle de l'usage repart de la conversation d'origine.
      *
      * @param list<Capability>  $capabilities
      * @param list<string>|null $tools
@@ -232,19 +241,19 @@ final readonly class Assistant
             return null;
         }
 
-        $original = self::withoutToolExchanges($messages);
+        $seen = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($capabilities, $tools), $this->features, $context, choices: $this->choices)->getTools();
+        $original = [] === $seen ? self::withoutToolExchanges($messages) : $messages;
         $system = $original->getSystemMessage()?->getContent();
-        $abilities = array_map(static fn (Tool $tool): string => '- '.$tool->getName().' : '.$tool->getDescription(), new GuardedToolbox($this->tools, $this->access, $this->toolsFor($capabilities, $tools), $this->features, $context, choices: $this->choices)->getTools());
+        $quick = [] === $seen ? self::QUICK : self::QUICK_SEEING_TOOLS;
 
         if (\in_array(Capability::WebSearch, $this->capabilitiesFor($capabilities), true)) {
-            $abilities[] = '- la recherche sur internet';
+            $quick .= self::SEARCH_BEHIND;
         }
 
-        $quick = self::QUICK.([] === $abilities ? '' : "\nLa réflexion plus poussée peut :\n".implode("\n", $abilities));
         $asked = $original->withSystemMessage(Message::forSystem((\is_string($system) && '' !== $system ? $system."\n\n" : '').$quick));
 
         try {
-            $text = trim(Answer::textOf($this->gateway->ask($purpose, $asked, [], $context->quickly())));
+            $result = $this->gateway->ask($purpose, $asked, [] === $seen ? [] : ['tools' => $seen], $context->quickly());
         } catch (CeilingReached $refusal) {
             throw $refusal;
         } catch (\Throwable $failure) {
@@ -252,6 +261,12 @@ final readonly class Assistant
 
             return null;
         }
+
+        if ($result instanceof ToolCallResult || ($result instanceof MultiPartResult && null !== $result->asToolCallResult())) {
+            return null;
+        }
+
+        $text = trim(Answer::textOf($result));
 
         return '' === $text || str_contains(mb_strtolower($text), self::HANDOVER) ? null : $text;
     }
@@ -277,7 +292,7 @@ final readonly class Assistant
         $quick = self::QUICK_WITH_TOOLS;
 
         if (\in_array(Capability::WebSearch, $capabilities, true)) {
-            $quick .= "\nLa réflexion plus poussée peut aussi chercher sur internet.";
+            $quick .= self::SEARCH_BEHIND;
         }
 
         $asked = $messages->withSystemMessage(Message::forSystem((null === $original ? '' : $original."\n\n").$quick));

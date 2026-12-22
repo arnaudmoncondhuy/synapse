@@ -445,6 +445,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    `PublicText::disguisedContact()`. Un mot de l'assistant ou un résumé de recherche qui en porte une
    n'est donc plus retenu pour cela.
 
+   La 0.33 ne change aucune table. Un passage rapide sans `quick_tools` reçoit les définitions des
+   outils de la réponse, et les échanges d'outils du fil, au lieu d'une liste de noms : il passe la
+   main en appelant un outil, qui ne s'exécute pas, et n'annonce plus un geste que personne ne fait.
+   Son appel porte donc plus de texte, et coûte un peu plus. Le modèle du rôle rapide doit savoir se
+   servir d'outils : quand son fournisseur refuse l'appel, c'est celui de l'usage qui répond.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1393,10 +1399,11 @@ l'ouvrir, ou la regarder arriver en direct, l'efface.
 
 Une allure, comme un usage (`purposes.<usage>.quick`), peut déclarer un **passage rapide** :
 `"equilibree": { "label": "Équilibrée", "role": "standard", "quick": "light" }`. Le modèle du
-rôle rapide répond d'abord, sans outil, à ce qui se répond vite, et passe la main au modèle de
-l'allure dès qu'il faut un outil, une recherche ou une vraie réflexion ; il connaît la liste des
-outils de la réponse pour savoir quand passer la main. Les deux appels se comptent dans la même
-réponse.
+rôle rapide répond d'abord à ce qui se répond vite, et passe la main au modèle de l'allure dès
+qu'il faut un outil, une recherche ou une vraie réflexion. Il voit les outils de la réponse — ceux
+que les droits et les choix de la personne ouvrent —, mais aucun ne s'exécute : dès qu'il en
+appelle un, ce qu'il a écrit se perd et le modèle de l'allure répond, depuis le message d'origine.
+Les deux appels se comptent dans la même réponse.
 
 Avec `"quick_tools": true` (sous l'usage ou l'allure, à côté de `quick`), le passage rapide peut se
 servir des outils de la réponse : il fait ce qui se fait en quelques gestes — noter, dater, cocher

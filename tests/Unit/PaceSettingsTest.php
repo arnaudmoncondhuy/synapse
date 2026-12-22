@@ -73,7 +73,7 @@ final class PaceSettingsTest extends TestCase
         self::assertTrue($settings->quickToolsFor(TestPurpose::Research));
         self::assertFalse($settings->quickToolsFor(TestPurpose::Research, 'precise'), 'l\'allure du fil décide');
         self::assertTrue($settings->quickToolsFor(TestPurpose::Sorting, 'auto'));
-        self::assertFalse($settings->quickToolsFor(TestPurpose::Sorting), 'sans le dire, le passage rapide répond sans outil');
+        self::assertFalse($settings->quickToolsFor(TestPurpose::Sorting), 'sans le dire, le passage rapide n\'exécute aucun outil');
     }
 
     /**

@@ -11,12 +11,14 @@ use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
 use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
+use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
@@ -28,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMissingReports;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryToolChoices;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestHelper;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
@@ -44,6 +47,9 @@ use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
+use ArnaudMoncondhuy\Synapse\ToolChoice;
+use ArnaudMoncondhuy\Synapse\ToolChoices;
+use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -62,6 +68,8 @@ use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Provider;
 use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ThinkingResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -115,10 +123,8 @@ final class AssistantTest extends TestCase
 
         self::assertSame('Bonjour !', $answer->text());
         self::assertCount(1, $this->client->getCalls());
-        self::assertArrayNotHasKey('tools', $this->client->getCalls()[0]['options'], 'le passage rapide n\'a aucun outil');
         self::assertStringContainsString('[relais]', self::sent($this->client->getCalls()[0]));
-        self::assertStringContainsString('- look_up : ', self::sent($this->client->getCalls()[0]), 'il sait quels outils la réponse entière a, pour passer la main plutôt que de dire qu\'il ne peut pas');
-        self::assertStringNotContainsString('read_salaries', self::sent($this->client->getCalls()[0]), 'pas ceux que la personne n\'a pas le droit d\'utiliser');
+        self::assertSame([], $answer->made);
         self::assertSame([Role::Light], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()));
         self::assertSame($answer->run(), $this->log->records()[0]->run);
     }
@@ -133,6 +139,107 @@ final class AssistantTest extends TestCase
         self::assertSame(['Paul'], $this->lookUp->asked);
         self::assertSame([Role::Light, Role::Standard, Role::Standard], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()), 'le passage qui a passé la main se compte aussi');
         self::assertCount(1, array_unique(array_map(static fn (CallRecord $record): ?string => $record->run, $this->log->records())));
+    }
+
+    public function testAQuickPassThatCallsAToolRunsNothingAndTheModelOfThePurposeStartsOverWithoutAnyTraceOfIt(): void
+    {
+        $assistant = $this->assistant([self::calls('look_up', ['name' => 'Paul']), self::calls('look_up', ['name' => 'Anne']), new TextResult('Voici Anne.')], purposes: ['chat' => ['quick' => 'light']]);
+
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Montre-moi Anne'));
+
+        self::assertSame('Voici Anne.', $answer->text());
+        self::assertSame(['Anne'], $this->lookUp->asked, 'l\'outil que le passage rapide appelle ne s\'exécute pas');
+        self::assertSame(['look_up({"name":"Anne"})'], $answer->made);
+        self::assertSame([Role::Light, Role::Standard, Role::Standard], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()));
+        self::assertGreaterThan(0, $this->log->records()[0]->costMicros, 'le passage rapide se compte');
+        self::assertSame($answer->run(), $this->log->records()[0]->run);
+
+        $main = self::sent($this->client->getCalls()[1]);
+        self::assertStringNotContainsString('Paul', $main, 'le modèle de l\'usage ne voit rien de l\'essai');
+        self::assertStringNotContainsString('[relais]', $main);
+        self::assertStringNotContainsString('"name":"Paul"', (string) json_encode($answer->messages->getMessages(), \JSON_UNESCAPED_UNICODE));
+    }
+
+    public function testWhatAQuickPassWritesBesideAToolCallIsNeverShown(): void
+    {
+        $assistant = $this->assistant(static function (array $options): ResultInterface {
+            if (true === ($options['stream'] ?? false)) {
+                return new StreamResult((static fn (): \Generator => yield new TextDelta('La note 42 attend votre accord.'))());
+            }
+
+            return new MultiPartResult([new TextResult('C\'est fait !'), self::calls('delete_note', ['id' => 42])]);
+        }, purposes: ['chat' => ['quick' => 'light']]);
+
+        $live = $assistant->answerLive(TestPurpose::Chat, self::question('Supprime la note 42'));
+        $shown = '';
+
+        foreach ($live as $event) {
+            $shown .= $event instanceof Text ? $event->text : '';
+        }
+
+        self::assertSame('La note 42 attend votre accord.', $shown);
+        self::assertSame('La note 42 attend votre accord.', $live->getReturn()->text());
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertCount(2, $this->client->getCalls());
+    }
+
+    public function testAQuickPassSeesOnlyTheToolsThatTheRightsAndTheChoicesOfThePersonOpen(): void
+    {
+        $choices = new InMemoryToolChoices();
+        $choices->choose(new ToolChoice('anne', 'delete_note', ToolConsent::Forbidden, new \DateTimeImmutable('2026-12-17')));
+        $assistant = $this->assistant([new TextResult('Bonjour !')], purposes: ['chat' => ['quick' => 'light']], choices: $choices);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Salut'), new CallContext(account: 'anne'));
+
+        $tools = (string) json_encode($this->client->getCalls()[0]['options']['tools'] ?? null);
+        self::assertStringContainsString('"look_up"', $tools);
+        self::assertStringContainsString('"take_message"', $tools);
+        self::assertStringNotContainsString('read_salaries', $tools, 'pas celui que ses droits lui ferment');
+        self::assertStringNotContainsString('delete_note', $tools, 'pas celui qu\'elle a bloqué');
+    }
+
+    public function testAQuickPassReadsTheToolExchangesOfTheThreadOnlyWhenItSeesTheTools(): void
+    {
+        $past = new ToolCall('call-old', 'look_up', ['name' => 'Anne']);
+        $history = new MessageBag(
+            Message::forSystem('Tu aides la personne.'),
+            Message::ofUser('Montre-moi Anne'),
+            Message::ofAssistant(new ToolCallResult([$past])),
+            Message::ofToolCall($past, 'Fiche de Anne.'),
+            Message::ofAssistant('Voici Anne.'),
+            Message::ofUser('Merci'),
+        );
+
+        $this->assistant([new TextResult('De rien.')], purposes: ['chat' => ['quick' => 'light']])->answer(TestPurpose::Chat, $history);
+        self::assertStringContainsString('call-old', self::sent($this->client->getCalls()[0]));
+
+        $this->assistant([new TextResult('De rien.')], purposes: ['chat' => ['quick' => 'light']])->answer(TestPurpose::Chat, $history, tools: []);
+        self::assertArrayNotHasKey('tools', $this->client->getCalls()[0]['options']);
+        self::assertStringNotContainsString('call-old', self::sent($this->client->getCalls()[0]), 'un appel sans outil ne peut pas les porter');
+        self::assertStringContainsString('Voici Anne.', self::sent($this->client->getCalls()[0]));
+    }
+
+    public function testAQuickPassKnowsThatTheModelOfThePurposeMaySearchTheWebButNeverSearchesItself(): void
+    {
+        $assistant = $this->assistant([new TextResult('Bonjour !')], purposes: ['chat' => ['quick' => 'light']]);
+
+        $assistant->answer(TestPurpose::Chat, self::question('Salut'), capabilities: [Capability::WebSearch]);
+
+        self::assertStringContainsString('peut aussi chercher sur internet', self::sent($this->client->getCalls()[0]));
+        self::assertArrayNotHasKey('server_tools', $this->client->getCalls()[0]['options']);
+    }
+
+    public function testACeilingReachedDuringAQuickPassStopsTheAnswer(): void
+    {
+        $assistant = $this->assistant([new TextResult('ne doit pas être demandé')], purposes: ['chat' => ['quick' => 'light']], dailyCeiling: 0.0);
+
+        try {
+            $assistant->answer(TestPurpose::Chat, self::question('Montre-moi Paul'));
+            self::fail('Le plafond devait arrêter la réponse.');
+        } catch (CeilingReached) {
+            self::assertCount(0, $this->client->getCalls());
+            self::assertSame([Role::Light], array_map(static fn (CallRecord $record): Role => $record->role, $this->log->records()), 'le modèle de l\'usage n\'est pas essayé après le refus');
+        }
     }
 
     public function testAQuickPassAllowedToolsMakesWhatTakesAFewGesturesAndAnswersItself(): void
@@ -781,7 +888,7 @@ final class AssistantTest extends TestCase
      * @param list<object>                                                          $extraTools
      * @param array<string, array<string, mixed>>                                   $purposes
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null, ?ToolChoices $choices = null, ?float $dailyCeiling = null): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -800,7 +907,7 @@ final class AssistantTest extends TestCase
             'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
             'models' => ['m' => [...$anthropic ? ['model' => 'claude-haiku-4-5'] : [], 'platform' => 'mock', 'family' => $anthropic ? 'claude' : $family, 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
             'rounds' => $rounds,
-            'ceilings' => ['answer' => $answerCeiling],
+            'ceilings' => ['answer' => $answerCeiling, 'daily' => $dailyCeiling],
             'purposes' => $purposes,
         ])));
 
@@ -808,7 +915,7 @@ final class AssistantTest extends TestCase
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
         $tools = new Toolbox([$this->lookUp, $this->deleteNote, new TakeMessageTool(), $this->secret, ...$extraTools]);
 
-        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), found: $found, approvals: $approvals);
+        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), found: $found, approvals: $approvals, choices: $choices);
     }
 
     /**
