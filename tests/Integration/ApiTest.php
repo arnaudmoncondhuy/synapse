@@ -4,14 +4,21 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
 use ArnaudMoncondhuy\Synapse\AnswerRequest;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
+use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\KeptImage;
+use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\ShownData;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ReportOnlyData;
@@ -471,6 +478,129 @@ final class ApiTest extends TestCase
     private function delete(string $uri): void
     {
         $this->browser->request('DELETE', $uri, server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
+    }
+
+    public function testOnlyTheLastMessagesComeWhenAskedInTheOrderOfTheThreadAndTheAnswerSaysThereAreOthers(): void
+    {
+        $thread = $this->filled([...self::exchanges(3)]);
+
+        $this->get('/api/assistant/fils/'.$thread);
+        self::assertSame(['Question 1', 'Réponse 1', 'Question 2', 'Réponse 2', 'Question 3', 'Réponse 3'], array_column($this->json()['messages'], 'text'));
+        self::assertFalse($this->json()['earlier'], 'sans last, tout le fil vient');
+        $whole = $this->json()['messages'];
+
+        foreach (['/api/assistant/fils/'.$thread, '/api/assistant/fils/principal'] as $address) {
+            $this->get($address.'?last=3');
+            self::assertSame([\array_slice($whole, -3), true], [$this->json()['messages'], $this->json()['earlier']], $address);
+        }
+
+        foreach ([6, 500] as $last) {
+            $this->get('/api/assistant/fils/'.$thread.'?last='.$last);
+            self::assertSame([$whole, false], [$this->json()['messages'], $this->json()['earlier']], 'rien avant : '.$last);
+        }
+    }
+
+    public function testTheLastMessagesAreReadWithoutReadingTheRestOfTheThread(): void
+    {
+        $thread = $this->filled([...self::exchanges(40)]);
+        $connection = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class)->getConnection();
+        $connection->executeStatement('UPDATE '.DoctrineConversations::MESSAGES.' SET content = ? WHERE conversation = ? AND position < 40', ['illisible', $thread]);
+
+        $this->get('/api/assistant/fils/'.$thread.'?last=4');
+        self::assertSame(['Question 39', 'Réponse 39', 'Question 40', 'Réponse 40'], array_column($this->json()['messages'], 'text'), 'un ancien message illisible ne gêne pas : il n\'est pas lu');
+        self::assertTrue($this->json()['earlier']);
+
+        $this->expectException(\Doctrine\DBAL\Types\Exception\ValueNotConvertible::class);
+        $this->service('test.conversations', Conversations::class)->messages($thread, 0, false);
+    }
+
+    public function testAnAnswerKeepsItsToolsItsChoicesAndItsImagesWhereverTheThreadIsCut(): void
+    {
+        $call = static fn (string $name, array $arguments = []): array => ['id' => 'c', 'name' => $name, 'arguments' => $arguments, 'signature' => null];
+        $asked = $call(PersonQuestion::TOOL, ['question' => 'Encore ?', 'choices' => ['Oui', 'Non']]);
+        $many = array_fill(0, 150, [MessageRole::Tool, ['call' => $call('look_up'), 'result' => 'Vu.']]);
+        $thread = $this->filled([
+            ...self::exchanges(2),
+            [MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Dessine un phare']]]],
+            [MessageRole::Assistant, ['text' => 'Je regarde.', 'calls' => [$call('look_up')]]],
+            [MessageRole::Tool, ['call' => $call(KeptImage::TOOL), 'result' => KeptImage::told('/images/phare.png')]],
+            ...$many,
+            [MessageRole::Tool, ['call' => $asked, 'result' => 'Question posée.']],
+            [MessageRole::Assistant, ['text' => 'Voici le phare. Encore ?', 'calls' => []]],
+        ]);
+        $this->get('/api/assistant/fils/'.$thread);
+        $whole = $this->json()['messages'];
+        self::assertCount(7, $whole);
+
+        for ($last = 1; $last <= 8; ++$last) {
+            $this->get('/api/assistant/fils/'.$thread.'?last='.$last);
+            self::assertSame([\array_slice($whole, -$last), $last < 7], [$this->json()['messages'], $this->json()['earlier']], 'coupé à '.$last);
+        }
+
+        $answer = $whole[6];
+        self::assertIsArray($answer);
+        self::assertSame(['Oui', 'Non'], $answer['choices']);
+        self::assertCount(151, $answer['trace']);
+        self::assertCount(1, $answer['files'], 'l\'image dessinée');
+    }
+
+    public function testANumberOfLastMessagesOutOfBoundsOrUnreadableIsRefusedInASentence(): void
+    {
+        $thread = $this->filled([...self::exchanges(1)]);
+
+        foreach (['last=0', 'last=-1', 'last=501', 'last=dix', 'last=2.5', 'last=', 'last[]=2'] as $asked) {
+            foreach ([$thread, 'principal'] as $address) {
+                $this->get('/api/assistant/fils/'.$address.'?'.$asked);
+                self::assertSame([422, ApiController::NOT_A_LAST], [$this->code(), $this->json()['message'] ?? null], $address.' '.$asked);
+            }
+        }
+    }
+
+    public function testTheHtmlOfTheMessagesIsNotMadeForAnApplicationThatDrawsThemItself(): void
+    {
+        $chat = $this->service('test.chat', Chat::class);
+        $thread = $chat->find($this->filled([...self::exchanges(2)]), 'anne') ?? throw new \LogicException();
+        $screen = $this->service('test.chat_screen', ChatScreen::class);
+
+        self::assertSame(['', '', '', ''], array_column($screen->bubblesOf($thread, false), 'html'));
+        self::assertSame(['', ''], array_column($screen->lastBubbles($thread, 2)['bubbles'], 'html'));
+        self::assertStringContainsString('<p>Réponse 2</p>', $screen->bubblesOf($thread)[3]->html);
+    }
+
+    /**
+     * @return list<array{MessageRole, array<string, mixed>}>
+     */
+    private static function exchanges(int $count): array
+    {
+        $said = [];
+
+        for ($i = 1; $i <= $count; ++$i) {
+            $said[] = [MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Question '.$i]]]];
+            $said[] = [MessageRole::Assistant, ['text' => 'Réponse '.$i, 'calls' => []]];
+        }
+
+        return $said;
+    }
+
+    /**
+     * Le fil principal de la personne, rempli de ces messages.
+     *
+     * @param list<array{MessageRole, array<string, mixed>}> $said
+     */
+    private function filled(array $said): string
+    {
+        $this->get('/api/assistant/fils/principal');
+        $thread = $this->json()['id'];
+        self::assertIsString($thread);
+        $messages = [];
+
+        foreach ($said as $position => [$role, $content]) {
+            $messages[] = new ConversationMessage(Uuid::v7()->toRfc4122(), $thread, $position, $role, $content, new \DateTimeImmutable());
+        }
+
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread, 0, $messages);
+
+        return $thread;
     }
 
     public function testABodyThatIsNotJsonIsRefusedInASentence(): void

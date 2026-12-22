@@ -62,6 +62,11 @@ final readonly class ApiController
 
     public const string NOT_AN_ID = 'L\'identifiant d\'un message ou d\'une conversation choisi par l\'application est un UUID.';
 
+    /** Le plus de messages que `last` peut demander. */
+    public const int MOST_MESSAGES = 500;
+
+    public const string NOT_A_LAST = 'Le nombre de derniers messages demandé (last) est un entier de 1 à 500.';
+
     public const string NOT_JSON = 'Le corps de la requête n\'est pas un objet JSON.';
 
     /**
@@ -134,34 +139,61 @@ final readonly class ApiController
      */
     public function main(Request $request): Response
     {
-        return $this->refusal($request) ?? $this->guarded(function (): Response {
+        return $this->refusal($request) ?? $this->guarded(function () use ($request): Response {
+            $last = self::lastOf($request);
+
             if (!$this->setup->allows(null)) {
                 throw new Refused(Response::HTTP_NOT_FOUND);
             }
 
-            return $this->drawn($this->chat->main($this->setup->purpose(null), $this->setup->account()));
+            return $this->drawn($this->chat->main($this->setup->purpose(null), $this->setup->account()), $last);
         });
     }
 
     /**
-     * Un fil, message par message, avec ce qui attend l'accord de la personne.
+     * Un fil, message par message, avec ce qui attend l'accord de la personne ; avec `last`, ses
+     * derniers messages seulement.
      */
     public function thread(Request $request, string $id): Response
     {
-        return $this->refusal($request) ?? $this->guarded(function () use ($id): Response {
-            return $this->drawn($this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND));
+        return $this->refusal($request) ?? $this->guarded(function () use ($request, $id): Response {
+            $last = self::lastOf($request);
+
+            return $this->drawn($this->screen->owned($id) ?? throw new Refused(Response::HTTP_NOT_FOUND), $last);
         });
     }
 
-    private function drawn(Conversation $conversation): JsonResponse
+    /**
+     * Le nombre de derniers messages demandé ; nul, tout le fil.
+     *
+     * @return int<1, 500>|null
+     */
+    private static function lastOf(Request $request): ?int
     {
+        if (!$request->query->has('last')) {
+            return null;
+        }
+
+        $last = filter_var($request->query->all()['last'], \FILTER_VALIDATE_INT);
+
+        return \is_int($last) && $last >= 1 && $last <= self::MOST_MESSAGES ? $last : throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, self::NOT_A_LAST);
+    }
+
+    /**
+     * @param int<1, 500>|null $last
+     */
+    private function drawn(Conversation $conversation, ?int $last): JsonResponse
+    {
+        $shown = null === $last ? ['bubbles' => $this->screen->bubblesOf($conversation, false), 'earlier' => false] : $this->screen->lastBubbles($conversation, $last);
+
         return new JsonResponse(self::summary($conversation) + [
             'pace' => $conversation->pace,
             'answering' => $this->chat->answeringNow($conversation),
             'doing' => $this->chat->answeringNow($conversation) ? $conversation->doing : null,
             'failure' => $conversation->failure,
             'retriable' => $this->screen->retriable($conversation),
-            'messages' => array_map(fn (Bubble $bubble): array => $this->message($bubble, $conversation), $this->screen->bubblesOf($conversation)),
+            'messages' => array_map(fn (Bubble $bubble): array => $this->message($bubble, $conversation), $shown['bubbles']),
+            'earlier' => $shown['earlier'],
             'pending' => null === $conversation->paused ? [] : array_map(static fn (PendingGesture $gesture): array => ['id' => $gesture->id(), 'description' => $gesture->description], PausedAnswer::pending($conversation->paused)),
         ]);
     }

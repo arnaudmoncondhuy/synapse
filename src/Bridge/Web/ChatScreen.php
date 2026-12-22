@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\CitedFile;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
+use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Feature;
@@ -46,6 +47,9 @@ final readonly class ChatScreen
 
     /** Les fils lus à la fois quand ceux dont le sujet est fermé s'écartent. */
     private const int READ_AT_ONCE = 200;
+
+    /** Les messages lus en plus de ceux demandés, pour les outils qu'un tour a appelés. */
+    private const int READ_WITH_LAST = 20;
 
     public function __construct(
         private Chat $chat,
@@ -278,8 +282,7 @@ final readonly class ChatScreen
             return false;
         }
 
-        $messages = $this->chat->messages($conversation, false);
-        $last = $messages[\count($messages) - 1] ?? null;
+        $last = $this->chat->lastMessages($conversation, 1)[0] ?? null;
 
         return null !== $last && MessageRole::User === $last->role;
     }
@@ -346,16 +349,19 @@ final readonly class ChatScreen
     }
 
     /**
+     * @param list<ConversationMessage>|null $messages les messages à dessiner ; nul, tout le fil
+     * @param bool                           $html     faux, `html` reste vide : la mise en forme ne se calcule pas
+     *
      * @return list<Bubble>
      */
-    private function bubbles(Conversation $conversation): array
+    private function bubbles(Conversation $conversation, ?array $messages = null, bool $html = true): array
     {
         $bubbles = [];
         $trace = [];
         $choices = [];
         $drawn = [];
 
-        foreach ($this->chat->messages($conversation, false) as $message) {
+        foreach ($messages ?? $this->chat->messages($conversation, false) as $message) {
             if (MessageRole::Tool === $message->role) {
                 $call = \is_array($message->content['call'] ?? null) ? $message->content['call'] : [];
 
@@ -397,8 +403,8 @@ final readonly class ChatScreen
             }
 
             $bubbles[] = MessageRole::User === $message->role
-                ? new Bubble(Bubble::MINE, htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE), $files, $message->createdAt, text: $text, id: $message->id, data: $message->data(), dictated: $message->dictated())
-                : new Bubble(Bubble::THEIRS, $this->markdown->html($text), $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))), id: $message->id, spoken: $message->spoken(), posted: $message->posted(), data: $message->data(), voiced: null !== $message->voice());
+                ? new Bubble(Bubble::MINE, $html ? htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE) : '', $files, $message->createdAt, text: $text, id: $message->id, data: $message->data(), dictated: $message->dictated())
+                : new Bubble(Bubble::THEIRS, $html ? $this->markdown->html($text) : '', $files, $message->createdAt, $trace, $choices, run: \is_string($message->content['run'] ?? null) ? $message->content['run'] : null, text: $text, sources: array_values(array_filter(array_map(WebSource::fromArray(...), \is_array($message->content['sources'] ?? null) ? $message->content['sources'] : []))), id: $message->id, spoken: $message->spoken(), posted: $message->posted(), data: $message->data(), voiced: null !== $message->voice());
             $trace = [];
             $choices = [];
             $drawn = [];
@@ -417,11 +423,60 @@ final readonly class ChatScreen
     /**
      * Les bulles d'un fil, telles que les lit une application qui les dessine elle-même.
      *
+     * @param bool $html faux, `html` reste vide : la mise en forme ne se calcule pas
+     *
      * @return list<Bubble>
      */
-    public function bubblesOf(Conversation $conversation): array
+    public function bubblesOf(Conversation $conversation, bool $html = true): array
     {
-        return $this->bubbles($conversation);
+        return $this->bubbles($conversation, html: $html);
+    }
+
+    /**
+     * Les dernières bulles d'un fil, sans leur `html`, et s'il y en a d'autres avant elles. Seule la
+     * fin du fil se lit, et chaque bulle est celle que donnerait le fil entier.
+     *
+     * @param int<1, max> $last
+     *
+     * @return array{bubbles: list<Bubble>, earlier: bool}
+     */
+    public function lastBubbles(Conversation $conversation, int $last): array
+    {
+        $read = 2 * $last + self::READ_WITH_LAST;
+
+        // Un tour aux nombreux outils peut remplir ce qui est lu à lui seul : on relit alors plus loin.
+        do {
+            $messages = $this->chat->lastMessages($conversation, $read);
+            $whole = \count($messages) < $read;
+            $bubbles = $this->bubbles($conversation, $whole ? $messages : self::fromWholeTurn($messages), false);
+            $read *= 4;
+        } while (!$whole && \count($bubbles) <= $last);
+
+        return ['bubbles' => \array_slice($bubbles, -$last), 'earlier' => \count($bubbles) > $last];
+    }
+
+    /**
+     * Ces messages, à partir du premier dont la bulle ne doit rien à ceux d'avant : une question de
+     * la personne, ou ce qui suit une réponse écrite. Les outils, les choix et les images qui
+     * précèdent une réponse lui restent ainsi attachés.
+     *
+     * @param list<ConversationMessage> $messages
+     *
+     * @return list<ConversationMessage>
+     */
+    private static function fromWholeTurn(array $messages): array
+    {
+        foreach ($messages as $index => $message) {
+            if (MessageRole::User === $message->role) {
+                return \array_slice($messages, $index);
+            }
+
+            if (MessageRole::Assistant === $message->role && '' !== trim(MessageCodec::readable($message->role, $message->content))) {
+                return \array_slice($messages, $index + 1);
+            }
+        }
+
+        return [];
     }
 
     /**

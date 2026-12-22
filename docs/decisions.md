@@ -680,6 +680,18 @@ Demandé par Arnaud le 22/12/2026. Le détail de chaque règle est ce que fait l
 | 22/12/2026 | Le plafond d'écriture d'un réveil s'augmente de la place de réfléchir quand son modèle réfléchit toujours (1 024 pour le tri, 12 000 pour la réflexion), et l'estimation avec lui. | `TwoStageWakerTest::testAModelThatAlwaysThinksIsGivenRoomToThinkUnderTheWritingLimitOfTheWake`, `TwoStageWakerTest::testAModelThatDoesNotAlwaysThinkKeepsTheWritingLimitOfTheWake` |
 | 22/12/2026 | Un appel muet ne se relance qu'après plus de trente secondes. | `StalledCallRelauncherTest::testACallIsNotRelaunchedDuringTheSilenceOfAModelThatThinks` |
 
+## Les derniers messages d'un fil (0.26)
+
+Le détail de chaque règle est ce que fait le code aujourd'hui.
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **L'API rend la fin d'un fil quand on la demande** (`last`, de 1 à 500), dans l'ordre, et dit s'il y a d'autres messages avant (`earlier`) ; sans `last`, tout le fil vient. | `ApiTest::testOnlyTheLastMessagesComeWhenAskedInTheOrderOfTheThreadAndTheAnswerSaysThereAreOthers` |
+| 22/12/2026 | Une valeur de `last` hors bornes ou illisible se refuse (`422`), sans être ramenée à une borne. | `ApiTest::testANumberOfLastMessagesOutOfBoundsOrUnreadableIsRefusedInASentence` |
+| 22/12/2026 | Seule la fin du fil se lit alors dans le magasin ; un magasin qui ne sait lire que des fils entiers continue de servir. | `ApiTest::testTheLastMessagesAreReadWithoutReadingTheRestOfTheThread`, `ChatTest::testTheLastMessagesComeFromAnyStoreEvenOneThatOnlyReadsWholeThreads`, `InMemoryConversationsTest::testTheLastMessagesComeInTheOrderOfTheThreadWithoutTheirFiles` |
+| 22/12/2026 | **Une réponse garde ses outils, ses choix et ses images où que le fil soit coupé.** | `ApiTest::testAnAnswerKeepsItsToolsItsChoicesAndItsImagesWhereverTheThreadIsCut` |
+| 22/12/2026 | La mise en forme d'un message ne se calcule pas pour l'API, qui n'en rend que le texte. | `ApiTest::testTheHtmlOfTheMessagesIsNotMadeForAnApplicationThatDrawsThemItself` |
+
 ## Les tables
 
 | Date | Règle | Test |

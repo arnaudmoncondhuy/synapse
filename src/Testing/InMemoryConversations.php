@@ -10,12 +10,13 @@ use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
+use ArnaudMoncondhuy\Synapse\RecentMessages;
 
 /**
  * Des conversations gardées en mémoire, pour les tests d'une application. Un morceau de texte s'y
  * cherche à la lettre près, comme LIKE en PostgreSQL.
  */
-final class InMemoryConversations implements Conversations
+final class InMemoryConversations implements Conversations, RecentMessages
 {
     /** @var array<string, Conversation> */
     private array $conversations = [];
@@ -167,6 +168,11 @@ final class InMemoryConversations implements Conversations
         ksort($messages);
 
         return array_values($files ? $messages : array_map(self::withoutFiles(...), $messages));
+    }
+
+    public function lastMessages(string $conversation, int $limit): array
+    {
+        return \array_slice($this->messages($conversation, 0, false), -$limit);
     }
 
     public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment

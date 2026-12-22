@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\RecentMessages;
 use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\Reliability;
@@ -335,6 +336,21 @@ final readonly class Chat
     public function messages(Conversation $conversation, bool $files = true): array
     {
         return $this->conversations->messages($conversation->id, 0, $files);
+    }
+
+    /**
+     * Les derniers messages du fil, dans l'ordre, sans le contenu de leurs pièces jointes. Le reste
+     * du fil n'est pas lu quand les conversations sont des {@see RecentMessages}.
+     *
+     * @param int<1, max> $limit
+     *
+     * @return list<ConversationMessage>
+     */
+    public function lastMessages(Conversation $conversation, int $limit): array
+    {
+        return $this->conversations instanceof RecentMessages
+            ? $this->conversations->lastMessages($conversation->id, $limit)
+            : \array_slice($this->messages($conversation, false), -$limit);
     }
 
     public function attachment(Conversation $conversation, string $message, int $place): ?ConversationAttachment

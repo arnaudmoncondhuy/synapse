@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\RecentMessages;
 use ArnaudMoncondhuy\Synapse\ThreadState;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
@@ -31,7 +32,7 @@ use Doctrine\DBAL\Types\Types;
  * ces colonnes a un texte nul et ses données dans son contenu, jusqu'à ce que {@see reindex()} le
  * reprenne.
  */
-final readonly class DoctrineConversations implements Conversations
+final readonly class DoctrineConversations implements Conversations, RecentMessages
 {
     public const string TABLE = 'synapse_conversation';
 
@@ -421,6 +422,20 @@ final readonly class DoctrineConversations implements Conversations
         $messages = array_values(array_map($this->row(...), $rows));
 
         return $files ? $this->withFiles($conversation, $messages) : $messages;
+    }
+
+    public function lastMessages(string $conversation, int $limit): array
+    {
+        $rows = $this->connection->createQueryBuilder()
+            ->select(...self::MESSAGE_COLUMNS)
+            ->from(self::MESSAGES)
+            ->where('conversation = :conversation')
+            ->setParameter('conversation', $conversation)
+            ->orderBy('position', 'DESC')
+            ->setMaxResults($limit)
+            ->fetchAllAssociative();
+
+        return array_values(array_map($this->row(...), array_reverse($rows)));
     }
 
     public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment

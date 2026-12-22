@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Testing;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\MessageCodec;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
 use PHPUnit\Framework\TestCase;
@@ -45,6 +46,19 @@ final class InMemoryConversationsTest extends TestCase
         MessageSearchScenario::fill($kept);
 
         MessageSearchScenario::change($kept);
+    }
+
+    public function testTheLastMessagesComeInTheOrderOfTheThreadWithoutTheirFiles(): void
+    {
+        $kept = new InMemoryConversations();
+        $this->stored($kept);
+        $now = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $kept->replaceFrom('fil-1', 1, array_map(static fn (int $place): ConversationMessage => new ConversationMessage('message-'.($place + 1), 'fil-1', $place, MessageRole::Assistant, ['text' => 'Oui', 'calls' => []], $now), [1, 2]));
+        $ids = static fn (int $limit): array => array_map(static fn (ConversationMessage $message): string => $message->id, $kept->lastMessages('fil-1', $limit));
+
+        self::assertSame(['message-2', 'message-3'], $ids(2));
+        self::assertSame(['message-1', 'message-2', 'message-3'], $ids(10));
+        self::assertArrayNotHasKey('data', $kept->lastMessages('fil-1', 3)[0]->files()[1]);
     }
 
     private function stored(InMemoryConversations $kept): string

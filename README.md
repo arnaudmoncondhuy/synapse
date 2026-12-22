@@ -375,6 +375,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    depuis le catalogue portent le prix de ce qui s'écrit au cache ; ceux qui sont déjà dans les
    réglages gardent le leur, à vérifier (`cache_write` : 1,25 fois l'entrée).
 
+   La 0.26 ne change aucune table, et la révision de l'API reste 1. `GET /fils/<id>` et
+   `GET /fils/principal` prennent `last`, le nombre de derniers messages voulus, et leur réponse dit
+   par `earlier` s'il y en a d'autres avant. Une application qui implémente elle-même
+   `Conversations` n'a rien à changer ; si elle implémente aussi `RecentMessages`, la fin d'un fil se
+   lit sans le reste.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2170,8 +2176,8 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 |---|---|---|
 | Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix (`voice`) et si l'API la fait parler (`speak`), pistes, fichiers admis et leur poids (`files`), écrire pendant une réponse (`whileAnswering`), fichiers citables |
 | Les fils | `GET /fils?subject=&q=&page=&trash=`, ou `all=1` pour ceux de tous les sujets permis | `conversations` (chacun avec son `subject`, `trashed` et `trashedAt`, la date ou nul), `more` |
-| Le fil principal | `GET /fils/principal` | comme un fil, ouvert au premier appel |
-| Un fil | `GET /fils/<id>` | ses messages (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), ce qui attend l'accord |
+| Le fil principal | `GET /fils/principal?last=` | comme un fil, ouvert au premier appel |
+| Un fil | `GET /fils/<id>?last=` | ses `messages` (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), `earlier` (vrai s'il y en a d'autres avant), ce qui attend l'accord |
 | Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
 | Trancher les gestes | `POST /fils/<id>/decisions` — `{decisions: {<geste>: true}}` | un flux |
 | Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
@@ -2187,6 +2193,11 @@ Le flux (`application/x-ndjson`) porte une ligne par événement : `step`, `text
 (`answer`, `spoken`, `conversation`, `title`, `message` — la dernière réponse gardée —, `pending`) ou `error` (`message`, une phrase à
 montrer telle quelle). Pendant un long silence du modèle, une ligne `{"type":"ping"}` part toutes
 les dix secondes. Un refus est un objet `{message}` en français.
+
+`last`, un entier de 1 à 500, ne demande que les derniers messages montrés du fil (un geste accepté
+ou refusé en est un), dans l'ordre ; toute autre valeur reçoit un `422`. Une application qui relit le
+fil pendant une réponse le donne : seule la fin du fil se lit alors en base, et chaque message garde
+ses outils, ses choix et ses images. Sans lui, tout le fil vient et `earlier` est faux.
 
 Le téléphone peut joindre des sons en plus des images et des PDF (un vocal), et choisir lui-même
 l'identifiant du fil (`conversation`) et du message (`id`), des UUID : un fil inconnu sous un UUID

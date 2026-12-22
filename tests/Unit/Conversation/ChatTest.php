@@ -29,6 +29,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\ReadFile;
 use ArnaudMoncondhuy\Synapse\Conversation\RetiredPurpose;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
@@ -114,6 +115,16 @@ final class ChatTest extends TestCase
         self::assertCount(1, $messages);
         self::assertSame(MessageRole::User, $messages[0]->role);
         self::assertNull($this->conversations->find($thread->id)?->doing, 'l\'étape en cours s\'efface même quand la réponse échoue');
+    }
+
+    public function testTheLastMessagesComeFromAnyStoreEvenOneThatOnlyReadsWholeThreads(): void
+    {
+        $now = new \DateTimeImmutable();
+        $kept = array_map(static fn (int $place): ConversationMessage => new ConversationMessage('m'.$place, 'fil', $place, MessageRole::Assistant, ['text' => 'Oui', 'calls' => []], $now), [0, 1, 2]);
+        $store = $this->createStub(Conversations::class);
+        $store->method('messages')->willReturn($kept);
+
+        self::assertSame([$kept[1], $kept[2]], $this->chat([], conversations: $store)->lastMessages(new Conversation('fil', null, null, 'chat', '', $now, $now), 2));
     }
 
     public function testAThreadWhosePurposeWasRenamedTakesThePurposeTheApplicationGivesItToday(): void
@@ -1213,7 +1224,7 @@ final class ChatTest extends TestCase
     /**
      * @param list<ResultInterface|\Throwable> $script
      */
-    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null, bool $whileAnswering = false): Chat
+    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null, bool $whileAnswering = false, ?Conversations $conversations = null): Chat
     {
         $this->script = $script;
         $this->client = new MockModelClient(function ($model, $payload, array $options): ResultInterface {
@@ -1239,7 +1250,7 @@ final class ChatTest extends TestCase
         $scope = new RunScope();
         $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);
 
-        return new Chat($assistant, $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events, whileAnswering: $whileAnswering);
+        return new Chat($assistant, $conversations ?? $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events, whileAnswering: $whileAnswering);
     }
 
     private static function streamed(ResultInterface $result): StreamResult
