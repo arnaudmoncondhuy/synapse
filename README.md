@@ -421,6 +421,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    mêmes plafonds. Une application qui a son propre `ToolAccess` le permet aussi à une personne
    absente (`LendsRights::allowsFor()`).
 
+   La 0.31.1 ne change aucune table : le premier tri d'un réveil à deux étages dit pourquoi (`why`)
+   avant de conclure (`worth`). Il concluait d'abord, et disait trop souvent oui : un réveil devrait
+   donc réfléchir moins souvent pour rien.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1802,8 +1806,8 @@ par `Agent\Wake\TwoStageWaker` :
 
 1. **Le premier tri**, à l'étage `triage` de son usage (`purpose()`, un `StagedPurpose` qui déclare
    les étages `triage` et `thinking`) : sur le résumé de la situation (`situation()`, un
-   `WakeSituation` fait de lignes), le modèle répond seulement `worth`, `why` et `urgent`. Une
-   réponse illisible se redemande une fois.
+   `WakeSituation` fait de lignes), le modèle répond seulement `why`, `worth` et `urgent`, dans cet
+   ordre : il dit pourquoi avant de conclure. Une réponse illisible se redemande une fois.
 2. **La réflexion**, à l'étage `thinking`, seulement si le tri en vaut la peine : quelques outils de
    lecture que la personne prête (`WakeRules::$reads`, `WakeRules::$tools`), les mains que
    l'application prête, puis l'outil `decide`, qui choisit un geste (`WakeGesture`) : dire (`say`),

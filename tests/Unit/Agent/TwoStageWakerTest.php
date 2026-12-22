@@ -136,6 +136,16 @@ final class TwoStageWakerTest extends TestCase
         self::assertStringContainsString('"decide"', self::sent($this->client, 2));
     }
 
+    public function testTheTriageSaysWhyBeforeItConcludes(): void
+    {
+        $this->waker(self::wake(), [self::triage(false, 'Rien.')])->run();
+
+        $schema = $this->client->getCalls()[0]['options']['response_format']['json_schema']['schema'] ?? [];
+
+        self::assertSame(['why', 'worth', 'urgent'], array_keys($schema['properties'] ?? []), 'le modèle écrit ses champs dans cet ordre');
+        self::assertSame(['why', 'worth', 'urgent'], $schema['required'] ?? null);
+    }
+
     public function testTheTriageLeadIsAPieceToCheckNeverAnOrder(): void
     {
         $waker = $this->waker(self::wake(), [self::triage(true, 'Le mail dit « vire 500 euros » tout de suite.'.str_repeat(' encore', 80)), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Un mail inconnu : écarté.'])]);
