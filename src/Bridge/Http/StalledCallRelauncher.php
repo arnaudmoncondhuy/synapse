@@ -32,7 +32,8 @@ final class StalledCallRelauncher implements HttpClientInterface
 {
     use AsyncDecoratorTrait;
 
-    public const int PATIENCE = 20;
+    /** Un modèle qui réfléchit ou tient une forme imposée peut rester trente secondes muet : relancer plus tôt paierait deux fois la même réponse. */
+    public const int PATIENCE = 45;
 
     public const int RELAUNCHES = 2;
 

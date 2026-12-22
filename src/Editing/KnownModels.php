@@ -21,6 +21,9 @@ final class KnownModels
 
     private const array CLAUDE = ['image', 'pdf', 'tools', 'thinking', 'structured'];
 
+    /** Ce que coûte, par rapport à l'entrée, un token que Claude écrit au cache pour cinq minutes. */
+    private const float CLAUDE_CACHE_WRITE = 1.25;
+
     private const array GEMINI_TEXT = ['image', 'pdf', 'audio', 'video', 'tools', 'thinking', 'structured'];
 
     /** Les fenêtres de lecture connues, en tokens, par modèle. */
@@ -28,12 +31,14 @@ final class KnownModels
         'claude-fable-5-2' => 1000000,
         'claude-fable-5-1' => 1000000,
         'claude-fable-5' => 1000000,
+        'claude-opus-5-6' => 1000000,
         'claude-opus-5-5' => 1000000,
         'claude-opus-5' => 1000000,
         'claude-opus-4-8' => 1000000,
         'claude-opus-4-7' => 1000000,
         'claude-opus-4-6' => 1000000,
         'claude-opus-4-5' => 200000,
+        'claude-sonnet-5-6' => 1000000,
         'claude-sonnet-5-5' => 1000000,
         'claude-sonnet-5' => 1000000,
         'claude-sonnet-4-6' => 1000000,
@@ -78,12 +83,14 @@ final class KnownModels
             self::claude('claude-fable-5-2', 'Claude Fable 5.2', 8.0, 40.0, 0.20, self::CLAUDE, KnownModel::THINKING_ALWAYS),
             self::claude('claude-fable-5-1', 'Claude Fable 5.1', 10.0, 50.0, 0.25, self::CLAUDE, KnownModel::THINKING_ALWAYS),
             self::claude('claude-fable-5', 'Claude Fable 5', 10.0, 50.0, 1.0, self::CLAUDE, KnownModel::THINKING_ALWAYS),
+            self::claude('claude-opus-5-6', 'Claude Opus 5.6', 4.0, 20.0, 0.20, self::CLAUDE, KnownModel::THINKING_ALWAYS),
             self::claude('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 0.20, self::CLAUDE, KnownModel::THINKING_ALWAYS),
             self::claude('claude-opus-5', 'Claude Opus 5', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
             self::claude('claude-opus-4-8', 'Claude Opus 4.8', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
             self::claude('claude-opus-4-7', 'Claude Opus 4.7', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
             self::claude('claude-opus-4-6', 'Claude Opus 4.6', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_DISABLED),
             self::claude('claude-opus-4-5', 'Claude Opus 4.5', 5.0, 25.0, 0.50, self::CLAUDE, KnownModel::THINKING_BUDGET),
+            self::claude('claude-sonnet-5-6', 'Claude Sonnet 5.6', 2.0, 10.0, 0.10, self::CLAUDE, KnownModel::THINKING_ALWAYS),
             self::claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', 2.0, 10.0, 0.10, self::CLAUDE, KnownModel::THINKING_BETWEEN_TOOLS),
             self::claude('claude-sonnet-5', 'Claude Sonnet 5', 2.0, 10.0, 0.20, self::CLAUDE, KnownModel::THINKING_DISABLED),
             self::claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', 3.0, 15.0, 0.30, self::CLAUDE, KnownModel::THINKING_DISABLED),
@@ -111,6 +118,15 @@ final class KnownModels
             self::gemini('gemini-3.8-flash-lite-tts', 'Gemini 3.8 Flash-Lite, voix', KnownModel::VOICE, 1.0, 12.0, null, [], self::FULL_PRICE),
             self::embedding('gemini-embedding-2', 'Gemini Embedding 2 (préversion), empreintes', 0.20, 3072, 'Il ne rédige rien : il rend l\'empreinte d\'un texte, pour chercher par le sens. Seul l\'envoi se paie : ce prix vaut pour le texte (une image se paie 0,45 USD, l\'audio 6,50 USD, la vidéo 12 USD par million de tokens).'),
         ];
+    }
+
+    /**
+     * Si ce modèle réfléchit avant toute réponse, même quand on lui en demande le moins possible :
+     * sa réflexion prend alors sa place sous le plafond d'écriture.
+     */
+    public static function alwaysThinks(string $id): bool
+    {
+        return KnownModel::THINKING_ALWAYS === self::find($id)?->thinking;
     }
 
     public static function find(string $id): ?KnownModel
@@ -151,7 +167,7 @@ final class KnownModels
      */
     private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, string $thinking, ?string $note = null): KnownModel
     {
-        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, thinking: $thinking);
+        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead, 'cache_write' => $input * self::CLAUDE_CACHE_WRITE]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, thinking: $thinking);
     }
 
     /**

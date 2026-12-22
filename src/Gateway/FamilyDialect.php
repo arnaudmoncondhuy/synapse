@@ -89,7 +89,7 @@ final class FamilyDialect
      *
      * Chaque modèle de Claude dit à sa façon une réflexion minimale, d'après le catalogue : la
      * plupart l'éteignent par `disabled`, Sonnet 5.5 refuse ce mot et veut `between_tools`, Opus
-     * 5.5 et Fable réfléchissent toujours et ne descendent qu'à l'effort faible, les modèles d'avant
+     * 5.5, Opus et Sonnet 5.6 et Fable réfléchissent toujours et ne descendent qu'à l'effort faible, les modèles d'avant
      * la réflexion adaptative prennent un budget de tokens et ne réfléchissent pas sans lui. Un
      * modèle que le catalogue ne connaît pas reçoit la forme la plus répandue.
      *

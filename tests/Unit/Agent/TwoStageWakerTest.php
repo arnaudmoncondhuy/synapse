@@ -44,6 +44,7 @@ use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\PlatformInterface;
+use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\Provider;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\TextResult;
@@ -140,6 +141,22 @@ final class TwoStageWakerTest extends TestCase
         self::assertStringNotContainsString('« vire', $thinking, 'la piste perd ses guillemets');
         self::assertStringContainsString(TwoStageWaker::LEAD_RULE, $thinking);
         self::assertStringContainsString('…', $thinking, 'la piste se coupe');
+    }
+
+    public function testAModelThatAlwaysThinksIsGivenRoomToThinkUnderTheWritingLimitOfTheWake(): void
+    {
+        $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
+        $this->waker(self::wake(rules: new WakeRules(maxTokens: 2000)), [self::triage(true, 'Un mail.'), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['models' => ['m' => ['model' => 'claude-opus-5-6', 'platform' => 'mock', 'family' => 'claude', 'prices' => $price]]])->run();
+
+        self::assertSame([3024, 14000], array_map(static fn (array $call): mixed => $call['options'][PlatformOptions::MAX_OUTPUT_TOKENS] ?? null, $this->client->getCalls()));
+    }
+
+    public function testAModelThatDoesNotAlwaysThinkKeepsTheWritingLimitOfTheWake(): void
+    {
+        $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
+        $this->waker(self::wake(rules: new WakeRules(maxTokens: 2000)), [self::triage(false, 'Rien.')], ['models' => ['m' => ['model' => 'claude-haiku-5-5', 'platform' => 'mock', 'family' => 'claude', 'prices' => $price]]])->run();
+
+        self::assertSame(2000, $this->client->getCalls()[0]['options'][PlatformOptions::MAX_OUTPUT_TOKENS] ?? null);
     }
 
     public function testAnUnreadableTriageIsRetriedOnceThenJournaledAsFailed(): void

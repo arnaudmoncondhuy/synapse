@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\ClaudeCatalog;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
@@ -167,6 +168,8 @@ final class GatewayTest extends TestCase
     {
         yield 'Sonnet 5.5 éteint par between_tools' => ['claude-sonnet-5-5', 'minimal', ['thinking' => ['type' => 'between_tools'], 'output_config' => ['effort' => 'low']]];
         yield 'Opus 5.5 réfléchit toujours' => ['claude-opus-5-5', 'minimal', ['output_config' => ['effort' => 'low']]];
+        yield 'Opus 5.6 réfléchit toujours' => ['claude-opus-5-6', 'minimal', ['output_config' => ['effort' => 'low']]];
+        yield 'Sonnet 5.6 réfléchit toujours' => ['claude-sonnet-5-6', 'minimal', ['output_config' => ['effort' => 'low']]];
         yield 'Haiku 5.5 éteint par disabled' => ['claude-haiku-5-5', 'minimal', ['thinking' => ['type' => 'disabled']]];
         yield 'Opus 4.8 éteint par disabled' => ['claude-opus-4-8', 'minimal', ['thinking' => ['type' => 'disabled']]];
         yield 'Sonnet 5.5 réfléchit par l\'effort' => ['claude-sonnet-5-5', 'high', ['thinking' => ['type' => 'adaptive'], 'output_config' => ['effort' => 'high']]];
@@ -789,7 +792,7 @@ final class GatewayTest extends TestCase
         return new Gateway(
             $store,
             new ServiceLocator([
-                'anthropic' => static fn (): PlatformInterface => AnthropicFactory::createPlatform('clé-test', $http),
+                'anthropic' => static fn (): PlatformInterface => AnthropicFactory::createPlatform('clé-test', $http, new ClaudeCatalog()),
                 'vertex' => static fn (): VertexPlatforms => new VertexPlatforms('projet-test', $http),
                 'open' => static fn (): PlatformInterface => OpenFactory::createPlatform('https://open.test', 'cle-test', $http),
             ]),

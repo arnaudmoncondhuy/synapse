@@ -38,12 +38,14 @@ use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
+use ArnaudMoncondhuy\Synapse\UnfinishedAnswer;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
 use ArnaudMoncondhuy\Synapse\Usage;
 use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -93,6 +95,9 @@ use Symfony\Component\Uid\Uuid;
  * réglages : il est sauté au profit de ses secours pendant une pause qui s'allonge à chaque nouvel
  * échec, puis un seul appel le réessaie. Une réussite efface son compte. Un modèle de côté sans
  * autre choix est essayé quand même.
+ *
+ * Une réponse de Claude qui n'a pas tenu la forme imposée se paie, ne se rend jamais, et se
+ * redemande une fois au même modèle, puis à chaque repli ({@see UnfinishedAnswer}).
  */
 final readonly class Gateway
 {
@@ -161,6 +166,7 @@ final readonly class Gateway
         private ?PrivateNames $privateNames = null,
         private ?ModelRests $rests = null,
         private ?ActingAccount $acting = null,
+        private ThoughtBonds $thoughts = new ThoughtBonds(),
     ) {
     }
 
@@ -175,6 +181,7 @@ final readonly class Gateway
      * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
      * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
      * @throws NoAbleModel      quand aucun modèle permis ne sait faire ce dont l'usage a besoin ; l'appel n'est pas parti
+     * @throws UnfinishedAnswer quand la réponse s'est arrêtée avant sa fin ; elle est payée, et rien n'en est rendu
      *
      * Un modèle qui ne sait pas faire ce qui est demandé lève {@see UnsupportedCapability}, avant
      * que l'appel parte
@@ -187,10 +194,14 @@ final readonly class Gateway
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): ResultInterface {
-            $deferred = $this->send($call, $input, $options, $capabilities);
+            [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
 
             try {
-                $result = $deferred->getResult();
+                $result = $this->resultOf($deferred, $call->route, $options);
+            } catch (UnfinishedAnswer $unfinished) {
+                $this->close($call, Outcome::Unreadable, $this->usageOfUnreadable($deferred, $options), $unfinished, self::rawData($deferred));
+
+                throw $unfinished->mayPassAgain() ? $unfinished : new ArrivedAnswer($unfinished);
             } catch (\Throwable $failure) {
                 if (FailureReading::cutAfterSending($failure)) {
                     $this->closeCut($call, $failure, $estimate, $options);
@@ -207,6 +218,11 @@ final readonly class Gateway
             $usage = $result->getMetadata()->get('token_usage');
             $call->draft->result = $result;
             $raw = self::rawData($deferred);
+
+            if (null !== $print) {
+                $this->thoughts->learn($print, Message::ofAssistant($result));
+            }
+
             $this->close($call, Outcome::Answered, $usage instanceof TokenUsageInterface ? $usage : null, null, $raw);
             $result->getMetadata()->add(self::ANSWERED_BY, $call->route->model);
             $result->getMetadata()->add(self::SEARCHED, FamilyDialect::queries($call->route->family, $raw));
@@ -240,7 +256,7 @@ final readonly class Gateway
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): StreamResult {
-            $deferred = $this->send($call, $input, $options, $capabilities);
+            [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
 
             try {
                 $result = $deferred->getResult();
@@ -265,6 +281,16 @@ final readonly class Gateway
 
             if (null !== $this->tracer) {
                 $result->addListener(new TraceCollector($call->draft));
+            }
+
+            if (Family::Claude === $call->route->family) {
+                $result->addListener(new ClaudeStreamEnd($call->route->model, isset($options['response_format'])));
+            }
+
+            if (null !== $print) {
+                $result->addListener(new ThoughtListener(function (AssistantMessage $answer) use ($print): void {
+                    $this->thoughts->learn($print, $answer);
+                }));
             }
 
             $result->addListener(new StreamRecorder(
@@ -361,6 +387,19 @@ final readonly class Gateway
     }
 
     /**
+     * Si le modèle qui servirait l'appel ({@see self::routeFor()}) réfléchit avant toute réponse,
+     * même au plus bas : sa réflexion se compte alors sous le plafond d'écriture de l'appel, qui
+     * lui laisse de la place.
+     *
+     * @throws NoSettings
+     * @throws NoAbleModel
+     */
+    public function alwaysThinks(Purpose $purpose, CallContext $context = new CallContext()): bool
+    {
+        return KnownModels::alwaysThinks($this->routeFor($purpose, $context)->model);
+    }
+
+    /**
      * Ce que coûterait aujourd'hui cette consommation sur le modèle qui servirait l'appel
      * ({@see self::routeFor()}), dans la monnaie des plafonds : de quoi estimer un appel avant de
      * le faire. Nul quand le modèle n'a pas encore de prix.
@@ -401,7 +440,7 @@ final readonly class Gateway
         }
 
         try {
-            $deferred = $this->send($call, new MessageBag(Message::ofUser('Réponds seulement : ok')), ['stream' => false], []);
+            [$deferred] = $this->send($call, new MessageBag(Message::ofUser('Réponds seulement : ok')), ['stream' => false], []);
             $result = $deferred->getResult();
         } catch (\Throwable $failure) {
             if (!isset($deferred)) {
@@ -482,8 +521,11 @@ final readonly class Gateway
         $routes = $this->awake($purpose, $routes);
 
         $refused = [];
+        $retried = false;
 
-        foreach ($routes as $index => $route) {
+        for ($index = 0; $index < \count($routes); ++$index) {
+            $route = $routes[$index];
+
             if (isset($refused[$route->platform])) {
                 continue;
             }
@@ -495,6 +537,24 @@ final readonly class Gateway
                 return $result;
             } catch (ArrivedAnswer $arrived) {
                 throw $arrived->getPrevious() ?? $arrived;
+            } catch (UnfinishedAnswer $unfinished) {
+                $left = array_filter(\array_slice($routes, $index + 1), static fn (ModelRoute $next): bool => !isset($refused[$next->platform]));
+
+                if ($retried && [] === $left) {
+                    throw $unfinished;
+                }
+
+                $this->logger->warning($retried
+                    ? 'Le modèle {model} n\'a pas tenu la forme imposée pour l\'usage {purpose} : le repli suivant est essayé.'
+                    : 'Le modèle {model} n\'a pas tenu la forme imposée pour l\'usage {purpose} : l\'appel est refait une fois.', ['model' => $route->model, 'purpose' => $purpose->value]);
+
+                // La réponse perdue est payée : les plafonds la comptent avant l'essai suivant.
+                $this->guard($purpose, $route, $settings, $context);
+
+                if (!$retried) {
+                    $retried = true;
+                    --$index;
+                }
             } catch (\Throwable $failure) {
                 $reason = FailureReading::of($failure);
 
@@ -845,8 +905,10 @@ final readonly class Gateway
      * @param array<mixed>|string|object $input
      * @param array<string, mixed>       $options
      * @param list<Capability>           $capabilities
+     *
+     * @return array{DeferredResult, ?string} la réponse à venir, et l'empreinte de ce qui est parti quand elle sert à garder ses réflexions
      */
-    private function send(OpenCall $call, array|string|object $input, array $options, array $capabilities): DeferredResult
+    private function send(OpenCall $call, array|string|object $input, array $options, array $capabilities): array
     {
         $route = $call->route;
         $estimate = self::estimateOf($options);
@@ -880,9 +942,22 @@ final readonly class Gateway
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
             $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options)))));
+            $print = null;
+
+            if (Family::Claude === $route->family) {
+                if (\is_array($final['response_format']['json_schema']['schema'] ?? null)) {
+                    $final['response_format']['json_schema']['schema'] = ClaudeSchema::clean($final['response_format']['json_schema']['schema']);
+                }
+
+                // Un modèle qui réfléchit dans un budget veut relire ses réflexions, et ne les lie à rien.
+                if ($prepared instanceof MessageBag && KnownModel::THINKING_BUDGET !== KnownModels::find($route->model)?->thinking) {
+                    [$prepared, $print] = $this->thoughts->untie($prepared, $final);
+                }
+            }
+
             $this->tracer?->begin($call->draft, $prepared, $final);
 
-            return $platform->invoke($route->model, $prepared, $final);
+            return [$platform->invoke($route->model, $prepared, $final), $print];
         } catch (\Throwable $failure) {
             if (FailureReading::cutAfterSending($failure)) {
                 $this->closeCut($call, $failure, $estimate, $options);
@@ -892,6 +967,46 @@ final readonly class Gateway
 
             throw $failure;
         }
+    }
+
+    /**
+     * La réponse entière, lue seulement si elle est allée au bout.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @throws UnfinishedAnswer
+     */
+    private function resultOf(DeferredResult $deferred, ModelRoute $route, array $options): ResultInterface
+    {
+        if (Family::Claude !== $route->family) {
+            return $deferred->getResult();
+        }
+
+        $failure = null;
+
+        try {
+            $result = $deferred->getResult();
+        } catch (\Throwable $failure) {
+            if (FailureReading::cutAfterSending($failure)) {
+                throw $failure;
+            }
+
+            $result = null;
+        }
+
+        $raw = self::rawData($deferred);
+        $formatted = isset($options['response_format']);
+        $cut = ClaudeAnswer::cut($raw, $formatted);
+
+        if (null !== $cut) {
+            throw new UnfinishedAnswer($route->model, $cut);
+        }
+
+        if ($formatted && null !== $last = ClaudeAnswer::onLastText($deferred, $raw, $options)) {
+            return $last->getResult();
+        }
+
+        return $result ?? throw $failure;
     }
 
     /**

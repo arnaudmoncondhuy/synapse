@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Trial\Judge;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
 use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
+use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\OpenClaudeCatalogPass;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\CheckDeclarationCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
@@ -938,6 +939,7 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
+        $container->addCompilerPass(new OpenClaudeCatalogPass());
         $container->addCompilerPass(new RefuseUnplacedToolsPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new RefuseToolsWithoutPermissionPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new RefuseToolsWithoutBackendPass([

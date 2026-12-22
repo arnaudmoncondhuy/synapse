@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use PHPUnit\Framework\TestCase;
 
 final class KnownModelsTest extends TestCase
@@ -58,6 +59,22 @@ final class KnownModelsTest extends TestCase
         self::assertSame(KnownModel::THINKING_BETWEEN_TOOLS, KnownModels::find('claude-sonnet-5-5')?->thinking);
         self::assertSame(KnownModel::THINKING_ALWAYS, KnownModels::find('claude-opus-5-5')?->thinking);
         self::assertSame(KnownModel::THINKING_BUDGET, KnownModels::find('claude-haiku-4-5')?->thinking);
+    }
+
+    public function testOpusAndSonnetFivePointSixAlwaysThinkAndCostWhatTheProviderSays(): void
+    {
+        foreach (['claude-opus-5-6' => [4.0, 20.0, 0.20], 'claude-sonnet-5-6' => [2.0, 10.0, 0.10]] as $id => [$input, $output, $read]) {
+            $model = KnownModels::find($id);
+
+            self::assertSame(KnownModel::THINKING_ALWAYS, $model?->thinking, $id);
+            self::assertTrue(KnownModels::alwaysThinks($id));
+            self::assertSame(1000000, $model->context);
+            self::assertSame([$input, $output, $read], [$model->prices[0]['input'], $model->prices[0]['output'], $model->prices[0]['cache_read'] ?? null]);
+            self::assertSame($input * 1.25, SettingsSchema::normalize(['currency' => 'USD', 'roles' => array_fill_keys(['light', 'standard', 'strong'], ['model' => 'm']), 'models' => ['m' => $model->entry('p')]])['models']['m']['prices'][0]['cache_write'], $id.' : ce qui s\'écrit au cache');
+        }
+
+        self::assertFalse(KnownModels::alwaysThinks('claude-sonnet-5-5'));
+        self::assertNotNull(KnownModels::find('claude-sonnet-5-5'), 'les modèles d\'avant restent');
     }
 
     public function testTheEmbeddingModelOfGeminiCostsWhatTheVertexAiPricePageSays(): void

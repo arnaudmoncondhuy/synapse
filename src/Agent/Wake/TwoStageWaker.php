@@ -153,6 +153,12 @@ final readonly class TwoStageWaker
 
     public const string WAKES_OFF = 'les initiatives sont coupées';
 
+    /** La place que prend, sous le plafond d'écriture, la réflexion d'un premier tri. */
+    private const int TRIAGE_ROOM = 1024;
+
+    /** Celle que prend la réflexion d'un appel qui lit, agit et décide. */
+    private const int THINKING_ROOM = 12000;
+
     private const array DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
     private const array TRIAGE_SCHEMA = [
@@ -423,7 +429,7 @@ final readonly class TwoStageWaker
             return $this->think($wake, $purpose, $context, $pass->triaged(true, $situation->direct, false), $situation, $day, $gestures, $hands, $message, null, $rules);
         }
 
-        $estimate = $this->estimate($purpose, new Usage(input: $rules->triageTokens, output: $rules->maxTokens), $context->atStage(TwoStageWake::TRIAGE));
+        $estimate = $this->estimate($purpose, new Usage(input: $rules->triageTokens, output: $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM)), $context->atStage(TwoStageWake::TRIAGE));
         $refusal = $this->ceilings->refusal($purpose, $estimate, $account, TwoStageWake::TRIAGE);
 
         if (null !== $refusal) {
@@ -469,7 +475,7 @@ final readonly class TwoStageWaker
         $instructions = self::joined($wake->instructions($account, TwoStageWake::TRIAGE), self::TRIAGE_RULE, ...array_map(static fn (WakeHand $hand): string => $hand->triage(), $hands));
         $messages = new MessageBag(Message::forSystem($instructions), Message::ofUser($message));
         $options = [
-            'max_tokens' => $rules->maxTokens,
+            'max_tokens' => $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM),
             'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'triage', 'schema' => self::TRIAGE_SCHEMA, 'strict' => true]],
             Gateway::ESTIMATE => $estimate,
         ];
@@ -507,7 +513,7 @@ final readonly class TwoStageWaker
         $account = $pass->account;
         $thinking = $context->atStage(TwoStageWake::THINKING);
         $reserve = $urgent ? null : $this->current()?->urgentReserve();
-        $estimate = $this->estimate($purpose, new Usage(input: $rules->thinkTokens, output: $rules->maxTokens), $thinking);
+        $estimate = $this->estimate($purpose, new Usage(input: $rules->thinkTokens, output: $this->ceiling($purpose, $thinking, $rules, self::THINKING_ROOM)), $thinking);
         $refusal = $this->ceilings->refusal($purpose, self::plus($estimate, $reserve), $account, TwoStageWake::THINKING);
 
         if (null !== $refusal) {
@@ -562,17 +568,18 @@ final readonly class TwoStageWaker
         $used = [];
         $made = [];
         $input = 0;
+        $ceiling = $this->ceiling($purpose, $context, $rules, self::THINKING_ROOM);
         $steps = $rules->reads + $rules->handCalls * \count($lent);
 
         for ($step = 0; $step <= $steps + 1; ++$step) {
-            $estimate = $this->estimate($purpose, new Usage(input: max($rules->stepTokens, $input), output: $rules->maxTokens), $context);
+            $estimate = $this->estimate($purpose, new Usage(input: max($rules->stepTokens, $input), output: $ceiling), $context);
             $last = $looked >= $rules->reads || $step > $steps || (0 < $step && !$this->ceilings->affords($purpose, self::plus($estimate, $reserve), $account, TwoStageWake::THINKING));
             $offered = $last ? [$decide] : [
                 ...$reading,
                 ...array_values(array_map(static fn (array $pair): Tool => $pair[1], array_filter($lent, static fn (array $pair, string $name): bool => ($used[$name] ?? 0) < $rules->handCalls, \ARRAY_FILTER_USE_BOTH))),
                 $decide,
             ];
-            $result = $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $rules->maxTokens, Gateway::ESTIMATE => $estimate], $context));
+            $result = $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $ceiling, Gateway::ESTIMATE => $estimate], $context));
             $usage = $result->getMetadata()->get('token_usage');
             $input = $usage instanceof TokenUsageInterface ? ($usage->getPromptTokens() ?? 0) : $input;
             $calls = self::toolCallsOf($result);
@@ -1065,6 +1072,19 @@ final readonly class TwoStageWaker
     private static function short(string $text): string
     {
         return mb_substr($text, 0, Initiative::REASON_LENGTH);
+    }
+
+    /**
+     * Ce que le modèle écrit au plus à cet appel : la borne du réveil, et la place de réfléchir
+     * quand celui qui répondrait réfléchit toujours, sa réflexion se comptant dans le même plafond.
+     */
+    private function ceiling(StagedPurpose $purpose, CallContext $context, WakeRules $rules, int $room): int
+    {
+        try {
+            return $rules->maxTokens + ($this->gateway->alwaysThinks($purpose, $context) ? $room : 0);
+        } catch (\Throwable) {
+            return $rules->maxTokens;
+        }
     }
 
     private function estimate(StagedPurpose $purpose, Usage $usage, CallContext $context): ?Money

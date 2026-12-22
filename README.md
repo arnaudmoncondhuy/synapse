@@ -365,6 +365,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    du `FileReading`. Le fil se relit désormais à chaque écriture d'une réponse : un nom, une
    corbeille ou un arrêt donnés pendant qu'elle se fait ne sont plus écrasés par elle.
 
+   La 0.25.1 ne change aucune table. Claude Opus 5.6 et Sonnet 5.6 entrent au catalogue, et la
+   plateforme `ai.platform.anthropic` du bundle de Symfony AI s'ouvre d'elle-même aux modèles Claude
+   que son catalogue ne connaît pas encore ; une application qui construit sa plateforme par
+   `Factory::createPlatform()` lui donne un `Bridge\Anthropic\ClaudeCatalog`. Sur Google Cloud, ces
+   deux modèles ne se servent pas depuis une région seule. Avec une forme imposée, une réponse de
+   Claude coupée par son plafond ou refusée lève désormais `UnfinishedAnswer` au lieu d'être rendue
+   telle quelle. Un appel muet se relance après 45 secondes au lieu de 20. Les modèles Claude ajoutés
+   depuis le catalogue portent le prix de ce qui s'écrit au cache ; ceux qui sont déjà dans les
+   réglages gardent le leur, à vérifier (`cache_write` : 1,25 fois l'entrée).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -417,12 +427,20 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
      lève tout de suite, pour que la faute se voie et se corrige.
    - **La réflexion.** `thinking` (`minimal`, `low`, `medium`, `high`) se dit pour chaque modèle
      de Claude dans la forme que le catalogue lui donne : la plupart s'éteignent par `disabled`,
-     Sonnet 5.5 par `between_tools`, Opus 5.5 et Fable ne s'éteignent pas et descendent à
-     l'effort faible, Haiku 4.5 et Opus 4.5 réfléchissent dans un budget de tokens (2 048, 4 096
+     Sonnet 5.5 par `between_tools`, Opus 5.5, Opus 5.6, Sonnet 5.6 et Fable ne s'éteignent pas
+     et descendent à l'effort faible, Haiku 4.5 et Opus 4.5 réfléchissent dans un budget de tokens (2 048, 4 096
      ou 8 192, ramené sous la moitié du plafond d'écriture) et pas du tout en `minimal`. Un modèle
      absent du catalogue reçoit `disabled`. Les notes qu'un modèle écrit entre deux outils
      reviennent en réflexions : elles repartent avec leur signature au tour suivant et ne
-     comptent jamais dans la réponse.
+     comptent jamais dans la réponse. Une réflexion ne repart que derrière exactement ce qu'elle
+     suivait : une consigne, un outil ou un message d'avant changés, ou une réponse reprise par un
+     autre processus, la laissent de côté, là où Claude refuserait la demande. Un modèle qui
+     réfléchit toujours compte sa réflexion sous le plafond d'écriture de l'appel : un plafond
+     serré se relève d'environ 1 024 tokens pour un tri, à 16 000 pour un agent ou un document.
+   - **Une forme imposée** (`response_format`) part à Claude dans les seuls mots de JSON Schema, et
+     son JSON se lit dans le dernier texte de la réponse. Une réponse coupée, refusée ou qui n'a pas
+     tenu la forme lève `UnfinishedAnswer`, payée et jamais rendue ; une forme manquée se redemande
+     d'abord une fois au même modèle, puis à chaque repli.
    - **Le retrait.** `retires` porte la date que le fournisseur annonce ; dès ce jour le modèle
      n'est plus essayé, et `synapse:doctor` prévient un mois avant.
    - **Le nom.** `model` est le nom chez le fournisseur, quand il n'est pas celui des réglages.

@@ -22,7 +22,7 @@ final readonly class WakeRules
      * @param int               $triageTokens ce que le premier tri envoie au plus, pour l'estimer avant l'appel
      * @param int               $stepTokens   ce qu'une étape de la réflexion envoie au moins, pour l'estimer avant l'appel
      * @param int               $thinkTokens  ce que la réflexion entière envoie au plus, pour l'estimer avant de la commencer
-     * @param int               $maxTokens    ce que le modèle écrit au plus à chaque appel
+     * @param int               $maxTokens    ce que le modèle écrit au plus à chaque appel, hors la réflexion d'un modèle qui réfléchit toujours
      */
     public function __construct(
         public int $gap = 20,

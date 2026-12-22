@@ -664,6 +664,22 @@ Points ouverts, à trancher plus tard :
 - Un fichier admis en plus et que rien n'a lu part tel quel au modèle, qui peut le refuser.
 - L'arrêt vaut pour la réponse en cours ; celles qui attendent se font.
 
+## Claude Opus 5.6 et Sonnet 5.6 (0.25.1)
+
+Demandé par Arnaud le 22/12/2026. Le détail de chaque règle est ce que fait le code aujourd'hui.
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Tout modèle Claude que les réglages nomment part au fournisseur**, même quand le catalogue de Symfony AI ne le connaît pas encore ; la plateforme du bundle de Symfony AI s'ouvre sans réglage. | `ClaudeCatalogTest::testEveryClaudeOfTheCatalogueIsServedEvenBeforeSymfonyAiKnowsIt`, `ClaudeCatalogTest::testThePlatformOfTheSymfonyBundleIsOpenedWithoutAnySetting` |
+| 22/12/2026 | Opus 5.6 et Sonnet 5.6 réfléchissent toujours : en `minimal`, l'effort faible part seul, sans `disabled` ni `between_tools`. Un modèle Claude pris au catalogue porte le prix de ce qui s'écrit au cache. | `KnownModelsTest::testOpusAndSonnetFivePointSixAlwaysThinkAndCostWhatTheProviderSays`, `GatewayTest::testEachClaudeModelHearsItsThinkingLevelInTheFormTheCatalogueGivesIt`, `ClaudeAnswersTest::testNothingLeavesThatAModelAlwaysThinkingRefuses` |
+| 22/12/2026 | **Une réflexion ne repart que derrière exactement ce qu'elle suivait** (consigne, outils, messages) ; sinon elle reste de côté, et le reste du fil part. Une réflexion reçue par un autre processus ne repart pas. Un modèle qui réfléchit dans un budget, lui, relit toujours les siennes. Précise la règle du 21/12 sur les notes écrites entre deux outils. | `ClaudeAnswersTest::testAThoughtGoesBackOnlyBehindExactlyWhatItFollowed`, `ClaudeAnswersTest::testAThoughtReceivedByAnotherProcessDoesNotGoBackAndAMessageOfThoughtsAloneIsLeftOut`, `ClaudeAnswersTest::testAThoughtReceivedInAStreamGoesBackTheSameWay`, `ClaudeAnswersTest::testAModelThatThinksWithinABudgetReadsItsThoughtsAgainWhateverPrecedesThem` |
+| 22/12/2026 | **Une réponse de Claude qui n'a pas tenu la forme imposée ne se rend jamais** : elle se paie, se redemande une fois au même modèle, puis à chaque repli, les plafonds vérifiés avant chaque essai ; ensuite l'échec se dit (`UnfinishedAnswer`). En direct, le flux casse à sa fin. | `ClaudeAnswersTest::testAnAnswerThatDidNotHoldTheImposedFormIsPaidAskedOnceMoreAndNeverReturned`, `ClaudeAnswersTest::testAfterASecondMissTheFallbackIsAskedThenTheFailureIsSaid`, `ClaudeAnswersTest::testALostAnswerCountsAgainstTheCeilingsBeforeTheNextTry`, `ClaudeAnswersTest::testAStreamThatDidNotHoldTheImposedFormBreaksAtItsEnd` |
+| 22/12/2026 | Un JSON ou un appel d'outil coupé, ou un refus à la place du JSON, lève de même, sans autre essai ; un simple texte coupé se rend. | `ClaudeAnswersTest::testACutAnswerIsNeverTakenForAWholeOneNorAskedAgain`, `ClaudeAnswersTest::testAPlainTextCutByTheCeilingIsStillReturned` |
+| 22/12/2026 | Le JSON d'une forme imposée se lit dans le dernier texte de la réponse de Claude. | `ClaudeAnswersTest::testTheJsonIsReadInTheLastTextOfTheAnswerWithOrWithoutTheConversionOfSymfony` |
+| 22/12/2026 | Un schéma part à Claude avec les seuls mots de JSON Schema (`nullable` devient le type `null`). Change la règle du 19/12 (« le `response_format` passe sans changement ») pour Claude, et pour ces mots seulement. | `ClaudeAnswersTest::testTheSchemaLeavesForClaudeInTheWordsOfJsonSchemaOnly` |
+| 22/12/2026 | Le plafond d'écriture d'un réveil s'augmente de la place de réfléchir quand son modèle réfléchit toujours (1 024 pour le tri, 12 000 pour la réflexion), et l'estimation avec lui. | `TwoStageWakerTest::testAModelThatAlwaysThinksIsGivenRoomToThinkUnderTheWritingLimitOfTheWake`, `TwoStageWakerTest::testAModelThatDoesNotAlwaysThinkKeepsTheWritingLimitOfTheWake` |
+| 22/12/2026 | Un appel muet ne se relance qu'après plus de trente secondes. | `StalledCallRelauncherTest::testACallIsNotRelaunchedDuringTheSilenceOfAModelThatThinks` |
+
 ## Les tables
 
 | Date | Règle | Test |

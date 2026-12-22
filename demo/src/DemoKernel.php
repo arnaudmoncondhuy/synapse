@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
 use ArnaudMoncondhuy\DesignSystem\DesignSystemBundle;
+use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\ClaudeCatalog;
 use ArnaudMoncondhuy\Synapse\BusyTimes;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\Demo\Tool\CloseRecordTool;
@@ -25,6 +26,7 @@ use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\UX\StimulusBundle\StimulusBundle;
 
+use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
 /**
@@ -141,7 +143,7 @@ final class DemoKernel extends Kernel
             $services->set('demo.anthropic_http', HttpClientInterface::class)->factory([HttpClient::class, 'create']);
             $services->set('demo.anthropic', Platform::class)
                 ->factory([Factory::class, 'createPlatform'])
-                ->args([$key, service('demo.anthropic_http')]);
+                ->args([$key, service('demo.anthropic_http'), inline_service(ClaudeCatalog::class)]);
         }
     }
 

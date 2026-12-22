@@ -75,6 +75,19 @@ final class StalledCallRelauncherTest extends TestCase
             self::assertSame(1 + StalledCallRelauncher::RELAUNCHES, $mock->getRequestsCount());
         }
     }
+
+    public function testACallIsNotRelaunchedDuringTheSilenceOfAModelThatThinks(): void
+    {
+        $patience = 0.0;
+        $mock = new MockHttpClient(static function (string $method, string $url, array $options) use (&$patience): MockResponse {
+            $patience = (float) $options['timeout'];
+
+            return new MockResponse('ok');
+        });
+        (new StalledCallRelauncher($mock, new Said()))->request('POST', 'https://example.test/modele')->getContent();
+
+        self::assertGreaterThan(30.0, $patience, 'un fournisseur peut laisser trente secondes entre deux signes de vie');
+    }
 }
 
 /**

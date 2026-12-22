@@ -54,7 +54,8 @@ final readonly class WebResearch
 
     public const int SUMMARY_LENGTH = 600;
 
-    public const int MAX_TOKENS = 2000;
+    /** De quoi réfléchir et chercher avant d'écrire le résumé, sous le même plafond. */
+    public const int MAX_TOKENS = 4000;
 
     public const string REFUSED_PRIVATE = '%s porte des mots qui ne sont pas publics (un nom qui désigne la personne, une adresse, un numéro, un lien, une date complète ou un secret) : rien n\'est parti.';
 
