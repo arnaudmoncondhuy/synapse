@@ -14,8 +14,11 @@ use Symfony\AI\Platform\Provider;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
@@ -23,7 +26,7 @@ use Symfony\AI\Platform\TokenUsage\TokenUsage;
 /**
  * Une plateforme pour les tests d'une application : aucun appel ne part, chacun reçoit la phrase
  * suivante du script (la dernière se répète), et chaque appel est retenu avec le modèle demandé
- * et les outils proposés.
+ * et les outils proposés. Un {@see ToolCall} dans le script fait appeler cet outil au modèle.
  *
  * Elle remplace, dans l'environnement de test, le service que les réglages nomment :
  *
@@ -41,12 +44,12 @@ final class ScriptedPlatform implements PlatformInterface
 
     private readonly PlatformInterface $platform;
 
-    /** @var non-empty-list<string> */
+    /** @var non-empty-list<string|ToolCall> */
     private readonly array $replies;
 
     /**
-     * @param string|non-empty-list<string> $replies les réponses, dans l'ordre
-     * @param int                           $tokens  ce que chaque appel compte en entrée, pour que sa dépense ne soit pas nulle
+     * @param string|non-empty-list<string|ToolCall> $replies les réponses, dans l'ordre
+     * @param int                                    $tokens  ce que chaque appel compte en entrée, pour que sa dépense ne soit pas nulle
      */
     public function __construct(string|array $replies = 'Bonjour', private readonly int $tokens = 1_000)
     {
@@ -81,17 +84,17 @@ final class ScriptedPlatform implements PlatformInterface
     private function reply(Model $model, mixed $payload, array $options): ResultInterface
     {
         $this->calls[] = ['model' => $model->getName(), 'tools' => self::toolNames($options['tools'] ?? [])];
-        $text = $this->replies[min(\count($this->calls) - 1, \count($this->replies) - 1)];
+        $reply = $this->replies[min(\count($this->calls) - 1, \count($this->replies) - 1)];
         $usage = new TokenUsage(promptTokens: $this->tokens, completionTokens: 0);
 
         if (true === ($options['stream'] ?? false)) {
-            return new StreamResult((static function () use ($text, $usage): \Generator {
-                yield new TextDelta($text);
+            return new StreamResult((static function () use ($reply, $usage): \Generator {
+                yield $reply instanceof ToolCall ? new ToolCallComplete([$reply]) : new TextDelta($reply);
                 yield $usage;
             })());
         }
 
-        $result = new TextResult($text);
+        $result = $reply instanceof ToolCall ? new ToolCallResult([$reply]) : new TextResult($reply);
         $result->getMetadata()->add('token_usage', $usage);
 
         return $result;

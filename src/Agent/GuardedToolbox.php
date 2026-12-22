@@ -205,7 +205,7 @@ final class GuardedToolbox implements ToolboxInterface
             default => $usual || $outsideAsks,
         };
 
-        if (null !== $this->approvals) {
+        if (null !== $this->approvals && Conclusion::class !== $class) {
             $asks = $this->approvals->needed(new ApprovalQuestion($toolCall->getName(), $toolCall->getArguments(), $class, $gesture, $readOnly, $this->outside, $asks, $this->context ?? new CallContext(), $server, $consent));
         }
 

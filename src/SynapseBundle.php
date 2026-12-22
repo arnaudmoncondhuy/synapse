@@ -130,6 +130,7 @@ use ArnaudMoncondhuy\Synapse\Schedule\PlannedWords;
 use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
 use ArnaudMoncondhuy\Synapse\Schedule\Upcoming;
+use ArnaudMoncondhuy\Synapse\Schedule\WorkStep;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
 use ArnaudMoncondhuy\Synapse\Tool\DelegateTool;
 use ArnaudMoncondhuy\Synapse\Tool\FindFreeSlotsTool;
@@ -1247,6 +1248,19 @@ final class SynapseBundle extends AbstractBundle
                 service(ActsForAccount::class)->nullOnInvalid(),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        $services->set(WorkStep::class)
+            ->public()
+            ->args([
+                service(Assistant::class),
+                service(Gateway::class),
+                service('synapse.ceilings'),
+                service(SettingsStore::class),
+                $clock,
+                service(Timing::class),
+                service(OutputGuard::class),
+                service(ActsForAccount::class)->nullOnInvalid(),
+            ]);
 
         $services->set('synapse.planned.tasks', PlannedTasks::class)
             ->args([service(ScheduledTasks::class)])

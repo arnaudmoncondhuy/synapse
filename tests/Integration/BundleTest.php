@@ -70,6 +70,7 @@ use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Schedule\Upcoming;
+use ArnaudMoncondhuy\Synapse\Schedule\WorkStep;
 use ArnaudMoncondhuy\Synapse\SecretSeal;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -92,6 +93,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use ArnaudMoncondhuy\Synapse\WakeGesture;
+use ArnaudMoncondhuy\Synapse\Work;
 use Doctrine\DBAL\Schema\Index;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
@@ -1009,6 +1011,16 @@ final class BundleTest extends TestCase
         } finally {
             unset($_SERVER['SYNAPSE_TEST_BUDGET_URL']);
         }
+    }
+
+    public function testAStepOfAWorkIsMadeByTheServiceOfThePackageWithoutAnyTable(): void
+    {
+        $this->boot(new SynapseTestKernel(['tasks' => ['timezone' => 'Europe/Paris']]));
+        $step = $this->kernel->getContainer()->get(WorkStep::class);
+        self::assertInstanceOf(WorkStep::class, $step);
+
+        $this->expectException(NoSettings::class);
+        $step->take(new Work(TestPurpose::Chat, 'anne', 'Le colis', 'Regarder si le colis est arrivé.'));
     }
 
     public function testTheServersPeopleAddAreKeptInTheDatabaseSealedByTheApplicationAndOfferedWhereItPlacesThem(): void

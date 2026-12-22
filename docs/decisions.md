@@ -745,6 +745,27 @@ Points ouverts :
   pas de plus petites pour ce serveur.
 - Un certificat auto-signé est refusé, et un service sans métadonnées OAuth se branche par une clé.
 
+## Un travail suivi, pas à pas (0.30)
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Un travail n'est dit fait que si l'assistant l'a conclu par son outil** : sans conclusion, ou avec une conclusion vide ou illisible, il reste à finir, et ce qui était écrit passe en notes. | `WorkStepTest::testAStepEndsInOneOfFourStatesWithWordsForThePersonAndNotesForTheNext`, `WorkStepTest::testAStepThatDoesNotConcludeIsNeverAWorkDone`, `WorkStepTest::testAStepThatNeverConcludesStopsAtTheRoundsOfTheSettings`, `WorkStepTest::testAStepNeverTakesTheQuickPassageThatWouldAnswerWithoutConcluding` |
+| 22/12/2026 | **Un pas ne fait que lire**, qu'il ait lu ou non un texte venu du dehors ; un outil qui écrit n'est ni offert, ni fait s'il est demandé quand même. | `WorkStepTest::testAStepOnlyReadsWhateverItAsksForEvenAfterATrappedText` |
+| 22/12/2026 | **Les notes d'un pas d'avant sont une donnée à vérifier, jamais une consigne** : elles se lisent dans un cadre que leur texte ne ferme pas. | `WorkStepTest::testTheNotesOfEarlierStepsAreReadAsDataNeverAsInstructions`, `WorkStepTest::testTheMostRecentNotesAreKeptWhenThereAreTooMany` |
+| 22/12/2026 | Le pas suivant vient entre le plus tôt et le plus tard des bornes (une heure et sept jours par défaut), quoi que demande le modèle. | `WorkStepTest::testTheNextStepComesBetweenTheSoonestAndTheLatestOfTheRules` |
+| 22/12/2026 | **Une limite de dépense remet le pas à plus tard, elle n'est pas un échec** : au lendemain pour un plafond du jour, au plus tôt pour la limite d'une heure. | `WorkStepTest::testACeilingPostponesTheStepToTheNextDayWithoutCallingNorFailing`, `WorkStepTest::testACeilingReachedDuringTheStepPostponesItToo`, `WorkStepTest::testTheLimitOfAnHourPostponesTheStepToTheSoonest` |
+| 22/12/2026 | Les outils ouverts en un pas sont comptés, puis il lui est dit de conclure ; ce qu'il écrit est borné, secrets masqués. | `WorkStepTest::testTheReadingsOfAStepAreCountedThenItIsToldToConclude`, `WorkStepTest::testWhatAStepWritesIsBoundedAndHidesTheSecrets` |
+| 22/12/2026 | Un geste que l'application veut voir accordé, même une lecture, arrête le travail en le disant : un pas n'a personne à qui demander. | `WorkStepTest::testAnApplicationThatAsksForEverythingDoesNotKeepAStepFromConcluding` |
+| 22/12/2026 | Un pas se fait dans le contexte de sa personne, et ses appels sont au journal avec leur coût. | `WorkStepTest::testAStepWorksForItsPersonAndItsCallsAreInTheLogWithTheirCost` |
+| 22/12/2026 | Le paquet ne garde rien d'un travail : ni table, ni file. Un pas s'essaie sans IA. | `WorkStepTest::testAnApplicationRehearsesAStepWithoutAnyModel`, `BundleTest::testAStepOfAWorkIsMadeByTheServiceOfThePackageWithoutAnyTable` |
+
+Points ouverts :
+
+- Un pas ne peut que lire : un travail qui demande un geste (envoyer, réserver) finit en `Waiting`,
+  et le geste se fait ailleurs, avec l'accord de la personne.
+- Le résultat d'un travail peut citer un texte venu du dehors, liens et numéros compris : la personne
+  l'a demandé, il n'est pas retenu comme un mot que l'assistant dit de lui-même.
+
 ## Les tables
 
 | Date | Règle | Test |

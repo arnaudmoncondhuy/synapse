@@ -93,7 +93,28 @@ final readonly class Assistant
         private ?GestureQuota $quota = null,
         private ?Approvals $approvals = null,
         private ?ToolChoices $choices = null,
+        private bool $quick = true,
     ) {
+    }
+
+    /**
+     * Une réponse qui finit par une conclusion : mêmes outils et mêmes gardes, avec l'outil
+     * « conclude » en plus, et sans passage rapide, qui répondrait sans conclure.
+     *
+     * @internal
+     *
+     * @param int               $reads les outils ouverts au plus avant de conclure
+     * @param list<string>|null $tools
+     *
+     * @return array{Answer, array<mixed>|null} la réponse, et ce que le modèle a conclu ; nul quand il n'a pas conclu
+     */
+    public function concluding(Purpose $purpose, MessageBag $messages, CallContext $context, int $reads, ?array $tools = null): array
+    {
+        $conclusion = new Conclusion($this->tools, $this->access, $reads);
+        $answer = new self($this->gateway, $conclusion, $conclusion, $this->settings, $this->log, $this->scope, $this->logger, $this->features, $this->guard, $this->found, $this->quota, $this->approvals, $this->choices, false)
+            ->answer($purpose, $messages, $context, [], null === $tools ? null : [...$tools, Conclusion::NAME]);
+
+        return [$answer, $conclusion->concluded];
     }
 
     /**
@@ -160,7 +181,7 @@ final readonly class Assistant
 
         $settings = $this->settings->current()?->settings();
 
-        if (true === $settings?->quickToolsFor($purpose, $context->pace) && null !== $settings->quickFor($purpose, $context->pace)) {
+        if ($this->quick && true === $settings?->quickToolsFor($purpose, $context->pace) && null !== $settings->quickFor($purpose, $context->pace)) {
             $quick = yield from $this->quicklyWithTools($purpose, $messages, $context, $capabilities, $tools, $live);
 
             if ($quick instanceof Answer) {
@@ -200,7 +221,7 @@ final readonly class Assistant
      */
     private function quickly(Purpose $purpose, MessageBag $messages, CallContext $context, array $capabilities, ?array $tools): ?string
     {
-        if (null === $this->settings->current()?->settings()->quickFor($purpose, $context->pace)) {
+        if (!$this->quick || null === $this->settings->current()?->settings()->quickFor($purpose, $context->pace)) {
             return null;
         }
 

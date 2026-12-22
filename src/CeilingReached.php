@@ -9,6 +9,9 @@ namespace ArnaudMoncondhuy\Synapse;
  */
 final class CeilingReached extends \RuntimeException
 {
+    /** Vrai pour la limite de demandes d'une heure, qui passe avant la fin du jour. */
+    public private(set) bool $hourly = false;
+
     public static function daily(Money $spent, Money $ceiling): self
     {
         return new self(\sprintf(
@@ -35,7 +38,10 @@ final class CeilingReached extends \RuntimeException
 
     public static function personRate(int $limit): self
     {
-        return new self(\sprintf('Vous avez fait %d demandes à l\'assistant dans l\'heure, le plus que permettent les réglages. Réessayez un peu plus tard.', $limit));
+        $refusal = new self(\sprintf('Vous avez fait %d demandes à l\'assistant dans l\'heure, le plus que permettent les réglages. Réessayez un peu plus tard.', $limit));
+        $refusal->hourly = true;
+
+        return $refusal;
     }
 
     public static function account(Money $spent, Money $ceiling): self

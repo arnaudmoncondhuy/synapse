@@ -81,6 +81,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (table `synapse_kept_word`) ou se tait, sous des bornes que le paquet tient (la nuit, l'écart entre
   deux regards, les mots du jour, le plafond de la personne, les mains prêtées). Chaque passage
   s'écrit au journal des initiatives (`synapse_initiative`). Voir « Les réveils ».
+- **Un pas d'un travail suivi** (`Schedule\WorkStep`) : l'assistant avance un travail confié par la
+  personne, en lecture seule, et rend « fait », « pas encore », « j'ai besoin de toi » ou « cela ne
+  se fera pas ». L'application garde le travail et sa file. Voir « Un travail suivi, pas à pas ».
 - **Ce que l'application appelle elle-même** : le texte d'un PDF tiré sans IA (`FileText`), la
   transcription d'un son (`Agent\Transcriber`), la file des questions laissées à la personne
   (`Agent\QuestionQueue`), le recalcul unique après une rafale (`Bursts`), qui a fixé chaque champ
@@ -409,6 +412,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    ajoute pour elle. Une application qui a son propre `ToolAccess` y laisse passer les outils dont le
    nom commence par `own_`.
 
+   La 0.30 ne change aucune table. `Schedule\WorkStep` fait un pas d'un travail que l'application
+   suit elle-même, et `ScriptedPlatform` sait faire appeler un outil au modèle.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -585,7 +591,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
            synapse.platform.vertexai: '@ArnaudMoncondhuy\Synapse\Bridge\Testing\ScriptedPlatform'
    ```
 
-   Le test lit ensuite les appels reçus par `ScriptedPlatform::calls()`.
+   Le test lit ensuite les appels reçus par `ScriptedPlatform::calls()`. Un `ToolCall` de Symfony AI
+   à la place d'une phrase fait appeler cet outil au modèle.
 
 7. Composer lit le paquet sur GitHub par son API, limitée à 60 requêtes par heure sans jeton : en
    cas de refus, lui donner un jeton le temps d'une commande (`COMPOSER_AUTH`).
@@ -1970,6 +1977,47 @@ Un verrou empêche deux passages de se chevaucher sur une machine, et chaque tâ
 avant de partir : elle ne part jamais en double. Une tâche prise puis interrompue par une panne ne
 repart pas — une fois de moins plutôt qu'une fois de trop. Les passages manqués pendant un arrêt ne
 se rattrapent pas un à un : un seul passage, puis la grille reprend.
+
+### Un travail suivi, pas à pas
+
+Quand la personne confie un travail qui prend plusieurs heures ou plusieurs jours (« préviens-moi
+quand le colis arrive », « trouve-moi trois devis »), l'application en garde la liste, la file,
+l'état et l'écran. `Schedule\WorkStep`, service public, en fait **un pas** :
+
+```php
+$outcome = $step->take(new Work(
+    purpose: Usage::Travail,
+    account: $compte,
+    title: 'Le colis',
+    instruction: 'Regarder si le colis est arrivé.',
+    until: 'le colis est livré',       // facultatif : ce qui dit que c'est fini
+    step: 3,
+    notes: $notesDesPasDAvant,         // de la plus ancienne à la plus récente
+    manner: 'Tu es l\'assistant d\'Anne. Tutoie-la.',
+));
+```
+
+`WorkOutcome` rend `state` (`WorkState`), `words`, ce que la personne lit, et selon l'état :
+
+- `Done` : le résultat ;
+- `Still` : une phrase sur où il en est, `notes` à garder pour le pas suivant, et `nextAt`, quand le
+  faire. Avec `postponed`, une limite de dépense l'a remis à plus tard — le lendemain pour un plafond
+  du jour — : le pas n'a pas compté ;
+- `Waiting` : la seule chose qu'il attend d'elle. Sa réponse se donne au pas suivant dans
+  l'instruction, et non dans les notes, que l'assistant ne suit pas ;
+- `Failed` : pourquoi cela ne se fera pas.
+
+Le pas a les outils d'une tâche posée : ceux de lecture que la personne prête, recherche sur
+internet comprise, et aucun qui écrit. Il finit par l'outil « conclude » ; sans lui, le travail
+n'est jamais dit fait : il est `Still`, et ce que l'assistant avait écrit passe en notes. Les notes
+peuvent recopier un mail ou une page : le pas suivant les lit comme une donnée à vérifier.
+`WorkRules` règle les bornes : le pas suivant entre une heure et sept jours, 8 outils ouverts par
+pas, la longueur des mots et des notes. Les secrets se masquent dans ce qui entre et ce qui sort.
+
+Une panne du fournisseur remonte en exception : la file de l'application décide de réessayer. Le
+nombre de pas d'un même travail est aussi à borner par l'application.
+
+Pour un essai sans IA : `new ScriptedPlatform([new ToolCall('1', 'conclude', ['state' => 'done', 'text' => 'Fait.'])])`.
 
 ### Ce qui est prévu pour une personne
 
