@@ -150,7 +150,7 @@ final class GuardedToolbox implements ToolboxInterface
 
         $server = RemoteTool::serverOf($tool);
 
-        return null !== $server && \in_array(ToolPlaces::server($server), $this->only, true);
+        return null !== $server && (\in_array(ToolPlaces::server($server), $this->only, true) || (RemoteTool::added($tool) && \in_array(ToolPlaces::server(ToolPlaces::ADDED), $this->only, true)));
     }
 
     /**

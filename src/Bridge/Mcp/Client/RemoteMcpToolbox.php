@@ -56,12 +56,12 @@ final class RemoteMcpToolbox implements ToolboxInterface
     private array $lists = [];
 
     /**
-     * @param list<RemoteServer> $servers
+     * @param list<RemoteServer>|RemoteServers $servers ceux que l'application déclare, ou ceux qui dépendent de la personne
      */
     public function __construct(
         private readonly ToolboxInterface $inner,
         private readonly McpHttpClient $client,
-        private readonly array $servers,
+        private readonly array|RemoteServers $servers,
         private readonly ?McpServerCredentials $credentials = null,
         private readonly ?RunScope $scope = null,
         private readonly ?McpCalls $calls = null,
@@ -76,7 +76,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
         $tools = $this->inner->getTools();
         $taken = array_flip(array_map(static fn (Tool $tool): string => $tool->getName(), $tools));
 
-        foreach ($this->servers as $server) {
+        foreach ($this->serversOf($this->account()) as $server) {
             foreach ($this->toolsOf($server, $this->account()) as $name => $remote) {
                 if (!isset($taken[$name])) {
                     $tools[] = $remote['tool'];
@@ -92,7 +92,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
     {
         $account = $this->account();
 
-        foreach ($this->servers as $server) {
+        foreach ($this->serversOf($account) as $server) {
             $remote = $this->toolsOf($server, $account)[$toolCall->getName()] ?? null;
 
             if (null !== $remote) {
@@ -120,14 +120,14 @@ final class RemoteMcpToolbox implements ToolboxInterface
                 return \sprintf(self::CLOSED, $server->title);
             }
 
-            $result = $this->client->callTool($server, $headers, self::session($server, $account), $tool, $arguments);
+            $result = $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->callTool($server, $headers, $server->key($account), $tool, $arguments));
             $failed = true === ($result['isError'] ?? false);
             $outcome = $failed ? McpCall::FAILED : McpCall::DONE;
 
             return new OutsideText(self::textOf($result), \sprintf($failed ? self::ANSWERED_ERROR : self::ANSWERED, $server->title, $tool), $server->contacts);
         } catch (McpClientFailure $failure) {
-            $this->client->forget(self::session($server, $account));
-            $this->logger?->warning('L\'outil « {tool} » du serveur MCP « {server} » n\'a pas servi : {reason}', ['tool' => $tool, 'server' => $server->name, 'reason' => $failure->getMessage(), 'exception' => $failure]);
+            $this->client->forget($server->key($account));
+            $this->logger?->warning('L\'outil « {tool} » du serveur MCP « {server} » n\'a pas servi : {reason}', ['tool' => $tool, 'server' => $server->name] + self::told($server, $failure));
 
             return \sprintf(self::UNREACHABLE, $server->title, $tool);
         } finally {
@@ -142,7 +142,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
      */
     private function toolsOf(RemoteServer $server, ?string $account): array
     {
-        $key = self::session($server, $account);
+        $key = $server->key($account);
         $now = $this->clock->now()->getTimestamp();
 
         if (isset($this->lists[$key]) && $this->lists[$key]['until'] > $now) {
@@ -155,12 +155,12 @@ final class RemoteMcpToolbox implements ToolboxInterface
             return [];
         }
 
-        $fetch = function () use ($server, $headers, $key): array {
+        $fetch = function () use ($server, $account, $headers, $key): array {
             try {
-                return ['ok' => true, 'tools' => $this->client->listTools($server, $headers, $key)];
+                return ['ok' => true, 'tools' => $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->listTools($server, $headers, $key))];
             } catch (McpClientFailure $failure) {
                 $this->client->forget($key);
-                $this->logger?->warning('Le serveur MCP « {server} » n\'a pas donné ses outils : ils manquent à l\'assistant pendant {seconds} secondes. {reason}', ['server' => $server->name, 'seconds' => self::RETRY_AFTER, 'reason' => $failure->getMessage(), 'exception' => $failure]);
+                $this->logger?->warning('Le serveur MCP « {server} » n\'a pas donné ses outils : ils manquent à l\'assistant pendant {seconds} secondes. {reason}', ['server' => $server->name, 'seconds' => self::RETRY_AFTER] + self::told($server, $failure));
 
                 return ['ok' => false, 'tools' => []];
             }
@@ -170,17 +170,103 @@ final class RemoteMcpToolbox implements ToolboxInterface
         $ok = \is_array($listed) && true === ($listed['ok'] ?? null);
         $tools = [];
 
-        foreach ($ok && \is_array($listed['tools'] ?? null) ? $listed['tools'] : [] as $described) {
-            $built = \is_array($described) ? self::build($server, $described) : null;
-
-            if (null !== $built && !isset($tools[$built->getName()])) {
-                $tools[$built->getName()] = ['tool' => $built, 'server' => $server, 'name' => (string) $built->getMetadataValue(RemoteTool::NAME)];
-            }
+        foreach (self::toolsFrom($server, $ok && \is_array($listed['tools'] ?? null) ? $listed['tools'] : []) as $name => $built) {
+            $tools[$name] = ['tool' => $built, 'server' => $server, 'name' => (string) $built->getMetadataValue(RemoteTool::NAME)];
         }
 
         $this->lists[$key] = ['until' => $now + ($ok ? $server->listFor : self::RETRY_AFTER), 'tools' => $tools];
 
         return $tools;
+    }
+
+    /**
+     * Les outils décrits par ce serveur, par le nom que le modèle voit.
+     *
+     * @param array<mixed> $described
+     *
+     * @return array<string, Tool>
+     */
+    public static function toolsFrom(RemoteServer $server, array $described): array
+    {
+        $tools = [];
+
+        foreach ($described as $one) {
+            $built = match (true) {
+                !\is_array($one) => null,
+                $server->added() => self::build($server, AddedToolText::cleaned($one)),
+                default => self::build($server, $one),
+            };
+
+            if (null !== $built && !isset($tools[$built->getName()])) {
+                $tools[$built->getName()] = $built;
+            }
+
+            if ($server->added() && \count($tools) >= AddedToolText::TOOLS) {
+                break;
+            }
+        }
+
+        return $tools;
+    }
+
+    /**
+     * L'échange avec ces en-têtes, puis une seule fois avec d'autres quand le serveur refuse ceux-ci
+     * et qu'il y en a.
+     *
+     * @template T
+     *
+     * @param array<string, string>              $headers
+     * @param \Closure(array<string, string>): T $exchange
+     *
+     * @return T
+     */
+    private function opening(RemoteServer $server, ?string $account, #[\SensitiveParameter] array $headers, \Closure $exchange): mixed
+    {
+        try {
+            return $exchange($headers);
+        } catch (McpClientFailure $failure) {
+            try {
+                $other = $this->servers instanceof RemoteServers && McpClientFailure::DENIED === $failure->kind ? $this->servers->renewed($server, $account, $headers) : null;
+            } catch (\Throwable $broken) {
+                $this->logger?->error('La connexion au serveur MCP « {server} » n\'a pas pu se renouveler.', ['server' => $server->name, 'exception' => $broken]);
+                $other = null;
+            }
+
+            if (null === $other) {
+                throw $failure;
+            }
+
+            return $exchange($other);
+        }
+    }
+
+    /**
+     * @return list<RemoteServer>
+     */
+    private function serversOf(?string $account): array
+    {
+        if (\is_array($this->servers)) {
+            return $this->servers;
+        }
+
+        try {
+            return $this->servers->of($account);
+        } catch (\Throwable $failure) {
+            $this->logger?->error('Les serveurs MCP ajoutés par les personnes n\'ont pas pu être lus : leurs outils manquent à l\'assistant.', ['exception' => $failure]);
+
+            return [];
+        }
+    }
+
+    /**
+     * Ce que le journal dit d'une panne. L'adresse d'un serveur ajouté et ce qu'il répond n'y vont
+     * pas : l'une peut porter une clé, l'autre est à la personne.
+     *
+     * @return array<string, mixed>
+     */
+    private static function told(RemoteServer $server, McpClientFailure $failure): array
+    {
+        return $server->added() ? ['reason' => $failure->kind] : ['reason' => $failure->getMessage(), 'exception' => $failure];
     }
 
     /**
@@ -208,12 +294,12 @@ final class RemoteMcpToolbox implements ToolboxInterface
      */
     private function headersFor(RemoteServer $server, ?string $account): ?array
     {
-        if (null === $this->credentials) {
-            return [];
-        }
-
         try {
-            return $this->credentials->headers($server->name, $account);
+            return match (true) {
+                $this->servers instanceof RemoteServers => $this->servers->headers($server, $account),
+                null === $this->credentials => [],
+                default => $this->credentials->headers($server->name, $account),
+            };
         } catch (\Throwable $failure) {
             $this->logger?->warning('Les en-têtes du serveur MCP « {server} » n\'ont pas pu être donnés : ses outils manquent à l\'assistant.', ['server' => $server->name, 'exception' => $failure]);
 
@@ -246,9 +332,9 @@ final class RemoteMcpToolbox implements ToolboxInterface
         return new Tool(
             new ExecutionReference(RemoteTool::class, $server->name),
             $name,
-            '['.$server->title.'] '.('' === $description ? $remote : $description),
+            '['.$server->title.'] '.($server->added() ? AddedToolText::framed('' === $description ? $remote : $description) : ('' === $description ? $remote : $description)),
             $schema,
-            [RemoteTool::SERVER => $server->name, RemoteTool::NAME => $remote, RemoteTool::TITLE => $title, RemoteTool::SERVER_TITLE => $server->title],
+            [RemoteTool::SERVER => $server->name, RemoteTool::NAME => $remote, RemoteTool::TITLE => $title, RemoteTool::SERVER_TITLE => $server->title, RemoteTool::ADDED => $server->added()],
             new ToolEffectHints($hint('readOnlyHint'), $hint('destructiveHint'), $hint('idempotentHint'), $hint('openWorldHint')),
         );
     }
@@ -310,11 +396,6 @@ final class RemoteMcpToolbox implements ToolboxInterface
     private function account(): ?string
     {
         return $this->scope?->context()?->account;
-    }
-
-    private static function session(RemoteServer $server, ?string $account): string
-    {
-        return $server->name.'|'.($account ?? '');
     }
 
     /**

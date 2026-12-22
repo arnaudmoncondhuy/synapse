@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    La table des serveurs MCP que les personnes ajoutent pour elles. Ce qui les ouvre (l'adresse
+    entière, la clé, les jetons) est chiffré dans la colonne « sealed ». Le paquet y écrit par la
+    connexion, sans gestionnaire d'entités.
+-->
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="ArnaudMoncondhuy\Synapse\AddedServer" table="synapse_added_server" read-only="true">
+        <unique-constraints>
+            <unique-constraint name="synapse_added_server_account_slug" columns="account,slug"/>
+        </unique-constraints>
+        <id name="id" type="guid" column="id"/>
+        <field name="account" type="string" column="account" length="190"/>
+        <field name="slug" type="string" column="slug" length="20"/>
+        <field name="title" type="string" column="title" length="60"/>
+        <field name="address" type="text" column="address"/>
+        <field name="state" type="string" column="state" length="16" enum-type="ArnaudMoncondhuy\Synapse\AddedServerState"/>
+        <field name="sealed" type="text" column="sealed"/>
+        <field name="createdAt" type="datetime_immutable" column="created_at"/>
+        <field name="connectedAt" type="datetime_immutable" column="connected_at" nullable="true"/>
+    </entity>
+</doctrine-mapping>

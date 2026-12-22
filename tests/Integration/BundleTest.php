@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\AddedServerState;
 use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
@@ -14,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\CallContext;
@@ -68,6 +70,7 @@ use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Schedule\Upcoming;
+use ArnaudMoncondhuy\Synapse\SecretSeal;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -76,11 +79,13 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Testing\ScriptedMemoryEmbeddings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeServiceClient;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlainSeal;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlannedReminders;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
@@ -1003,6 +1008,64 @@ final class BundleTest extends TestCase
             self::assertSame([], array_values(array_filter(array_map(static fn ($tool): string => $tool->getName(), $tools), static fn (string $name): bool => str_starts_with($name, 'budget_'))), 'une adresse ni https ni http laisse le serveur absent, comme une panne');
         } finally {
             unset($_SERVER['SYNAPSE_TEST_BUDGET_URL']);
+        }
+    }
+
+    public function testTheServersPeopleAddAreKeptInTheDatabaseSealedByTheApplicationAndOfferedWhereItPlacesThem(): void
+    {
+        $manager = $this->boot(new SynapseTestKernel(
+            ['tool_places' => ['look_up' => ['assistant', 'mcp']], 'added_servers' => ['enabled' => true, 'permission' => 'anyone', 'places' => ['assistant'], 'internal' => ['https://10.0.0.9'], 'http_client' => 'app.http']],
+            services: [SecretSeal::class => PlainSeal::class, 'app.http' => FakeServiceClient::class],
+        ));
+        $connections = $this->kernel->getContainer()->get(ServerConnections::class);
+        self::assertInstanceOf(ServerConnections::class, $connections);
+        $http = $this->kernel->getContainer()->get('app.http');
+        self::assertInstanceOf(FakeServiceClient::class, $http);
+        $http->service->keys = ['Authorization: Bearer cle'];
+
+        $added = $connections->add('anne', 'Maison', 'https://10.0.0.9/mcp');
+        self::assertTrue($connections->useKey('anne', $added->id, 'cle')->works());
+
+        $row = $manager->getConnection()->fetchAssociative('SELECT * FROM synapse_added_server');
+        self::assertIsArray($row);
+        self::assertStringStartsWith('sceau-de-l-appli:', (string) $row['sealed']);
+        self::assertStringNotContainsString('cle"', implode('', array_map(strval(...), $row)));
+        self::assertSame(AddedServerState::Connected, $connections->of('anne')[0]->state);
+        self::assertSame([], $connections->of('paul'));
+        self::assertFalse($connections->remove('anne', 'pas-un-identifiant'));
+
+        self::assertSame(['look_up', 'server:added-by-person'], $this->service('test.tool_places', ToolPlaces::class)->in('assistant'));
+        $tools = static fn (array $choosable): array => array_map(static fn (ChoosableTool $tool): string => $tool->tool, $choosable);
+        $consents = $this->service('test.tool_consents', ToolConsents::class);
+        self::assertContains('own_maison_switch_light', $tools($consents->choosable('anne')), 'la personne les règle un par un');
+        self::assertNotContains('own_maison_switch_light', $tools($consents->choosable('paul')));
+
+        $consents->set('anne', 'own_maison_switch_light', ToolConsent::Always);
+        self::assertTrue($connections->remove('anne', $added->id));
+        self::assertSame([], $consents->of('anne'));
+        self::assertSame(0, (int) $manager->getConnection()->fetchOne('SELECT COUNT(*) FROM synapse_added_server'));
+    }
+
+    public function testAddedServersStayOffUntilTheApplicationOpensThemAndSaysWhoMayUseThem(): void
+    {
+        $this->boot();
+        self::assertFalse($this->kernel->getContainer()->has(ServerConnections::class));
+        $this->kernel->shutdown();
+
+        foreach ([
+            [['added_servers' => ['enabled' => true]], 'le droit que leurs outils demandent n\'est pas dit'],
+            [['added_servers' => ['permission' => 'anyone', 'places' => ['mcp']]], 'ne se redonnent pas au serveur MCP'],
+            [['tool_places' => ['look_up' => ['assistant']], 'added_servers' => ['permission' => 'anyone']], 'placés nulle part'],
+            [['added_servers' => ['permission' => 'anyone'], 'mcp_clients' => ['own_budget' => ['url' => 'https://budget.example/mcp', 'permission' => 'anyone']]], 'se confond avec le leur'],
+        ] as [$synapse, $expected]) {
+            $this->kernel = new SynapseTestKernel($synapse);
+
+            try {
+                $this->kernel->boot();
+                self::fail('L\'application ne doit pas démarrer.');
+            } catch (InvalidConfigurationException $refusal) {
+                self::assertStringContainsString($expected, $refusal->getMessage());
+            }
         }
     }
 

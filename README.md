@@ -93,12 +93,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   dessus. Et **la mémoire où l'on cherche** par les mots et par le sens (`Memory\MemorySearch`,
   outil `search_memory`), en mémoire pour les tests ou dans PostgreSQL avec pgvector, ses empreintes
   calculées par la porte ou par l'application (`MemoryEmbeddings`). Voir « La mémoire à faits ».
+- **Les serveurs MCP distants** : ceux que l'application déclare (`mcp_clients`), et ceux que chaque
+  personne ajoute pour elle seule, par une clé ou par OAuth (`Bridge\Mcp\ServerConnections`, table
+  `synapse_added_server`). Voir « Les serveurs MCP distants ».
 - **Des doublures pour les tests** de l'application (`Testing\InMemoryCallLog`,
   `Testing\InMemorySettingsStore`, `Testing\InMemoryMissingReports`, `Testing\InMemoryConversations`,
   `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`, `Testing\InMemoryInitiatives`,
   `Testing\InMemoryKeptWords`, `Testing\InMemoryQuestions`, `Testing\InMemoryBursts`,
   `Testing\InMemoryMcpAgents`, `Testing\InMemoryFacts`, `Testing\InMemoryMemories`,
-  `Testing\InMemoryMemoryChunks`, `Testing\ScriptedMemoryEmbeddings` pour des empreintes de la
+  `Testing\InMemoryMemoryChunks`, `Testing\InMemoryAddedServers`,
+  `Testing\ScriptedMemoryEmbeddings` pour des empreintes de la
   mémoire sans réseau, et `Testing\TinyPdf` pour écrire un PDF d'essai),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
 
@@ -399,6 +403,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    l'application ne sert qu'à son serveur MCP, quand leur boîte porte l'étiquette
    `synapse.mcp_toolbox`. `Schedule\Upcoming` rend ce qui est prévu pour une personne, et
    `PlannedSource` y ajoute ce que l'application prévoit.
+
+   La 0.29 ajoute la table `synapse_added_server` (`doctrine:migrations:diff` la crée), vide et sans
+   effet tant que `synapse.added_servers` n'est pas activé : les serveurs MCP que chaque personne
+   ajoute pour elle. Une application qui a son propre `ToolAccess` y laisse passer les outils dont le
+   nom commence par `own_`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -2209,6 +2218,71 @@ avec un avertissement au journal, et la réponse continue sans lui ; un appel qu
 modèle en une phrase. Chaque appel s'inscrit au relevé des appels MCP avec son serveur (colonne
 `server`), et ne compte pas dans la limite par minute du serveur de l'application. Ces outils ne
 sont jamais redonnés par le serveur MCP de l'application.
+
+### Les serveurs qu'une personne ajoute
+
+Une personne peut brancher elle-même un serveur MCP, pour son seul compte. Éteint par défaut ; il
+faut `symfony/http-client`, et la table `synapse_added_server` :
+
+```yaml
+synapse:
+    added_servers:
+        enabled: true
+        permission: ROLE_USER                     # le droit de leurs outils, ou « anyone »
+        places: [discussion]                      # quand l'application place ses outils ; jamais « mcp »
+        internal: ['http://192.168.1.20:8123']    # adresses internes permises, origine entière
+        application: 'Mon assistant'              # le nom présenté aux services qui l'inscrivent
+        # seal: App\Security\TokenSeal            # par défaut, le service nommé SecretSeal, sinon celui du paquet
+        # per_person: 20
+        # contacts: false                         # courriels et téléphones de ses réponses, masqués
+        # timeout: 10                             # secondes, tout l'échange compris
+        # max_bytes: 2000000                      # la plus grande réponse lue
+        # list_for: 300                           # secondes de garde d'une liste d'outils
+```
+
+Le paquet ne fournit pas l'écran : l'application le dessine sur `Bridge\Mcp\ServerConnections`.
+
+```php
+$server = $connections->add($account, 'Maison', 'https://maison.example/mcp');
+
+// Par une clé (« Authorization: Bearer … », ou un autre en-tête en quatrième argument) :
+$check = $connections->useKey($account, $server->id, $key);
+
+// Par OAuth : envoyer la personne à cette adresse…
+$url = $connections->authorize($account, $server->id, $callback);
+// … puis, sur la page de retour ($callback), dans sa session :
+$check = $connections->complete($account, $state, $code, $iss);
+
+$connections->of($account);                   // ses serveurs, sans aucun secret
+$connections->test($account, $server->id);    // l'essaie ; suffit pour un serveur ouvert à tous
+$connections->remove($account, $server->id);  // oublie ses clés et les choix faits pour ses outils
+$connections->removeAll($account);            // à appeler quand un compte disparaît
+```
+
+`ServerCheck` dit si le serveur sert (`works()`), ses outils, sinon pourquoi, en une phrase. Ce qui
+n'aboutit pas lève `AddedServerRefused` : son message se montre tel quel, `reason` dit la sorte. Avec
+`CLIENT_NEEDED`, le service n'inscrit pas l'application tout seul : l'écran demande l'identifiant et
+le secret, et les passe à `authorize()`. Le compte est toujours celui de la session, jamais une
+valeur de l'adresse ; la page de retour s'ouvre donc dans une session connectée du même compte, dans
+le quart d'heure. Le nom d'un serveur et de ses outils est un texte venu du dehors, à échapper.
+
+- **À son compte seul** : ses outils (`own_maison_…`) et la garde de sa liste ne servent que lui.
+- **Les secrets** — l'adresse entière, la clé, les jetons — sont chiffrés par `SecretSeal`. Ils ne
+  sont ni rendus, ni au journal, ni dans une erreur, ni donnés au modèle. Le sceau du paquet se tire
+  de `kernel.secret` : le changer demande à chacun de tout reconnecter.
+- **L'adresse** est publique et en `https://`, sauf celles d'`internal`. Son nom se résout une fois,
+  toutes ses machines sont vérifiées, et la connexion va à la machine vérifiée. Aucune redirection
+  n'est suivie, aucun proxy n'est pris. L'adresse qu'un service public donne pour son OAuth ne mène
+  jamais au réseau de l'application, même à une adresse d'`internal`.
+- **OAuth** : découverte (RFC 9728, RFC 8414, OpenID), inscription automatique (RFC 7591), PKCE
+  `S256` exigé, jeton demandé pour ce seul serveur (RFC 8707), renouvelé avant son terme. Un
+  renouvellement refusé passe le serveur à `AddedServerState::Expired` : il est à reconnecter.
+- **Ses outils** passent par les mêmes gardes que ceux d'un serveur déclaré, choix de la personne
+  outil par outil compris. Leurs descriptions sont nettoyées, bornées, et présentées au modèle comme
+  une donnée ; au plus 100 outils par serveur. `ToolPlaces::in()` rend `server:added-by-person`.
+
+Le retrait efface le jeton sans le révoquer chez le service. Pour les tests de l'application :
+`Testing\InMemoryAddedServers`, sous `synapse.added_servers.store`.
 
 ## L'assistant pour une application de téléphone
 

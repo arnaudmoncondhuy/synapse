@@ -148,7 +148,7 @@ final class McpHttpClient
         try {
             $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'])->getStatusCode();
         } catch (ExceptionInterface $failure) {
-            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), previous: $failure);
+            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), McpClientFailure::UNREACHABLE, $failure);
         }
 
         return $opened;
@@ -199,7 +199,7 @@ final class McpHttpClient
                 'max_redirects' => 0,
             ]);
         } catch (ExceptionInterface|\JsonException $failure) {
-            throw new McpClientFailure(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé : %s', $server->name, $failure->getMessage()), previous: $failure);
+            throw new McpClientFailure(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé : %s', $server->name, $failure->getMessage()), McpClientFailure::UNREACHABLE, $failure);
         }
     }
 
@@ -216,7 +216,7 @@ final class McpHttpClient
             }
 
             if (401 === $status || 403 === $status) {
-                throw new McpClientFailure(\sprintf('Le serveur MCP refuse l\'accès (HTTP %d) : les en-têtes de l\'application ne l\'ouvrent pas.', $status));
+                throw new McpClientFailure(\sprintf('Le serveur MCP refuse l\'accès (HTTP %d) : les en-têtes de l\'application ne l\'ouvrent pas.', $status), 401 === $status ? McpClientFailure::DENIED : McpClientFailure::FORBIDDEN);
             }
 
             if ($status >= 300) {
@@ -226,7 +226,7 @@ final class McpHttpClient
             $type = strtolower($response->getHeaders(false)['content-type'][0] ?? '');
             $body = $response->getContent(false);
         } catch (ExceptionInterface $failure) {
-            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), previous: $failure);
+            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), McpClientFailure::UNREACHABLE, $failure);
         }
 
         $message = str_contains($type, 'text/event-stream') ? self::fromStream($body, $id) : self::decode($body);

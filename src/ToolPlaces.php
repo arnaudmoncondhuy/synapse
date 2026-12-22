@@ -25,6 +25,12 @@ final readonly class ToolPlaces
     public const string SERVER = 'server:';
 
     /**
+     * Le nom, dans une liste d'endroits ou d'outils permis, de tous les serveurs que la personne a
+     * ajoutés elle-même ; aucun serveur déclaré ne peut le porter.
+     */
+    public const string ADDED = 'added-by-person';
+
+    /**
      * @param array<string, list<string>> $places  pour chaque outil, par son nom, les endroits où il est proposé
      * @param array<string, list<string>> $servers pour chaque serveur MCP distant, par son nom, les endroits où ses outils sont proposés
      */

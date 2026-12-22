@@ -28,6 +28,9 @@ final class RemoteTool
     /** La métadonnée qui porte le nom lisible du serveur. */
     public const string SERVER_TITLE = 'synapse_mcp_server_title';
 
+    /** La métadonnée que porte l'outil d'un serveur que la personne a ajouté elle-même. */
+    public const string ADDED = 'synapse_mcp_added';
+
     private function __construct()
     {
     }
@@ -40,6 +43,14 @@ final class RemoteTool
         $server = $tool->getMetadataValue(self::SERVER);
 
         return self::class === $tool->getReference()->getClass() && \is_string($server) ? $server : null;
+    }
+
+    /**
+     * Si l'outil vient d'un serveur que la personne a ajouté elle-même.
+     */
+    public static function added(Tool $tool): bool
+    {
+        return self::class === $tool->getReference()->getClass() && true === $tool->getMetadataValue(self::ADDED);
     }
 
     /**

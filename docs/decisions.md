@@ -719,6 +719,32 @@ Le détail de chaque règle est ce que fait le code aujourd'hui.
 | 22/12/2026 | Ce qui n'arrivera plus n'est pas annoncé : une tâche arrêtée, un mot tombé ou dont la journée est finie, un mot gardé quand les réveils sont coupés. | `UpcomingTest::testWhatWillNotHappenAnyMoreIsNotPlanned`, `UpcomingTest::testAPersonWhoSwitchedTheWakesOffHasNoKeptWordPlanned` |
 | 22/12/2026 | Une personne ne voit et n'arrête que ce qui est à elle. | `UpcomingTest::testAPersonSeesAndStopsOnlyWhatIsTheirs` |
 
+## Les serveurs MCP qu'une personne ajoute (0.29)
+
+| Date | Règle | Test |
+|---|---|---|
+| 22/12/2026 | **Un serveur ajouté par une personne n'existe que pour son compte** : il n'est ni listé, ni appelable, ni retirable par un autre, garde des listes d'outils comprise. | `AddedServersTest::testAServerConnectedByKeyIsOfferedToItsPersonAloneAndTheSharedCacheKeepsThemApart`, `AddedServersTest::testTwoPeopleWithTheSameServerEachUseTheirOwnKeyAndTheirOwnList`, `BundleTest::testTheServersPeopleAddAreKeptInTheDatabaseSealedByTheApplicationAndOfferedWhereItPlacesThem` |
+| 22/12/2026 | **Ce qui ouvre un serveur est chiffré en base**, par le sceau de l'application si elle en a un, et ne se montre plus : ni à l'écran, ni au journal, ni dans une erreur, ni au modèle. Un secret déplacé d'une ligne à l'autre n'ouvre rien. | `AddedServersTest::testNothingThatOpensAServerIsShownKeptInClearNorWrittenToTheLog`, `AddedServersTest::testASealMovedToAnotherLineOpensNothing` |
+| 22/12/2026 | **L'adresse donnée par une personne ne mène jamais au réseau de l'application**, sauf à une origine ouverte en toutes lettres : `https` seulement, toutes les machines du nom vérifiées, la connexion faite à la machine vérifiée, aucune redirection suivie. | `AddressGuardTest::testAnAddressThatIsNotAPublicOneInHttpsIsRefused`, `AddressGuardTest::testAnInternalAddressIsOpenedByItsWholeOrigin`, `GuardedHttpClientTest::testTheConnectionGoesToTheVerifiedMachineWithoutAskingTheNameAgainNorPassingByAProxy`, `GuardedHttpClientTest::testARedirectionIsNotFollowed` |
+| 22/12/2026 | Une adresse donnée par un service public ne mène pas non plus aux adresses internes ouvertes. | `AddedServersTest::testTheTokenEndpointGivenByAServerCannotLeadToTheInternalNetworkEvenToAnOpenedAddress` |
+| 22/12/2026 | Une réponse trop grande ou trop lente se coupe. | `GuardedHttpClientTest::testAnAnswerTooBigOrTooLongIsCut` |
+| 22/12/2026 | **Une connexion OAuth se prouve** (PKCE `S256`, état à usage unique, même émetteur) et vaut pour ce seul serveur ; ce qui ne se prouve pas est refusé avant tout envoi. | `AddedServersTest::testAnOauthConnectionIsDiscoveredRegisteredProvedByPkceAndAskedForThisServerOnly`, `AddedServersTest::testAReturnFromAnotherIssuerOrTooLateConnectsNothing`, `AddedServersTest::testAnOauthThatCannotBeTrustedIsRefusedBeforeAnythingIsSent`, `OauthFlowTest::testAServerAddedByAPersonConnectsThroughTheOauthServerOfThePackage` |
+| 22/12/2026 | Sans inscription automatique, l'identifiant et le secret se demandent à la personne. | `AddedServersTest::testWithoutAutomaticRegistrationTheClientGivenByThePersonIsUsedWithItsSecret` |
+| 22/12/2026 | Un jeton se renouvelle seul ; un renouvellement refusé demande de reconnecter, une panne non. | `AddedServersTest::testATokenIsRenewedBeforeItsEndOrWhenTheServerRefusesItAndTheNewRenewalTokenIsKept`, `AddedServersTest::testARefusedRenewalAsksThePersonToConnectAgainAndAnOutageDoesNot`, `AddedServersTest::testAServerOpenToEveryoneConnectsByATestAloneAndOneThatIsDownKeepsItsConnection` |
+| 22/12/2026 | **Un serveur ajouté passe par les mêmes gardes qu'un serveur déclaré** ; ce qu'il écrit de ses outils est un texte du dehors, nettoyé, borné, encadré. | `AddedServersTest::testAnAddedServerIsHeldByTheSameGuardsAsADeclaredOne`, `AddedServersTest::testWhatAnAddedServerWritesOfItsToolsIsATextFromOutsideCleanedBoundedAndFramed` |
+| 22/12/2026 | Retirer un serveur oublie ses secrets et les choix faits pour ses outils. | `AddedServersTest::testRemovingAServerForgetsItsKeysAndTheChoicesOfItsToolsAndNothingElse` |
+| 22/12/2026 | Rien ne s'ouvre sans que l'application le demande, dise le droit de ces outils et leur place ; ils ne sont jamais redonnés par son serveur MCP. | `BundleTest::testAddedServersStayOffUntilTheApplicationOpensThemAndSaysWhoMayUseThem` |
+
+Points ouverts :
+
+- La présence d'une description venue d'un serveur ajouté ne met pas toute la réponse sous la garde
+  du texte du dehors : seul ce qu'un de ses outils rend le fait. Le contraire redemanderait l'accord
+  pour chaque geste réglé « tout le temps » dès qu'un serveur est ajouté.
+- Le retrait ne révoque pas le jeton chez le service.
+- La demande d'accord porte sur toutes les permissions que le service annonce, quand il n'en nomme
+  pas de plus petites pour ce serveur.
+- Un certificat auto-signé est refusé, et un service sans métadonnées OAuth se branche par une clé.
+
 ## Les tables
 
 | Date | Règle | Test |
