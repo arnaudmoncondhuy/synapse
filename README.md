@@ -451,6 +451,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    Son appel porte donc plus de texte, et coûte un peu plus. Le modèle du rôle rapide doit savoir se
    servir d'outils : quand son fournisseur refuse l'appel, c'est celui de l'usage qui répond.
 
+   La 0.33.1 ne change aucune table : une application peut prendre la 0.20 du design system, et la
+   0.19 reste acceptée.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
