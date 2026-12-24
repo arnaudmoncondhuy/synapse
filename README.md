@@ -467,7 +467,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    se garde aussi pour un autre jour : `day()` est alors demandé pour l'heure où il sonnerait, et
    doit répondre pour ce moment-là — sa journée de ce jour-là, et `night` si l'heure tombe dans sa
    nuit —, pas pour maintenant. `Gateway::CACHED` dit si le début d'un appel à Claude se relira
-   (voir « Garder le début d'un appel »).
+   (voir « Garder le début d'un appel »). L'essai des modèles des réglages passe par `ModelProbe` :
+   une application qui ne déclare rien garde l'essai par la porte, rien à changer (voir « L'essai
+   des modèles »).
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
