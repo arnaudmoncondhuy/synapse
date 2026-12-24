@@ -194,7 +194,7 @@ final class SettingsSchema
                         ->end()
                     ->end()
                     ->floatNode('urgent')
-                        ->info('Ce qu\'un réveil ordinaire laisse de chaque plafond à la réflexion d\'un réveil que son premier tri juge urgent, dans la monnaie des plafonds. Absent : rien n\'est gardé.')
+                        ->info('Accepté pour les réglages qui le portent déjà ; aucun réveil ne le lit.')
                         ->min(0)
                     ->end()
                     ->arrayNode('gestures')

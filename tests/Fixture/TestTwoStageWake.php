@@ -109,9 +109,16 @@ final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
         return $this->gestures;
     }
 
+    /**
+     * Sa journée du jour demandé va de sept heures à vingt-deux heures : en dehors, c'est sa nuit,
+     * comme à toute heure quand `night` le dit.
+     */
     public function day(string $account, \DateTimeImmutable $now): WakeDay
     {
-        return new WakeDay($now->setTime(7, 0), $now->setTime(22, 0), $this->night);
+        $start = $now->setTime(7, 0);
+        $end = $now->setTime(22, 0);
+
+        return new WakeDay($start, $end, $this->night || $now < $start || $now >= $end);
     }
 
     public function deliver(string $account, WakeWord $word, Initiative $initiative): ?string

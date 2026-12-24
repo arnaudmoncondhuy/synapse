@@ -669,8 +669,7 @@ final readonly class Settings
     }
 
     /**
-     * Ce qu'un réveil ordinaire laisse de chaque plafond à la réflexion d'un réveil urgent, ou nul
-     * quand rien n'est gardé.
+     * Le montant écrit sous « urgent » dans les plafonds, ou nul. Aucun réveil ne le lit.
      */
     public function urgentReserve(): ?Money
     {

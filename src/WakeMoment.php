@@ -16,13 +16,11 @@ final readonly class WakeMoment
     /**
      * @param string $name  son nom stable, celui du journal : « quiet », « place_change »
      * @param string $told  ce que l'assistant lit de ce qui le réveille, après « Tu te réveilles parce que »
-     * @param bool   $again il regarde même quand la situation n'a pas changé depuis son dernier regard : le temps qui passe est un élément nouveau
      * @param bool   $early il passe aussi la nuit, avant le début de la journée et sans attendre l'écart entre deux réveils ; ce qu'il dit attend le début de la journée
      */
     public function __construct(
         public string $name,
         public string $told,
-        public bool $again = false,
         public bool $early = false,
     ) {
         if ('' === $name || mb_strlen($name) > self::NAME_LENGTH) {

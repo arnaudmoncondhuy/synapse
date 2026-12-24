@@ -24,7 +24,7 @@ final readonly class Initiative
      * @param string|null      $moment  ce qui l'a réveillé, par le nom du moment
      * @param bool|null        $worth   ce qu'a jugé le premier tri : cela vaut d'y réfléchir ; vrai aussi quand le passage est allé droit à la réflexion ; nul quand il n'a rien regardé
      * @param string|null      $triage  ce que le premier tri a vu, ou pourquoi il n'a pas trié
-     * @param bool|null        $urgent  le premier tri a jugé que cela ne peut pas attendre
+     * @param bool|null        $urgent  ce qu'un premier tri a dit de l'urgence, quand le passage le porte ; nul sinon
      * @param WakeGesture|null $gesture le geste que la réflexion a choisi, même quand le code l'a retenu ; nul sans réflexion
      * @param string|null      $seen    l'empreinte de la situation regardée
      * @param list<string>     $made    ce que les mains prêtées ont fait, une phrase par geste

@@ -22,6 +22,7 @@ final readonly class WakeWord
      * @param list<string>            $choices pour une question, les réponses probables
      * @param \DateTimeImmutable|null $ringAt  quand le mot doit sonner sur son téléphone : nul, tout de suite ; sinon le début de sa journée, quand le mot est dit la nuit ou avant
      * @param list<string>            $about   ce dont parle le mot, tel que la réflexion l'a nommé : l'identifiant de chaque chose, ou une étiquette de quelques mots quand elle n'en a pas ; le paquet ne sait pas ce qui existe, l'application le vérifie
+     * @param bool                    $ring    pour un mot dit : la réflexion veut que le téléphone sonne ; faux, le mot s'affiche sans sonner
      */
     public function __construct(
         public WakeGesture $gesture,
@@ -30,6 +31,7 @@ final readonly class WakeWord
         public array $choices = [],
         public ?\DateTimeImmutable $ringAt = null,
         public array $about = [],
+        public bool $ring = true,
     ) {
         if (!\in_array($gesture, [WakeGesture::Say, WakeGesture::Ask], true)) {
             throw new \InvalidArgumentException('Un mot remis dit ou demande : un mot gardé se remet quand il sonne.');

@@ -36,9 +36,9 @@ final readonly class PassDraft
     ) {
     }
 
-    public function triaged(bool $worth, string $why, bool $urgent): self
+    public function triaged(bool $worth, string $why): self
     {
-        return new self($this->id, $this->wake, $this->account, $this->at, $this->moment, $this->early, $this->run, $this->seen, $worth, '' === $why ? null : $why, $urgent, $this->gesture, $this->made);
+        return new self($this->id, $this->wake, $this->account, $this->at, $this->moment, $this->early, $this->run, $this->seen, $worth, '' === $why ? null : $why, $this->urgent, $this->gesture, $this->made);
     }
 
     public function chose(?WakeGesture $gesture): self

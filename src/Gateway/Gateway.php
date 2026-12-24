@@ -146,6 +146,14 @@ final readonly class Gateway
      */
     public const string NO_MORE_TOOLS = 'synapse_no_more_tools';
 
+    /**
+     * L'option d'un appel qui dit si son début se relira : vrai, Claude le garde en cache pour
+     * l'appel suivant ; faux, rien n'est gardé ; absente, il est gardé quand l'appel offre des
+     * outils, donc quand il peut repartir au modèle derrière le même début. Écrire ce cache se
+     * paie plus cher que de ne rien garder : un appel qui ne repart pas n'en écrit pas.
+     */
+    public const string CACHED = 'synapse_cached';
+
     /** Combien de temps l'appel qui réessaie un modèle mis de côté le garde pour lui seul. */
     private const string TRIAL_HOLD = 'PT2M';
 
@@ -941,7 +949,7 @@ final readonly class Gateway
 
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
-            $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options)))));
+            $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withCache($route->family, self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options))))));
             $print = null;
 
             if (Family::Claude === $route->family) {
@@ -1102,6 +1110,22 @@ final readonly class Gateway
         unset($final[self::NO_MORE_TOOLS]);
 
         return $none ? array_replace($final, FamilyDialect::noToolOptions($family)) : $final;
+    }
+
+    /**
+     * Le début d'un appel à Claude gardé en cache quand il se relira ({@see self::CACHED}) : la
+     * marque se pose sur le dernier bloc envoyé, et avance d'elle-même d'un appel au suivant.
+     *
+     * @param array<string, mixed> $final
+     *
+     * @return array<string, mixed>
+     */
+    private static function withCache(Family $family, array $final): array
+    {
+        $cached = $final[self::CACHED] ?? (\is_array($final['tools'] ?? null) && [] !== $final['tools']);
+        unset($final[self::CACHED]);
+
+        return Family::Claude === $family && true === $cached ? [...$final, 'cache_control' => ['type' => 'ephemeral']] : $final;
     }
 
     /**

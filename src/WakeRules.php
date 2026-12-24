@@ -11,9 +11,9 @@ namespace ArnaudMoncondhuy\Synapse;
 final readonly class WakeRules
 {
     /**
-     * @param int               $gap          les minutes au moins entre deux regards, sauf pour un moment qui passe tôt
-     * @param int               $words        les mots dits ou gardés par jour, au plus
-     * @param int               $waiting      les mots gardés qui attendent à la fois, au plus
+     * @param int|null          $gap          les minutes au moins entre deux regards, sauf pour un moment qui passe tôt ; nul : pas d'écart
+     * @param int|null          $words        les mots dits ou gardés par jour, au plus ; nul : pas de borne
+     * @param int|null          $waiting      les mots gardés qui attendent à la fois, au plus ; nul : pas de borne
      * @param int               $reads        les outils de lecture ouverts en une réflexion, au plus
      * @param int               $handCalls    les appels de chaque main prêtée en une réflexion, au plus
      * @param int               $leadLength   la piste du premier tri passée à la réflexion, en caractères au plus
@@ -26,9 +26,9 @@ final readonly class WakeRules
      * @param int|null          $stepOutput   ce qu'un appel écrit d'ordinaire au plus, réflexion comprise, pour l'estimer avant l'appel ; nul : tout ce qu'il a le droit d'écrire. Le plafond d'écriture envoyé au modèle n'en dépend pas
      */
     public function __construct(
-        public int $gap = 20,
-        public int $words = 3,
-        public int $waiting = 2,
+        public ?int $gap = 20,
+        public ?int $words = 3,
+        public ?int $waiting = 2,
         public int $reads = 6,
         public int $handCalls = 3,
         public int $leadLength = 300,
@@ -41,7 +41,7 @@ final readonly class WakeRules
         public ?int $stepOutput = null,
     ) {
         foreach (['gap' => $gap, 'words' => $words, 'waiting' => $waiting, 'reads' => $reads, 'handCalls' => $handCalls] as $name => $value) {
-            if ($value < 0) {
+            if (null !== $value && $value < 0) {
                 throw new \InvalidArgumentException(\sprintf('La borne « %s » d\'un réveil ne peut pas être négative.', $name));
             }
         }

@@ -70,7 +70,9 @@ interface TwoStageWake
     public function gestures(string $account, \DateTimeImmutable $now): array;
 
     /**
-     * La journée de cette personne : quand elle commence et finit, et si elle dort maintenant.
+     * La journée de cette personne à ce moment : quand elle commence et finit, et si ce moment tombe
+     * dans sa nuit. Le moment est celui du passage, ou l'heure à laquelle un mot gardé pour un autre
+     * jour sonnerait : la journée rendue est alors celle de ce jour-là.
      */
     public function day(string $account, \DateTimeImmutable $now): WakeDay;
 

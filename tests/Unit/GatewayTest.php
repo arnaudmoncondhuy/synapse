@@ -348,10 +348,49 @@ final class GatewayTest extends TestCase
         self::assertSame('lire_la_note', $body['tools'][0]['function']['name']);
     }
 
+    public function testClaudeKeepsTheStartOfACallOnlyWhenTheCallSaysItWillBeReadAgainOrOffersTools(): void
+    {
+        $tools = ['tools' => [self::noteTool()]];
+        $kept = fn (array $options): mixed => $this->bodySent(TestPurpose::Research, null, $options)['cache_control'] ?? null;
+
+        self::assertSame(['type' => 'ephemeral'], $kept([Gateway::CACHED => true] + $tools));
+        self::assertSame(['type' => 'ephemeral'], $kept([Gateway::CACHED => true]), 'vrai : gardé, même sans outil');
+        self::assertNull($kept([Gateway::CACHED => false] + $tools), 'faux : la porte ne demande rien, même avec des outils');
+        self::assertNull($kept([Gateway::CACHED => false]));
+        self::assertSame(['type' => 'ephemeral'], $kept($tools), 'absente : un appel qui offre des outils peut repartir derrière le même début');
+        self::assertNull($kept([]), 'absente, sans outil : un appel qui ne repart pas ne garde rien');
+        self::assertNull($kept(['tools' => []]));
+    }
+
+    public function testOnlyClaudeIsAskedToKeepTheStartOfACall(): void
+    {
+        foreach ([null, 'open'] as $model) {
+            foreach ([[Gateway::CACHED => true, 'tools' => [self::noteTool()]], ['tools' => [self::noteTool()]], [Gateway::CACHED => true]] as $options) {
+                self::assertArrayNotHasKey('cache_control', $this->bodySent(TestPurpose::Sorting, $model, $options), 'Gemini et une porte compatible OpenAI ne connaissent pas cette marque');
+            }
+        }
+    }
+
     /**
      * @return array<string, mixed> ce qui partirait chez le fournisseur
      */
     private function bodyWithoutMoreTools(TestPurpose $purpose, ?string $model): array
+    {
+        $body = $this->bodySent($purpose, $model, ['tools' => [self::noteTool()], Gateway::NO_MORE_TOOLS => true]);
+
+        self::assertArrayNotHasKey(Gateway::NO_MORE_TOOLS, $body);
+
+        return $body;
+    }
+
+    /**
+     * Ce qui partirait chez le fournisseur pour un appel qui porte ces options, par les vrais ponts.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @return array<string, mixed>
+     */
+    private function bodySent(TestPurpose $purpose, ?string $model, array $options): array
     {
         $bodies = [];
         $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
@@ -363,14 +402,18 @@ final class GatewayTest extends TestCase
                 default => ['candidates' => [['content' => ['parts' => [['text' => 'ok']]], 'finishReason' => 'STOP']], 'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1]],
             });
         });
-        $tool = new Tool(new ExecutionReference(self::class), 'lire_la_note', 'Lit une note.', ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'description' => 'La note.']], 'required' => ['id'], 'additionalProperties' => false]);
 
-        $this->gatewayToTheProviders($http)->ask($purpose, new MessageBag(Message::ofUser('Résume.')), ['tools' => [$tool], Gateway::NO_MORE_TOOLS => true], new CallContext(model: $model));
+        $this->gatewayToTheProviders($http)->ask($purpose, new MessageBag(Message::ofUser('Résume.')), $options, new CallContext(model: $model));
 
         self::assertCount(1, $bodies);
-        self::assertArrayNotHasKey(Gateway::NO_MORE_TOOLS, $bodies[0]);
+        self::assertArrayNotHasKey(Gateway::CACHED, $bodies[0], 'l\'option de la porte ne part jamais chez le fournisseur');
 
         return $bodies[0];
+    }
+
+    private static function noteTool(): Tool
+    {
+        return new Tool(new ExecutionReference(self::class), 'lire_la_note', 'Lit une note.', ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'description' => 'La note.']], 'required' => ['id'], 'additionalProperties' => false]);
     }
 
     public function testACostInAnotherCurrencyIsAlsoWrittenInTheReferenceCurrency(): void

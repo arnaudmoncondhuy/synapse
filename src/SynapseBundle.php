@@ -953,7 +953,6 @@ final class SynapseBundle extends AbstractBundle
             ->args([
                 service(Gateway::class),
                 service('synapse.ceilings'),
-                service(SettingsStore::class),
                 service('synapse.toolbox'),
                 service(ToolAccess::class),
                 service(RunScope::class),

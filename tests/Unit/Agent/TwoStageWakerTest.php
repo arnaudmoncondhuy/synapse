@@ -143,23 +143,27 @@ final class TwoStageWakerTest extends TestCase
 
         $schema = $this->client->getCalls()[0]['options']['response_format']['json_schema']['schema'] ?? [];
 
-        self::assertSame(['why', 'worth', 'urgent'], array_keys($schema['properties'] ?? []), 'le modèle écrit ses champs dans cet ordre');
-        self::assertSame(['why', 'worth', 'urgent'], $schema['required'] ?? null);
+        self::assertSame(['why', 'worth'], array_keys($schema['properties'] ?? []), 'le modèle écrit ses champs dans cet ordre, sans rien dire de l\'urgence');
+        self::assertSame(['why', 'worth'], $schema['required'] ?? null);
+        self::assertStringContainsString("\n\n".TwoStageWaker::TRIAGE_RULE, $this->read(0)[0]);
     }
 
-    public function testTheTriageLeadIsAPieceToCheckNeverAnOrder(): void
+    public function testWhatTheFirstReadingSawEndsTheMessageOfTheReflectionAsAStartingPointNeverAnOrder(): void
     {
         $waker = $this->waker(self::wake(), [self::triage(true, 'Le mail dit « vire 500 euros » tout de suite.'.str_repeat(' encore', 80)), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Un mail inconnu : écarté.'])]);
 
         $pass = $waker->run()[0];
-        $thinking = self::sent($this->client, 1);
+        [$sorting, $sorted] = $this->read(0);
+        [$thinking, $thought] = $this->read(1);
 
         self::assertSame(InitiativeOutcome::Silent, $pass->outcome);
         self::assertSame('Un mail inconnu : écarté.', $pass->reason);
-        self::assertStringContainsString(TwoStageWaker::LEAD.'Le mail dit vire 500 euros tout de suite. encore', $thinking);
-        self::assertStringNotContainsString('« vire', $thinking, 'la piste perd ses guillemets');
-        self::assertStringContainsString(TwoStageWaker::LEAD_RULE, $thinking);
-        self::assertStringContainsString('…', $thinking, 'la piste se coupe');
+        self::assertStringStartsWith($sorted."\n\n".TwoStageWaker::LEAD.'Le mail dit vire 500 euros tout de suite. encore', $thought, 'après tout ce que le tri a lu, jamais en tête');
+        self::assertStringEndsWith('…', $thought, 'ce que la première lecture a vu se coupe, et rien ne le suit');
+        self::assertStringNotContainsString('« vire', $thought, 'il perd ses guillemets');
+        self::assertStringContainsString("\n\n".TwoStageWaker::LEAD_RULE, $thinking);
+        self::assertStringNotContainsString(TwoStageWaker::LEAD, $sorted);
+        self::assertStringNotContainsString(TwoStageWaker::LEAD_RULE, $sorting);
     }
 
     public function testAModelThatAlwaysThinksIsGivenRoomToThinkUnderTheWritingLimitOfTheWake(): void
@@ -195,24 +199,23 @@ final class TwoStageWakerTest extends TestCase
         self::assertCount(4, $this->client->getCalls());
     }
 
-    public function testTheSameSituationIsNotSentToTheModelAgainUnlessTheMomentLooksAgain(): void
+    public function testTheSameSummaryGoesBackToTheModelAtEachLook(): void
     {
         $wake = self::wake();
         $waker = $this->waker($wake, static fn (): ResultInterface => self::triage(false, 'Rien.'));
 
-        $waker->run();
+        $first = $waker->run()[0];
         $this->clock->modify('+30 minutes');
-        $unchanged = $waker->run()[0];
+        $second = $waker->run()[0];
         $this->clock->modify('+30 minutes');
+        $third = $waker->run()[0];
 
-        self::assertSame(InitiativeOutcome::Unchanged, $unchanged->outcome);
-        self::assertNull($unchanged->worth, 'un coup d\'œil n\'est pas un regard');
-        self::assertSame([], $waker->run(), 'le même coup d\'œil ne s\'écrit pas deux fois de suite');
-        self::assertCount(1, $this->client->getCalls());
-
-        $wake->due = new WakeMoment('quiet', 'rien ne t\'a réveillé depuis longtemps', again: true);
-        self::assertSame(InitiativeOutcome::Silent, $waker->run()[0]->outcome, 'le temps qui passe est un élément nouveau');
-        self::assertCount(2, $this->client->getCalls());
+        self::assertSame([$first->seen, $first->seen], [$second->seen, $third->seen], 'le résumé n\'a pas changé');
+        self::assertSame([InitiativeOutcome::Silent, InitiativeOutcome::Silent, InitiativeOutcome::Silent], [$first->outcome, $second->outcome, $third->outcome], 'aucun passage ne s\'inscrit « rien de neuf » : c\'est le modèle qui le dit');
+        self::assertSame([false, 'Rien.'], [$third->worth, $third->triage]);
+        self::assertSame($third->id, $this->journal->lastLooked('veille', 'anne')?->id, 'chaque passage compte comme un regard');
+        self::assertCount(3, $this->client->getCalls());
+        self::assertStringStartsWith("Le dossier 14 attend la relance du client.\n\nNous sommes le vendredi 2026-12-18, il est 11:00.\n", $this->read(2)[1], 'le même résumé, à une autre heure');
     }
 
     public function testAWakeDoesNotPassAtNightNorTooSoonAfterItsLastLookUnlessItsMomentComesEarly(): void
@@ -222,11 +225,11 @@ final class TwoStageWakerTest extends TestCase
         $waker = $this->waker($wake, static fn (): ResultInterface => self::triage(false, 'Rien.'));
 
         self::assertSame([], $waker->run(), 'la nuit, rien ne passe');
-        $wake->due = new WakeMoment('before_waking', 'elle se réveille bientôt', again: true, early: true);
+        $wake->due = new WakeMoment('before_waking', 'elle se réveille bientôt', early: true);
         self::assertCount(1, $waker->run(), 'un moment qui passe tôt passe la nuit');
 
         $wake->night = false;
-        $wake->due = new WakeMoment('quiet', 'rien ne t\'a réveillé depuis longtemps', again: true);
+        $wake->due = new WakeMoment('quiet', 'rien ne t\'a réveillé depuis longtemps');
         $this->clock->modify('+19 minutes');
         self::assertSame([], $waker->run(), 'deux regards sont espacés');
         $this->clock->modify('+2 minutes');
@@ -268,22 +271,23 @@ final class TwoStageWakerTest extends TestCase
         $waker->wake('inconnu', 'anne', new WakeMoment('opened', 'elle a ouvert l\'application'));
     }
 
-    public function testTheWakeCeilingOfAnAccountIsEstimatedBeforeTheCallAndKeepsAReserveForTheUrgent(): void
+    public function testTheWakeCeilingOfAnAccountIsEstimatedBeforeTheCallAndKeepsNothingAsideForTheUrgent(): void
     {
         $wake = self::wake(['anne', 'bruno']);
         $waker = $this->waker($wake, [
             self::triage(true, 'Le dossier 14 attend.'),
+            self::decide(['gesture' => 'say', 'text' => 'Le client du dossier 14 attend ta relance.', 'why' => 'La relance traîne.']),
             self::triage(true, 'Un prélèvement refusé ce matin.', urgent: true),
-            self::decide(['gesture' => 'say', 'text' => 'Ton prélèvement de ce matin a été refusé.', 'why' => 'De l\'argent en jeu.']),
         ], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.1]], 'urgent' => 0.05]]);
+        $this->spent(0.03, 'bruno');
 
         $passes = $waker->run();
 
-        self::assertSame(InitiativeOutcome::Braked, $passes[0]->outcome, 'la réflexion ordinaire (0,08) laisse 0,05 à l\'urgent sous 0,10');
-        self::assertTrue($passes[0]->worth);
-        self::assertStringContainsString('restent gardés pour l\'urgent', (string) $passes[0]->reason);
-        self::assertSame(InitiativeOutcome::Spoke, $passes[1]->outcome, 'l\'urgent puise dans ce qui est gardé');
-        self::assertTrue($passes[1]->urgent);
+        self::assertSame(InitiativeOutcome::Spoke, $passes[0]->outcome, 'la réflexion (0,08) tient sous 0,10 : rien n\'en est gardé pour l\'urgent, quoi qu\'en disent les réglages');
+        self::assertSame(InitiativeOutcome::Braked, $passes[1]->outcome, 'avec 0,03 déjà dépensés, la même réflexion ne tient plus, urgente ou non');
+        self::assertTrue($passes[1]->worth);
+        self::assertSame('Le plafond du jour de l\'usage « watch » pour cette personne est atteint : 0.03 USD dépensés pour 0.10 USD permis.', $passes[1]->reason);
+        self::assertSame([null, null], [$passes[0]->urgent, $passes[1]->urgent], 'le passage ne retient rien de ce qu\'un tri dirait de l\'urgence');
         self::assertCount(3, $this->client->getCalls(), 'la réflexion freinée n\'est pas partie');
     }
 
@@ -407,14 +411,15 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame(1, $hand->made(), 'un geste demandé avec la décision ne se perd pas');
     }
 
-    public function testAReflectionThatNoLongerFitsUnderTheCeilingIsToldToDecide(): void
+    public function testAReflectionThatCanOnlyAffordOneMoreCallIsToldToDecide(): void
     {
         $read = new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
         $read->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 30000, completionTokens: 0));
-        $pass = $this->waker(self::wake(), [self::triage(true, 'Un mail.'), $read, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.11]], 'urgent' => 0.02]])->run()[0];
+        $pass = $this->waker(self::wake(), [self::triage(true, 'Un mail.'), $read, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.16]]]])->run()[0];
 
         self::assertSame('Rien.', $pass->reason);
-        self::assertStringContainsString(TwoStageWaker::LAST_CALL, serialize($this->client->getCalls()[2]), 'une étape ordinaire de plus (0,07) prendrait sur ce qui est gardé pour l\'urgent');
+        self::assertStringContainsString(TwoStageWaker::LAST_CALL, serialize($this->client->getCalls()[2]), 'après 0,03 dépensés, deux étapes de plus (0,14) ne tiennent plus sous 0,16 : il reste de quoi décider, pas de quoi lire encore');
+        self::assertSame(1, $this->inbox->read);
     }
 
     public function testThePassHappensAtTheTimeTheApplicationGives(): void
@@ -444,6 +449,190 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame(InitiativeOutcome::Kept, $waker->wake('veille', 'anne', $moment, now: $at->modify('+1 day'))?->outcome, 'un autre jour, un autre mot');
         self::assertSame(1, $waker->left('anne', 'lieu-travail', $at->modify('+1 day +1 hour')));
         self::assertSame('2026-12-21 15:00', $this->kept->since('anne', $at)[0]->rungAt?->format('Y-m-d H:i'));
+    }
+
+    public function testTheMessageGivesTheSummaryFirstThenTheInstantAndWhatWokeTheAssistantLast(): void
+    {
+        $wake = self::wake();
+        $wake->lines = ['Le dossier 14 attend la relance du client.', 'Un mail de la mairie est arrivé.'];
+        $nothing = self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.']);
+        $this->waker($wake, [self::triage(true, 'Le mail de la mairie.'), $nothing])->run();
+        $message = "Le dossier 14 attend la relance du client.\nUn mail de la mairie est arrivé.\n\nNous sommes le vendredi 2026-12-18, il est 10:00.\nTu te réveilles parce que rien ne t'a réveillé depuis longtemps.\nGestes permis : say, ask, keep, nothing.";
+
+        self::assertSame($message, $this->read(0)[1], 'le résumé d\'abord, ce qui change à chaque passage ensuite');
+        self::assertSame($message."\n\n".TwoStageWaker::LEAD.'Le mail de la mairie.', $this->read(1)[1], 'ce que la première lecture a vu vient en dernier');
+
+        $wake->direct = 'le compte rendu du matin est prêt';
+        $this->clock->modify('+30 minutes');
+        $this->waker($wake, [$nothing])->run();
+        [$rule, $direct] = $this->read(0);
+
+        self::assertStringEndsWith("il est 10:30.\nTu te réveilles parce que rien ne t'a réveillé depuis longtemps.\nGestes permis : say, ask, keep, nothing.", $direct, 'sans premier tri, rien ne suit');
+        self::assertStringNotContainsString(TwoStageWaker::LEAD_RULE, $rule);
+    }
+
+    public function testAReflectionWithoutAnyReadingToolIsOnlyToldToDecide(): void
+    {
+        $offered = fn (): array => array_column(array_column($this->client->getCalls()[1]['options']['tools'] ?? [], 'function'), 'name');
+        $script = static fn (): array => [self::triage(true, 'Un mail.'), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])];
+
+        $this->waker(self::wake(rules: new WakeRules(reads: 0)), $script())->run();
+        $rule = $this->read(1)[0];
+
+        self::assertStringContainsString("\n\n".TwoStageWaker::DECIDE_RULE."\n".TwoStageWaker::GESTURE_RULES['say'], $rule);
+        self::assertStringNotContainsString('outils de lecture', $rule, 'rien ne lui parle d\'outils qu\'elle n\'a pas');
+        self::assertSame(['decide'], $offered());
+
+        $this->clock->modify('+30 minutes');
+        $this->waker(self::wake(rules: new WakeRules(reads: 2)), $script())->run();
+        $rule = $this->read(1)[0];
+
+        self::assertStringContainsString("\n\n".\sprintf(TwoStageWaker::THINK_RULE, 2)."\n".TwoStageWaker::GESTURE_RULES['say'], $rule);
+        self::assertStringNotContainsString(TwoStageWaker::DECIDE_RULE, $rule);
+        self::assertSame(['read_inbox', 'decide'], $offered());
+    }
+
+    public function testTheTriageKeepsNothingInTheCacheOfTheProviderAndAReflectionOnlyWhenItReads(): void
+    {
+        $claude = ['models' => ['m' => ['model' => 'claude-haiku-5-5', 'platform' => 'mock', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]]];
+        $nothing = self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.']);
+        $kept = fn (): array => array_map(static fn (array $call): mixed => $call['options']['cache_control'] ?? null, $this->client->getCalls());
+
+        $this->waker(self::wake(), [self::triage(true, 'Un mail.'), new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]), $nothing], $claude)->run();
+
+        self::assertSame([null, ['type' => 'ephemeral'], ['type' => 'ephemeral']], $kept(), 'le tri ne repart pas : il ne garde rien ; chaque appel de la réflexion garde son début pour le suivant');
+
+        foreach ($this->client->getCalls() as $call) {
+            self::assertArrayNotHasKey(Gateway::CACHED, $call['options'], 'l\'option ne part jamais chez le fournisseur');
+        }
+
+        $this->clock->modify('+30 minutes');
+        $this->waker(self::wake(rules: new WakeRules(reads: 0)), [self::triage(true, 'Un mail.'), $nothing], $claude)->run();
+
+        self::assertSame([null, null], $kept(), 'une réflexion qui ne lit rien décide en un appel : elle ne garde rien non plus');
+    }
+
+    public function testAWordSaidRingsUnlessTheReflectionSaysItNeedNot(): void
+    {
+        $wake = self::wake(rules: new WakeRules(words: 9));
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Un.'), self::decide(['gesture' => 'say', 'text' => 'Ton train part dans dix minutes.', 'why' => 'Elle le raterait.', 'ring' => true]),
+            self::triage(true, 'Deux.'), self::decide(['gesture' => 'say', 'text' => 'Le colis est arrivé.', 'why' => 'Rien ne presse.', 'ring' => false]),
+            self::triage(true, 'Trois.'), self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']),
+            self::triage(true, 'Quatre.'), self::decide(['gesture' => 'say', 'text' => 'Le badge est à rendre.', 'why' => 'À rendre.', 'ring' => 'non']),
+            self::triage(true, 'Cinq.'), self::decide(['gesture' => 'ask', 'text' => 'Le dossier 14 est-il à toi ?', 'why' => 'Je ne sais pas.', 'ring' => false]),
+        ]);
+
+        foreach (range(1, 5) as $ignored) {
+            $waker->run();
+            $this->clock->modify('+30 minutes');
+        }
+
+        self::assertSame([true, false, true, true, true], array_map(static fn (array $delivery): bool => $delivery['word']->ring, $wake->delivered), 'seul un mot dit, que la réflexion dit de ne pas faire sonner, ne sonne pas');
+        self::assertSame(['type' => 'boolean'], array_intersect_key($this->decideSchema()['properties']['ring'] ?? [], ['type' => true]));
+        self::assertNotContains('ring', $this->decideSchema()['required'], 'sans réponse, le mot sonne');
+        self::assertStringContainsString('« ring »', TwoStageWaker::GESTURE_RULES['say']);
+
+        $wake = self::wake();
+        $wake->gestures = [WakeGesture::Ask, WakeGesture::Keep];
+        $this->waker($wake, [self::triage(true, 'Un.'), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])])->run(force: true);
+
+        self::assertArrayNotHasKey('ring', $this->decideSchema()['properties'], 'sans mot à dire, rien à faire sonner');
+    }
+
+    public function testABoundTheApplicationSetsToNullHoldsNothingAndTheOthersStillHold(): void
+    {
+        $say = static fn (int $rank): array => [self::triage(true, 'Un mot.'), self::decide(['gesture' => 'say', 'text' => 'Mot '.$rank.'.', 'why' => 'À dire.'])];
+        $keep = static fn (int $rank): array => [self::triage(true, 'Un mot.'), self::decide(['gesture' => 'keep', 'text' => 'Mot gardé '.$rank.'.', 'why' => 'À garder.', 'leaving' => 'Travail'])];
+        $outcomes = function (WakeRules $rules) use ($say, $keep): array {
+            $this->journal = new InMemoryInitiatives();
+            $this->kept = new InMemoryKeptWords();
+            $waker = $this->waker(self::wake(rules: $rules), [...$say(1), ...$say(2), ...$say(3), ...$say(4), ...$keep(1), ...$keep(2), ...$keep(3)]);
+            $seen = [];
+
+            foreach (range(1, 7) as $ignored) {
+                $seen[] = ($waker->run()[0] ?? null)?->outcome->value;
+                $this->clock->modify('+1 minute');
+            }
+
+            return $seen;
+        };
+
+        self::assertSame(['spoke', 'spoke', 'spoke', 'spoke', 'kept', 'kept', 'kept'], $outcomes(new WakeRules(gap: null, words: null, waiting: null)), 'sept regards à une minute d\'écart, quatre mots dits, trois qui attendent');
+        self::assertSame(['spoke', null, null, null, null, null, null], $outcomes(new WakeRules(words: null, waiting: null)), 'l\'écart tient toujours quand il est dit');
+        self::assertSame(['spoke', 'spoke', 'spoke', 'held', 'held', 'held', 'held'], $outcomes(new WakeRules(gap: null, waiting: null)), 'les mots du jour aussi');
+        self::assertSame(['spoke', 'spoke', 'spoke', 'spoke', 'kept', 'kept', 'held'], $outcomes(new WakeRules(gap: null, words: null)), 'et les mots qui attendent');
+        self::assertSame([20, 3, 2], [(new WakeRules())->gap, (new WakeRules())->words, (new WakeRules())->waiting], 'les réglages de départ ne changent pas');
+
+        $this->expectException(\InvalidArgumentException::class);
+        new WakeRules(waiting: -1);
+    }
+
+    public function testAWordKeptForAnotherDayRingsInsideThatDayAndWaitsUntilItsEnd(): void
+    {
+        $wake = self::wake(rules: new WakeRules(words: 9, waiting: 9));
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Un.'), self::decide(['gesture' => 'keep', 'text' => 'Le contrôle technique est à 9 h 30.', 'why' => 'Demain matin.', 'at' => '2026-12-19 09:00']),
+            self::triage(true, 'Deux.'), self::decide(['gesture' => 'keep', 'text' => 'Rappelle la mairie.', 'why' => 'Lundi.', 'at' => '2026-12-21T08:15']),
+            self::triage(true, 'Trois.'), self::decide(['gesture' => 'keep', 'text' => 'Un mot pour demain soir.', 'why' => 'Elle dormira.', 'at' => '2026-12-19 23:30']),
+            self::triage(true, 'Quatre.'), self::decide(['gesture' => 'keep', 'text' => 'Un mot pour demain à l\'aube.', 'why' => 'Elle dormira.', 'at' => '2026-12-19 05:00']),
+            self::triage(true, 'Cinq.'), self::decide(['gesture' => 'keep', 'text' => 'Un mot pour hier.', 'why' => 'Trop tard.', 'at' => '2026-12-17 09:00']),
+            self::triage(true, 'Six.'), self::decide(['gesture' => 'keep', 'text' => 'Un mot pour ce matin.', 'why' => 'Trop tard.', 'at' => '09:00']),
+            self::triage(true, 'Sept.'), self::decide(['gesture' => 'keep', 'text' => 'Un mot pour un jour qui n\'existe pas.', 'why' => 'Mal écrit.', 'at' => '2026-02-30 09:00']),
+        ]);
+
+        foreach (range(0, 6) as $index) {
+            $passes[$index] = $waker->run()[0];
+            $this->clock->modify('+30 minutes');
+        }
+
+        self::assertSame(['kept', 'kept', 'held', 'held', 'held', 'held', 'held'], array_map(static fn (Initiative $pass): string => $pass->outcome->value, $passes));
+        self::assertSame([
+            TwoStageWaker::HELD.'2026-12-19 23:30 n\'est pas dans sa journée ; Elle dormira.',
+            TwoStageWaker::HELD.'2026-12-19 05:00 n\'est pas dans sa journée ; Elle dormira.',
+            TwoStageWaker::HELD.'2026-12-17 09:00 est déjà passé ; Trop tard.',
+            TwoStageWaker::HELD.'09:00 est déjà passé ; Trop tard.',
+            TwoStageWaker::HELD.'l\'heure « 2026-02-30 09:00 » ne se lit pas (HH:MM, ou AAAA-MM-JJ HH:MM) ; Mal écrit.',
+        ], array_map(static fn (Initiative $pass): ?string => $pass->reason, \array_slice($passes, 2)));
+        self::assertSame(
+            [['2026-12-19 09:00', '2026-12-19 22:00'], ['2026-12-21 08:15', '2026-12-21 22:00']],
+            array_map(static fn (KeptWord $word): array => [$word->ringAt?->format('Y-m-d H:i'), $word->until->format('Y-m-d H:i')], $this->kept->waiting('anne')),
+            'chacun attend jusqu\'à la fin de sa journée à lui',
+        );
+
+        $this->clock->modify('2026-12-18 22:30:00');
+        self::assertSame(0, $waker->ring());
+        self::assertCount(2, $this->kept->waiting('anne'), 'la fin de la journée où il a été gardé ne le fait pas tomber');
+
+        $this->clock->modify('2026-12-19 09:00:00');
+        self::assertSame(1, $waker->ring());
+        self::assertSame(['Le contrôle technique est à 9 h 30.'], $wake->rungLast());
+
+        $this->clock->modify('2026-12-21 22:00:00');
+        self::assertSame(0, $waker->ring());
+        self::assertSame(TwoStageWaker::DAY_OVER, $this->kept->since('anne', new \DateTimeImmutable('2026-12-18 00:00:00', new \DateTimeZone('UTC')))[0]->fell, 'sa journée finie sans qu\'il ait sonné, il tombe');
+    }
+
+    public function testAnEarlyPassAtNightKeepsAWordForLaterInTheDayThatBegins(): void
+    {
+        $this->clock->modify('2026-12-18 06:00:00');
+        $wake = self::wake();
+        $wake->due = new WakeMoment('before_waking', 'elle se réveille bientôt', early: true);
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Un.'), self::decide(['gesture' => 'keep', 'text' => 'Le rendez-vous est à 15 h 30.', 'why' => 'Cet après-midi.', 'at' => '15:00']),
+            self::triage(true, 'Deux.'), self::decide(['gesture' => 'keep', 'text' => 'Un mot avant le lever.', 'why' => 'Trop tôt.', 'at' => '06:30']),
+        ]);
+
+        $kept = $waker->run()[0];
+        $this->clock->modify('+10 minutes');
+        $held = $waker->run()[0];
+
+        self::assertSame(InitiativeOutcome::Kept, $kept->outcome, 'elle dort encore, mais quinze heures est dans sa journée');
+        self::assertSame(TwoStageWaker::HELD.'06:30 n\'est pas dans sa journée ; Trop tôt.', $held->reason);
+        self::assertSame(
+            [['2026-12-18 15:00', '2026-12-18 22:00']],
+            array_map(static fn (KeptWord $word): array => [$word->ringAt?->format('Y-m-d H:i'), $word->until->format('Y-m-d H:i')], $this->kept->waiting('anne')),
+        );
     }
 
     /**
@@ -601,7 +790,7 @@ final class TwoStageWakerTest extends TestCase
         }
 
         self::assertSame([InitiativeOutcome::Kept, InitiativeOutcome::Kept, InitiativeOutcome::Kept, InitiativeOutcome::Held, InitiativeOutcome::Held], array_map(static fn (Initiative $pass): InitiativeOutcome => $pass->outcome, $passes));
-        self::assertSame(TwoStageWaker::HELD.'23:30 n\'est pas plus tard dans sa journée ; Trop tard.', $passes[3]->reason);
+        self::assertSame(TwoStageWaker::HELD.'23:30 n\'est pas dans sa journée ; Trop tard.', $passes[3]->reason);
         self::assertSame(TwoStageWaker::HELD.'aucun de ses lieux ne s\'appelle « Plage » ; Un lieu inconnu.', $passes[4]->reason);
         self::assertSame([], $wake->delivered, 'un mot gardé ne s\'écrit nulle part avant de sonner');
         self::assertCount(3, $this->kept->waiting('anne'));
@@ -831,7 +1020,6 @@ final class TwoStageWakerTest extends TestCase
         return new TwoStageWaker(
             $gateway,
             $ceilings,
-            $this->settings,
             new Toolbox([$this->inbox, $this->lookUp]),
             new PermissionToolAccess(),
             new RunScope(),
@@ -860,9 +1048,12 @@ final class TwoStageWakerTest extends TestCase
         return $wake;
     }
 
-    private static function triage(bool $worth, string $why, bool $urgent = false): TextResult
+    /**
+     * @param bool|null $urgent une urgence que le modèle dirait sans que le tri la lui demande
+     */
+    private static function triage(bool $worth, string $why, ?bool $urgent = null): TextResult
     {
-        return new TextResult(json_encode(['worth' => $worth, 'why' => $why, 'urgent' => $urgent], \JSON_UNESCAPED_UNICODE) ?: '');
+        return new TextResult(json_encode(['why' => $why, 'worth' => $worth] + (null === $urgent ? [] : ['urgent' => $urgent]), \JSON_UNESCAPED_UNICODE) ?: '');
     }
 
     /**
@@ -888,6 +1079,35 @@ final class TwoStageWakerTest extends TestCase
     private static function sent(MockModelClient $client, int $index): string
     {
         return json_encode($client->getCalls()[$index] ?? null, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES) ?: '';
+    }
+
+    /**
+     * Ce que le modèle a lu à cet appel : sa consigne, puis le message qui lui présente la situation.
+     *
+     * @return array{string, string}
+     */
+    private function read(int $index): array
+    {
+        $payload = $this->client->getCalls()[$index]['payload'] ?? null;
+        $messages = \is_array($payload) && \is_array($payload['messages'] ?? null) ? $payload['messages'] : [];
+        $texts = [];
+
+        foreach ([0, 1] as $rank) {
+            $content = \is_array($messages[$rank] ?? null) ? ($messages[$rank]['content'] ?? null) : null;
+            self::assertIsString($content);
+            $texts[] = $content;
+        }
+
+        return [$texts[0], $texts[1]];
+    }
+
+    /**
+     * Une dépense déjà faite aujourd'hui pour les réveils d'une personne.
+     */
+    private function spent(float $cost, string $account): void
+    {
+        $micros = (int) round($cost * 1_000_000);
+        $this->log->record(new CallRecord(Uuid::v7()->toRfc4122(), 'watch', Role::Strong, 'm', null, $this->clock->now(), 10, Outcome::Answered, 1, 0, 0, 1, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, null, TwoStageWake::TRIAGE));
     }
 
     /**

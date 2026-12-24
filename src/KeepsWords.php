@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Un réveil à deux étages qui garde des mots pour plus tard : à une heure de la journée, ou au
- * départ d'un lieu. Un mot gardé sonne une seule fois, seul, sans que l'assistant se réveille, et
- * tombe à la fin de la journée, quand ce dont il parle n'en a plus besoin, ou quand la personne
- * part la nuit.
+ * Un réveil à deux étages qui garde des mots pour plus tard : à une heure, ce jour-là ou un autre,
+ * ou au départ d'un lieu. Un mot gardé sonne une seule fois, seul, sans que l'assistant se réveille,
+ * et tombe à la fin de la journée où il devait sonner, quand ce dont il parle n'en a plus besoin, ou
+ * quand la personne part la nuit.
  *
  * Facultatif : le réveil l'implémente en plus de {@see TwoStageWake}. Sans lui, la réflexion ne
  * peut pas garder de mot. L'application signale les départs ({@see Agent\Wake\TwoStageWaker::left()}).
