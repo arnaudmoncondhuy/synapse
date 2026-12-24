@@ -79,7 +79,10 @@ interface TwoStageWake
     /**
      * Remet ce que l'assistant dit ou demande : l'écrit dans la discussion, le fait sonner à
      * `$word->ringAt`. Rend nul quand c'est fait, ou la raison pour laquelle l'application le
-     * retient (une question attend déjà sa réponse) : le passage s'inscrit alors comme retenu.
+     * retient (une question attend déjà sa réponse). Cette raison revient à la réflexion, qui décide
+     * une seconde fois : un autre mot peut être remis dans le même passage, sous la même initiative
+     * (`$initiative->id`), et un refus ne doit donc rien avoir écrit. Retenu deux fois, ou sans
+     * seconde décision possible, le passage s'inscrit comme retenu.
      */
     public function deliver(string $account, WakeWord $word, Initiative $initiative): ?string;
 

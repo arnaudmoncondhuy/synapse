@@ -20,7 +20,7 @@ use ArnaudMoncondhuy\Synapse\WakeWord;
 
 /**
  * Un réveil à deux étages d'essai, réglé par ses propriétés : ce qu'il regarde, ce qu'il permet, sa
- * journée, ses mains et ses lieux ; il garde ce qu'il remet et ce qui sonne.
+ * journée, ses mains et ses lieux ; il garde ce qu'il remet, ce qu'il retient et ce qui sonne.
  */
 final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
 {
@@ -41,7 +41,11 @@ final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
 
     public ?WakeMoment $due = null;
 
+    /** Pourquoi il retient tout ce qu'on lui remet ; nul : il ne retient rien. */
     public ?string $refusing = null;
+
+    /** @var list<string|null> ce que répondent ses prochaines remises, dans l'ordre, avant `refusing` : une raison retient le mot, nul le laisse partir */
+    public array $refusals = [];
 
     public bool $night = false;
 
@@ -56,6 +60,9 @@ final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
 
     /** @var list<array{account: string, word: WakeWord, initiative: Initiative}> */
     public array $delivered = [];
+
+    /** @var list<array{account: string, word: WakeWord, initiative: Initiative}> ce qu'il a retenu */
+    public array $refused = [];
 
     /** @var list<array{account: string, words: list<string>}> */
     public array $rung = [];
@@ -123,8 +130,12 @@ final class TestTwoStageWake implements TwoStageWake, LendsHands, KeepsWords
 
     public function deliver(string $account, WakeWord $word, Initiative $initiative): ?string
     {
-        if (null !== $this->refusing) {
-            return $this->refusing;
+        $refusal = [] === $this->refusals ? $this->refusing : array_shift($this->refusals);
+
+        if (null !== $refusal) {
+            $this->refused[] = ['account' => $account, 'word' => $word, 'initiative' => $initiative];
+
+            return $refusal;
         }
 
         $this->delivered[] = ['account' => $account, 'word' => $word, 'initiative' => $initiative];

@@ -66,7 +66,8 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * Les réveils à deux étages : le premier tri léger, la réflexion bornée et son geste, les gardes du
- * code, le plafond de chaque personne, les mots gardés et les mains prêtées.
+ * code, le plafond de chaque personne, les mots gardés, les mains prêtées, et le mot que
+ * l'application retient, qui revient à la réflexion.
  */
 final class TwoStageWakerTest extends TestCase
 {
@@ -686,6 +687,7 @@ final class TwoStageWakerTest extends TestCase
         $waker = $this->waker($wake, [
             self::triage(true, 'Un.'), self::decide(['gesture' => 'say', 'text' => 'Pense au dossier 14.', 'why' => 'Le dossier.']),
             self::triage(true, 'Deux.'), self::decide(['gesture' => 'ask', 'text' => 'Le dossier 14 est-il à toi ?', 'why' => 'Je ne sais pas.', 'choices' => ['Oui', 'Non', ' ']]),
+            self::decide(['gesture' => 'ask', 'text' => 'Le dossier 14 est-il bien à toi ?', 'why' => 'Je ne sais toujours pas.', 'choices' => ['Oui', 'Non']]),
         ]);
 
         $waker->run();
@@ -697,8 +699,196 @@ final class TwoStageWakerTest extends TestCase
         $held = $waker->run()[0];
 
         self::assertSame(InitiativeOutcome::Held, $held->outcome);
-        self::assertSame(TwoStageWaker::HELD.'une question attend déjà sa réponse ; Je ne sais pas.', $held->reason);
+        self::assertSame(TwoStageWaker::HELD.'une question attend déjà sa réponse ; une question attend déjà sa réponse ; Je ne sais toujours pas.', $held->reason, 'retenue, elle revient à la réflexion ; retenue de nouveau, le passage l\'est');
         self::assertSame(WakeGesture::Ask, $held->gesture);
+        self::assertSame(['Le dossier 14 est-il à toi ?', 'Le dossier 14 est-il bien à toi ?'], array_map(static fn (array $refused): string => $refused['word']->text, $wake->refused));
+        self::assertCount(1, $wake->delivered, 'aucune des deux questions n\'est posée');
+    }
+
+    public function testAWordTheApplicationHoldsGoesBackToTheReflectionWithItsReasonAndItsSecondWordLeaves(): void
+    {
+        $wake = self::wake();
+        $wake->refusals = ['ce sujet est déjà dit aujourd\'hui'];
+        $first = self::decide(['gesture' => 'say', 'about' => ['note-7'], 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']);
+        $first->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 20000, completionTokens: 0));
+        $second = self::decide(['gesture' => 'say', 'about' => ['note-9'], 'text' => 'Le badge est à rendre ce soir.', 'why' => 'Il reste le badge.', 'ring' => false]);
+        $second->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 21000, completionTokens: 100));
+
+        $pass = $this->waker($wake, [self::triage(true, 'Deux choses.'), $first, $second])->run()[0];
+
+        self::assertSame(InitiativeOutcome::Spoke, $pass->outcome);
+        self::assertSame('Le badge est à rendre ce soir.', $pass->said);
+        self::assertSame(\sprintf(TwoStageWaker::FIRST_HELD, 'ce sujet est déjà dit aujourd\'hui').' ; Il reste le badge.', $pass->reason, 'le journal dit d\'abord ce qui a été retenu');
+        self::assertSame(WakeGesture::Say, $pass->gesture);
+        self::assertSame([$pass], $this->journal->since('anne', $this->clock->now()->setTime(0, 0)), 'le passage ne s\'écrit qu\'une fois, pour son issue');
+
+        self::assertSame(['Le dossier 14 attend.'], array_map(static fn (array $refused): string => $refused['word']->text, $wake->refused));
+        self::assertSame(['Le badge est à rendre ce soir.'], array_map(static fn (array $delivery): string => $delivery['word']->text, $wake->delivered));
+        self::assertSame($pass, $wake->delivered[0]['initiative']);
+        self::assertSame($pass->id, $wake->refused[0]['initiative']->id, 'les deux remises portent la même initiative');
+        self::assertSame([['note-9'], false, 'Il reste le badge.'], [$wake->delivered[0]['word']->about, $wake->delivered[0]['word']->ring, $wake->delivered[0]['word']->why], 'le second mot part tel que la réflexion l\'a décidé');
+
+        self::assertCount(3, $this->client->getCalls(), 'le tri, la décision, puis la seconde décision');
+        self::assertSame([self::decided($first) => \sprintf(TwoStageWaker::WORD_HELD, 'ce sujet est déjà dit aujourd\'hui')], $this->toolResults(2), 'le refus revient en résultat de « decide », avec la raison');
+        self::assertSame(serialize($this->client->getCalls()[1]['options']['tools'] ?? null), serialize($this->client->getCalls()[2]['options']['tools'] ?? null), 'derrière les mêmes outils');
+
+        self::assertSame([[TwoStageWake::TRIAGE, 0], [TwoStageWake::THINKING, 20000], [TwoStageWake::THINKING, 21000]], array_map(static fn (CallRecord $record): array => [$record->stage, $record->inputTokens], $this->log->records()));
+        self::assertSame([$pass->run], array_values(array_unique(array_map(static fn (CallRecord $record): ?string => $record->run, $this->log->records()))), 'la seconde décision se compte dans le même passage');
+        self::assertSame(42000, $this->log->spentInRun((string) $pass->run, Currency::Usd)->micros, '0,02 puis 0,022');
+    }
+
+    public function testAReflectionToldItsWordWasHeldMayDecideToSayNothing(): void
+    {
+        $say = self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']);
+        $passes = function (ResultInterface $second) use ($say): Initiative {
+            $this->journal = new InMemoryInitiatives();
+            $wake = self::wake();
+            $wake->refusals = ['ce sujet est déjà dit'];
+            $pass = $this->waker($wake, [self::triage(true, 'Un dossier.'), $say, $second])->run()[0];
+
+            self::assertSame([], $wake->delivered, 'aucun mot ne part');
+            self::assertCount(1, $wake->refused);
+            self::assertCount(3, $this->client->getCalls());
+            self::assertSame([$pass], $this->journal->since('anne', $this->clock->now()->setTime(0, 0)));
+
+            return $pass;
+        };
+        $first = \sprintf(TwoStageWaker::FIRST_HELD, 'ce sujet est déjà dit');
+
+        $silent = $passes(self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien d\'autre à dire.']));
+        self::assertSame(InitiativeOutcome::Silent, $silent->outcome);
+        self::assertNull($silent->said);
+        self::assertSame($first.' ; Rien d\'autre à dire.', $silent->reason, 'la raison garde le premier refus');
+        self::assertSame(WakeGesture::Nothing, $silent->gesture);
+
+        self::assertSame($first, $passes(self::decide(['gesture' => 'nothing', 'text' => '', 'why' => '']))->reason, 'même quand elle ne dit pas pourquoi');
+        self::assertSame($first.' ; Rien de plus.', $passes(new TextResult('{"gesture": "nothing", "text": "", "why": "Rien de plus."}'))->reason, 'sans « decide », sa réponse se lit comme à la première décision');
+        self::assertSame($first.' ; '.TwoStageWaker::UNDECIDED, $passes(new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]))->reason, 'un autre outil ne s\'ouvre plus');
+        self::assertSame(0, $this->inbox->read);
+    }
+
+    public function testASecondWordHeldInItsTurnIsHeldWithBothReasonsAndNothingGoesBackAgain(): void
+    {
+        $wake = self::wake();
+        $wake->refusals = ['ce sujet est déjà dit', 'celui-là est fait'];
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Deux choses.'),
+            self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']),
+            self::decide(['gesture' => 'say', 'text' => 'Le badge est à rendre.', 'why' => 'Il reste le badge.']),
+            self::decide(['gesture' => 'say', 'text' => 'Le colis est arrivé.', 'why' => 'Il reste le colis.']),
+        ]);
+
+        $pass = $waker->run()[0];
+
+        self::assertSame(InitiativeOutcome::Held, $pass->outcome);
+        self::assertNull($pass->said);
+        self::assertSame(TwoStageWaker::HELD.'ce sujet est déjà dit ; celui-là est fait ; Il reste le badge.', $pass->reason, 'les deux raisons, la première d\'abord');
+        self::assertSame(WakeGesture::Say, $pass->gesture);
+        self::assertSame([$pass], $this->journal->since('anne', $this->clock->now()->setTime(0, 0)), 'une seule ligne au journal');
+        self::assertCount(3, $this->client->getCalls(), 'une seule seconde décision : le second refus ne repart pas au modèle');
+        self::assertSame(['Le dossier 14 attend.', 'Le badge est à rendre.'], array_map(static fn (array $refused): string => $refused['word']->text, $wake->refused));
+        self::assertSame([], $wake->delivered);
+    }
+
+    public function testASecondDecisionThatFailsLeavesThePassHeldAsItWas(): void
+    {
+        $wake = self::wake();
+        $wake->refusing = 'ce sujet est déjà dit';
+        $waker = $this->waker($wake, [self::triage(true, 'Un dossier.'), self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']), static fn (): never => throw new \RuntimeException('panne')]);
+
+        $pass = $waker->run()[0];
+
+        self::assertSame(InitiativeOutcome::Held, $pass->outcome);
+        self::assertSame(TwoStageWaker::HELD.'ce sujet est déjà dit ; Il traîne.', $pass->reason);
+        self::assertSame([$pass], $this->journal->since('anne', $this->clock->now()->setTime(0, 0)));
+        self::assertCount(3, $this->client->getCalls(), 'la seconde décision est bien partie');
+    }
+
+    public function testAWordHeldWithoutEnoughLeftForOneMoreCallIsHeldAtOnce(): void
+    {
+        $passes = function (string $account, float $ceiling): Initiative {
+            $say = self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']);
+            $say->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 30000, completionTokens: 0));
+            $wake = self::wake([$account]);
+            $wake->refusing = 'ce sujet est déjà dit';
+
+            return $this->waker($wake, [self::triage(true, 'Un dossier.'), $say, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien d\'autre.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => $ceiling]]]])->run()[0];
+        };
+
+        $held = $passes('anne', 0.09);
+
+        self::assertSame(InitiativeOutcome::Held, $held->outcome);
+        self::assertSame(TwoStageWaker::HELD.'ce sujet est déjà dit ; Il traîne.', $held->reason, 'comme sans seconde décision');
+        self::assertCount(2, $this->client->getCalls(), 'après 0,03 dépensés, un appel de plus (0,07) ne tient plus sous 0,09 : il ne part pas');
+        self::assertSame([Outcome::Answered, Outcome::Answered], array_map(static fn (CallRecord $record): Outcome => $record->outcome, $this->log->records()), 'et rien n\'est demandé à la porte, qui l\'aurait refusé');
+
+        $silent = $passes('bruno', 0.11);
+
+        self::assertSame(InitiativeOutcome::Silent, $silent->outcome, 'sous 0,11, il part');
+        self::assertCount(3, $this->client->getCalls());
+    }
+
+    public function testAQuestionTheApplicationHoldsGoesBackToTheReflectionToo(): void
+    {
+        $wake = self::wake();
+        $wake->refusals = ['une question attend déjà sa réponse'];
+        $ask = self::decide(['gesture' => 'ask', 'text' => 'Le dossier 14 est-il à toi ?', 'why' => 'Je ne sais pas.', 'choices' => ['Oui', 'Non']]);
+        $waker = $this->waker($wake, [self::triage(true, 'Un dossier.'), $ask, self::decide(['gesture' => 'say', 'text' => 'Le client du dossier 14 attend une relance.', 'why' => 'Autant le dire.'])]);
+
+        $pass = $waker->run()[0];
+
+        self::assertSame(InitiativeOutcome::Spoke, $pass->outcome);
+        self::assertSame('Le client du dossier 14 attend une relance.', $pass->said);
+        self::assertSame(\sprintf(TwoStageWaker::FIRST_HELD, 'une question attend déjà sa réponse').' ; Autant le dire.', $pass->reason);
+        self::assertSame(WakeGesture::Say, $pass->gesture, 'le journal garde le geste de la seconde décision');
+        self::assertSame([WakeGesture::Ask, WakeGesture::Say], [$wake->refused[0]['word']->gesture, $wake->delivered[0]['word']->gesture]);
+        self::assertSame([self::decided($ask) => \sprintf(TwoStageWaker::WORD_HELD, 'une question attend déjà sa réponse')], $this->toolResults(2));
+    }
+
+    public function testTheConversationThatGoesBackGivesAResultToEveryToolCalledWithTheDecision(): void
+    {
+        $wake = self::wake();
+        $wake->hands = [$hand = new TestHand()];
+        $wake->refusals = ['ce sujet est déjà dit'];
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Une note et un dossier.'),
+            new ToolCallResult([new ToolCall('c-note', 'write_note', ['text' => 'un']), new ToolCall('c-lit', 'read_inbox', []), new ToolCall('c-dit', 'decide', ['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.'])]),
+            new ToolCallResult([new ToolCall('c-note-2', 'write_note', ['text' => 'deux']), new ToolCall('c-fin', 'decide', ['gesture' => 'nothing', 'text' => '', 'why' => 'Rien d\'autre.'])]),
+        ]);
+
+        $pass = $waker->run()[0];
+        $payload = $this->client->getCalls()[2]['payload'];
+        $messages = \is_array($payload) && \is_array($payload['messages'] ?? null) ? $payload['messages'] : [];
+        $turn = $messages[\count($messages) - 4] ?? null;
+
+        self::assertSame(['c-note', 'c-lit', 'c-dit'], array_column(\is_array($turn) && \is_array($turn['tool_calls'] ?? null) ? $turn['tool_calls'] : [], 'id'), 'le message de l\'assistant qui portait « decide », puis un résultat par appel');
+        self::assertSame([
+            'c-note' => 'C\'est noté.',
+            'c-lit' => TwoStageWaker::LAST_CALL,
+            'c-dit' => \sprintf(TwoStageWaker::WORD_HELD, 'ce sujet est déjà dit'),
+        ], $this->toolResults(2), 'la main garde ce qu\'elle a rendu, la lecture demandée avec la décision ne s\'est pas faite');
+        self::assertSame([1, 0], [$hand->made(), $this->inbox->read], 'au second tour, seul « decide » compte : la main ne refait rien');
+        self::assertSame(InitiativeOutcome::Spoke, $pass->outcome, 'ce que la main a fait se dit quand même');
+        self::assertSame('J\'ai noté « un ».', $pass->said);
+        self::assertSame(\sprintf(TwoStageWaker::FIRST_HELD, 'ce sujet est déjà dit').' ; '.TwoStageWaker::HANDS_TOLD, $pass->reason);
+    }
+
+    public function testWhatItsHandsDidIsNotTheWordOfTheReflectionAndHeldItDoesNotGoBack(): void
+    {
+        $wake = self::wake();
+        $wake->hands = [new TestHand()];
+        $wake->refusing = 'ce sujet est déjà dit';
+        $waker = $this->waker($wake, [
+            self::triage(true, 'Une note.'),
+            new ToolCallResult([new ToolCall('c-note', 'write_note', ['text' => 'un']), new ToolCall('c-fin', 'decide', ['gesture' => 'nothing', 'text' => '', 'why' => 'Rien à dire.'])]),
+            self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Toujours rien.']),
+        ]);
+
+        $pass = $waker->run()[0];
+
+        self::assertSame(InitiativeOutcome::Held, $pass->outcome);
+        self::assertSame(TwoStageWaker::HELD.'ce sujet est déjà dit ; '.TwoStageWaker::HANDS_TOLD, $pass->reason);
+        self::assertCount(2, $this->client->getCalls(), 'la réflexion avait décidé de ne rien dire : rien ne lui revient');
     }
 
     public function testTheReflectionNamesWhatItSpeaksOfBeforeItsWordsAndOnlyWhenItMaySpeak(): void
@@ -1074,6 +1264,33 @@ final class TwoStageWakerTest extends TestCase
         $offered = array_column($this->client->getCalls()[1]['options']['tools'] ?? [], 'function');
 
         return array_column($offered, 'parameters', 'name')['decide'];
+    }
+
+    /**
+     * L'identifiant de l'appel à « decide » que porte cette réponse.
+     */
+    private static function decided(ToolCallResult $result): string
+    {
+        return $result->getContent()[0]->getId();
+    }
+
+    /**
+     * Ce que chaque appel d'outil a rendu au modèle, dans la conversation de cet appel.
+     *
+     * @return array<string, string> le résultat, par identifiant d'appel d'outil
+     */
+    private function toolResults(int $index): array
+    {
+        $payload = $this->client->getCalls()[$index]['payload'] ?? null;
+        $results = [];
+
+        foreach (\is_array($payload) && \is_array($payload['messages'] ?? null) ? $payload['messages'] : [] as $message) {
+            if (\is_array($message) && 'tool' === ($message['role'] ?? null) && \is_string($message['tool_call_id'] ?? null) && \is_string($message['content'] ?? null)) {
+                $results[$message['tool_call_id']] = $message['content'];
+            }
+        }
+
+        return $results;
     }
 
     private static function sent(MockModelClient $client, int $index): string

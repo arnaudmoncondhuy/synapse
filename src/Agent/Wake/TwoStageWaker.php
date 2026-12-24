@@ -70,7 +70,8 @@ use Symfony\Component\Uid\Uuid;
  * premier tri léger la lit et dit, selon la question de l'application, si elle demande d'y
  * réfléchir maintenant ; seulement alors, la réflexion ouvre quelques
  * outils de lecture que la personne prête, se sert des mains que l'application prête, et décide
- * par l'outil « decide » : dire, demander, garder un mot pour plus tard, ou rien.
+ * par l'outil « decide » : dire, demander, garder un mot pour plus tard, ou rien. Un mot ou une
+ * question que l'application retient lui revient avec la raison, et elle décide une seconde fois.
  *
  * Le paquet borne chaque passage : la nuit, seul un moment qui passe tôt réveille ; chaque étage
  * s'estime avant son appel et s'arrête sous les plafonds ; l'écart entre deux regards, les mots
@@ -122,8 +123,14 @@ final readonly class TwoStageWaker
     /** Ce que dit le dernier résultat d'outil : il ne reste qu'à décider. */
     public const string LAST_CALL = 'Plus d\'outil : décide maintenant, avec « decide ».';
 
+    /** Ce que lit le modèle, en résultat de « decide », quand l'application retient son mot : la raison y entre telle quelle. */
+    public const string WORD_HELD = 'Ce mot n\'est pas parti : %s. Si tu as autre chose à dire, qui ne soit pas cela, décide de nouveau ; sinon décide « nothing ».';
+
     /** Ce qui précède la raison d'un passage que le code a retenu de parler. */
     public const string HELD = 'retenu par le code : ';
+
+    /** Ce par quoi commence la raison d'un passage qui a décidé une seconde fois, avec la raison du premier refus. */
+    public const string FIRST_HELD = 'un premier mot retenu (%s)';
 
     public const string CONTACT_REFUSED = 'un numéro, un courriel ou une adresse web : pas de son propre chef';
 
@@ -563,7 +570,20 @@ final readonly class TwoStageWaker
             return $this->failed($pass->initiative(InitiativeOutcome::Failed, reason: self::THINK_FAILED), $failure);
         }
 
-        return $this->decide($wake, $pass->made($thought->made), $day, $gestures, $thought->decision, $rules);
+        $pass = $pass->made($thought->made);
+        $again = $thought->again;
+
+        return $this->decide($wake, $pass, $day, $gestures, $thought->decision, $rules, null === $again ? null : function (string $refusal) use ($again, $wake, $pass, $day, $gestures, $rules): ?Initiative {
+            try {
+                $second = $again($refusal);
+            } catch (\Throwable $failure) {
+                $this->logger?->warning('La seconde décision d\'un réveil a échoué.', ['wake' => $pass->wake, 'account' => $pass->account, 'exception' => $failure]);
+
+                return null;
+            }
+
+            return null === $second ? null : $this->decide($wake, $pass->held($refusal), $day, $gestures, $second->decision, $rules);
+        });
     }
 
     /**
@@ -571,6 +591,10 @@ final readonly class TwoStageWaker
      * « decide ». Les outils offerts restent les mêmes du début à la fin : une réflexion ne repart
      * au modèle que derrière les outils qu'elle suivait. Quand il ne reste qu'à décider, le dernier
      * résultat d'outil le dit, et plus rien ne s'ouvre.
+     *
+     * Ce qu'elle rend sait décider une seconde fois, quand l'application retient son mot : le refus
+     * lui revient en résultat de « decide », après ce que chaque autre outil du même tour a rendu.
+     * Cet appel ne part que sous les plafonds, et seul « decide » compte dans sa réponse.
      *
      * @param list<WakeGesture> $gestures
      * @param list<WakeHand>    $hands
@@ -605,13 +629,14 @@ final readonly class TwoStageWaker
         $closed = 0 === $rules->reads;
         $left = self::CALLS_TO_DECIDE;
         $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling);
+        $ask = fn (MessageBag $messages, ?Money $estimate): ResultInterface => $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $ceiling, Gateway::ESTIMATE => $estimate, Gateway::CACHED => $rules->reads > 0], $context));
 
         for ($step = 0; !$closed || $left > 0; ++$step) {
             if ($closed) {
                 --$left;
             }
 
-            $result = $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $ceiling, Gateway::ESTIMATE => $estimate, Gateway::CACHED => $rules->reads > 0], $context));
+            $result = $ask($messages, $estimate);
             $usage = $result->getMetadata()->get('token_usage');
             $input = $usage instanceof TokenUsageInterface ? ($usage->getPromptTokens() ?? 0) : $input;
             $calls = self::toolCallsOf($result);
@@ -624,13 +649,35 @@ final readonly class TwoStageWaker
             }
 
             if (null !== $decided) {
-                foreach ($calls as $call) {
-                    if (isset($lent[$call->getName()])) {
-                        $this->lend($lent[$call->getName()][0], $call, $context, $outside, $used, $made, $rules, $now);
-                    }
+                $told = [];
+
+                foreach ($calls as $rank => $call) {
+                    $told[$rank] = isset($lent[$call->getName()]) ? $this->lend($lent[$call->getName()][0], $call, $context, $outside, $used, $made, $rules, $now) : self::LAST_CALL;
                 }
 
-                return new Thought($decided, $made);
+                return new Thought($decided, $made, function (string $refusal) use ($ask, $purpose, $context, $rules, $ceiling, $input, $account, $messages, $result, $calls, $told, $made): ?Thought {
+                    $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling, $input);
+
+                    if (!$this->ceilings->affords($purpose, $estimate, $account, TwoStageWake::THINKING)) {
+                        return null;
+                    }
+
+                    $messages = $messages->with(Message::ofAssistant($result));
+
+                    foreach ($calls as $rank => $call) {
+                        $messages = $messages->with(Message::ofToolCall($call, 'decide' === $call->getName() ? \sprintf(self::WORD_HELD, $refusal) : $told[$rank]));
+                    }
+
+                    $answer = $ask($messages, $estimate);
+
+                    foreach (self::toolCallsOf($answer) as $call) {
+                        if ('decide' === $call->getName()) {
+                            return new Thought($call->getArguments(), $made);
+                        }
+                    }
+
+                    return new Thought(self::jsonOf($answer), $made);
+                });
             }
 
             if ([] === $calls) {
@@ -735,10 +782,11 @@ final readonly class TwoStageWaker
     /**
      * Le geste choisi, tel que le code le laisse faire.
      *
-     * @param list<WakeGesture> $gestures
-     * @param array<mixed>|null $decision
+     * @param list<WakeGesture>                          $gestures
+     * @param array<mixed>|null                          $decision
+     * @param (\Closure(string): (Initiative|null))|null $again    ce que devient le passage quand l'application retient le mot de la réflexion, pour cette raison : l'issue de sa seconde décision, ou nul quand elle n'a pas pu la prendre
      */
-    private function decide(TwoStageWake $wake, PassDraft $pass, WakeDay $day, array $gestures, ?array $decision, WakeRules $rules): Initiative
+    private function decide(TwoStageWake $wake, PassDraft $pass, WakeDay $day, array $gestures, ?array $decision, WakeRules $rules, ?\Closure $again = null): Initiative
     {
         $gesture = \is_string($decision['gesture'] ?? null) ? WakeGesture::tryFrom($decision['gesture']) : null;
         $why = \is_string($decision['why'] ?? null) ? trim($decision['why']) : '';
@@ -749,11 +797,11 @@ final readonly class TwoStageWaker
         $account = $pass->account;
 
         if (null !== $gesture && $gesture->speaks() && null !== $text && !\in_array($gesture, $gestures, true)) {
-            return $this->add($pass->initiative(InitiativeOutcome::Held, reason: self::HELD.match ($gesture) {
+            return $this->add($pass->retained(match ($gesture) {
                 WakeGesture::Ask => 'plus de question permise',
                 WakeGesture::Keep => 'plus de mot à garder permis',
                 default => 'plus de mot permis',
-            }.('' === $why ? '' : ' ; '.$why)));
+            }, $why));
         }
 
         if (null === $gesture || !$gesture->speaks() || null === $text) {
@@ -763,36 +811,44 @@ final readonly class TwoStageWaker
                 return $this->add($pass->initiative(InitiativeOutcome::Silent, reason: '' === $why ? (null === $gesture ? self::UNDECIDED : null) : $why));
             }
 
-            [$gesture, $text, $why, $choices] = [WakeGesture::Say, mb_strimwidth($told, 0, $rules->textLength, '…'), self::HANDS_TOLD, []];
+            // Ce mot-là n'est pas celui de la réflexion : retenu, il ne lui revient pas.
+            [$gesture, $text, $why, $choices, $again] = [WakeGesture::Say, mb_strimwidth($told, 0, $rules->textLength, '…'), self::HANDS_TOLD, [], null];
         }
 
         if (PublicText::asksToContact(implode("\n", [$text, ...$choices])) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text))) {
-            return $this->add($pass->initiative(InitiativeOutcome::Held, reason: self::HELD.self::CONTACT_REFUSED));
+            return $this->add($pass->retained(self::CONTACT_REFUSED));
         }
 
         return match ($gesture) {
-            WakeGesture::Ask => $this->deliver($wake, $pass, new WakeWord(WakeGesture::Ask, $text, $why, $choices, about: $about), InitiativeOutcome::Asked),
+            WakeGesture::Ask => $this->deliver($wake, $pass, new WakeWord(WakeGesture::Ask, $text, $why, $choices, about: $about), InitiativeOutcome::Asked, $again),
             WakeGesture::Keep => $this->keep($wake, $pass, $day, $text, $why, $decision, $rules),
-            default => $this->say($wake, $pass, $day, $text, $why, $about, false !== ($decision['ring'] ?? null)),
+            default => $this->say($wake, $pass, $day, $text, $why, $about, false !== ($decision['ring'] ?? null), $again),
         };
     }
 
     /**
      * Un mot dit : la nuit ou avant le début de la journée, il attend ce début pour sonner.
      *
-     * @param list<string> $about
-     * @param bool         $ring  la réflexion veut que le téléphone sonne
+     * @param list<string>                               $about
+     * @param bool                                       $ring  la réflexion veut que le téléphone sonne
+     * @param (\Closure(string): (Initiative|null))|null $again ce que devient le passage quand l'application retient ce mot
      */
-    private function say(TwoStageWake $wake, PassDraft $pass, WakeDay $day, string $text, string $why, array $about, bool $ring): Initiative
+    private function say(TwoStageWake $wake, PassDraft $pass, WakeDay $day, string $text, string $why, array $about, bool $ring, ?\Closure $again = null): Initiative
     {
         $waits = ($pass->early || $day->night) && $day->start > $pass->at;
 
-        return $this->deliver($wake, $pass, new WakeWord(WakeGesture::Say, $text, $why, ringAt: $waits ? $day->start : null, about: $about, ring: $ring), InitiativeOutcome::Spoke);
+        return $this->deliver($wake, $pass, new WakeWord(WakeGesture::Say, $text, $why, ringAt: $waits ? $day->start : null, about: $about, ring: $ring), InitiativeOutcome::Spoke, $again);
     }
 
-    private function deliver(TwoStageWake $wake, PassDraft $pass, WakeWord $word, InitiativeOutcome $outcome): Initiative
+    /**
+     * Remet un mot à l'application. Quand elle le retient, la réflexion décide une seconde fois si
+     * elle le peut encore, et le passage prend l'issue de cette décision ; sinon il s'inscrit retenu.
+     *
+     * @param (\Closure(string): (Initiative|null))|null $again ce que devient le passage quand l'application retient ce mot
+     */
+    private function deliver(TwoStageWake $wake, PassDraft $pass, WakeWord $word, InitiativeOutcome $outcome, ?\Closure $again): Initiative
     {
-        $initiative = $pass->initiative($outcome, said: $word->text, reason: '' === $word->why ? null : $word->why);
+        $initiative = $pass->initiative($outcome, said: $word->text, reason: $word->why);
 
         try {
             $refusal = $wake->deliver($pass->account, $word, $initiative);
@@ -800,11 +856,11 @@ final readonly class TwoStageWaker
             return $this->failed($pass->initiative(InitiativeOutcome::Failed, reason: self::NOT_DELIVERED), $failure);
         }
 
-        if (null !== $refusal) {
-            return $this->add($pass->initiative(InitiativeOutcome::Held, reason: self::HELD.$refusal.('' === $word->why ? '' : ' ; '.$word->why)));
+        if (null === $refusal) {
+            return $this->add($initiative);
         }
 
-        return $this->add($initiative);
+        return (null === $again ? null : $again($refusal)) ?? $this->add($pass->retained($refusal, $word->why));
     }
 
     /**
@@ -818,7 +874,7 @@ final readonly class TwoStageWaker
         $refusal = $this->keptRefusal($wake, $pass, $day, $decision, $rules);
 
         if (\is_string($refusal)) {
-            return $this->add($pass->initiative(InitiativeOutcome::Held, reason: self::HELD.$refusal.('' === $why ? '' : ' ; '.$why)));
+            return $this->add($pass->retained($refusal, $why));
         }
 
         [$ringAt, $leaving, $about, $until] = $refusal;

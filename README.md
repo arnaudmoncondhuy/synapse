@@ -471,6 +471,16 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    une application qui ne déclare rien garde l'essai par la porte, rien à changer (voir « L'essai
    des modèles »).
 
+   La 0.35 ne change aucune table. Un mot ou une question que `TwoStageWake::deliver()` retient
+   revient à la réflexion, avec la raison rendue, et elle décide une seconde fois, une seule :
+   `deliver()` peut donc être appelé deux fois dans un même passage, pour un autre mot, sous la
+   même initiative (`$initiative->id`). Un refus doit rester sans effet de bord : rien d'écrit,
+   rien qui sonne, rien de compté avant de rendre sa raison. Cette raison part au modèle telle
+   quelle : elle s'écrit pour lui, sans rien qui ne doive pas sortir. Quand la seconde décision
+   aboutit, la raison du passage commence par « un premier mot retenu (…) »
+   (`TwoStageWaker::FIRST_HELD`) ; retenu deux fois, le passage s'inscrit « Retenu » avec les deux
+   raisons, la première d'abord (voir « Les réveils à deux étages »).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1887,6 +1897,20 @@ la journée de la personne au moment demandé (`day()`, un `WakeDay` : début, f
 `WakeWord` et rend nul, ou la raison pour laquelle elle le retient). Pour un mot dit, la réflexion
 dit aussi si le téléphone doit sonner (`ring` dans `decide`, `WakeWord::$ring`) : vrai par défaut ;
 faux, l'application affiche le mot sans faire sonner.
+
+Un mot ou une question que l'application retient revient à la réflexion : la raison rendue par
+`deliver()` lui arrive telle quelle, en résultat de son appel à `decide`
+(`TwoStageWaker::WORD_HELD`), et elle décide une seconde fois, derrière les mêmes outils : dire
+autre chose si elle a mieux, ou rien. Une seule fois par passage, et seulement si cet appel tient
+sous les plafonds ; à ce second tour, seul `decide` compte, plus aucun outil ne s'ouvre et aucune
+main n'agit. `deliver()` peut donc recevoir deux mots dans un même passage, sous la même
+initiative : un refus ne doit rien avoir écrit. Le passage ne s'inscrit qu'une fois au journal,
+pour son issue, et son coût compte les deux décisions. Quand la seconde aboutit, sa raison
+commence par « un premier mot retenu (…) » (`TwoStageWaker::FIRST_HELD`). Retenue à son tour, le
+passage s'inscrit « Retenu » avec les deux raisons, la première d'abord ; sans de quoi payer cet
+appel, ou s'il échoue, il s'inscrit « Retenu » avec la seule raison de l'application. Ce que le
+paquet retient lui-même avant la remise (un geste qui n'est plus permis, un contact, un mot gardé
+refusé) ne revient pas à la réflexion, ni le mot qui dit ce que les mains ont fait.
 
 Chaque parole nomme ce dont elle parle (`about`), avant d'être écrite : l'identifiant de chaque chose,
 tel que le résumé ou un outil le donne, ou une étiquette de deux ou trois mots quand elle n'en a pas ;
