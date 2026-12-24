@@ -1875,6 +1875,7 @@ final class SynapseBundle extends AbstractBundle
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
+        $services->alias(ModelProbe::class, Gateway::class);
         $services->set(AdminController::class)
             ->public()
             ->args([
@@ -1887,7 +1888,7 @@ final class SynapseBundle extends AbstractBundle
                 $admin['role'],
                 service('security.authorization_checker')->nullOnInvalid(),
                 service('security.token_storage')->nullOnInvalid(),
-                service(Gateway::class),
+                service(ModelProbe::class),
                 $clock,
                 service(TasksScreen::class),
             ])

@@ -7,7 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
-use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use Psr\Clock\ClockInterface;
@@ -74,7 +74,7 @@ final readonly class AdminController
         private ?string $role = null,
         private ?AuthorizationCheckerInterface $authorization = null,
         private ?TokenStorageInterface $tokenStorage = null,
-        private ?Gateway $gateway = null,
+        private ?ModelProbe $probe = null,
         private ClockInterface $clock = new NativeClock(),
         private ?TasksScreen $tasks = null,
     ) {
@@ -405,7 +405,7 @@ final readonly class AdminController
             $started = hrtime(true);
 
             try {
-                $reason = null === $this->gateway ? 'la porte n\'est pas branchée' : $this->gateway->probe($model);
+                $reason = null === $this->probe ? 'la porte n\'est pas branchée' : $this->probe->probe($model);
             } catch (\Throwable $failure) {
                 $reason = $failure->getMessage();
             }

@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\EmbeddingText;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
+use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
@@ -99,7 +100,7 @@ use Symfony\Component\Uid\Uuid;
  * Une réponse de Claude qui n'a pas tenu la forme imposée se paie, ne se rend jamais, et se
  * redemande une fois au même modèle, puis à chaque repli ({@see UnfinishedAnswer}).
  */
-final readonly class Gateway
+final readonly class Gateway implements ModelProbe
 {
     /** Ce qu'un appel d'empreintes dit au fournisseur : un morceau à ranger ou une recherche ({@see EmbeddingTask}). */
     public const string EMBEDDING_TASK = 'synapse_embedding_task';

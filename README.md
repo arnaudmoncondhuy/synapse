@@ -2617,6 +2617,16 @@ avec la route de l'onglet. La page reste à garder par l'application : l'onglet 
 {% block synapse_admin %}…{% endblock %}
 ```
 
+**L'essai des modèles.** Le bouton qui essaie chaque modèle des réglages passe par `ModelProbe`, la porte
+par défaut. Une application dont le site n'a pas les clés des fournisseurs déclare le sien sous ce nom,
+qui demande l'essai au programme qui les a ; ce qu'il rend s'affiche tel quel.
+
+```yaml
+services:
+    ArnaudMoncondhuy\Synapse\ModelProbe:
+        class: App\Service\FarModelProbe
+```
+
 ## Les commandes
 
 | Commande | Ce qu'elle fait |

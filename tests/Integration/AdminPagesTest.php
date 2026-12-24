@@ -18,6 +18,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
+use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
@@ -30,6 +31,7 @@ use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingTestTasks;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FarModelProbe;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
@@ -98,6 +100,18 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/reglages/catalogue');
 
         self::assertStringContainsString('scripted-strong-5-5', $this->content(), 'le catalogue montre le vrai nom');
+    }
+
+    public function testTheTrialOfTheModelsIsAskedToTheServiceTheApplicationGives(): void
+    {
+        $this->boot(services: [ModelProbe::class => FarModelProbe::class]);
+
+        $this->browser->request('POST', '/ia/reglages/essai', ['_token' => $this->token()]);
+
+        self::assertSame(200, $this->statusCode());
+        self::assertStringContainsString('a répondu', $this->content());
+        self::assertStringContainsString('la clé manque là-bas', $this->content());
+        self::assertSame([], $this->log()->search(new CallQuery(), 5), 'aucun appel ne part d\'ici');
     }
 
     public function testTheOverviewFlagsAtTheTopAnActivityWhereAtLeastOneCallInFiveFailedThisWeek(): void
