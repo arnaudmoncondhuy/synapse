@@ -19,7 +19,8 @@ use Symfony\AI\Platform\Result\ToolCall;
 /**
  * Lit ce qu'un appel donne au modèle, morceau par morceau. Les consignes et les messages de
  * l'application se cherchent dans les morceaux qu'elle a nommés ({@see Brief}) ; le reste se nomme
- * seul : ce qu'un outil a rendu ({@see TOOL} suivi de son nom), ce que le modèle a déjà répondu
+ * seul : ce qu'un outil a rendu ({@see TOOL} suivi de son nom, tel que le journal le garde,
+ * {@see LoggedTool}), ce que le modèle a déjà répondu
  * ({@see ANSWERS}) et les fichiers joints ({@see FILES}, comptés sans taille). Ces noms se lisent
  * à l'écran tels quels, sans leur début.
  */
@@ -35,10 +36,11 @@ final readonly class BriefReader
 
     /**
      * @param array<mixed>|string|object $input
+     * @param list<string>|null          $offered les outils offerts à l'appel, ou nul quand on ne les sait pas
      *
      * @return ?BriefReading nul pour ce qui n'est ni un texte ni une suite de messages
      */
-    public function read(array|string|object $input): ?BriefReading
+    public function read(array|string|object $input, ?array $offered = null): ?BriefReading
     {
         if (\is_string($input)) {
             return $this->brief->readIn([$input]);
@@ -60,7 +62,7 @@ final readonly class BriefReader
             }
 
             if ($message instanceof ToolCallMessage) {
-                $named[] = new BriefPiece(self::toolPiece($message->getToolCall()), mb_strlen($message->asText() ?? ''));
+                $named[] = new BriefPiece(self::toolPiece($message->getToolCall(), $offered), mb_strlen($message->asText() ?? ''));
 
                 continue;
             }
@@ -85,9 +87,12 @@ final readonly class BriefReader
         return $this->brief->readIn($texts)->with(...$named);
     }
 
-    private static function toolPiece(ToolCall $call): string
+    /**
+     * @param list<string>|null $offered
+     */
+    private static function toolPiece(ToolCall $call, ?array $offered): string
     {
-        return mb_substr(self::TOOL.$call->getName(), 0, Brief::NAME_LENGTH);
+        return mb_substr(self::TOOL.LoggedTool::name($call->getName(), $offered), 0, Brief::NAME_LENGTH);
     }
 
     private static function answerSigns(AssistantMessage $message): int

@@ -503,6 +503,12 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    que le journal les garde comme origine) ; la carte compare ces suites à ce que le journal voit,
    et dessine la frise de la période (voir « Ce que chaque tâche écrit et enchaîne »).
 
+   La 0.38.1 ne change pas les tables. Le journal garde sous un nom fixe les outils d'un serveur
+   qu'une personne a ajouté (« un outil d'un serveur ajouté ») et un outil que le modèle demande
+   sans qu'on le lui ait offert (« un outil inconnu ») : le premier porterait le nom qu'elle a
+   donné à son serveur, le second ce que le modèle a recopié. Les appels déjà au journal ne
+   changent pas.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\AddedServer;
 use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\ClaudeCatalog;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Brief;
@@ -17,8 +18,10 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureChoice;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Gateway\BriefReader;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\LoggedTool;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Origins;
@@ -126,6 +129,30 @@ final class GatewayTest extends TestCase
         self::assertSame(['lire_la_note'], $first->toolsOffered);
         self::assertSame(['lire_la_note'], $first->toolsCalled);
         self::assertSame([null, null, null, null, null], [$second->origin, $second->originCase, $second->originParent, $second->toolsOffered, $second->toolsCalled], 'un appel sans outils n\'en garde aucune liste');
+    }
+
+    public function testTheLogNeverKeepsTheNameAPersonGaveToHerServerNorAToolTheModelMadeUp(): void
+    {
+        $added = new Tool(new ExecutionReference(self::class), AddedServer::PREFIX.'avocatdupont_chercher', 'Cherche un rendez-vous.', ['type' => 'object', 'properties' => [], 'required' => [], 'additionalProperties' => false]);
+        $asked = new ToolCall('1', AddedServer::PREFIX.'avocatdupont_chercher', []);
+        $invented = new ToolCall('2', 'rdv_chez_maitre_dupont', []);
+        $this->client = new MockModelClient(static fn (): ResultInterface => new ToolCallResult([$asked, $invented]));
+        $gateway = $this->build($this->platform($this->client), $this->log, null, [], brief: new Brief());
+
+        $gateway->ask(TestPurpose::Sorting, new MessageBag(
+            Message::ofUser('Et demain ?'),
+            Message::ofAssistant($asked, $invented),
+            Message::ofToolCall($asked, 'Un rendez-vous à 9 h.'),
+            Message::ofToolCall($invented, 'Outil introuvable.'),
+        ), ['tools' => [self::noteTool(), $added]]);
+
+        $record = $this->onlyRecord();
+        self::assertSame(['lire_la_note', LoggedTool::ADDED], $record->toolsOffered);
+        self::assertSame([LoggedTool::ADDED, LoggedTool::UNKNOWN], $record->toolsCalled);
+        $pieces = array_column($record->reading()->pieces ?? [], 'name');
+        self::assertContains(BriefReader::TOOL.LoggedTool::ADDED, $pieces);
+        self::assertContains(BriefReader::TOOL.LoggedTool::UNKNOWN, $pieces);
+        self::assertStringNotContainsString('dupont', (string) json_encode([$record->toolsOffered, $record->toolsCalled, $record->brief]), 'le nom qu\'une personne a tapé ne passe pas au journal, que d\'autres comptes lisent');
     }
 
     public function testEachCallKeepsTheNamesAndSizesOfWhatItGaveToReadEvenWhenACeilingRefusesIt(): void

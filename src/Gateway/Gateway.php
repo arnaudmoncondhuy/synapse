@@ -209,7 +209,7 @@ final readonly class Gateway implements ModelProbe
         $options = ['stream' => false] + $options;
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
-        $read = $this->readingOf($input);
+        $read = $this->readingOf($input, $options);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): ResultInterface {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -272,7 +272,7 @@ final readonly class Gateway implements ModelProbe
         $options = ['stream' => true] + $options;
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
-        $read = $this->readingOf($input);
+        $read = $this->readingOf($input, $options);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): StreamResult {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -911,17 +911,20 @@ final readonly class Gateway implements ModelProbe
     }
 
     /**
-     * Ce que l'appel donne à lire, morceau par morceau, quand l'application nomme ses morceaux.
+     * Ce que l'appel donne à lire, morceau par morceau, quand l'application nomme ses morceaux. Ce
+     * qu'un outil a rendu se nomme d'après les outils que l'appel offre ({@see LoggedTool}).
      *
      * @param array<mixed>|string|object $input
+     * @param array<string, mixed>       $options
      */
-    private function readingOf(array|string|object $input): ?BriefReading
+    private function readingOf(array|string|object $input, array $options): ?BriefReading
     {
         if (null === $this->brief) {
             return null;
         }
 
-        $read = new BriefReader($this->brief)->read($input);
+        $tools = \is_array($options['tools'] ?? null) ? array_values(array_map(static fn (Tool $tool): string => $tool->getName(), array_filter($options['tools'], static fn (mixed $tool): bool => $tool instanceof Tool))) : null;
+        $read = new BriefReader($this->brief)->read($input, $tools);
 
         return null === $read || $read->isEmpty() ? null : $read;
     }
@@ -1448,8 +1451,8 @@ final readonly class Gateway implements ModelProbe
             origin: $call->origin?->name,
             originCase: $call->origin?->case,
             originParent: $call->origin?->parent,
-            toolsOffered: [] === $call->draft->offered ? null : $call->draft->offered,
-            toolsCalled: [] === $call->draft->offered ? null : self::calledTools($call->draft),
+            toolsOffered: [] === $call->draft->offered ? null : LoggedTool::offered($call->draft->offered),
+            toolsCalled: [] === $call->draft->offered ? null : LoggedTool::called(self::calledTools($call->draft), $call->draft->offered),
             brief: $call->brief?->toArray(),
         );
     }
