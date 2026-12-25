@@ -71,7 +71,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le serveur OAuth du serveur MCP** (`mcp_oauth`), pour qu'un connecteur — celui de claude.ai —
   agisse au nom d'une personne qui l'a autorisé. Voir « Brancher un connecteur ».
 - **Les tâches** (`TaskList`, `Task`, `Trigger`) : l'application déclare ce qui lance chaque appel
-  à l'IA, l'onglet « Tâches » le montre, et `Testing\TaskCheck` vérifie que c'est vrai. Une tâche
+  à l'IA, l'onglet « Tâches » le montre, `Testing\TaskCheck` vérifie que c'est vrai, et l'onglet
+  « Carte » le compare à ce qui a servi, d'après l'origine que le journal garde de chaque appel. Une tâche
   peut avoir plusieurs étages (`StagedPurpose`, `Stage`), chacun à son niveau et avec sa réflexion,
   réglables un par un dans l'onglet « Niveaux ». L'assistant
   peut aussi se poser une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
@@ -480,6 +481,14 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    aboutit, la raison du passage commence par « un premier mot retenu (…) »
    (`TwoStageWaker::FIRST_HELD`) ; retenu deux fois, le passage s'inscrit « Retenu » avec les deux
    raisons, la première d'abord (voir « Les réveils à deux étages »).
+
+   La 0.36 ajoute à `synapse_model_call` les colonnes `origin` (texte de 190), `origin_case` (texte
+   de 64), `origin_parent` (texte de 190), `tools_offered` et `tools_called` (JSON), toutes nulles
+   pour un appel qui n'en a pas : sans elles, aucun appel ne s'écrit plus au journal, puisque la
+   porte nomme désormais la commande ou la page de chacun. Une application qui construit elle-même
+   `Gateway` ou `GatewayMemoryEmbeddings` leur passe `Origins` pour que l'origine s'écrive ; sans,
+   rien ne change. Pour que les messages se nomment, elle ajoute `Bridge\Messenger\OriginMiddleware`
+   à son bus (voir « La carte »). `Trigger::event()` prend un troisième argument, le cas.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -2021,7 +2030,8 @@ final class AppTasks implements TaskList
   (« chaque jour à 0 h 05 », « toutes les 15 minutes, aux minutes 7, 22, 37 et 52 ») et donne son
   prochain passage, dans le fuseau de `tasks.timezone` (celui de PHP par défaut).
 - `Trigger::every('PT6H')` : une horloge en intervalle, d'une minute à une semaine.
-- `Trigger::event($nom, $phrase)` : un événement, par exemple la classe d'un message Messenger.
+- `Trigger::event($nom, $phrase, $cas)` : un événement, par exemple la classe d'un message Messenger ;
+  le cas, facultatif, distingue deux raisons du même événement (voir « La carte »).
 - `Turns::one()`, `Turns::upTo(6)`, `Turns::rounds()` : un seul appel, au plus tant, ou les
   allers-retours que les réglages donnent à la tâche.
 
@@ -2054,6 +2064,50 @@ phrase ; une liste vide veut dire que tout colle.
 à chaque créneau de ses horloges, une seule fois par créneau, même avec plusieurs serveurs (table
 `synapse_task_pass`). Sa ligne de crontab doit alors partir : `TaskCheck::againstCrontab(..., runners: ['nom'])`
 la signale. Rien n'y oblige : une application garde sa crontab telle quelle.
+
+### La carte
+
+Chaque appel garde au journal ce qui l'a lancé (`Origin`) : la commande de la console
+(`app:notes:lire`), le message en cours de traitement (sa classe), ou la route de la page, et ce qui
+l'a lancé lui-même (`origin_parent`) — la commande qui a envoyé le message, ou la page. Il garde
+aussi, par leur nom, les outils que l'appel offrait au modèle et ceux que le modèle a demandés. Le
+journal ne garde que des noms, jamais un contenu.
+
+Le paquet pose la commande et la page de lui-même. Pour les messages, l'application ajoute le
+middleware à son bus ; un message envoyé pendant un travail emporte son nom jusqu'au worker :
+
+```yaml
+framework:
+    messenger:
+        buses:
+            messenger.bus.default:
+                middleware:
+                    - ArnaudMoncondhuy\Synapse\Bridge\Messenger\OriginMiddleware
+```
+
+Ce qui n'est ni une commande, ni un message, ni une page se nomme par `Origins::during()` ; le cas
+précis d'un déclencheur qui en a plusieurs, par `Origins::mark()` :
+
+```php
+$origins->during(SortMessage::class, fn () => $this->sort($text));
+
+// dans le traitement d'un réveil, une fois son moment connu
+$origins->mark($moment->name);
+```
+
+La recherche par le sens nomme elle-même son empreinte, `GatewayMemoryEmbeddings::SEARCH_ORIGIN`,
+sous ce qui l'a demandée.
+
+L'onglet « Carte » rapproche chaque appel d'un déclencheur de sa tâche : un événement du même nom et
+du même cas (`Trigger::event(WakeUp::class, 'quand tu changes de lieu', case: 'place_change')`), puis
+un événement du même nom qui ne précise pas de cas, puis l'horloge dont la commande a lancé l'appel,
+ou a envoyé le message qui l'a lancé. Il dessine les liens que le code déclare, en trait plein
+quand ils ont servi et en pointillé sinon, et en rouge ceux qui ont servi sans être déclarés ; il
+liste ces écarts (un usage qu'aucune tâche ne déclare, une origine qu'aucun déclencheur de la tâche
+ne nomme, un appel parti sans origine), et donne une fiche à chaque déclencheur et à chaque tâche :
+ses passages (une réponse ou un réveil de plusieurs appels compte une fois), ses appels, sa dépense,
+ses modèles, les outils demandés et ceux offerts sans jamais servir. Les appels d'avant la 0.36,
+sans origine, se rangent à part et ne sont pas des écarts.
 
 ### Les tâches posées par l'assistant
 
@@ -2506,7 +2560,7 @@ Un service de l'application qui implémente `ShownData` choisit ce que l'API mon
 
 ## Les pages de suivi
 
-Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf onglets :
+Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en dix onglets :
 
 - **l'aperçu** : la dépense du jour face à sa limite, les appels du jour et ceux qui n'ont pas
   abouti, puis, pour chaque tâche, le modèle qui la sert (son nom et sa version chez le
@@ -2547,6 +2601,9 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en neuf 
 - **les tâches** : ce qui lance chaque tâche que l'application déclare, son prochain passage, ses
   tours, son modèle (chaque étage, pour une tâche qui en a) et sa semaine, puis les tâches que l'assistant a posées, qu'un bouton arrête
   (voir « Les tâches ») ; une application qui ne déclare rien y lit qu'elle ne le fait pas encore ;
+- **la carte** : ce qui lance chaque tâche, dessiné d'après les déclarations et d'après le journal,
+  sur 24 heures, 3 jours ou 7 jours, avec les passages, les appels et la dépense de chaque lien, et
+  les écarts entre le code et ce qui a servi (voir « La carte ») ;
 - **le catalogue** : la liste de tous les modèles des fournisseurs branchés, qu'ils soient activés ou
   non, avec leur type (texte, image, voix, empreintes), ce qu'ils savent faire en icônes, leur fenêtre de
   lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,

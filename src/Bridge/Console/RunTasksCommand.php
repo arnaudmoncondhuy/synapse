@@ -17,9 +17,11 @@ use Symfony\Component\Console\Output\OutputInterface;
  * Deux passages qui se chevauchent sur la même machine ne tournent pas ensemble : le second
  * s'arrête aussitôt. Sur deux machines, chaque tâche reste prise par un seul passage, en base.
  */
-#[AsCommand(name: 'synapse:tasks:run', description: 'Passe ce qui est dû : les tâches posées par l\'assistant et les tâches déclarées que le paquet fait passer.')]
+#[AsCommand(name: self::NAME, description: 'Passe ce qui est dû : les tâches posées par l\'assistant et les tâches déclarées que le paquet fait passer.')]
 final class RunTasksCommand extends Command
 {
+    public const string NAME = 'synapse:tasks:run';
+
     /**
      * @param string $lock le fichier qui empêche deux passages de tourner ensemble sur cette machine
      */

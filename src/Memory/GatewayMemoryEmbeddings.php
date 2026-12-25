@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\EmbeddingTask;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MemoryEmbeddings;
+use ArnaudMoncondhuy\Synapse\Origins;
 use ArnaudMoncondhuy\Synapse\Purpose;
 
 /**
@@ -32,9 +33,16 @@ final readonly class GatewayMemoryEmbeddings implements MemoryEmbeddings
     public const float SEARCH_SHARE = 0.1;
 
     /**
+     * Le nom que porte au journal l'empreinte d'une recherche, sous ce qui l'a demandée : une
+     * application le déclare comme événement de sa tâche des empreintes.
+     */
+    public const string SEARCH_ORIGIN = 'synapse:memory-search';
+
+    /**
      * @param int       $dimensions  la longueur d'empreinte que la mémoire range
      * @param ?Ceilings $ceilings    les plafonds qui gardent la part des recherches ; nuls, rien n'est gardé
      * @param float     $searchShare la part des plafonds du jour que le rangement laisse aux recherches, entre 0 et 1
+     * @param ?Origins  $origins     ce qui a lancé le travail en cours, pour nommer la recherche au journal
      */
     public function __construct(
         private Gateway $gateway,
@@ -42,6 +50,7 @@ final readonly class GatewayMemoryEmbeddings implements MemoryEmbeddings
         private int $dimensions = 3072,
         private ?Ceilings $ceilings = null,
         private float $searchShare = self::SEARCH_SHARE,
+        private ?Origins $origins = null,
     ) {
         if ($searchShare < 0.0 || $searchShare > 1.0) {
             throw new \InvalidArgumentException(\sprintf('La part du plafond gardée aux recherches est entre 0 et 1 : %s n\'en est pas une.', $searchShare));
@@ -61,6 +70,8 @@ final readonly class GatewayMemoryEmbeddings implements MemoryEmbeddings
 
     public function query(string $account, string $text): EmbeddingResult
     {
-        return $this->gateway->embed($this->purpose, [$text], EmbeddingTask::Query, $this->dimensions, new CallContext($account));
+        $embed = fn (): EmbeddingResult => $this->gateway->embed($this->purpose, [$text], EmbeddingTask::Query, $this->dimensions, new CallContext($account));
+
+        return null === $this->origins ? $embed() : $this->origins->during(self::SEARCH_ORIGIN, $embed);
     }
 }

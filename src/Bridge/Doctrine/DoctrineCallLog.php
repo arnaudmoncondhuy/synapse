@@ -24,7 +24,7 @@ use Doctrine\DBAL\Types\Types;
  *
  * Il écrit par la connexion, sans passer par le gestionnaire d'entités : enregistrer un appel ne
  * doit pas emporter avec lui les changements que l'application a en cours et n'a pas encore
- * validés. L'étage ne s'écrit que pour un appel qui en nomme un.
+ * validés. L'étage, l'origine et les outils ne s'écrivent que pour un appel qui en a.
  */
 final readonly class DoctrineCallLog implements CallLog
 {
@@ -60,8 +60,17 @@ final readonly class DoctrineCallLog implements CallLog
             'account' => $record->account,
             'subject' => $record->subject,
             'run' => $record->run,
-        ] + (null === $record->stage ? [] : ['stage' => $record->stage]), [
+        ] + array_filter([
+            'stage' => $record->stage,
+            'origin' => $record->origin,
+            'origin_case' => $record->originCase,
+            'origin_parent' => $record->originParent,
+            'tools_offered' => $record->toolsOffered,
+            'tools_called' => $record->toolsCalled,
+        ], static fn (mixed $value): bool => null !== $value), [
             'started_at' => Types::DATETIME_IMMUTABLE,
+            'tools_offered' => Types::JSON,
+            'tools_called' => Types::JSON,
         ]);
     }
 
@@ -238,6 +247,23 @@ final readonly class DoctrineCallLog implements CallLog
             $text('subject'),
             $text('run'),
             $text('stage'),
+            $text('origin'),
+            $text('origin_case'),
+            $text('origin_parent'),
+            self::names($row['tools_offered'] ?? null),
+            self::names($row['tools_called'] ?? null),
         );
+    }
+
+    /**
+     * Une liste de noms gardée en JSON, ou nul quand la colonne est vide ou ne se lit pas.
+     *
+     * @return list<string>|null
+     */
+    private static function names(mixed $stored): ?array
+    {
+        $names = \is_string($stored) ? json_decode($stored, true) : $stored;
+
+        return \is_array($names) ? array_values(array_map(strval(...), array_filter($names, is_scalar(...)))) : null;
     }
 }

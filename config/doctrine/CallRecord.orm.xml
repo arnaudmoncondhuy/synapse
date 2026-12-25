@@ -40,5 +40,10 @@
         <field name="subject" type="string" column="subject" length="190" nullable="true"/>
         <field name="run" type="string" column="run" length="190" nullable="true"/>
         <field name="stage" type="string" column="stage" length="64" nullable="true"/>
+        <field name="origin" type="string" column="origin" length="190" nullable="true"/>
+        <field name="originCase" type="string" column="origin_case" length="64" nullable="true"/>
+        <field name="originParent" type="string" column="origin_parent" length="190" nullable="true"/>
+        <field name="toolsOffered" type="json" column="tools_offered" nullable="true"/>
+        <field name="toolsCalled" type="json" column="tools_called" nullable="true"/>
     </entity>
 </doctrine-mapping>

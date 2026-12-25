@@ -27,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\MemoriesToFactsCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\OriginOfCommands;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReindexConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
@@ -72,6 +73,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackgroundHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Messenger\BurstDispatcher;
 use ArnaudMoncondhuy\Synapse\Bridge\Messenger\BurstMiddleware;
 use ArnaudMoncondhuy\Synapse\Bridge\Messenger\MessengerAnswerQueue;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\OriginMiddleware;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConnectorCallbacks;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
@@ -91,8 +93,10 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\LimitCards;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\MapScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\OriginOfRequests;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -867,7 +871,20 @@ final class SynapseBundle extends AbstractBundle
                 service(ModelRests::class),
                 service(ActingAccount::class)->nullOnInvalid(),
             ])
+            ->arg('$origins', service(Origins::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
+
+        // Ce qui a lancé chaque appel : la commande, le message ({@see OriginMiddleware}) ou la page.
+        $services->set(Origins::class)->tag('kernel.reset', ['method' => 'reset']);
+        $services->set(OriginOfCommands::class)
+            ->args([service(Origins::class)])
+            ->tag('kernel.event_listener', ['event' => 'console.command', 'method' => 'onCommand'])
+            ->tag('kernel.event_listener', ['event' => 'console.terminate', 'method' => 'onTerminate']);
+        $services->set(OriginOfRequests::class)
+            ->args([service(Origins::class)])
+            ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => OriginOfRequests::PRIORITY])
+            ->tag('kernel.event_listener', ['event' => 'kernel.terminate', 'method' => 'onTerminate'])
+            ->tag('kernel.reset', ['method' => 'reset']);
 
         $services->set('synapse.model_rests.doctrine', DoctrineModelRests::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -1052,6 +1069,7 @@ final class SynapseBundle extends AbstractBundle
 
         if (interface_exists(MessageBusInterface::class)) {
             $services->set(BurstMiddleware::class)->args([service(Bursts::class), $clock]);
+            $services->set(OriginMiddleware::class)->args([service(Origins::class)]);
             $services->set(BurstDispatcher::class)->args([service(MessageBusInterface::class), service(Bursts::class), $clock]);
         }
 
@@ -1158,6 +1176,7 @@ final class SynapseBundle extends AbstractBundle
                     $memory['dimensions'],
                     service('synapse.ceilings'),
                     $memory['search_share'],
+                    service(Origins::class),
                 ]);
         }
 
@@ -1875,6 +1894,8 @@ final class SynapseBundle extends AbstractBundle
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
+        $services->set(MapScreen::class)
+            ->args([service(TaskBook::class), service(CallLog::class), $clock, service(Timing::class), service(PurposeNames::class)]);
         $services->alias(ModelProbe::class, Gateway::class);
         $services->set(AdminController::class)
             ->public()
@@ -1891,6 +1912,7 @@ final class SynapseBundle extends AbstractBundle
                 service(ModelProbe::class),
                 $clock,
                 service(TasksScreen::class),
+                service(MapScreen::class),
             ])
             ->tag('controller.service_arguments');
     }

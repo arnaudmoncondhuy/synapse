@@ -342,3 +342,122 @@ pre.synapse-code {
 .synapse-purposes select {
     min-width: 9.5rem;
 }
+
+/* La carte : ce qui lance à gauche, les tâches à droite, et les traits entre les deux. Le dessin
+   garde sa taille et défile de côté sur un écran étroit ; les fiches, en dessous, se lisent partout. */
+.synapse-map-row {
+    grid-template-columns: minmax(12rem, 20rem) minmax(0, 1fr) 16rem;
+}
+
+.synapse-map-scroll {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+}
+
+.synapse-map {
+    display: block;
+    width: 100%;
+    min-width: 46rem;
+    height: auto;
+    font-family: inherit;
+}
+
+.synapse-map path,
+.synapse-map-legend path {
+    fill: none;
+    stroke: var(--app-ink-soft);
+    stroke-opacity: 0.55;
+    transition: stroke-opacity 0.15s ease;
+}
+
+.synapse-map-legend path {
+    stroke-width: 3;
+}
+
+.synapse-map path[data-state="idle"],
+.synapse-map-legend path[data-state="idle"] {
+    stroke: var(--app-line-strong);
+    stroke-dasharray: 4 4;
+    stroke-opacity: 1;
+}
+
+.synapse-map path[data-state="undeclared"],
+.synapse-map-legend path[data-state="undeclared"] {
+    stroke: var(--app-danger);
+    stroke-opacity: 0.8;
+}
+
+.synapse-map[data-focus] path {
+    stroke-opacity: 0.12;
+}
+
+.synapse-map[data-focus] path[data-lit] {
+    stroke-opacity: 1;
+}
+
+.synapse-map-node rect {
+    fill: var(--app-surface);
+    stroke: var(--app-line-strong);
+    stroke-width: 1;
+}
+
+.synapse-map-node[data-side="trigger"][data-kind="clock"] rect {
+    fill: var(--app-info-soft);
+    stroke: var(--app-info);
+}
+
+.synapse-map-node[data-state="idle"] rect {
+    stroke-dasharray: 4 3;
+}
+
+.synapse-map-node[data-state="undeclared"] rect {
+    fill: var(--app-danger-soft);
+    stroke: var(--app-danger);
+}
+
+.synapse-map-node:hover rect,
+.synapse-map-node:focus-visible rect,
+.synapse-map-node[data-selected] rect {
+    stroke: var(--app-accent);
+    stroke-width: 2;
+}
+
+.synapse-map-node:focus-visible {
+    outline: none;
+}
+
+.synapse-map-title {
+    fill: var(--app-ink);
+    font-size: 13px;
+    font-weight: var(--app-weight-semibold);
+}
+
+.synapse-map-line {
+    fill: var(--app-ink-muted);
+    font-size: 11px;
+}
+
+.synapse-map-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-xs) var(--app-space-lg);
+    margin: 0;
+    font-size: var(--app-text-sm);
+}
+
+.synapse-map-legend svg {
+    vertical-align: middle;
+}
+
+.synapse-map-gaps {
+    margin: 0;
+    padding-inline-start: var(--app-space-lg);
+    display: grid;
+    gap: var(--app-space-xs);
+}
+
+@media (max-width: 40rem) {
+    .synapse-map-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

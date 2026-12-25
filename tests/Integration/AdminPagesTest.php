@@ -62,7 +62,7 @@ final class AdminPagesTest extends TestCase
     {
         $this->boot([]);
 
-        foreach (['/ia/', '/ia/appels', '/ia/appels/'.Uuid::v7()->toRfc4122(), '/ia/depenses', '/ia/outils', '/ia/taches', '/ia/reglages', '/ia/reglages/versions'] as $page) {
+        foreach (['/ia/', '/ia/appels', '/ia/appels/'.Uuid::v7()->toRfc4122(), '/ia/depenses', '/ia/outils', '/ia/taches', '/ia/carte', '/ia/reglages', '/ia/reglages/versions'] as $page) {
             $this->browser->request('GET', $page);
             self::assertSame(403, $this->statusCode(), $page.' demande ROLE_ADMIN, que personne n\'a ici');
         }
@@ -1266,6 +1266,70 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Arrêtée', $this->browser->getCrawler()->filter('[data-posed-task]')->text());
     }
 
+    public function testTheMapDrawsWhatLaunchesEachTaskFromTheCodeAndCountsWhatTheLogSaw(): void
+    {
+        $this->boot(tasks: true);
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 250_000, origin: 'app:notes:lire');
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 100_000, run: 'reponse-1', origin: 'App\\Message\\NoteWritten', offered: ['lire_la_note', 'chercher'], called: ['lire_la_note']);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 100_000, run: 'reponse-1', origin: 'App\\Message\\NoteWritten', offered: ['lire_la_note', 'chercher'], called: []);
+
+        $this->browser->request('GET', '/ia/carte');
+
+        self::assertSame(200, $this->statusCode());
+        $crawler = $this->browser->getCrawler();
+        self::assertSame('Carte', trim($crawler->filter('[aria-current="page"]')->text()));
+        self::assertCount(4, $crawler->filter('.synapse-map-node'), 'deux déclencheurs, deux tâches');
+        self::assertCount(2, $crawler->filter('.synapse-map path[data-state="seen"]'));
+        self::assertCount(0, $crawler->filter('.synapse-map path[data-state="undeclared"]'));
+        self::assertSame(['2', '3', '0,45 USD', '0'], [$crawler->filter('[data-slot="passes"]')->text(), $crawler->filter('[data-slot="calls"]')->text(), $crawler->filter('[data-slot="spent"]')->text(), $crawler->filter('[data-slot="gaps"]')->text()]);
+        $clock = $crawler->filter('[data-trigger]')->first()->text();
+        foreach (['Horloge', 'app:notes:lire 5 0 * * *', 'Tri des notes', '1 appel, 0,25 USD'] as $expected) {
+            self::assertStringContainsString($expected, $clock);
+        }
+        $chat = $crawler->filter('[data-task="chat"]')->text();
+        self::assertStringContainsString('1 passage, 2 appels, 0,20 USD', $chat, 'une réponse de deux appels est un passage');
+        self::assertStringContainsString('Demandés : lire_la_note ×1', $chat);
+        self::assertStringContainsString('Offerts, jamais demandés : chercher', $chat);
+    }
+
+    public function testTheMapListsAsGapsWhatServedWithoutTheCodeDescribingIt(): void
+    {
+        $this->boot(tasks: true);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, at: '-2 hours');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app_note_new', at: '-1 hour');
+        $this->record('research', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app:recherche');
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000);
+        $this->record('synapse:doctor', 'scripted-strong', Outcome::Answered, 10_000);
+
+        $this->browser->request('GET', '/ia/carte');
+
+        $crawler = $this->browser->getCrawler();
+        $gaps = $crawler->filter('.synapse-map-gaps li')->each(static fn ($gap): string => $gap->text());
+        self::assertCount(3, $gaps, 'l\'appel d\'avant que le journal ne note l\'origine n\'est pas un écart');
+        self::assertStringContainsString('L\'usage « research » (research) a fait 1 appel', $gaps[0]);
+        self::assertStringContainsString('« Tri des notes » a été lancée par « app_note_new » (1 appel', $gaps[1]);
+        self::assertStringContainsString('1 appel sans origine', $gaps[2]);
+        self::assertGreaterThanOrEqual(3, $crawler->filter('.synapse-map path[data-state="undeclared"]')->count());
+        self::assertCount(2, $crawler->filter('.synapse-map path[data-state="idle"]'), 'les deux déclencheurs déclarés n\'ont rien lancé');
+        self::assertStringContainsString('pour lui-même, l\'essai des modèles', $this->content());
+    }
+
+    public function testTheMapReadsTheChosenPeriodAndFallsBackToThreeDays(): void
+    {
+        $this->boot(tasks: true);
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app:notes:lire', at: '-2 days');
+
+        $calls = function (string $period): string {
+            $this->browser->request('GET', '/ia/carte?periode='.$period);
+
+            return $this->browser->getCrawler()->filter('[data-slot="calls"]')->text();
+        };
+
+        self::assertSame(['0', '1', '1'], [$calls('24h'), $calls('3j'), $calls('7j')]);
+        self::assertSame('1', $calls('inconnue'));
+        self::assertSame('3j', $this->browser->getCrawler()->filter('input[name="periode"][checked]')->attr('value'));
+    }
+
     /**
      * @param array<string, mixed>|null   $admin    la configuration des pages ; nulle, elles sont ouvertes
      * @param array<string, mixed>        $traces   la configuration des traces
@@ -1287,9 +1351,13 @@ final class AdminPagesTest extends TestCase
         $this->browser->disableReboot();
     }
 
-    private function record(string $purpose, string $model, Outcome $outcome, int $micros, ?string $error = null, ?string $run = null): CallRecord
+    /**
+     * @param list<string>|null $offered les outils offerts à l'appel
+     * @param list<string>|null $called  ceux que le modèle a demandés
+     */
+    private function record(string $purpose, string $model, Outcome $outcome, int $micros, ?string $error = null, ?string $run = null, ?string $origin = null, ?string $case = null, string $at = 'now', ?array $offered = null, ?array $called = null): CallRecord
     {
-        $record = new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, $model, 'global', new \DateTimeImmutable(), 800, $outcome, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, $error, 'anne', null, $run);
+        $record = new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, $model, 'global', new \DateTimeImmutable($at), 800, $outcome, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, $error, 'anne', null, $run, origin: $origin, originCase: $case, toolsOffered: $offered, toolsCalled: $called);
         $this->log()->record($record);
 
         return $record;

@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\NoSettings;
+use ArnaudMoncondhuy\Synapse\Origins;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\Role;
@@ -54,6 +55,8 @@ use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
@@ -101,6 +104,27 @@ final class GatewayTest extends TestCase
         self::assertSame(Currency::Usd, $record->currency);
         self::assertSame('compte-7', $record->account);
         self::assertSame('note:42', $record->subject);
+    }
+
+    public function testEachCallKeepsWhatLaunchedItAndTheNamesOfTheToolsItHadAndAskedFor(): void
+    {
+        $origins = new Origins();
+        $this->client = new MockModelClient(static fn (): ResultInterface => new ToolCallResult([new ToolCall('1', 'lire_la_note', ['id' => '7'])]));
+        $gateway = $this->build($this->platform($this->client), $this->log, null, [], origins: $origins);
+
+        $origins->during('app:jarvis:reveiller', static function () use ($gateway, $origins): void {
+            $origins->during('App\\Message\\WakeUp', static function () use ($gateway, $origins): void {
+                $origins->mark('place_change');
+                $gateway->ask(TestPurpose::Sorting, 'Trie ceci', ['tools' => [self::noteTool()]]);
+            });
+        });
+        $gateway->ask(TestPurpose::Sorting, 'Sans outil ni origine');
+
+        [$first, $second] = $this->log->records();
+        self::assertSame(['App\\Message\\WakeUp', 'place_change', 'app:jarvis:reveiller'], [$first->origin, $first->originCase, $first->originParent]);
+        self::assertSame(['lire_la_note'], $first->toolsOffered);
+        self::assertSame(['lire_la_note'], $first->toolsCalled);
+        self::assertSame([null, null, null, null, null], [$second->origin, $second->originCase, $second->originParent, $second->toolsOffered, $second->toolsCalled], 'un appel sans outils n\'en garde aucune liste');
     }
 
     public function testTokensServedByTheCacheArePaidAtTheCachePrice(): void
@@ -769,7 +793,7 @@ final class GatewayTest extends TestCase
      * @param array<string, string>                             $features
      * @param array<string, array{label: string, role: string}> $paces
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null, ?PrivateNames $privateNames = null): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null, ?PrivateNames $privateNames = null, ?Origins $origins = null): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -803,6 +827,7 @@ final class GatewayTest extends TestCase
             $logger ?? new NullLogger(),
             features: new Features($store, $choices ?? new InMemoryFeatureChoices()),
             privateNames: $privateNames,
+            origins: $origins,
         );
     }
 

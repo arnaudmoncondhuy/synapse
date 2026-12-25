@@ -11,7 +11,7 @@ use Symfony\AI\Platform\Result\Stream\DeltaEvent;
 
 /**
  * Relève, morceau après morceau, ce qu'une réponse en flux écrit et les outils qu'elle demande,
- * pour sa trace.
+ * pour sa trace et pour le journal.
  *
  * @internal
  */

@@ -10,9 +10,17 @@ namespace ArnaudMoncondhuy\Synapse;
  * Le coût s'écrit deux fois : dans la monnaie de la facture, pour se confronter à elle, et dans
  * la monnaie de référence de l'application, au taux du jour de l'appel, pour s'additionner aux
  * autres et se comparer aux plafonds.
+ *
+ * L'origine dit ce qui a lancé l'appel ({@see Origin}) ; les outils, ceux que l'appel avait sous
+ * la main et ceux que le modèle a demandés, par leur nom. Un appel sans outils n'en garde aucune
+ * liste.
  */
 final class CallRecord
 {
+    /**
+     * @param list<string>|null $toolsOffered les outils offerts au modèle, nul quand l'appel n'en offrait aucun
+     * @param list<string>|null $toolsCalled  les outils que le modèle a demandés, dans l'ordre, nul quand l'appel n'en offrait aucun
+     */
     public function __construct(
         public readonly string $id,
         public readonly string $purpose,
@@ -37,6 +45,11 @@ final class CallRecord
         public readonly ?string $subject,
         public readonly ?string $run,
         public readonly ?string $stage = null,
+        public readonly ?string $origin = null,
+        public readonly ?string $originCase = null,
+        public readonly ?string $originParent = null,
+        public readonly ?array $toolsOffered = null,
+        public readonly ?array $toolsCalled = null,
     ) {
     }
 

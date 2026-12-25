@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\NoAbleModel;
 use ArnaudMoncondhuy\Synapse\NoSettings;
+use ArnaudMoncondhuy\Synapse\Origins;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
@@ -61,12 +62,15 @@ use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\Result\DeferredResult;
+use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Result\VectorResult;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -176,6 +180,7 @@ final readonly class Gateway implements ModelProbe
         private ?ModelRests $rests = null,
         private ?ActingAccount $acting = null,
         private ThoughtBonds $thoughts = new ThoughtBonds(),
+        private ?Origins $origins = null,
     ) {
     }
 
@@ -288,9 +293,7 @@ final readonly class Gateway implements ModelProbe
             $raw = $deferred->getRawResult();
             $tally = $raw instanceof SearchTally ? $raw : null;
 
-            if (null !== $this->tracer) {
-                $result->addListener(new TraceCollector($call->draft));
-            }
+            $result->addListener(new TraceCollector($call->draft));
 
             if (Family::Claude === $call->route->family) {
                 $result->addListener(new ClaudeStreamEnd($call->route->model, isset($options['response_format'])));
@@ -899,7 +902,7 @@ final readonly class Gateway implements ModelProbe
             default => null === $context->pace ? null : $settings->pace($context->pace)?->role,
         };
 
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose));
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current());
     }
 
     private static function reasonOf(\Throwable $failure): string
@@ -964,6 +967,7 @@ final readonly class Gateway implements ModelProbe
                 }
             }
 
+            $call->draft->offered = self::toolNames($final);
             $this->tracer?->begin($call->draft, $prepared, $final);
 
             return [$platform->invoke($route->model, $prepared, $final), $print];
@@ -1420,6 +1424,50 @@ final readonly class Gateway implements ModelProbe
             subject: $call->context->subject,
             run: $call->context->run,
             stage: $call->context->stage,
+            origin: $call->origin?->name,
+            originCase: $call->origin?->case,
+            originParent: $call->origin?->parent,
+            toolsOffered: [] === $call->draft->offered ? null : $call->draft->offered,
+            toolsCalled: [] === $call->draft->offered ? null : self::calledTools($call->draft),
         );
+    }
+
+    /**
+     * Les noms des outils qu'offre un appel : ceux de l'application, puis ceux que le fournisseur
+     * fait lui-même (la recherche sur internet, la lecture d'une page).
+     *
+     * @param array<string, mixed> $final
+     *
+     * @return list<string>
+     */
+    private static function toolNames(array $final): array
+    {
+        $tools = \is_array($final['tools'] ?? null) ? $final['tools'] : [];
+        $server = \is_array($final['server_tools'] ?? null) ? $final['server_tools'] : [];
+        $names = [
+            ...array_map(static fn (Tool $tool): string => $tool->getName(), array_values(array_filter($tools, static fn (mixed $tool): bool => $tool instanceof Tool))),
+            ...array_map(strval(...), array_keys(array_filter($server))),
+        ];
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Les outils que la réponse demande, dans l'ordre : ceux de la réponse entière, ou ceux relevés
+     * au fil d'une réponse en flux.
+     *
+     * @return list<string>
+     */
+    private static function calledTools(TraceDraft $draft): array
+    {
+        $result = $draft->result;
+        $calls = match (true) {
+            $result instanceof ToolCallResult => $result->getContent(),
+            $result instanceof MultiPartResult => $result->asToolCallResult()?->getContent() ?? [],
+            null === $result => $draft->streamedToolCalls,
+            default => [],
+        };
+
+        return array_values(array_map(static fn (ToolCall $call): string => $call->getName(), $calls));
     }
 }

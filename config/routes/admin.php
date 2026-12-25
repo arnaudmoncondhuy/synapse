@@ -48,6 +48,10 @@ return static function (RoutingConfigurator $routes): void {
         ->controller([AdminController::class, 'tasks'])
         ->methods(['GET']);
 
+    $routes->add('synapse_admin_map', '/carte')
+        ->controller([AdminController::class, 'map'])
+        ->methods(['GET']);
+
     $routes->add('synapse_admin_model_retry', '/reglages/reessayer')
         ->controller([AdminController::class, 'retryModel'])
         ->methods(['POST']);

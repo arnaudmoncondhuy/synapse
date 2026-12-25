@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Memory\GatewayMemoryEmbeddings;
+use ArnaudMoncondhuy\Synapse\Origins;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
@@ -46,11 +47,11 @@ final class ThemedEmbeddings
      * @param array<string, float>                                          $purposes le plafond du jour de chaque usage
      * @param array{daily?: float, purposes?: array<string, float>}|array{} $accounts les plafonds du jour de chaque personne
      */
-    public function embeddings(ClockInterface $clock, InMemoryCallLog $log = new InMemoryCallLog(), ?float $daily = null, array $purposes = [], array $accounts = [], float $share = GatewayMemoryEmbeddings::SEARCH_SHARE): GatewayMemoryEmbeddings
+    public function embeddings(ClockInterface $clock, InMemoryCallLog $log = new InMemoryCallLog(), ?float $daily = null, array $purposes = [], array $accounts = [], float $share = GatewayMemoryEmbeddings::SEARCH_SHARE, ?Origins $origins = null): GatewayMemoryEmbeddings
     {
         $store = self::store($clock, $daily, $purposes, $accounts);
 
-        return new GatewayMemoryEmbeddings($this->gatewayOn($store, $clock, $log), EmbeddingPurpose::Memory, self::DIMENSIONS, new Ceilings($log, $clock, $store), $share);
+        return new GatewayMemoryEmbeddings($this->gatewayOn($store, $clock, $log, $origins), EmbeddingPurpose::Memory, self::DIMENSIONS, new Ceilings($log, $clock, $store), $share, $origins);
     }
 
     public function gateway(ClockInterface $clock, InMemoryCallLog $log = new InMemoryCallLog(), ?float $daily = null): Gateway
@@ -77,7 +78,7 @@ final class ThemedEmbeddings
         return $store;
     }
 
-    private function gatewayOn(InMemorySettingsStore $store, ClockInterface $clock, InMemoryCallLog $log): Gateway
+    private function gatewayOn(InMemorySettingsStore $store, ClockInterface $clock, InMemoryCallLog $log, ?Origins $origins = null): Gateway
     {
         $http = new MockHttpClient(function (string $method, string $url, array $options): JsonMockResponse {
             if ($this->failing) {
@@ -97,7 +98,7 @@ final class ThemedEmbeddings
             return new JsonMockResponse(['embeddings' => $embeddings, 'usageMetadata' => ['promptTokenCount' => 1000]]);
         });
 
-        return new Gateway($store, new ServiceLocator(['vertex' => static fn (): VertexPlatforms => new VertexPlatforms('projet-test', $http)]), new Ceilings($log, $clock), $log, $clock, new NullLogger());
+        return new Gateway($store, new ServiceLocator(['vertex' => static fn (): VertexPlatforms => new VertexPlatforms('projet-test', $http)]), new Ceilings($log, $clock), $log, $clock, new NullLogger(), origins: $origins);
     }
 
     /**

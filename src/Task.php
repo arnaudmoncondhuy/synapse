@@ -54,6 +54,26 @@ final readonly class Task
     }
 
     /**
+     * Le déclencheur qui a lancé un appel de cette tâche, d'après son origine au journal : celui qui
+     * colle le mieux ({@see Trigger::fit()}), le premier déclaré à égalité ; nul quand aucun ne colle.
+     */
+    public function triggerOf(?string $origin, ?string $case = null, ?string $parent = null): ?Trigger
+    {
+        $best = null;
+        $bestFit = 0;
+
+        foreach ($this->triggers as $trigger) {
+            $fit = $trigger->fit($origin, $case, $parent);
+
+            if ($fit > $bestFit) {
+                [$best, $bestFit] = [$trigger, $fit];
+            }
+        }
+
+        return $best;
+    }
+
+    /**
      * @return list<Trigger>
      */
     public function clockTriggers(): array

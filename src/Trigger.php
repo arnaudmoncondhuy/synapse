@@ -34,6 +34,7 @@ final readonly class Trigger
      * @param string|null $event    ce qui arrive : le nom d'un message, d'une commande, d'un geste
      * @param string|null $command  la commande que lance le planificateur, telle que la crontab l'écrit
      * @param string|null $sentence une phrase courte qui dit ce qui la lance
+     * @param string|null $case     le cas précis d'un événement qui en a plusieurs, tel que l'application le marque ({@see Origins::mark()})
      */
     private function __construct(
         public TriggerKind $kind,
@@ -42,6 +43,7 @@ final readonly class Trigger
         public ?string $event = null,
         public ?string $command = null,
         public ?string $sentence = null,
+        public ?string $case = null,
     ) {
     }
 
@@ -79,20 +81,53 @@ final readonly class Trigger
 
     /**
      * Un événement de l'application : le nom d'un message (sa classe), d'un geste ou d'une page,
-     * et une phrase courte qui dit quand il arrive.
+     * et une phrase courte qui dit quand il arrive. Un même événement qui lance la tâche pour des
+     * raisons différentes se déclare une fois par cas : le réveil qui suit un changement de lieu,
+     * celui qui suit des mails.
+     *
+     * @param string|null $case le cas, tel que l'application le marque pendant le travail ({@see Origins::mark()})
      */
-    public static function event(string $name, string $sentence): self
+    public static function event(string $name, string $sentence, ?string $case = null): self
     {
         if ('' === trim($name)) {
             throw new \InvalidArgumentException('Un événement se nomme.');
         }
 
-        return new self(TriggerKind::Event, event: trim($name), sentence: self::text($sentence));
+        return new self(TriggerKind::Event, event: trim($name), sentence: self::text($sentence), case: Origin::bounded($case, Origin::CASE_LENGTH));
     }
 
     public function isClock(): bool
     {
         return TriggerKind::Clock === $this->kind;
+    }
+
+    /**
+     * Combien ce déclencheur colle à ce qui a lancé un appel, d'après le journal : 3 pour un
+     * événement de même nom et de même cas, 2 pour un événement de même nom qui ne précise pas de
+     * cas, ou pour la commande de l'horloge elle-même, 1 pour la commande qui a envoyé le message
+     * traité, 0 quand rien ne colle.
+     */
+    public function fit(?string $origin, ?string $case = null, ?string $parent = null): int
+    {
+        if (null === $origin) {
+            return 0;
+        }
+
+        if (TriggerKind::Event === $this->kind) {
+            return match (true) {
+                $this->event !== $origin => 0,
+                null === $this->case => 2,
+                $this->case === $case => 3,
+                default => 0,
+            };
+        }
+
+        return match (true) {
+            null === $this->command => 0,
+            $this->command === $origin => 2,
+            $this->command === $parent => 1,
+            default => 0,
+        };
     }
 
     /**

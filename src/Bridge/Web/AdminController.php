@@ -77,6 +77,7 @@ final readonly class AdminController
         private ?ModelProbe $probe = null,
         private ClockInterface $clock = new NativeClock(),
         private ?TasksScreen $tasks = null,
+        private ?MapScreen $map = null,
     ) {
     }
 
@@ -183,6 +184,20 @@ final readonly class AdminController
         $this->guard();
 
         return $this->render('tools', 'tools', ['tools' => $this->screen->tools(), 'mcp_calls' => $this->screen->mcpCalls(), 'placements' => $this->screen->placements()]);
+    }
+
+    /**
+     * La carte : ce qui lance chaque tâche, d'après le code et d'après le journal.
+     */
+    public function map(Request $request): Response
+    {
+        $this->guard();
+
+        if (null === $this->map) {
+            throw new NotFoundHttpException();
+        }
+
+        return $this->render('map', 'map', $this->map->view($request->query->getString('periode', MapScreen::DEFAULT_PERIOD)));
     }
 
     /**

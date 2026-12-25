@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Exchange;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
+use ArnaudMoncondhuy\Synapse\Origin;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Role;
 
@@ -27,6 +28,7 @@ final readonly class OpenCall
         public TraceDraft $draft = new TraceDraft(),
         public ?Role $role = null,
         public ?int $searches = null,
+        public ?Origin $origin = null,
     ) {
     }
 }

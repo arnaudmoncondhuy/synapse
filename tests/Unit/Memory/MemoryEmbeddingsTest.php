@@ -14,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Memory\MemorySearch;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
 use ArnaudMoncondhuy\Synapse\MemoryHit;
 use ArnaudMoncondhuy\Synapse\MemorySources;
+use ArnaudMoncondhuy\Synapse\Origins;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
@@ -113,6 +114,19 @@ final class MemoryEmbeddingsTest extends TestCase
 
         $free = new MemoryIndex($this->chunks, $this->sense->embeddings($this->clock, $this->log), ThemedEmbeddings::DIMENSIONS);
         self::assertSame(1, $free->refresh('paul', [self::note('n-1', 'Vidange jeudi.')])->sensed);
+    }
+
+    public function testTheEmbeddingOfASearchIsNamedInTheLogUnderWhatAskedForIt(): void
+    {
+        $origins = new Origins();
+        $embeddings = $this->sense->embeddings($this->clock, $this->log, origins: $origins);
+
+        $origins->during('App\\Message\\AnswerChat', static fn () => $embeddings->query('compte-7', 'le garage'));
+        $embeddings->documents('compte-7', [new EmbeddingText('une note')]);
+
+        [$search, $document] = $this->log->records();
+        self::assertSame([GatewayMemoryEmbeddings::SEARCH_ORIGIN, 'App\\Message\\AnswerChat'], [$search->origin, $search->originParent]);
+        self::assertNull($document->origin, 'ranger n\'est pas chercher');
     }
 
     public function testASearchShareOutsideZeroAndOneIsRefused(): void

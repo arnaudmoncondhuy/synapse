@@ -805,6 +805,17 @@ Points ouverts :
   la plateforme de Claude est construite avec `cacheRetention: 'none'` : avec le réglage par défaut,
   un appel qui porte `CACHED => false` écrit quand même un cache.
 
+## La carte, tirée du code et du journal (0.36)
+
+| Date | Règle | Test |
+|---|---|---|
+| 25/12/2026 | **Chaque appel garde au journal ce qui l'a lancé**, et ce qui l'a lancé lui-même : la commande, le message en cours, la page, ou un nom que l'application pose (`Origins::during()`), avec le cas d'un déclencheur qui en a plusieurs (`Origins::mark()`). Un message envoyé pendant un travail emporte son nom jusqu'au worker. Le journal n'en garde que des noms, jamais un contenu. | `OriginsTest::testAMessageSentDuringAWorkCarriesItsNameToTheWorkerThatReceivesIt`, `OriginsTest::testACommandAndAPageNameTheirWorkUntilTheyEnd`, `GatewayTest::testEachCallKeepsWhatLaunchedItAndTheNamesOfTheToolsItHadAndAskedFor` |
+| 25/12/2026 | Les outils qu'un appel offre et ceux que le modèle demande s'écrivent par leur nom ; un appel sans outils n'en garde aucune liste. | `GatewayTest::testEachCallKeepsWhatLaunchedItAndTheNamesOfTheToolsItHadAndAskedFor` |
+| 25/12/2026 | La recherche par le sens nomme son empreinte (`GatewayMemoryEmbeddings::SEARCH_ORIGIN`) sous ce qui l'a demandée ; ranger la mémoire ne la nomme pas. | `MemoryEmbeddingsTest::testTheEmbeddingOfASearchIsNamedInTheLogUnderWhatAskedForIt` |
+| 25/12/2026 | **Le déclencheur d'un appel est celui de sa tâche qui colle le mieux à son origine** : un événement du même nom et du même cas, puis du même nom sans cas, puis l'horloge dont la commande est l'origine, puis celle dont la commande a envoyé le message. | `OriginsTest::testTheTriggerOfACallIsTheOneThatFitsItsOriginBest` |
+| 25/12/2026 | **La carte dessine les deux sources l'une contre l'autre** : un lien déclaré qui n'a rien lancé reste en pointillé, un lien qui a servi sans être déclaré est un écart, comme un usage qu'aucune tâche ne déclare et un appel parti sans origine ; les appels d'avant que le journal ne note l'origine ne sont pas des écarts. Les appels du paquet lui-même (l'essai des modèles) ne se dessinent pas. | `AdminPagesTest::testTheMapListsAsGapsWhatServedWithoutTheCodeDescribingIt` |
+| 25/12/2026 | Sur la carte, une réponse ou un réveil de plusieurs appels compte pour un passage (même `run`). | `AdminPagesTest::testTheMapDrawsWhatLaunchesEachTaskFromTheCodeAndCountsWhatTheLogSaw` |
+
 ## Les tables
 
 | Date | Règle | Test |

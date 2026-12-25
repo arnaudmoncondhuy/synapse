@@ -9,7 +9,8 @@ use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
 /**
- * Ce qu'un appel en cours a donné à tracer, en attendant qu'il s'écrive au journal.
+ * Ce qu'un appel en cours a donné à tracer, en attendant qu'il s'écrive au journal. Les outils
+ * offerts et ceux que la réponse demande se relèvent toujours : le journal en garde les noms.
  *
  * @internal
  */
@@ -25,6 +26,9 @@ final class TraceDraft
 
     /** Le texte d'une réponse en flux, morceau après morceau. */
     public string $streamed = '';
+
+    /** @var list<string> les outils offerts à l'appel, par leur nom */
+    public array $offered = [];
 
     /** @var list<ToolCall> les outils qu'une réponse en flux demande */
     public array $streamedToolCalls = [];
