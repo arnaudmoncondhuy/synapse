@@ -805,7 +805,7 @@ Points ouverts :
   la plateforme de Claude est construite avec `cacheRetention: 'none'` : avec le réglage par défaut,
   un appel qui porte `CACHED => false` écrit quand même un cache.
 
-## La carte, tirée du code et du journal (0.36, 0.37)
+## La carte, tirée du code et du journal (0.36 à 0.38)
 
 | Date | Règle | Test |
 |---|---|---|
@@ -819,6 +819,8 @@ Points ouverts :
 | 25/12/2026 | Synapse nomme lui-même ce qu'il écrit ou connaît mieux que l'application : ses consignes, la consigne de chaque main d'un réveil, ce que la personne a écrit dans une discussion, ce qu'un outil a rendu, les réponses d'avant et les fichiers joints. | `BriefTest::testWhatAToolGaveBackAnEarlierAnswerAndAJoinedFileAreNamedWithoutTheApplication`, `TwoStageWakerTest::testEachStageNamesInTheLogTheInstructionsSynapseWritesAndWhatTheApplicationNamed` |
 | 25/12/2026 | Les morceaux nommés vivent le temps d'un passage (une page, une commande, un message) et s'oublient au suivant. | `BriefTest::testNothingStaysFromOnePassToTheNext` |
 | 25/12/2026 | **La carte dit ce que lit chaque tâche et qui lit quoi**, et signale une tâche dont plus d'un dixième de ce qu'elle donne à lire n'est pas nommé (réglage de départ, `MapScreen::UNDESCRIBED_SHARE`), et un appel qui ne garde rien de ce qu'il a lu après le premier qui l'a fait. | `AdminPagesTest::testTheMapSaysWhatEachTaskReadsWhoReadsWhatAndWhatLeavesUnnamed` |
+| 25/12/2026 | **Ce qu'une tâche enchaîne se déclare et se compare au journal** : un appel dont l'origine a pour parent le passage d'une tâche (un message ou une commande de ses déclencheurs, quel que soit son cas) est une suite de ce passage ; une suite qu'aucune tâche de ce passage ne déclare (`Task::$launches`) est un écart, une suite déclarée que le journal ne voit pas reste « rien vu ». Ce qu'une tâche écrit (`Task::$writes`) se dit en mots et ne se compare pas. | `AdminPagesTest::testTheMapComparesWhatEachTaskLaunchesWithWhatTheLogSawSaysWhatItWritesAndDrawsTheTimeline`, `TaskTest::testATaskPassesThroughTheMessagesAndCommandsOfItsTriggersWhateverTheCase` |
+| 25/12/2026 | La frise range les appels de chaque tâche qui a servi en cases d'une heure (24 heures), de trois (3 jours) ou de six (7 jours), du plus ancien au plus récent ; la période de la carte commence au début d'une case, et la teinte d'une case suit son nombre d'appels, rapporté à la case la plus pleine. Les suites déclarées que le journal n'a pas vues se replient sous les autres. | même test |
 
 ## Les tables
 

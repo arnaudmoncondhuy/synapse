@@ -1348,6 +1348,38 @@ final class AdminPagesTest extends TestCase
         self::assertContains('« chat » a fait 1 appel sans rien nommer de ce qu\'il donne à lire. Voir la fiche', $gaps);
     }
 
+    public function testTheMapComparesWhatEachTaskLaunchesWithWhatTheLogSawSaysWhatItWritesAndDrawsTheTimeline(): void
+    {
+        $this->boot(tasks: true);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'App\\Message\\NoteWritten', at: '-150 minutes', parent: 'app:notes:lire');
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'App\\Message\\Other', parent: 'app:notes:lire');
+
+        $this->browser->request('GET', '/ia/carte?periode=24h');
+
+        $crawler = $this->browser->getCrawler();
+        $sorting = $crawler->filter('[data-task="sorting"]')->text();
+        foreach (['Ce qu\'elle écrit', 'le thème de la note', 'Ce qu\'elle enchaîne', 'NoteWritten · 1 appel', 'Forgotten · rien vu', 'Other non déclaré · 1 appel'] as $expected) {
+            self::assertStringContainsString($expected, $sorting);
+        }
+        $chains = $crawler->filter('[data-chain]')->each(static fn ($chain): array => [$chain->attr('data-chain'), $chain->text()]);
+        self::assertSame(['undeclared', 'seen', 'idle'], array_column($chains, 0), 'ce qui a servi sans être déclaré, puis ce qui a servi, puis, replié, ce qui est déclaré sans avoir servi');
+        self::assertCount(1, $crawler->filter('details.synapse-map-idle [data-chain="idle"]'));
+        self::assertStringContainsString('Tri des notes → NoteWritten → chat', $chains[1][1]);
+        self::assertStringContainsString('déclaré, rien vu', $chains[2][1]);
+        $gaps = $crawler->filter('.synapse-map-gaps li')->each(static fn ($gap): string => $gap->text());
+        self::assertContains('Le passage « app:notes:lire » (« Tri des notes ») a envoyé « Other » (1 appel, 0,010 USD), qu\'aucune de ses tâches ne déclare. Voir la fiche', $gaps);
+
+        $rows = $crawler->filter('[data-timeline-row]');
+        self::assertCount(1, $rows, 'seules les tâches qui ont servi ont leur ligne');
+        $cells = $rows->first()->filter('li')->each(static fn ($cell): array => [(string) $cell->attr('data-level'), (string) $cell->attr('title')]);
+        self::assertContains(\count($cells), [24, 25], 'une case par heure, la période commençant au début d\'une heure');
+        $full = array_values(array_filter($cells, static fn (array $cell): bool => '0' !== $cell[0]));
+        self::assertCount(2, $full, 'chaque appel dans la case de son heure');
+        self::assertSame(['4', '4'], array_column($full, 0));
+        self::assertMatchesRegularExpression('/^De \\d+ h à \\d+ h : 1 appel, 0,010 USD$/', $full[1][1]);
+        self::assertStringEndsWith(' : 1 appel, 0,010 USD', end($cells)[1], 'la dernière case tient maintenant');
+    }
+
     public function testTheMapReadsTheChosenPeriodAndFallsBackToThreeDays(): void
     {
         $this->boot(tasks: true);
@@ -1389,9 +1421,9 @@ final class AdminPagesTest extends TestCase
      * @param list<string>|null $offered les outils offerts à l'appel
      * @param list<string>|null $called  ceux que le modèle a demandés
      */
-    private function record(string $purpose, string $model, Outcome $outcome, int $micros, ?string $error = null, ?string $run = null, ?string $origin = null, ?string $case = null, string $at = 'now', ?array $offered = null, ?array $called = null, ?BriefReading $brief = null): CallRecord
+    private function record(string $purpose, string $model, Outcome $outcome, int $micros, ?string $error = null, ?string $run = null, ?string $origin = null, ?string $case = null, string $at = 'now', ?array $offered = null, ?array $called = null, ?BriefReading $brief = null, ?string $parent = null): CallRecord
     {
-        $record = new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, $model, 'global', new \DateTimeImmutable($at), 800, $outcome, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, $error, 'anne', null, $run, origin: $origin, originCase: $case, toolsOffered: $offered, toolsCalled: $called, brief: $brief?->toArray());
+        $record = new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, $model, 'global', new \DateTimeImmutable($at), 800, $outcome, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, $error, 'anne', null, $run, origin: $origin, originCase: $case, originParent: $parent, toolsOffered: $offered, toolsCalled: $called, brief: $brief?->toArray());
         $this->log()->record($record);
 
         return $record;

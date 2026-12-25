@@ -498,6 +498,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    morceaux de ses consignes avec `Brief::part()` (voir « Ce que lit chaque appel »). Une
    application qui construit elle-même `Gateway` lui passe `Brief`.
 
+   La 0.38 ne change pas les tables. Une tâche peut dire ce qu'elle écrit (`writes:`, en quelques
+   mots par chose) et ce que son passage envoie à la suite (`launches:`, le nom des messages tel
+   que le journal les garde comme origine) ; la carte compare ces suites à ce que le journal voit,
+   et dessine la frise de la période (voir « Ce que chaque tâche écrit et enchaîne »).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2135,7 +2140,8 @@ $messages = new MessageBag(
 
 La porte retrouve chaque morceau dans ce qui part, à la lettre : un morceau se nomme dans sa forme
 finale, après ce qui le retouche (un secret masqué, un nom remplacé), mais les blancs qui
-l'entourent ne comptent pas. Un morceau logé dans un autre compte dans les deux. Ce qu'aucun
+l'entourent ne comptent pas. Un morceau logé dans un autre compte dans les deux : on nomme alors à
+part le texte qui l'entoure. Ce qu'aucun
 morceau ne couvre compte comme non décrit, sauf les blancs qui séparent deux morceaux. Synapse
 nomme lui-même ses propres consignes (le premier tri d'un réveil, le passage rapide, le résumé, un
 pas de travail…), la consigne de chaque main d'un réveil, ce que la personne a écrit dans une
@@ -2148,6 +2154,29 @@ gros morceau au plus petit, avec la part non décrite ; « Qui lit quoi » liste
 les tâches qui le lisent. Deux écarts s'y ajoutent : une tâche dont plus d'un dixième de ce qu'elle
 donne à lire n'est pas nommé (`MapScreen::UNDESCRIBED_SHARE`), et un appel qui ne garde rien de ce
 qu'il a lu, après le premier qui l'a fait.
+
+#### Ce que chaque tâche écrit et enchaîne
+
+Une tâche dit ce qu'elle écrit, et ce que son passage envoie à la suite :
+
+```php
+yield new Task(AppPurpose::NoteReading, [Trigger::event(ReadNote::class, 'à l\'arrivée d\'une note')],
+    launches: [WakeUp::class, Rethink::class],
+    writes: ['l\'échéance, le lieu et le titre de la note'],
+);
+```
+
+Le journal garde, pour chaque appel, ce qui a envoyé son origine (voir « La carte ») : un appel
+dont l'origine a pour parent le passage d'une tâche (un message ou une commande de ses
+déclencheurs) est une suite de cette tâche. « Ce qui s'enchaîne » liste les suites vues sans
+qu'aucune tâche de ce passage ne les déclare (un écart), celles qui ont servi, puis celles que le
+code déclare sans que le journal les ait vues ; la fiche de chaque tâche dit ce qu'elle écrit et
+ce qu'elle enchaîne. Ce qu'une tâche écrit n'est pas comparé au journal, qui ne le voit pas : ce
+sont les mots du code.
+
+La frise montre, pour chaque tâche qui a servi, ses appels sur la période, en cases d'une heure
+sur 24 heures, de trois heures sur 3 jours et de six heures sur 7 jours ; la période commence au
+début d'une case, à l'heure du fuseau. Une case survolée dit son heure, ses appels et leur coût.
 
 ### Les tâches posées par l'assistant
 

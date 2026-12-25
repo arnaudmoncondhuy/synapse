@@ -483,8 +483,97 @@ pre.synapse-code {
     grid-column: 1 / -1;
 }
 
+/* Ce qui s'enchaîne : une suite par ligne, qui se replie sur un écran étroit. */
+.synapse-map-chains,
+.synapse-map-writes {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--app-space-sm);
+}
+
+.synapse-map-chains li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-xs) var(--app-space-sm);
+    align-items: baseline;
+}
+
+.synapse-map-chains li[data-chain="idle"] {
+    color: var(--app-ink-muted);
+}
+
+.synapse-map-idle > summary {
+    cursor: pointer;
+    color: var(--app-ink-muted);
+}
+
+.synapse-map-idle > .synapse-map-chains {
+    margin-top: var(--app-space-sm);
+}
+
+.synapse-map-writes {
+    gap: var(--app-space-2xs);
+    padding-left: 1.25em;
+    list-style: disc;
+}
+
+/* La frise : le nom de la tâche, puis ses cases, de la plus ancienne à la plus récente. */
+.synapse-map-timeline {
+    display: grid;
+    gap: var(--app-space-xs);
+}
+
+.synapse-map-timeline-row {
+    display: grid;
+    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+    gap: var(--app-space-sm);
+    align-items: center;
+}
+
+.synapse-map-cells {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(var(--synapse-cells, 24), minmax(0, 1fr));
+    gap: 2px;
+}
+
+.synapse-map-cells li {
+    height: 1.25rem;
+    border-radius: 3px;
+    background: var(--app-raised);
+    box-shadow: inset 0 0 0 1px var(--app-line);
+}
+
+.synapse-map-cells li[data-level="1"] { background: color-mix(in srgb, var(--app-accent-fill) 30%, var(--app-surface)); }
+.synapse-map-cells li[data-level="2"] { background: color-mix(in srgb, var(--app-accent-fill) 55%, var(--app-surface)); }
+.synapse-map-cells li[data-level="3"] { background: color-mix(in srgb, var(--app-accent-fill) 78%, var(--app-surface)); }
+.synapse-map-cells li[data-level="4"] { background: var(--app-accent-fill); }
+
+.synapse-map-cells li[data-level]:not([data-level="0"]) {
+    box-shadow: none;
+}
+
+.synapse-map-ticks li {
+    height: auto;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+    white-space: nowrap;
+    font-size: var(--app-text-xs);
+    color: var(--app-ink-muted);
+}
+
 @media (max-width: 40rem) {
     .synapse-map-row {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .synapse-map-timeline-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--app-space-2xs);
     }
 }

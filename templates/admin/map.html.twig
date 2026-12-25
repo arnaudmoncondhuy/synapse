@@ -10,8 +10,10 @@
       drawing          le dessin : width, height, node_width, node_height, nodes (id, side, kind, state, x, y, title, full_title, line), links (from, to, path, width, state, label)
       triggers         les fiches des déclencheurs : id, kind, kind_label, title, code, declared, sentences (task, text), count, parents (name, calls), tasks (id, title, declared, count)
       tasks            les fiches des tâches : id, title, about, value, declared, count, failed, models (name, calls), triggers (id, title, code, declared, count), tools_called (name, calls), tools_unused,
-                       reads (calls, silent, signs, pieces (name, own, signs, count, share, present), undescribed (signs, share, over)) ou nul
+                       reads (calls, silent, signs, pieces (name, own, signs, count, share, present), undescribed (signs, share, over)) ou nul, writes, launches (name, code, declared, count)
       pieces           qui lit quoi : name, own, tasks (id, title, signs)
+      chains           ce qui s'enchaîne : from (id, title), via, to, code, tasks (id, title), state (seen, idle, undeclared), count
+      timeline         la frise : cells (label, tick), rows (id, title, count, cells (level de 0 à 4, label)) ; une case d'une heure sur 24 heures, de trois sur 3 jours, de six sur 7 jours
       gaps             ce que le journal montre et que les déclarations n'expliquent pas : text, target
       own              les appels du paquet lui-même (calls, spent), ou nul
       faults           ce que les déclarations ont de faux
@@ -104,6 +106,29 @@
             {% endif %}
         </section>
 
+        {% if timeline.rows is not empty %}
+            <section class="app-card">
+                <div>
+                    <h2 class="app-card-title">La frise</h2>
+                    <p class="app-card-meta">Quand chaque tâche a servi sur les {{ periods[period] }}, en cases de {{ period == '24h' ? 'une heure' : (period == '3j' ? 'trois heures' : 'six heures') }}, du plus ancien au plus récent : plus une case est foncée, plus elle a d'appels. Une case survolée dit son heure, ses appels et leur coût.</p>
+                </div>
+                <div class="synapse-map-timeline" style="--synapse-cells: {{ timeline.cells|length }}">
+                    {% for row in timeline.rows %}
+                        <div class="synapse-map-timeline-row" data-timeline-row>
+                            <a href="#{{ row.id }}" data-action="synapse-map#pick">{{ row.title }}</a>
+                            <ol class="synapse-map-cells" aria-label="{{ row.title }} : {{ row.count }}">
+                                {% for cell in row.cells %}<li data-level="{{ cell.level }}" title="{{ cell.label }}"><span class="app-sr-only">{{ cell.label }}</span></li>{% endfor %}
+                            </ol>
+                        </div>
+                    {% endfor %}
+                    <div class="synapse-map-timeline-row" aria-hidden="true">
+                        <span></span>
+                        <ol class="synapse-map-cells synapse-map-ticks">{% for cell in timeline.cells %}<li>{% if cell.tick %}<span>{{ cell.label }}</span>{% endif %}</li>{% endfor %}</ol>
+                    </div>
+                </div>
+            </section>
+        {% endif %}
+
         {% if gaps is not empty or own %}
             <section class="app-card">
                 <div>
@@ -137,6 +162,37 @@
                         </li>
                     {% endfor %}
                 </ul>
+            </section>
+        {% endif %}
+
+        {% if chains is not empty %}
+            <section class="app-card">
+                <div>
+                    <h2 class="app-card-title">Ce qui s'enchaîne</h2>
+                    <p class="app-card-meta">Ce que le passage d'une tâche envoie à la suite, et la tâche qui le reçoit : d'après ce que le code déclare et d'après le journal, qui garde pour chaque appel ce qui l'a envoyé.</p>
+                </div>
+                {% set seen = chains|filter(chain => chain.state != 'idle') %}
+                {% set idle = chains|filter(chain => chain.state == 'idle') %}
+                {% if seen is empty %}<p class="app-muted">Le journal n'a vu aucune suite sur cette durée.</p>{% endif %}
+                {% for group in [seen, idle] %}
+                {% if group is not empty %}
+                {% if loop.last %}<details class="synapse-map-idle"><summary>Déclarées, rien vu sur cette durée ({{ group|length }})</summary>{% endif %}
+                <ul class="synapse-map-chains">
+                    {% for chain in group %}
+                        <li data-chain="{{ chain.state }}">
+                            <span>{% for task in chain.from %}<a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a>{{ loop.last ? '' : ', ' }}{% endfor %}</span>
+                            <span aria-hidden="true">→</span>
+                            <code title="{{ chain.code }}">{{ chain.to }}</code>
+                            {% if chain.tasks is not empty %}<span aria-hidden="true">→</span>
+                            <span>{% for task in chain.tasks %}<a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a>{{ loop.last ? '' : ', ' }}{% endfor %}</span>{% endif %}
+                            <span class="app-muted">·</span>
+                            {% if chain.state == 'undeclared' %}<span class="app-badge" data-tone="danger">non déclaré</span> {% endif %}<span class="app-muted">{{ chain.count ?? 'déclaré, rien vu' }}</span>
+                        </li>
+                    {% endfor %}
+                </ul>
+                {% if loop.last %}</details>{% endif %}
+                {% endif %}
+                {% endfor %}
             </section>
         {% endif %}
 
@@ -181,7 +237,7 @@
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Les tâches</h2>
-                <p class="app-card-meta">Ce que chaque tâche a fait sur la durée : ses passages, ses appels, ses modèles, ce qu'elle a lu et les outils qu'elle a demandés.</p>
+                <p class="app-card-meta">Ce que chaque tâche a fait sur la durée : ses passages, ses appels, ses modèles, ce qu'elle a lu, ce qu'elle écrit, ce qu'elle enchaîne et les outils qu'elle a demandés.</p>
             </div>
             <div class="synapse-tasks">
                 {% for task in tasks %}
@@ -227,6 +283,18 @@
                                             </ul>
                                         {% endif %}
                                         {% if task.reads.silent %}<p class="synapse-trigger"><span class="app-badge" data-tone="danger">{{ task.reads.silent }} {{ task.reads.silent > 1 ? 'appels' : 'appel' }} sans rien de nommé</span></p>{% endif %}
+                                    </dd>
+                                {% endif %}
+                                {% if task.writes is not empty %}
+                                    <dt>Ce qu'elle écrit</dt>
+                                    <dd><ul class="synapse-map-writes">{% for write in task.writes %}<li>{{ write }}</li>{% endfor %}</ul></dd>
+                                {% endif %}
+                                {% if task.launches is not empty %}
+                                    <dt>Ce qu'elle enchaîne</dt>
+                                    <dd>
+                                        {% for launch in task.launches %}
+                                            <p class="synapse-trigger"><code title="{{ launch.code }}">{{ launch.name }}</code>{% if not launch.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ launch.count ?? 'rien vu' }}</span></p>
+                                        {% endfor %}
                                     </dd>
                                 {% endif %}
                                 {% if task.tools_called is not empty or task.tools_unused is not empty %}

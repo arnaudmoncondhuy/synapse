@@ -12,14 +12,15 @@ use ArnaudMoncondhuy\Synapse\Trigger;
 use ArnaudMoncondhuy\Synapse\Turns;
 
 /**
- * Les tâches d'une application d'essai : le tri de chaque nuit lancé par la crontab, la discussion
- * lancée par un message, et ce que le tri envoie au modèle.
+ * Les tâches d'une application d'essai : le tri de chaque nuit lancé par la crontab, qui écrit le
+ * thème des notes et envoie deux messages à la suite, la discussion lancée par l'un d'eux, et ce que
+ * le tri envoie au modèle.
  */
 final class TestTasks implements TaskList, TaskShowcase
 {
     public function tasks(): iterable
     {
-        yield new Task(TestPurpose::Sorting, [Trigger::cron('5 0 * * *', 'app:notes:lire', 'les notes restées sans lecture repartent')], Turns::one(), label: 'Tri des notes', about: 'Range chaque note qui arrive.');
+        yield new Task(TestPurpose::Sorting, [Trigger::cron('5 0 * * *', 'app:notes:lire', 'les notes restées sans lecture repartent')], Turns::one(), label: 'Tri des notes', about: 'Range chaque note qui arrive.', launches: ['App\\Message\\NoteWritten', 'App\\Message\\Forgotten'], writes: ['le thème de la note']);
         yield new Task(TestPurpose::Chat, [Trigger::event('App\\Message\\NoteWritten', 'quand la personne écrit une note')], Turns::upTo(6));
     }
 

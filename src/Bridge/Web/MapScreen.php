@@ -33,13 +33,22 @@ use Psr\Clock\ClockInterface;
  * Chaque appel garde aussi ce qu'il a donné à lire, morceau par morceau ({@see BriefReading}) :
  * la carte en tire ce que lit chaque tâche, qui lit quoi, et ce qui part sans être nommé.
  *
+ * Un appel dont l'origine a pour parent le passage d'une tâche (un de ses déclencheurs) est une
+ * suite de cette tâche : la carte la compare à ce que la tâche déclare envoyer
+ * ({@see Task::$launches}). La frise range les appels de la période en cases d'une heure (24 heures),
+ * de trois heures (3 jours) ou de six heures (7 jours) ; la période commence au début d'une case.
+ *
  * @phpstan-type Tally array{calls: int, failed: int, passes: array<string, true>, spent: list<Money>}
  * @phpstan-type Reads array{calls: int, silent: int, described: int, undescribed: int, pieces: array<string, array{calls: int, signs: int, count: ?int}>}
+ * @phpstan-type Chain array{parent: string, origin: string, case: ?string, passers: list<string>, children: array<string, true>, tally: Tally}
  */
 final readonly class MapScreen
 {
-    /** Les durées que la carte relit, sous leur nom dans l'adresse : le décalage, puis les mots. */
-    public const array PERIODS = ['24h' => ['-1 day', '24 heures'], '3j' => ['-3 days', '3 jours'], '7j' => ['-7 days', '7 jours']];
+    /**
+     * Les durées que la carte relit, sous leur nom dans l'adresse : le décalage, les mots, puis les
+     * heures d'une case de la frise.
+     */
+    public const array PERIODS = ['24h' => ['-1 day', '24 heures', 1], '3j' => ['-3 days', '3 jours', 3], '7j' => ['-7 days', '7 jours', 6]];
 
     public const string DEFAULT_PERIOD = '3j';
 
@@ -85,7 +94,12 @@ final readonly class MapScreen
     {
         $period = isset(self::PERIODS[$period]) ? $period : self::DEFAULT_PERIOD;
         $now = $this->clock->now();
-        $since = $now->modify(self::PERIODS[$period][0]);
+        $hours = self::PERIODS[$period][2];
+        // La période commence au début d'une case de la frise, à l'heure du fuseau.
+        $start = $now->modify(self::PERIODS[$period][0])->setTimezone($this->timing->zone);
+        $since = $start->setTime((int) $start->format('G') - (int) $start->format('G') % $hours, 0);
+        $cell = $hours * 3600;
+        $cells = max(1, (int) ceil(($now->getTimestamp() - $since->getTimestamp()) / $cell));
         $calls = $this->log->search(new CallQuery(since: $since), self::READ);
         $tasks = $this->book->all();
 
@@ -120,6 +134,10 @@ final readonly class MapScreen
         $own = self::tally();
         $total = self::tally();
         $tools = [];
+        /** @var array<string, Chain> $chains */
+        $chains = [];
+        /** @var array<string, array<int, Tally>> $timeline */
+        $timeline = [];
         /** @var array<string, Reads> $reads */
         $reads = [];
 
@@ -174,6 +192,20 @@ final readonly class MapScreen
 
             $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => false, 'tally' => self::tally()];
             $links[$from."\n".$to]['tally'] = self::add($links[$from."\n".$to]['tally'], $call);
+
+            if (null !== $call->origin && null !== $call->originParent) {
+                $passers = array_values(array_map(static fn (Task $task): string => $task->name, array_filter($tasks, static fn (Task $task): bool => $task->passesThrough((string) $call->originParent))));
+
+                if ([] !== $passers) {
+                    $chain = $call->originParent."\n".$call->origin."\n".($call->originCase ?? '');
+                    $chains[$chain] ??= ['parent' => $call->originParent, 'origin' => $call->origin, 'case' => $call->originCase, 'passers' => $passers, 'children' => [], 'tally' => self::tally()];
+                    $chains[$chain]['children'][$to] = true;
+                    $chains[$chain]['tally'] = self::add($chains[$chain]['tally'], $call);
+                }
+            }
+
+            $at = min($cells - 1, max(0, intdiv($call->startedAt->getTimestamp() - $since->getTimestamp(), $cell)));
+            $timeline[$to][$at] = self::add($timeline[$to][$at] ?? self::tally(), $call);
         }
 
         $triggers = self::ordered($triggers);
@@ -191,9 +223,11 @@ final readonly class MapScreen
             'spent' => self::money($total['spent']),
             'drawing' => $this->drawing($triggers, $taskNodes, $links, $layout),
             'triggers' => array_values(array_map(fn (array $node): array => $this->triggerCard($node, $links, $taskNodes), $triggers)),
-            'tasks' => array_values(array_map(fn (array $node): array => $this->taskCard($node, $links, $triggers, $tools[$node['key']] ?? [], $reads[$node['key']] ?? null), $taskNodes)),
+            'tasks' => array_values(array_map(fn (array $node): array => $this->taskCard($node, $links, $triggers, $tools[$node['key']] ?? [], $reads[$node['key']] ?? null, $tasks, $chains), $taskNodes)),
             'pieces' => self::whoReadsWhat($reads, $taskNodes),
-            'gaps' => $this->gaps($triggers, $taskNodes, $links, $reads),
+            'chains' => self::chainsOf($tasks, $chains, $taskNodes),
+            'timeline' => $this->timelineOf($timeline, $taskNodes, $since, $hours, $cells),
+            'gaps' => $this->gaps($triggers, $taskNodes, $links, $reads, $tasks, $chains),
             'own' => 0 === $own['calls'] ? null : ['calls' => $own['calls'], 'spent' => self::money($own['spent'])],
             'faults' => $this->book->faults(),
         ];
@@ -325,6 +359,7 @@ final readonly class MapScreen
             'title' => $task->title(),
             'about' => $task->about,
             'value' => (string) $task->purpose->value,
+            'writes' => $task->writes,
             'declared' => true,
             'models' => [],
             'tally' => self::tally(),
@@ -341,6 +376,7 @@ final readonly class MapScreen
             'title' => $this->names->name($purpose),
             'about' => null,
             'value' => $purpose,
+            'writes' => [],
             'declared' => false,
             'models' => [],
             'tally' => self::tally(),
@@ -525,10 +561,12 @@ final readonly class MapScreen
      * @param array<string, array<string, mixed>>                                          $triggers
      * @param array{offered?: array<string, true>, called?: array<string, int>}            $tools
      * @param ?Reads                                                                       $reads
+     * @param list<Task>                                                                   $tasks
+     * @param array<string, Chain>                                                         $chains
      *
      * @return array<string, mixed>
      */
-    private function taskCard(array $node, array $links, array $triggers, array $tools, ?array $reads): array
+    private function taskCard(array $node, array $links, array $triggers, array $tools, ?array $reads, array $tasks, array $chains): array
     {
         /** @var Tally $tally */
         $tally = $node['tally'];
@@ -558,7 +596,196 @@ final readonly class MapScreen
             'tools_called' => array_map(static fn (string $name, int $count): array => ['name' => $name, 'calls' => $count], array_keys($called), array_values($called)),
             'tools_unused' => array_values(array_diff(array_keys($tools['offered'] ?? []), array_keys($called))),
             'reads' => null === $reads ? null : self::readsCard($reads),
+            'writes' => $node['writes'],
+            'launches' => self::launchesOf((string) $node['key'], $tasks, $chains),
         ];
+    }
+
+    /**
+     * Ce que le passage d'une tâche envoie à la suite : chaque suite déclarée, avec ce que le journal
+     * en a vu, puis celles que le journal voit et qu'aucune tâche de ce passage ne déclare.
+     *
+     * @param list<Task>           $tasks
+     * @param array<string, Chain> $chains
+     *
+     * @return list<array{name: string, code: string, declared: bool, count: ?string}>
+     */
+    private static function launchesOf(string $key, array $tasks, array $chains): array
+    {
+        $task = array_find($tasks, static fn (Task $task): bool => $task->name === $key);
+        $shown = [];
+
+        foreach ($task->launches ?? [] as $launch) {
+            $seen = array_filter($chains, static fn (array $chain): bool => $chain['origin'] === $launch && \in_array($key, $chain['passers'], true));
+            $shown[] = ['name' => self::shortName($launch), 'code' => $launch, 'declared' => true, 'count' => [] === $seen ? null : self::countOf(self::merged(array_column($seen, 'tally')))];
+        }
+
+        foreach ($chains as $chain) {
+            if (\in_array($key, $chain['passers'], true) && !self::declares($tasks, $chain)) {
+                $shown[] = ['name' => self::shortName($chain['origin']).(null === $chain['case'] ? '' : ' · '.$chain['case']), 'code' => $chain['origin'], 'declared' => false, 'count' => self::countOf($chain['tally'])];
+            }
+        }
+
+        return $shown;
+    }
+
+    /**
+     * Si une des tâches que ce passage fait passer déclare envoyer ce message.
+     *
+     * @param list<Task> $tasks
+     * @param Chain      $chain
+     */
+    private static function declares(array $tasks, array $chain): bool
+    {
+        foreach ($tasks as $task) {
+            if (\in_array($task->name, $chain['passers'], true) && \in_array($chain['origin'], $task->launches, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Ce qui s'enchaîne : les suites que le journal a vues sans qu'aucune tâche ne les déclare,
+     * puis celles qu'il a vues et que le code déclare, puis celles que le code déclare et qu'il n'a
+     * pas vues.
+     *
+     * @param list<Task>                          $tasks
+     * @param array<string, Chain>                $chains
+     * @param array<string, array<string, mixed>> $nodes
+     *
+     * @return list<array{from: list<array{id: string, title: mixed}>, via: string, to: string, code: string, tasks: list<array{id: string, title: mixed}>, state: string, count: ?string}>
+     */
+    private static function chainsOf(array $tasks, array $chains, array $nodes): array
+    {
+        $titled = static fn (array $keys): array => array_values(array_map(static fn (string $key): array => ['id' => self::idOf('task', $key), 'title' => $nodes[$key]['title'] ?? $key], $keys));
+        $shown = [];
+        $seen = [];
+
+        foreach ($chains as $chain) {
+            $declared = self::declares($tasks, $chain);
+            $from = $declared
+                ? array_values(array_filter($chain['passers'], static fn (string $key): bool => \in_array($chain['origin'], array_find($tasks, static fn (Task $task): bool => $task->name === $key)->launches ?? [], true)))
+                : $chain['passers'];
+
+            foreach ($from as $key) {
+                $seen[$key."\n".$chain['origin']] = true;
+            }
+
+            $shown[] = [
+                'from' => $titled($from),
+                'via' => self::shortName($chain['parent']),
+                'to' => self::shortName($chain['origin']).(null === $chain['case'] ? '' : ' · '.$chain['case']),
+                'code' => $chain['origin'],
+                'tasks' => $titled(array_keys($chain['children'])),
+                'state' => $declared ? 'seen' : 'undeclared',
+                'count' => self::countOf($chain['tally']),
+            ];
+        }
+
+        foreach ($tasks as $task) {
+            foreach ($task->launches as $launch) {
+                if (isset($seen[$task->name."\n".$launch])) {
+                    continue;
+                }
+
+                $shown[] = [
+                    'from' => $titled([$task->name]),
+                    'via' => '',
+                    'to' => self::shortName($launch),
+                    'code' => $launch,
+                    'tasks' => $titled(array_values(array_map(static fn (Task $next): string => $next->name, array_filter($tasks, static fn (Task $next): bool => $next->passesThrough($launch))))),
+                    'state' => 'idle',
+                    'count' => null,
+                ];
+            }
+        }
+
+        $rank = ['undeclared' => 0, 'seen' => 1, 'idle' => 2];
+        usort($shown, static fn (array $one, array $other): int => $rank[$one['state']] <=> $rank[$other['state']]);
+
+        return $shown;
+    }
+
+    /**
+     * La frise : pour chaque tâche qui a servi, ses appels case par case, du début de la période à
+     * maintenant ; la teinte d'une case suit son nombre d'appels, rapporté à la case la plus pleine.
+     * Un repère marque chaque sixième heure sur 24 heures, chaque minuit sinon.
+     *
+     * @param array<string, array<int, Tally>>    $timeline
+     * @param array<string, array<string, mixed>> $nodes
+     *
+     * @return array{cells: list<array{label: string, tick: bool}>, rows: list<array{id: string, title: mixed, count: string, cells: list<array{level: int, label: string}>}>}
+     */
+    private function timelineOf(array $timeline, array $nodes, \DateTimeImmutable $since, int $hours, int $count): array
+    {
+        $zone = $this->timing->zone;
+        $starts = [];
+
+        for ($index = 0; $index <= $count; ++$index) {
+            $starts[] = $since->modify('+'.($index * $hours).' hours')->setTimezone($zone);
+        }
+
+        $hour = static fn (\DateTimeImmutable $at): string => $at->format('G').' h';
+        $most = 1;
+
+        foreach ($timeline as $cells) {
+            foreach ($cells as $tally) {
+                $most = max($most, $tally['calls']);
+            }
+        }
+
+        $rows = [];
+
+        foreach ($nodes as $key => $node) {
+            if (!isset($timeline[$key])) {
+                continue;
+            }
+
+            $cells = [];
+
+            for ($index = 0; $index < $count; ++$index) {
+                $tally = $timeline[$key][$index] ?? null;
+                $when = (1 === $hours ? '' : 'le '.$starts[$index]->format('d/m').' ').'de '.$hour($starts[$index]).' à '.$hour($starts[$index + 1]);
+                $cells[] = [
+                    'level' => null === $tally ? 0 : max(1, min(4, (int) ceil(4 * $tally['calls'] / $most))),
+                    'label' => self::upperFirst($when).' : '.(null === $tally ? 'aucun appel' : self::countOf($tally)),
+                ];
+            }
+
+            $rows[] = ['id' => self::idOf('task', $key), 'title' => $node['title'], 'count' => self::countOf(self::merged(array_values($timeline[$key]))), 'cells' => $cells];
+        }
+
+        $marks = [];
+
+        for ($index = 0; $index < $count; ++$index) {
+            $at = $starts[$index];
+            $marks[] = 1 === $hours
+                ? ['label' => $hour($at), 'tick' => 0 === (int) $at->format('G') % 6]
+                : ['label' => $at->format('d/m'), 'tick' => 0 === (int) $at->format('G')];
+        }
+
+        return ['cells' => $marks, 'rows' => $rows];
+    }
+
+    /**
+     * @param list<Tally> $tallies
+     *
+     * @return Tally
+     */
+    private static function merged(array $tallies): array
+    {
+        $merged = self::tally();
+
+        foreach ($tallies as $tally) {
+            $merged['calls'] += $tally['calls'];
+            $merged['failed'] += $tally['failed'];
+            $merged['passes'] += $tally['passes'];
+            $merged['spent'] = [...$merged['spent'], ...$tally['spent']];
+        }
+
+        return $merged;
     }
 
     /**
@@ -673,10 +900,12 @@ final readonly class MapScreen
      * @param array<string, array<string, mixed>>                                          $tasks
      * @param array<string, array{from: string, to: string, declared: bool, tally: Tally}> $links
      * @param array<string, Reads>                                                         $reads
+     * @param list<Task>                                                                   $declared
+     * @param array<string, Chain>                                                         $chains
      *
      * @return list<array{text: string, target: ?string}>
      */
-    private function gaps(array $triggers, array $tasks, array $links, array $reads): array
+    private function gaps(array $triggers, array $tasks, array $links, array $reads, array $declared, array $chains): array
     {
         $gaps = [];
 
@@ -709,6 +938,15 @@ final readonly class MapScreen
             if ($read['silent'] > 0) {
                 $gaps[] = ['text' => \sprintf('« %s » a fait %d %s sans rien nommer de ce %s donne%s à lire.', $title, $read['silent'], $read['silent'] > 1 ? 'appels' : 'appel', $read['silent'] > 1 ? 'qu\'ils' : 'qu\'il', $read['silent'] > 1 ? 'nt' : ''), 'target' => self::idOf('task', $key)];
             }
+        }
+
+        foreach ($chains as $chain) {
+            if (self::declares($declared, $chain)) {
+                continue;
+            }
+
+            $from = implode(', ', array_map(static fn (string $key): string => '« '.($tasks[$key]['title'] ?? $key).' »', $chain['passers']));
+            $gaps[] = ['text' => \sprintf('Le passage « %s » (%s) a envoyé « %s » (%s), qu\'aucune de ses tâches ne déclare.', self::shortName($chain['parent']), $from, self::shortName($chain['origin']).(null === $chain['case'] ? '' : ' · '.$chain['case']), self::countOf($chain['tally'])), 'target' => self::idOf('task', $chain['passers'][0])];
         }
 
         if (isset($triggers['none'])) {
