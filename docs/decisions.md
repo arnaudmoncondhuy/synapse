@@ -805,7 +805,7 @@ Points ouverts :
   la plateforme de Claude est construite avec `cacheRetention: 'none'` : avec le réglage par défaut,
   un appel qui porte `CACHED => false` écrit quand même un cache.
 
-## La carte, tirée du code et du journal (0.36)
+## La carte, tirée du code et du journal (0.36, 0.37)
 
 | Date | Règle | Test |
 |---|---|---|
@@ -815,6 +815,10 @@ Points ouverts :
 | 25/12/2026 | **Le déclencheur d'un appel est celui de sa tâche qui colle le mieux à son origine** : un événement du même nom et du même cas, puis du même nom sans cas, puis l'horloge dont la commande est l'origine, puis celle dont la commande a envoyé le message. | `OriginsTest::testTheTriggerOfACallIsTheOneThatFitsItsOriginBest` |
 | 25/12/2026 | **La carte dessine les deux sources l'une contre l'autre** : un lien déclaré qui n'a rien lancé reste en pointillé, un lien qui a servi sans être déclaré est un écart, comme un usage qu'aucune tâche ne déclare et un appel parti sans origine ; les appels d'avant que le journal ne note l'origine ne sont pas des écarts. Les appels du paquet lui-même (l'essai des modèles) ne se dessinent pas. | `AdminPagesTest::testTheMapListsAsGapsWhatServedWithoutTheCodeDescribingIt` |
 | 25/12/2026 | Sur la carte, une réponse ou un réveil de plusieurs appels compte pour un passage (même `run`). | `AdminPagesTest::testTheMapDrawsWhatLaunchesEachTaskFromTheCodeAndCountsWhatTheLogSaw` |
+| 25/12/2026 | **Chaque appel garde ce qu'il a donné à lire, morceau par morceau** : le nom et la taille de chaque morceau que l'application a nommé (`Brief::part()`) et retrouvé à la lettre dans ce qui part, puis la part qu'aucun morceau ne couvre ; jamais le texte. Un appel refusé par un plafond garde ce qu'il aurait donné à lire. | `BriefTest::testEachNamedPieceIsFoundWhereItStandsAndTheRestCountsAsUndescribed`, `GatewayTest::testEachCallKeepsTheNamesAndSizesOfWhatItGaveToReadEvenWhenACeilingRefusesIt` |
+| 25/12/2026 | Synapse nomme lui-même ce qu'il écrit ou connaît mieux que l'application : ses consignes, la consigne de chaque main d'un réveil, ce que la personne a écrit dans une discussion, ce qu'un outil a rendu, les réponses d'avant et les fichiers joints. | `BriefTest::testWhatAToolGaveBackAnEarlierAnswerAndAJoinedFileAreNamedWithoutTheApplication`, `TwoStageWakerTest::testEachStageNamesInTheLogTheInstructionsSynapseWritesAndWhatTheApplicationNamed` |
+| 25/12/2026 | Les morceaux nommés vivent le temps d'un passage (une page, une commande, un message) et s'oublient au suivant. | `BriefTest::testNothingStaysFromOnePassToTheNext` |
+| 25/12/2026 | **La carte dit ce que lit chaque tâche et qui lit quoi**, et signale une tâche dont plus d'un dixième de ce qu'elle donne à lire n'est pas nommé (réglage de départ, `MapScreen::UNDESCRIBED_SHARE`), et un appel qui ne garde rien de ce qu'il a lu après le premier qui l'a fait. | `AdminPagesTest::testTheMapSaysWhatEachTaskReadsWhoReadsWhatAndWhatLeavesUnnamed` |
 
 ## Les tables
 

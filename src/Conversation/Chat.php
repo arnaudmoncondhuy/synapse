@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\AnswerQueue;
 use ArnaudMoncondhuy\Synapse\AnswerRequest;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
@@ -36,6 +37,7 @@ use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
+use Symfony\AI\Platform\Message\Content\Text as TextPart;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -138,6 +140,7 @@ final readonly class Chat
         private ?ChatPreparation $preparation = null,
         private ?EventDispatcherInterface $events = null,
         private bool $whileAnswering = false,
+        private Brief $brief = new Brief(),
     ) {
         if ($whileAnswering && null === $queue) {
             throw new \LogicException('Écrire pendant qu\'une réponse se fait demande une file : réglez synapse.answer_queue.');
@@ -1680,16 +1683,26 @@ final readonly class Chat
         [$history, $dropped] = HistoryBudget::within($history);
         $unseen = $this->unseenFiles($conversation, $history);
 
+        $remembered = $this->remembered($conversation);
+        $kept = preg_match_all('/^- /m', $remembered);
         $system = trim(implode("\n\n", array_filter([
             trim($instructions),
-            $this->remembered($conversation),
-            null === $conversation->summary ? '' : self::SUMMARY_HEADING."\n".$conversation->summary,
-            $dropped ? self::FORGOTTEN : '',
-            [] === $unseen ? '' : self::UNSEEN_FILES.' '.implode(', ', array_map(static fn (string $name): string => '« '.$name.' »', $unseen)).'.',
+            $this->brief->own('Ce qui a été retenu', $remembered, false === $kept ? null : $kept),
+            null === $conversation->summary ? '' : $this->brief->own('Le résumé du début', self::SUMMARY_HEADING."\n".$conversation->summary),
+            $dropped ? $this->brief->own('Le début oublié', self::FORGOTTEN) : '',
+            [] === $unseen ? '' : $this->brief->own('Les pièces jointes plus montrées', self::UNSEEN_FILES.' '.implode(', ', array_map(static fn (string $name): string => '« '.$name.' »', $unseen)).'.', \count($unseen)),
         ])));
         $open = fn (string $reference): ?ReferencedFile => $this->referenced?->open($reference, $conversation->account);
         $messages = array_map(static fn (ConversationMessage $message): MessageInterface => MessageCodec::decode($message->role, MessageRole::User === $message->role ? MessageCodec::withReferencesOpened($message->content, $open) : $message->content), $history);
         $positions = array_map(static fn (ConversationMessage $message): int => $message->position, $history);
+
+        foreach ($messages as $message) {
+            foreach ($message instanceof UserMessage ? $message->getContent() : [] as $part) {
+                if ($part instanceof TextPart) {
+                    $this->brief->own('Ce que la personne a écrit', $part->getText(), 1);
+                }
+            }
+        }
 
         if ('' !== $system) {
             array_unshift($messages, Message::forSystem($system));

@@ -872,10 +872,13 @@ final class SynapseBundle extends AbstractBundle
                 service(ActingAccount::class)->nullOnInvalid(),
             ])
             ->arg('$origins', service(Origins::class))
+            ->arg('$brief', service(Brief::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
         // Ce qui a lancé chaque appel : la commande, le message ({@see OriginMiddleware}) ou la page.
         $services->set(Origins::class)->tag('kernel.reset', ['method' => 'reset']);
+        // Les morceaux nommés de ce que l'application donne à lire au modèle, le temps d'un passage.
+        $services->set(Brief::class)->tag('kernel.reset', ['method' => 'reset']);
         $services->set(OriginOfCommands::class)
             ->args([service(Origins::class)])
             ->tag('kernel.event_listener', ['event' => 'console.command', 'method' => 'onCommand'])
@@ -901,7 +904,8 @@ final class SynapseBundle extends AbstractBundle
         $services->set(CallPatience::class);
         $services->set(WebResearch::class)
             ->public()
-            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid(), $config['web_research']['manner'], service(ActingAccount::class)->nullOnInvalid()]);
+            ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid(), $config['web_research']['manner'], service(ActingAccount::class)->nullOnInvalid()])
+            ->arg('$brief', service(Brief::class));
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
@@ -915,7 +919,8 @@ final class SynapseBundle extends AbstractBundle
 
         if (null !== $config['speech_purpose']) {
             $services->set(Speaker::class)
-                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']]), service(CallPatience::class)]);
+                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['speech_purpose']]), service(CallPatience::class)])
+                ->arg('$brief', service(Brief::class));
         }
 
         $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
@@ -945,7 +950,9 @@ final class SynapseBundle extends AbstractBundle
                 null === $config['bench']['judge_purpose'] ? null : inline_service(Judge::class)->args([
                     service(Gateway::class),
                     inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['bench']['judge_purpose']]),
+                    service(Brief::class),
                 ]),
+                service(Brief::class),
             ]);
 
         if (class_exists(Yaml::class)) {
@@ -959,7 +966,8 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(Initiatives::class, $config['initiatives']);
 
         $services->set(Waker::class)
-            ->args([service(Assistant::class), service(Initiatives::class), $clock, tagged_iterator(self::WAKE_TAG), service(Features::class), service('logger')->nullOnInvalid(), service(ActsForAccount::class)->nullOnInvalid()]);
+            ->args([service(Assistant::class), service(Initiatives::class), $clock, tagged_iterator(self::WAKE_TAG), service(Features::class), service('logger')->nullOnInvalid(), service(ActsForAccount::class)->nullOnInvalid()])
+            ->arg('$brief', service(Brief::class));
 
         $services->set('synapse.kept_words.doctrine', DoctrineKeptWords::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -986,6 +994,7 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 service(CallLog::class),
             ])
+            ->arg('$brief', service(Brief::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $services->set('synapse.command.wake', WakeCommand::class)
@@ -1048,7 +1057,8 @@ final class SynapseBundle extends AbstractBundle
         if (null !== $config['transcription_purpose']) {
             $services->set(Transcriber::class)
                 ->public()
-                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['transcription_purpose']])]);
+                ->args([service(Gateway::class), inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['transcription_purpose']])])
+                ->arg('$brief', service(Brief::class));
         }
 
         $services->set('synapse.questions.doctrine', DoctrineQuestions::class)
@@ -1096,7 +1106,7 @@ final class SynapseBundle extends AbstractBundle
         }
 
         $services->set(FormattedBench::class)
-            ->args([service(Gateway::class), service(CallLog::class), service(SettingsStore::class), tagged_iterator(self::TRIAL_CALL_TAG), $clock]);
+            ->args([service(Gateway::class), service(CallLog::class), service(SettingsStore::class), tagged_iterator(self::TRIAL_CALL_TAG), $clock, service(Brief::class)]);
     }
 
     /**
@@ -1265,6 +1275,7 @@ final class SynapseBundle extends AbstractBundle
                 service('logger')->nullOnInvalid(),
                 service(ActsForAccount::class)->nullOnInvalid(),
             ])
+            ->arg('$brief', service(Brief::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $services->set(WorkStep::class)
@@ -1278,7 +1289,8 @@ final class SynapseBundle extends AbstractBundle
                 service(Timing::class),
                 service(OutputGuard::class),
                 service(ActsForAccount::class)->nullOnInvalid(),
-            ]);
+            ])
+            ->arg('$brief', service(Brief::class));
 
         $services->set('synapse.planned.tasks', PlannedTasks::class)
             ->args([service(ScheduledTasks::class)])
@@ -1390,6 +1402,7 @@ final class SynapseBundle extends AbstractBundle
                 ->args([service('.inner'), tagged_iterator(self::HELPER_TAG), DelegateTool::NAME]);
             $services->set('synapse.tool.delegate', DelegateTool::class)
                 ->args([service_closure(Assistant::class), tagged_iterator(self::HELPER_TAG), service(RunScope::class)])
+                ->arg('$brief', service(Brief::class))
                 ->tag(self::TOOL_TAG);
         }
 
@@ -1416,6 +1429,7 @@ final class SynapseBundle extends AbstractBundle
                 service(Approvals::class)->nullOnInvalid(),
                 service(ToolChoices::class),
             ])
+            ->arg('$brief', service(Brief::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
         $services->set(ToolConsents::class)
             ->args([
@@ -1490,6 +1504,7 @@ final class SynapseBundle extends AbstractBundle
                     service(RunScope::class),
                     service('logger')->nullOnInvalid(),
                 ])
+                ->arg('$brief', service(Brief::class))
                 ->tag(self::TOOL_TAG)
                 ->tag('monolog.logger', ['channel' => 'synapse']);
         }
@@ -1517,6 +1532,7 @@ final class SynapseBundle extends AbstractBundle
                     inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['summary_purpose']]),
                     service('logger')->nullOnInvalid(),
                 ])
+                ->arg('$brief', service(Brief::class))
                 ->tag('monolog.logger', ['channel' => 'synapse']);
         }
 
@@ -1540,7 +1556,8 @@ final class SynapseBundle extends AbstractBundle
                 service(ChatPreparation::class)->nullOnInvalid(),
                 service('event_dispatcher')->nullOnInvalid(),
                 $config['chat']['while_answering'],
-            ]);
+            ])
+            ->arg('$brief', service(Brief::class));
 
         $services->set(ChatFiles::class)
             ->args([service(FileReading::class)->nullOnInvalid(), $config['chat']['files']['max_bytes'], $config['chat']['files']['types']]);

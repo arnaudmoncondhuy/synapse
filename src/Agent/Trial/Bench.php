@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Agent\Trial;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -28,6 +29,7 @@ final readonly class Bench
         private CallLog $log,
         private SettingsStore $settings,
         private ?Judge $judge = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -55,8 +57,8 @@ final readonly class Bench
         $currency = $this->settings->current()?->settings()->exchange->reference ?? Currency::Usd;
         $context = new CallContext(subject: $case->subject, run: Uuid::v7()->toRfc4122(), model: $model, rehearsal: true);
         $messages = '' === trim($case->instructions)
-            ? new MessageBag(Message::ofUser($case->message))
-            : new MessageBag(Message::forSystem($case->instructions), Message::ofUser($case->message));
+            ? new MessageBag(Message::ofUser($this->brief->own('Le message de l\'essai', $case->message)))
+            : new MessageBag(Message::forSystem($this->brief->own('La consigne de l\'essai', $case->instructions)), Message::ofUser($this->brief->own('Le message de l\'essai', $case->message)));
 
         try {
             $answer = $this->assistant->answer($case->purpose, $messages, $context);

@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Helper;
@@ -45,6 +46,7 @@ final readonly class DelegateTool implements Labeled
         private \Closure $assistant,
         private iterable $helpers,
         private RunScope $scope,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -76,8 +78,8 @@ final readonly class DelegateTool implements Labeled
         $parent = $this->scope->context() ?? new CallContext();
         $context = new CallContext($parent->account, $parent->subject, Uuid::v7()->toRfc4122(), $parent->conversation, rehearsal: true, background: $parent->background, away: $parent->away);
         $messages = '' === trim($chosen->instructions())
-            ? new MessageBag(Message::ofUser($task))
-            : new MessageBag(Message::forSystem($chosen->instructions()), Message::ofUser($task));
+            ? new MessageBag(Message::ofUser($this->brief->own('La tâche confiée', $task)))
+            : new MessageBag(Message::forSystem($this->brief->own('Consigne de l\'aide '.$chosen->name(), $chosen->instructions())), Message::ofUser($this->brief->own('La tâche confiée', $task)));
 
         try {
             $answer = ($this->assistant)()->answer($chosen->purpose(), $messages, $context, [], array_values(array_diff($chosen->tools(), [self::NAME])));

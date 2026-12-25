@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Gateway;
 
 use ArnaudMoncondhuy\Synapse\ActingAccount;
+use ArnaudMoncondhuy\Synapse\Brief;
+use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
@@ -181,6 +183,7 @@ final readonly class Gateway implements ModelProbe
         private ?ActingAccount $acting = null,
         private ThoughtBonds $thoughts = new ThoughtBonds(),
         private ?Origins $origins = null,
+        private ?Brief $brief = null,
     ) {
     }
 
@@ -206,6 +209,7 @@ final readonly class Gateway implements ModelProbe
         $options = ['stream' => false] + $options;
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
+        $read = $this->readingOf($input);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): ResultInterface {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -243,7 +247,7 @@ final readonly class Gateway implements ModelProbe
             $result->getMetadata()->add(self::FOUND, FamilyDialect::sources($call->route->family, $raw));
 
             return $result;
-        }, $estimate);
+        }, $estimate, $read);
     }
 
     /**
@@ -268,6 +272,7 @@ final readonly class Gateway implements ModelProbe
         $options = ['stream' => true] + $options;
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
+        $read = $this->readingOf($input);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): StreamResult {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -312,7 +317,7 @@ final readonly class Gateway implements ModelProbe
             ));
 
             return $result;
-        }, $estimate);
+        }, $estimate, $read);
     }
 
     /**
@@ -484,19 +489,19 @@ final readonly class Gateway implements ModelProbe
      * @throws ModelUnavailable
      * @throws NoAbleModel
      */
-    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null): mixed
+    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null, ?BriefReading $read = null): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->startingPresetOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
         $routes = $settings->routesFor($purpose, $this->clock->now(), $context->pace, $context->quick, $context->model, $context->stage);
 
-        $this->guard($purpose, $routes[0] ?? $first, $settings, $context, $estimate);
+        $this->guard($purpose, $routes[0] ?? $first, $settings, $context, $estimate, $read);
 
         if ([] === $routes) {
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
-        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context), $context, $settings, $call);
+        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context), $context, $settings, $call, $read);
     }
 
     /**
@@ -504,12 +509,12 @@ final readonly class Gateway implements ModelProbe
      *
      * @throws CeilingReached
      */
-    private function guard(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, float|Money|null $estimate = null): void
+    private function guard(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, float|Money|null $estimate = null, ?BriefReading $read = null): void
     {
         try {
             $this->ceilings->check($settings, $purpose, $context->account, Ceilings::moneyOf($estimate, $settings), $context->stage);
         } catch (CeilingReached $refusal) {
-            $this->close($this->callOn($purpose, $route, $settings, $context), Outcome::Refused, null, $refusal);
+            $this->close($this->callOn($purpose, $route, $settings, $context, $read), Outcome::Refused, null, $refusal);
 
             throw $refusal;
         }
@@ -527,7 +532,7 @@ final readonly class Gateway implements ModelProbe
      *
      * @throws ModelUnavailable
      */
-    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call): mixed
+    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null): mixed
     {
         $attempts = [];
         $routes = $this->awake($purpose, $routes);
@@ -543,7 +548,7 @@ final readonly class Gateway implements ModelProbe
             }
 
             try {
-                $result = $call($this->callOn($purpose, $route, $settings, $context));
+                $result = $call($this->callOn($purpose, $route, $settings, $context, $read));
                 $this->recovered($route);
 
                 return $result;
@@ -894,7 +899,7 @@ final readonly class Gateway implements ModelProbe
         return null;
     }
 
-    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context): OpenCall
+    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, ?BriefReading $read = null): OpenCall
     {
         $role = match (true) {
             $context->quick => $settings->quickFor($purpose, $context->pace),
@@ -902,7 +907,23 @@ final readonly class Gateway implements ModelProbe
             default => null === $context->pace ? null : $settings->pace($context->pace)?->role,
         };
 
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current());
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current(), brief: $read);
+    }
+
+    /**
+     * Ce que l'appel donne à lire, morceau par morceau, quand l'application nomme ses morceaux.
+     *
+     * @param array<mixed>|string|object $input
+     */
+    private function readingOf(array|string|object $input): ?BriefReading
+    {
+        if (null === $this->brief) {
+            return null;
+        }
+
+        $read = new BriefReader($this->brief)->read($input);
+
+        return null === $read || $read->isEmpty() ? null : $read;
     }
 
     private static function reasonOf(\Throwable $failure): string
@@ -1429,6 +1450,7 @@ final readonly class Gateway implements ModelProbe
             originParent: $call->origin?->parent,
             toolsOffered: [] === $call->draft->offered ? null : $call->draft->offered,
             toolsCalled: [] === $call->draft->offered ? null : self::calledTools($call->draft),
+            brief: $call->brief?->toArray(),
         );
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent\Trial;
 
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -40,6 +41,7 @@ final readonly class FormattedBench
         private SettingsStore $settings,
         iterable $calls = [],
         private ClockInterface $clock = new NativeClock(),
+        private Brief $brief = new Brief(),
     ) {
         $named = [];
 
@@ -112,8 +114,8 @@ final readonly class FormattedBench
 
         \assert(null !== $case->purpose && null !== $case->format);
         $messages = '' === trim($case->instructions)
-            ? new MessageBag(Message::ofUser($case->message))
-            : new MessageBag(Message::forSystem($case->instructions), Message::ofUser($case->message));
+            ? new MessageBag(Message::ofUser($this->brief->own('Le message de l\'essai', $case->message)))
+            : new MessageBag(Message::forSystem($this->brief->own('La consigne de l\'essai', $case->instructions)), Message::ofUser($this->brief->own('Le message de l\'essai', $case->message)));
 
         return self::objectOf($this->gateway->ask($case->purpose, $messages, [
             'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'trial', 'schema' => $case->format, 'strict' => true]],

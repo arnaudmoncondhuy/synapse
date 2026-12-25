@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Agent\Wake;
 
 use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Feature;
@@ -45,6 +46,7 @@ final readonly class Waker
         private ?Features $features = null,
         private ?LoggerInterface $logger = null,
         private ?ActsForAccount $acting = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -114,7 +116,8 @@ final readonly class Waker
         }
 
         $run = Uuid::v7()->toRfc4122();
-        $instructions = '' === trim($wake->instructions()) ? self::RULE : $wake->instructions()."\n\n".self::RULE;
+        $rule = $this->brief->own('Consigne du réveil', self::RULE);
+        $instructions = '' === trim($wake->instructions()) ? $rule : $wake->instructions()."\n\n".$rule;
 
         try {
             $text = trim($this->assistant->answer(

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Gateway;
 
+use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Exchange;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
@@ -29,6 +30,7 @@ final readonly class OpenCall
         public ?Role $role = null,
         public ?int $searches = null,
         public ?Origin $origin = null,
+        public ?BriefReading $brief = null,
     ) {
     }
 }

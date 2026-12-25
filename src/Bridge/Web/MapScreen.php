@@ -6,6 +6,8 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
+use ArnaudMoncondhuy\Synapse\Brief;
+use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -13,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
+use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
 use ArnaudMoncondhuy\Synapse\Task;
@@ -27,7 +30,11 @@ use Psr\Clock\ClockInterface;
  * ceux qui ont servi, avec leurs passages et leur dépense. Un lien déclaré que le journal ne voit
  * pas reste en pointillé ; un appel que les déclarations n'expliquent pas est un écart.
  *
+ * Chaque appel garde aussi ce qu'il a donné à lire, morceau par morceau ({@see BriefReading}) :
+ * la carte en tire ce que lit chaque tâche, qui lit quoi, et ce qui part sans être nommé.
+ *
  * @phpstan-type Tally array{calls: int, failed: int, passes: array<string, true>, spent: list<Money>}
+ * @phpstan-type Reads array{calls: int, silent: int, described: int, undescribed: int, pieces: array<string, array{calls: int, signs: int, count: ?int}>}
  */
 final readonly class MapScreen
 {
@@ -41,6 +48,12 @@ final readonly class MapScreen
 
     /** Le début des usages du paquet lui-même, comme l'essai des modèles. */
     public const string OWN = 'synapse:';
+
+    /**
+     * La part de ce qu'une tâche donne à lire qu'aucun morceau ne nomme, au-delà de laquelle la
+     * carte la signale : un réglage de départ, à revoir sur les vrais appels.
+     */
+    public const float UNDESCRIBED_SHARE = 0.1;
 
     /** La largeur du dessin, et celle d'un nœud, dans ses propres unités. */
     private const int WIDTH = 960;
@@ -92,16 +105,23 @@ final readonly class MapScreen
         }
 
         $firstOrigin = null;
+        $firstBrief = null;
 
         foreach ($calls as $call) {
             if (null !== $call->origin && (null === $firstOrigin || $call->startedAt < $firstOrigin)) {
                 $firstOrigin = $call->startedAt;
+            }
+
+            if (null !== $call->brief && (null === $firstBrief || $call->startedAt < $firstBrief)) {
+                $firstBrief = $call->startedAt;
             }
         }
 
         $own = self::tally();
         $total = self::tally();
         $tools = [];
+        /** @var array<string, Reads> $reads */
+        $reads = [];
 
         foreach ($calls as $call) {
             if (str_starts_with($call->purpose, self::OWN)) {
@@ -142,6 +162,16 @@ final readonly class MapScreen
                 $tools[$to]['called'][$name] = ($tools[$to]['called'][$name] ?? 0) + 1;
             }
 
+            // Une empreinte ne donne rien à lire au modèle : elle n'entre pas dans ce qui est lu.
+            $reading = Role::Embedding === $call->role ? null : $call->reading();
+
+            if (null !== $reading) {
+                $reads[$to] = self::read($reads[$to] ?? self::noReads(), $reading);
+            } elseif (Role::Embedding !== $call->role && null !== $firstBrief && $call->startedAt >= $firstBrief) {
+                $reads[$to] ??= self::noReads();
+                ++$reads[$to]['silent'];
+            }
+
             $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => false, 'tally' => self::tally()];
             $links[$from."\n".$to]['tally'] = self::add($links[$from."\n".$to]['tally'], $call);
         }
@@ -161,8 +191,9 @@ final readonly class MapScreen
             'spent' => self::money($total['spent']),
             'drawing' => $this->drawing($triggers, $taskNodes, $links, $layout),
             'triggers' => array_values(array_map(fn (array $node): array => $this->triggerCard($node, $links, $taskNodes), $triggers)),
-            'tasks' => array_values(array_map(fn (array $node): array => $this->taskCard($node, $links, $triggers, $tools[$node['key']] ?? []), $taskNodes)),
-            'gaps' => $this->gaps($triggers, $taskNodes, $links),
+            'tasks' => array_values(array_map(fn (array $node): array => $this->taskCard($node, $links, $triggers, $tools[$node['key']] ?? [], $reads[$node['key']] ?? null), $taskNodes)),
+            'pieces' => self::whoReadsWhat($reads, $taskNodes),
+            'gaps' => $this->gaps($triggers, $taskNodes, $links, $reads),
             'own' => 0 === $own['calls'] ? null : ['calls' => $own['calls'], 'spent' => self::money($own['spent'])],
             'faults' => $this->book->faults(),
         ];
@@ -493,10 +524,11 @@ final readonly class MapScreen
      * @param array<string, array{from: string, to: string, declared: bool, tally: Tally}> $links
      * @param array<string, array<string, mixed>>                                          $triggers
      * @param array{offered?: array<string, true>, called?: array<string, int>}            $tools
+     * @param ?Reads                                                                       $reads
      *
      * @return array<string, mixed>
      */
-    private function taskCard(array $node, array $links, array $triggers, array $tools): array
+    private function taskCard(array $node, array $links, array $triggers, array $tools, ?array $reads): array
     {
         /** @var Tally $tally */
         $tally = $node['tally'];
@@ -525,7 +557,113 @@ final readonly class MapScreen
             'triggers' => $from,
             'tools_called' => array_map(static fn (string $name, int $count): array => ['name' => $name, 'calls' => $count], array_keys($called), array_values($called)),
             'tools_unused' => array_values(array_diff(array_keys($tools['offered'] ?? []), array_keys($called))),
+            'reads' => null === $reads ? null : self::readsCard($reads),
         ];
+    }
+
+    /**
+     * Ce qu'une tâche donne à lire, en moyenne par appel : chaque morceau, du plus gros au plus
+     * petit, puis la part qu'aucun ne nomme.
+     *
+     * @param Reads $reads
+     *
+     * @return array<string, mixed>
+     */
+    private static function readsCard(array $reads): array
+    {
+        $calls = max(1, $reads['calls']);
+        $total = $reads['described'] + $reads['undescribed'];
+        $pieces = $reads['pieces'];
+        uasort($pieces, static fn (array $one, array $other): int => intdiv($other['signs'], $other['calls']) <=> intdiv($one['signs'], $one['calls']));
+        $shown = [];
+
+        foreach ($pieces as $name => $piece) {
+            $shown[] = [
+                'name' => self::pieceLabel($name),
+                'own' => str_starts_with($name, Brief::OWN),
+                'signs' => self::signs(intdiv($piece['signs'], $piece['calls'])),
+                'count' => null === $piece['count'] ? null : (int) round($piece['count'] / $piece['calls']),
+                'share' => 0 === $total ? 0 : (int) round(100 * $piece['signs'] / $total),
+                'present' => $piece['calls'] === $reads['calls'] ? null : \sprintf('dans %d %s sur %d', $piece['calls'], $piece['calls'] > 1 ? 'appels' : 'appel', $reads['calls']),
+            ];
+        }
+
+        $share = 0 === $total ? 0.0 : $reads['undescribed'] / $total;
+
+        return [
+            'calls' => $reads['calls'],
+            'silent' => $reads['silent'],
+            'signs' => 0 === $reads['calls'] ? null : self::signs(intdiv($total, $calls)),
+            'pieces' => $shown,
+            'undescribed' => ['signs' => self::signs(intdiv($reads['undescribed'], $calls)), 'share' => (int) round(100 * $share), 'over' => $share >= self::UNDESCRIBED_SHARE],
+        ];
+    }
+
+    /**
+     * Qui lit quoi : chaque morceau, avec les tâches qui le lisent ; les plus partagés d'abord.
+     *
+     * @param array<string, Reads>                $reads
+     * @param array<string, array<string, mixed>> $tasks
+     *
+     * @return list<array{name: string, own: bool, tasks: list<array{id: string, title: mixed, signs: string}>}>
+     */
+    private static function whoReadsWhat(array $reads, array $tasks): array
+    {
+        $readers = [];
+
+        foreach ($reads as $key => $read) {
+            foreach ($read['pieces'] as $name => $piece) {
+                $readers[$name][] = ['id' => self::idOf('task', $key), 'title' => $tasks[$key]['title'] ?? $key, 'signs' => self::signs(intdiv($piece['signs'], $piece['calls']))];
+            }
+        }
+
+        uksort($readers, static fn (string $one, string $other): int => [\count($readers[$other]), self::pieceLabel($one)] <=> [\count($readers[$one]), self::pieceLabel($other)]);
+
+        return array_map(static fn (string $name, array $tasks): array => ['name' => self::pieceLabel($name), 'own' => str_starts_with($name, Brief::OWN), 'tasks' => $tasks], array_keys($readers), array_values($readers));
+    }
+
+    /**
+     * @return Reads
+     */
+    private static function noReads(): array
+    {
+        return ['calls' => 0, 'silent' => 0, 'described' => 0, 'undescribed' => 0, 'pieces' => []];
+    }
+
+    /**
+     * @param Reads $reads
+     *
+     * @return Reads
+     */
+    private static function read(array $reads, BriefReading $reading): array
+    {
+        ++$reads['calls'];
+        $reads['described'] += $reading->described;
+        $reads['undescribed'] += $reading->undescribed;
+
+        foreach ($reading->pieces as $piece) {
+            $kept = $reads['pieces'][$piece->name] ?? ['calls' => 0, 'signs' => 0, 'count' => null];
+            $reads['pieces'][$piece->name] = [
+                'calls' => $kept['calls'] + 1,
+                'signs' => $kept['signs'] + $piece->signs,
+                'count' => null === $piece->count ? $kept['count'] : ($kept['count'] ?? 0) + $piece->count,
+            ];
+        }
+
+        return $reads;
+    }
+
+    /**
+     * Le nom d'un morceau tel qu'il se lit : sans le début qui dit que Synapse l'a nommé.
+     */
+    private static function pieceLabel(string $name): string
+    {
+        return str_starts_with($name, Brief::OWN) ? substr($name, \strlen(Brief::OWN)) : $name;
+    }
+
+    private static function signs(int $signs): string
+    {
+        return number_format($signs, 0, ',', "\u{202F}").' '.($signs > 1 ? 'signes' : 'signe');
     }
 
     /**
@@ -534,10 +672,11 @@ final readonly class MapScreen
      * @param array<string, array<string, mixed>>                                          $triggers
      * @param array<string, array<string, mixed>>                                          $tasks
      * @param array<string, array{from: string, to: string, declared: bool, tally: Tally}> $links
+     * @param array<string, Reads>                                                         $reads
      *
      * @return list<array{text: string, target: ?string}>
      */
-    private function gaps(array $triggers, array $tasks, array $links): array
+    private function gaps(array $triggers, array $tasks, array $links, array $reads): array
     {
         $gaps = [];
 
@@ -557,6 +696,19 @@ final readonly class MapScreen
             }
 
             $gaps[] = ['text' => \sprintf('« %s » a été lancée par « %s » (%s), qu\'aucun de ses déclencheurs ne nomme.', $tasks[$link['to']]['title'], $origin['full_code'], self::countOf($link['tally'])), 'target' => self::idOf('trigger', $link['from'])];
+        }
+
+        foreach ($reads as $key => $read) {
+            $total = $read['described'] + $read['undescribed'];
+            $title = $tasks[$key]['title'] ?? $key;
+
+            if ($read['calls'] > 0 && $total > 0 && $read['undescribed'] / $total >= self::UNDESCRIBED_SHARE) {
+                $gaps[] = ['text' => \sprintf('« %s » donne à lire %d %% de texte qu\'aucun morceau ne nomme (%s par appel en moyenne).', $title, (int) round(100 * $read['undescribed'] / $total), self::signs(intdiv($read['undescribed'], $read['calls']))), 'target' => self::idOf('task', $key)];
+            }
+
+            if ($read['silent'] > 0) {
+                $gaps[] = ['text' => \sprintf('« %s » a fait %d %s sans rien nommer de ce %s donne%s à lire.', $title, $read['silent'], $read['silent'] > 1 ? 'appels' : 'appel', $read['silent'] > 1 ? 'qu\'ils' : 'qu\'il', $read['silent'] > 1 ? 'nt' : ''), 'target' => self::idOf('task', $key)];
+            }
         }
 
         if (isset($triggers['none'])) {

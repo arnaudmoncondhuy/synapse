@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Agent\ReadableFailuresToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
 use ArnaudMoncondhuy\Synapse\Approvals;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
@@ -218,6 +219,7 @@ final readonly class TwoStageWaker
         private ?ActsForAccount $acting = null,
         private ?LoggerInterface $logger = null,
         private ?CallLog $log = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -508,7 +510,11 @@ final readonly class TwoStageWaker
      */
     private function triage(TwoStageWake $wake, StagedPurpose $purpose, CallContext $context, string $account, string $message, array $hands, WakeRules $rules, ?Money $estimate): ?array
     {
-        $instructions = self::joined($wake->instructions($account, TwoStageWake::TRIAGE), self::TRIAGE_RULE, ...array_map(static fn (WakeHand $hand): string => $hand->triage(), $hands));
+        $instructions = self::joined(
+            $wake->instructions($account, TwoStageWake::TRIAGE),
+            $this->brief->own('Consigne du premier tri', self::TRIAGE_RULE),
+            ...array_map(fn (WakeHand $hand): string => $this->brief->own('Consigne de la main '.$hand->name(), $hand->triage()), $hands),
+        );
         $messages = new MessageBag(Message::forSystem($instructions), Message::ofUser($message));
         $options = [
             'max_tokens' => $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM),
@@ -558,9 +564,9 @@ final readonly class TwoStageWaker
 
         $instructions = self::joined(
             $wake->instructions($account, TwoStageWake::THINKING),
-            self::thinkRule($gestures, $rules),
-            ...array_map(static fn (WakeHand $hand): string => $hand->instructions(), $hands),
-        ).(null === $lead ? '' : "\n\n".self::LEAD_RULE);
+            $this->brief->own('Consigne de la réflexion', self::thinkRule($gestures, $rules)),
+            ...array_map(fn (WakeHand $hand): string => $this->brief->own('Consigne de la main '.$hand->name(), $hand->instructions()), $hands),
+        ).(null === $lead ? '' : "\n\n".$this->brief->own('Consigne sur la première lecture', self::LEAD_RULE));
 
         try {
             $thought = $this->reflect($purpose, $thinking, $instructions, $message.(null === $lead ? '' : "\n\n".$lead), $gestures, $hands, $situation->fromOutside(), $rules, $pass->at);
@@ -1086,9 +1092,11 @@ final readonly class TwoStageWaker
         return implode("\n", [
             ...$situation->lines,
             '',
-            \sprintf('Nous sommes le %s %s, il est %s.', self::DAYS[(int) $local->format('w')], $local->format('Y-m-d'), $local->format('H:i')),
-            'Tu te réveilles parce que '.rtrim(trim($moment->told), '.').'.',
-            'Gestes permis : '.implode(', ', $permitted).([] === $acting ? '.' : ' ; et '.implode(', ', $acting).' avant de décider.'),
+            $this->brief->own('L\'instant du réveil et ses gestes', implode("\n", [
+                \sprintf('Nous sommes le %s %s, il est %s.', self::DAYS[(int) $local->format('w')], $local->format('Y-m-d'), $local->format('H:i')),
+                'Tu te réveilles parce que '.rtrim(trim($moment->told), '.').'.',
+                'Gestes permis : '.implode(', ', $permitted).([] === $acting ? '.' : ' ; et '.implode(', ', $acting).' avant de décider.'),
+            ])),
         ]);
     }
 
@@ -1100,7 +1108,7 @@ final readonly class TwoStageWaker
     {
         $flat = SecretMask::hide(trim((string) preg_replace('/[\s«»"“”]+/u', ' ', $why)));
 
-        return '' === $flat ? null : self::LEAD.mb_strimwidth($flat, 0, $rules->leadLength, '…');
+        return '' === $flat ? null : $this->brief->own('Ce qu\'a vu le premier tri', self::LEAD.mb_strimwidth($flat, 0, $rules->leadLength, '…'));
     }
 
     /**

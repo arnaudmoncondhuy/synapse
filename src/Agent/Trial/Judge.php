@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent\Trial;
 
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -33,14 +34,15 @@ final readonly class Judge
     public function __construct(
         private Gateway $gateway,
         private Purpose $purpose,
+        private Brief $brief = new Brief(),
     ) {
     }
 
     public function judge(string $question, string $expected, string $answer, CallContext $context = new CallContext()): string
     {
         $content = $this->gateway->ask($this->purpose, new MessageBag(
-            Message::forSystem(self::ROLE),
-            Message::ofUser("Question : $question\nRéponse attendue : $expected\nRéponse de l'assistant : $answer"),
+            Message::forSystem($this->brief->own('Consigne du juge', self::ROLE)),
+            Message::ofUser($this->brief->own('La question et les deux réponses', "Question : $question\nRéponse attendue : $expected\nRéponse de l'assistant : $answer")),
         ), context: $context)->getContent();
         $said = \is_string($content) ? mb_strtolower(trim($content)) : '';
 

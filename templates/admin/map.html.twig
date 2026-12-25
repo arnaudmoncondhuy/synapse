@@ -9,7 +9,9 @@
       calls, passes, spent   ce que la durée a coûté en tout
       drawing          le dessin : width, height, node_width, node_height, nodes (id, side, kind, state, x, y, title, full_title, line), links (from, to, path, width, state, label)
       triggers         les fiches des déclencheurs : id, kind, kind_label, title, code, declared, sentences (task, text), count, parents (name, calls), tasks (id, title, declared, count)
-      tasks            les fiches des tâches : id, title, about, value, declared, count, failed, models (name, calls), triggers (id, title, code, declared, count), tools_called (name, calls), tools_unused
+      tasks            les fiches des tâches : id, title, about, value, declared, count, failed, models (name, calls), triggers (id, title, code, declared, count), tools_called (name, calls), tools_unused,
+                       reads (calls, silent, signs, pieces (name, own, signs, count, share, present), undescribed (signs, share, over)) ou nul
+      pieces           qui lit quoi : name, own, tasks (id, title, signs)
       gaps             ce que le journal montre et que les déclarations n'expliquent pas : text, target
       own              les appels du paquet lui-même (calls, spent), ou nul
       faults           ce que les déclarations ont de faux
@@ -121,6 +123,23 @@
             </section>
         {% endif %}
 
+        {% if pieces is not empty %}
+            <section class="app-card">
+                <div>
+                    <h2 class="app-card-title">Qui lit quoi</h2>
+                    <p class="app-card-meta">Les morceaux que le code nomme dans ce qu'il donne à lire au modèle, et les tâches qui les lisent, avec leur taille moyenne par appel. Le journal ne garde que leur nom et leur taille, jamais leur texte.</p>
+                </div>
+                <ul class="synapse-map-pieces">
+                    {% for piece in pieces %}
+                        <li data-piece>
+                            <strong>{{ piece.name }}</strong>{% if piece.own %} <span class="app-badge">Synapse</span>{% endif %}
+                            <span>{% for task in piece.tasks %}<a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a> <span class="app-muted app-tabular-nums">({{ task.signs }})</span>{{ loop.last ? '' : ', ' }}{% endfor %}</span>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
+
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Ce qui lance</h2>
@@ -162,7 +181,7 @@
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Les tâches</h2>
-                <p class="app-card-meta">Ce que chaque tâche a fait sur la durée : ses passages, ses appels, ses modèles et les outils qu'elle a demandés.</p>
+                <p class="app-card-meta">Ce que chaque tâche a fait sur la durée : ses passages, ses appels, ses modèles, ce qu'elle a lu et les outils qu'elle a demandés.</p>
             </div>
             <div class="synapse-tasks">
                 {% for task in tasks %}
@@ -186,6 +205,29 @@
                                 {% if task.models is not empty %}
                                     <dt>Modèles</dt>
                                     <dd>{% for model in task.models %}{{ model.name }} <span class="app-muted">({{ model.calls }})</span>{{ loop.last ? '' : ', ' }}{% endfor %}{% if task.failed %} <span class="app-muted">·</span> <span class="app-badge" data-tone="danger">{{ task.failed }} {{ task.failed > 1 ? 'échoués' : 'échoué' }}</span>{% endif %}</dd>
+                                {% endif %}
+                                {% if task.reads %}
+                                    <dt>Ce qu'elle lit</dt>
+                                    <dd>
+                                        {% if task.reads.calls %}
+                                            <p class="synapse-trigger app-muted">{{ task.reads.signs }} par appel en moyenne, sur {{ task.reads.calls }} {{ task.reads.calls > 1 ? 'appels' : 'appel' }}.</p>
+                                            <ul class="synapse-map-reads">
+                                                {% for piece in task.reads.pieces %}
+                                                    <li>
+                                                        <span><strong>{{ piece.name }}</strong>{% if piece.own %} <span class="app-badge">Synapse</span>{% endif %}</span>
+                                                        <span class="app-muted app-tabular-nums">{{ piece.signs }}{% if piece.count is not null %} · {{ piece.count }} {{ piece.count > 1 ? 'éléments' : 'élément' }}{% endif %}{% if piece.present %} · {{ piece.present }}{% endif %}</span>
+                                                        <div class="app-progress" style="--app-progress: {{ min(piece.share, 100) }}%" role="presentation"></div>
+                                                    </li>
+                                                {% endfor %}
+                                                <li data-undescribed>
+                                                    <span><strong>Non décrit</strong>{% if task.reads.undescribed.over %} <span class="app-badge" data-tone="danger">à nommer</span>{% endif %}</span>
+                                                    <span class="app-muted app-tabular-nums">{{ task.reads.undescribed.signs }} · {{ task.reads.undescribed.share }} %</span>
+                                                    <div class="app-progress"{% if task.reads.undescribed.over %} data-tone="danger"{% endif %} style="--app-progress: {{ task.reads.undescribed.share }}%" role="presentation"></div>
+                                                </li>
+                                            </ul>
+                                        {% endif %}
+                                        {% if task.reads.silent %}<p class="synapse-trigger"><span class="app-badge" data-tone="danger">{{ task.reads.silent }} {{ task.reads.silent > 1 ? 'appels' : 'appel' }} sans rien de nommé</span></p>{% endif %}
+                                    </dd>
                                 {% endif %}
                                 {% if task.tools_called is not empty or task.tools_unused is not empty %}
                                     <dt>Outils</dt>

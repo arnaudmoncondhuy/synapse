@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\ClaudeCatalog;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -125,6 +126,33 @@ final class GatewayTest extends TestCase
         self::assertSame(['lire_la_note'], $first->toolsOffered);
         self::assertSame(['lire_la_note'], $first->toolsCalled);
         self::assertSame([null, null, null, null, null], [$second->origin, $second->originCase, $second->originParent, $second->toolsOffered, $second->toolsCalled], 'un appel sans outils n\'en garde aucune liste');
+    }
+
+    public function testEachCallKeepsTheNamesAndSizesOfWhatItGaveToReadEvenWhenACeilingRefusesIt(): void
+    {
+        $brief = new Brief();
+        $this->client = new MockModelClient(static fn (): ResultInterface => self::answer('ok', new TokenUsage(promptTokens: 3_000_000, completionTokens: 0)));
+        $gateway = $this->build($this->platform($this->client), $this->log, 3.0, [], brief: $brief);
+        $role = $brief->part('Consigne du tri', 'Tu tries ce que la personne envoie.');
+        $text = $brief->part('Le texte envoyé', 'Acheter des piles pour la télécommande');
+        $asked = new MessageBag(Message::forSystem($role), Message::ofUser("Le texte :\n".$text));
+
+        $gateway->ask(TestPurpose::Sorting, $asked);
+
+        try {
+            $gateway->ask(TestPurpose::Sorting, $asked);
+            self::fail('Le plafond doit refuser l\'appel.');
+        } catch (CeilingReached) {
+        }
+        [$answered, $refused] = $this->log->records();
+        $expected = ['pieces' => [
+            ['name' => 'Consigne du tri', 'signs' => mb_strlen($role), 'count' => null],
+            ['name' => 'Le texte envoyé', 'signs' => mb_strlen($text), 'count' => null],
+        ], 'described' => mb_strlen($role) + mb_strlen($text), 'undescribed' => mb_strlen('Le texte :')];
+        self::assertSame($expected, $answered->brief);
+        self::assertSame(Outcome::Refused, $refused->outcome);
+        self::assertSame($expected, $refused->brief, 'un appel refusé dit aussi ce qu\'il aurait donné à lire');
+        self::assertStringNotContainsString('piles', (string) json_encode($answered->brief), 'le journal ne garde jamais le texte');
     }
 
     public function testTokensServedByTheCacheArePaidAtTheCachePrice(): void
@@ -793,7 +821,7 @@ final class GatewayTest extends TestCase
      * @param array<string, string>                             $features
      * @param array<string, array{label: string, role: string}> $paces
      */
-    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null, ?PrivateNames $privateNames = null, ?Origins $origins = null): Gateway
+    private function build(PlatformInterface $platform, CallLog $log, ?float $daily, array $perPurpose, ?AbstractLogger $logger = null, string $strong = 'claude-test', array $features = [], ?InMemoryFeatureChoices $choices = null, array $paces = [], ?int $personHourly = null, ?PrivateNames $privateNames = null, ?Origins $origins = null, ?Brief $brief = null): Gateway
     {
         $usd = static fn (string $since, float $input, float $output): array => ['since' => $since, 'currency' => 'USD', 'input' => $input, 'cache_read' => $input / 10, 'output' => $output];
 
@@ -828,6 +856,7 @@ final class GatewayTest extends TestCase
             features: new Features($store, $choices ?? new InMemoryFeatureChoices()),
             privateNames: $privateNames,
             origins: $origins,
+            brief: $brief,
         );
     }
 

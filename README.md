@@ -490,6 +490,14 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    rien ne change. Pour que les messages se nomment, elle ajoute `Bridge\Messenger\OriginMiddleware`
    à son bus (voir « La carte »). `Trigger::event()` prend un troisième argument, le cas.
 
+   La 0.37 ajoute à `synapse_model_call` la colonne `brief` (JSON, nulle pour un appel qui ne
+   donne rien à lire, comme une empreinte) : sans elle, aucun appel ne s'écrit plus au journal.
+   Rien d'autre ne change pour une application qui ne nomme rien : ses appels gardent alors ce
+   que Synapse nomme lui-même (ses consignes, ce qu'un outil a rendu, les réponses d'avant), et le
+   reste compte comme non décrit. Pour que la carte dise ce que lit chaque tâche, elle nomme les
+   morceaux de ses consignes avec `Brief::part()` (voir « Ce que lit chaque appel »). Une
+   application qui construit elle-même `Gateway` lui passe `Brief`.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2108,6 +2116,38 @@ ne nomme, un appel parti sans origine), et donne une fiche à chaque déclencheu
 ses passages (une réponse ou un réveil de plusieurs appels compte une fois), ses appels, sa dépense,
 ses modèles, les outils demandés et ceux offerts sans jamais servir. Les appels d'avant la 0.36,
 sans origine, se rangent à part et ne sont pas des écarts.
+
+#### Ce que lit chaque appel
+
+Chaque appel garde aussi ce qu'il a donné à lire au modèle, morceau par morceau : le nom et la
+taille de chaque morceau, en signes, et le nombre d'éléments qu'il porte quand l'application le
+dit ; jamais son texte. Un appel refusé par un plafond garde ce qu'il aurait donné à lire.
+
+L'application nomme ses morceaux là où elle les écrit. `Brief::part()` rend le texte tel quel :
+
+```php
+$notes = $this->brief->part('Les notes', implode("\n", $lines), \count($lines));
+$messages = new MessageBag(
+    Message::forSystem($this->brief->part('Consigne du tri', self::ROLE)),
+    Message::ofUser("Les notes à trier :\n".$notes),
+);
+```
+
+La porte retrouve chaque morceau dans ce qui part, à la lettre : un morceau se nomme dans sa forme
+finale, après ce qui le retouche (un secret masqué, un nom remplacé), mais les blancs qui
+l'entourent ne comptent pas. Un morceau logé dans un autre compte dans les deux. Ce qu'aucun
+morceau ne couvre compte comme non décrit, sauf les blancs qui séparent deux morceaux. Synapse
+nomme lui-même ses propres consignes (le premier tri d'un réveil, le passage rapide, le résumé, un
+pas de travail…), la consigne de chaque main d'un réveil, ce que la personne a écrit dans une
+discussion, ce qu'un outil a rendu, les réponses d'avant et les fichiers joints ; ces noms
+commencent par `Brief::OWN` et se lisent sans ce début. Les morceaux s'oublient au passage suivant
+(une page, une commande, un message).
+
+Dans l'onglet « Carte », la fiche de chaque tâche dit ce qu'elle lit en moyenne par appel, du plus
+gros morceau au plus petit, avec la part non décrite ; « Qui lit quoi » liste chaque morceau avec
+les tâches qui le lisent. Deux écarts s'y ajoutent : une tâche dont plus d'un dixième de ce qu'elle
+donne à lire n'est pas nommé (`MapScreen::UNDESCRIBED_SHARE`), et un appel qui ne garde rien de ce
+qu'il a lu, après le premier qui l'a fait.
 
 ### Les tâches posées par l'assistant
 

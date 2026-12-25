@@ -456,6 +456,33 @@ pre.synapse-code {
     gap: var(--app-space-xs);
 }
 
+.synapse-map-pieces,
+.synapse-map-reads {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--app-space-sm);
+}
+
+.synapse-map-pieces li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-xs) var(--app-space-sm);
+    align-items: baseline;
+}
+
+.synapse-map-reads li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--app-space-2xs) var(--app-space-sm);
+    align-items: baseline;
+}
+
+.synapse-map-reads .app-progress {
+    grid-column: 1 / -1;
+}
+
 @media (max-width: 40rem) {
     .synapse-map-row {
         grid-template-columns: minmax(0, 1fr);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 
+use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallGroup;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
@@ -67,10 +68,12 @@ final readonly class DoctrineCallLog implements CallLog
             'origin_parent' => $record->originParent,
             'tools_offered' => $record->toolsOffered,
             'tools_called' => $record->toolsCalled,
+            'brief' => $record->brief,
         ], static fn (mixed $value): bool => null !== $value), [
             'started_at' => Types::DATETIME_IMMUTABLE,
             'tools_offered' => Types::JSON,
             'tools_called' => Types::JSON,
+            'brief' => Types::JSON,
         ]);
     }
 
@@ -252,6 +255,7 @@ final readonly class DoctrineCallLog implements CallLog
             $text('origin_parent'),
             self::names($row['tools_offered'] ?? null),
             self::names($row['tools_called'] ?? null),
+            self::brief($row['brief'] ?? null),
         );
     }
 
@@ -265,5 +269,17 @@ final readonly class DoctrineCallLog implements CallLog
         $names = \is_string($stored) ? json_decode($stored, true) : $stored;
 
         return \is_array($names) ? array_values(array_map(strval(...), array_filter($names, is_scalar(...)))) : null;
+    }
+
+    /**
+     * Ce qu'un appel a donné à lire, gardé en JSON, ou nul quand la colonne est vide ou ne se lit pas.
+     *
+     * @return array<mixed>|null
+     */
+    private static function brief(mixed $stored): ?array
+    {
+        $brief = \is_string($stored) ? json_decode($stored, true) : $stored;
+
+        return null === BriefReading::fromArray($brief) || !\is_array($brief) ? null : $brief;
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
 use ArnaudMoncondhuy\Synapse\ActingAccount;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -74,6 +75,7 @@ final readonly class WebResearch
         private ?PrivateNames $privateNames = null,
         private ?string $manner = null,
         private ?ActingAccount $acting = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -110,7 +112,7 @@ final readonly class WebResearch
 
         $result = $this->gateway->ask(
             $purpose,
-            new MessageBag(Message::forSystem(ResearchFinding::INSTRUCTION.(null === $this->manner || '' === trim($this->manner) ? '' : "\n".trim($this->manner))), Message::ofUser($question."\n\n".$query)),
+            new MessageBag(Message::forSystem($this->brief->own('Consigne de la recherche', ResearchFinding::INSTRUCTION.(null === $this->manner || '' === trim($this->manner) ? '' : "\n".trim($this->manner)))), Message::ofUser($this->brief->own('La question et les mots cherchés', $question."\n\n".$query))),
             [
                 PlatformOptions::MAX_OUTPUT_TOKENS => self::MAX_TOKENS,
                 'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'research', 'schema' => self::SCHEMA, 'strict' => true]],

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\BriefPiece;
+use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallRecord;
@@ -14,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
+use ArnaudMoncondhuy\Synapse\Gateway\BriefReader;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCall;
@@ -1314,6 +1317,37 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('pour lui-même, l\'essai des modèles', $this->content());
     }
 
+    public function testTheMapSaysWhatEachTaskReadsWhoReadsWhatAndWhatLeavesUnnamed(): void
+    {
+        $this->boot(tasks: true);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'App\\Message\\NoteWritten', at: '-3 hours');
+        $notes = new BriefPiece('Les notes', 3_000, 12);
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app:notes:lire', at: '-2 hours', brief: new BriefReading([new BriefPiece('Consigne du tri', 1_000), $notes], 4_000, 100));
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app:notes:lire', at: '-1 hour', brief: new BriefReading([new BriefPiece('Consigne du tri', 1_000)], 1_000, 0));
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'App\\Message\\NoteWritten', brief: new BriefReading([$notes, new BriefPiece(BriefReader::ANSWERS, 500, 2)], 3_500, 1_500));
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'App\\Message\\NoteWritten');
+
+        $this->browser->request('GET', '/ia/carte');
+
+        $crawler = $this->browser->getCrawler();
+        $sorting = $crawler->filter('[data-task="sorting"]')->text();
+        foreach (['Ce qu\'elle lit', 'Consigne du tri', "1\u{202F}000 signes", 'Les notes', "3\u{202F}000 signes · 12 éléments · dans 1 appel sur 2", 'Non décrit', '50 signes · 2 %'] as $expected) {
+            self::assertStringContainsString($expected, $sorting);
+        }
+        self::assertStringNotContainsString('à nommer', $sorting, 'un peu de texte entre deux morceaux ne se signale pas');
+        $chat = $crawler->filter('[data-task="chat"]')->text();
+        self::assertStringContainsString('Ses réponses d\'avant', $chat, 'le nom que Synapse pose se lit sans son début');
+        self::assertStringContainsString('à nommer', $chat);
+        self::assertStringContainsString('1 appel sans rien de nommé', $chat, 'l\'appel d\'avant que le journal ne note ce qui est lu n\'en est pas un');
+        $pieces = $crawler->filter('[data-piece]')->each(static fn ($piece): string => $piece->text());
+        self::assertStringContainsString('Les notes', $pieces[0], 'le morceau lu par deux tâches vient d\'abord');
+        self::assertStringContainsString('Tri des notes', $pieces[0]);
+        self::assertStringContainsString('chat', $pieces[0]);
+        $gaps = $crawler->filter('.synapse-map-gaps li')->each(static fn ($gap): string => $gap->text());
+        self::assertContains("« chat » donne à lire 30 % de texte qu'aucun morceau ne nomme (1\u{202F}500 signes par appel en moyenne). Voir la fiche", $gaps);
+        self::assertContains('« chat » a fait 1 appel sans rien nommer de ce qu\'il donne à lire. Voir la fiche', $gaps);
+    }
+
     public function testTheMapReadsTheChosenPeriodAndFallsBackToThreeDays(): void
     {
         $this->boot(tasks: true);
@@ -1355,9 +1389,9 @@ final class AdminPagesTest extends TestCase
      * @param list<string>|null $offered les outils offerts à l'appel
      * @param list<string>|null $called  ceux que le modèle a demandés
      */
-    private function record(string $purpose, string $model, Outcome $outcome, int $micros, ?string $error = null, ?string $run = null, ?string $origin = null, ?string $case = null, string $at = 'now', ?array $offered = null, ?array $called = null): CallRecord
+    private function record(string $purpose, string $model, Outcome $outcome, int $micros, ?string $error = null, ?string $run = null, ?string $origin = null, ?string $case = null, string $at = 'now', ?array $offered = null, ?array $called = null, ?BriefReading $brief = null): CallRecord
     {
-        $record = new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, $model, 'global', new \DateTimeImmutable($at), 800, $outcome, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, $error, 'anne', null, $run, origin: $origin, originCase: $case, toolsOffered: $offered, toolsCalled: $called);
+        $record = new CallRecord(Uuid::v7()->toRfc4122(), $purpose, Role::Standard, $model, 'global', new \DateTimeImmutable($at), 800, $outcome, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, $error, 'anne', null, $run, origin: $origin, originCase: $case, toolsOffered: $offered, toolsCalled: $called, brief: $brief?->toArray());
         $this->log()->record($record);
 
         return $record;

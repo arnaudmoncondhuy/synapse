@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Conversation;
 
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
@@ -41,6 +42,7 @@ final readonly class Summarizer
         private Gateway $gateway,
         private Purpose $purpose,
         private LoggerInterface $logger = new NullLogger(),
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -54,14 +56,14 @@ final readonly class Summarizer
         $parts = [];
 
         if (null !== $previous && '' !== trim($previous)) {
-            $parts[] = "Le résumé tenu jusqu'ici :\n\n".trim($previous);
+            $parts[] = $this->brief->own('Le résumé tenu jusqu\'ici', "Le résumé tenu jusqu'ici :\n\n".trim($previous));
         }
 
-        $parts[] = "Les messages à y ajouter, du plus ancien au plus récent :\n\n".implode("\n\n", array_filter(array_map(self::line(...), $messages)));
-        $parts[] = self::RULES;
+        $parts[] = $this->brief->own('Les messages à résumer', "Les messages à y ajouter, du plus ancien au plus récent :\n\n".implode("\n\n", array_filter(array_map(self::line(...), $messages))), \count($messages));
+        $parts[] = $this->brief->own('Les règles du résumé', self::RULES);
 
         try {
-            $result = $this->gateway->ask($this->purpose, new MessageBag(Message::forSystem(self::INSTRUCTION), Message::ofUser(implode("\n\n", $parts))), [], $context);
+            $result = $this->gateway->ask($this->purpose, new MessageBag(Message::forSystem($this->brief->own('Consigne du résumé', self::INSTRUCTION)), Message::ofUser(implode("\n\n", $parts))), [], $context);
         } catch (\Throwable $failure) {
             $this->logger->warning('Le résumé d\'un fil n\'a pas pu se faire : ses messages anciens ne sont plus montrés au modèle.', ['exception' => $failure::class]);
 

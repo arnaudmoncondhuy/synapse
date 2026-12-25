@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Schedule;
 use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Fence;
@@ -70,6 +71,7 @@ final readonly class WorkStep
         private Timing $timing,
         private OutputGuard $guard = new OutputGuard(),
         private ?ActsForAccount $acting = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -104,7 +106,7 @@ final readonly class WorkStep
             [$answer, $concluded] = $this->assistant->concluding(
                 $work->purpose,
                 new MessageBag(
-                    Message::forSystem(ltrim(trim($work->manner)."\n\n".\sprintf(self::RULE, $reads))),
+                    Message::forSystem(ltrim($this->brief->own('La manière du travail', trim($work->manner))."\n\n".$this->brief->own('Consigne d\'un pas de travail', \sprintf(self::RULE, $reads)))),
                     Message::ofUser($this->brief($work, $now)),
                 ),
                 $context,
@@ -142,27 +144,26 @@ final readonly class WorkStep
     {
         $local = $now->setTimezone($this->timing->zone);
         $lines = [
-            \sprintf('Le travail : « %s ».', trim($work->title)),
-            'Ce qu\'il faut faire : '.trim($work->instruction),
+            $this->brief->own('Le travail demandé', \sprintf('Le travail : « %s ».', trim($work->title))."\n".'Ce qu\'il faut faire : '.trim($work->instruction)),
         ];
 
         if (null !== $work->until && '' !== trim($work->until)) {
-            $lines[] = 'Il est fini quand : '.trim($work->until).' Tant que ce n\'est pas vérifié, il n\'est pas fini.';
+            $lines[] = $this->brief->own('Quand il est fini', 'Il est fini quand : '.trim($work->until).' Tant que ce n\'est pas vérifié, il n\'est pas fini.');
         }
 
-        $lines[] = \sprintf(
+        $lines[] = $this->brief->own('L\'instant et le pas', \sprintf(
             'Nous sommes %s (%s). C\'est le pas %d. Le suivant peut venir entre le %s et le %s.',
             $this->timing->moment($now, $now),
             $local->format('Y-m-d H:i'),
             $work->step,
             $this->soonest($work, $now)->setTimezone($this->timing->zone)->format('Y-m-d H:i'),
             $this->latest($work, $now)->setTimezone($this->timing->zone)->format('Y-m-d H:i'),
-        );
+        ));
         $notes = self::notes($work);
 
         if ('' !== $notes) {
             $fence = Fence::draw();
-            $lines[] = "\n".\sprintf(self::NOTES_RULE, $fence->opening(), $fence->closing())."\n\n".$fence->wrap($notes);
+            $lines[] = "\n".$this->brief->own('Les notes des pas d\'avant', \sprintf(self::NOTES_RULE, $fence->opening(), $fence->closing())."\n\n".$fence->wrap($notes), \count($work->notes));
         }
 
         return implode("\n", $lines);

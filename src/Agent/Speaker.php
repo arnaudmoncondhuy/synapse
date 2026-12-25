@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallPatience;
 use ArnaudMoncondhuy\Synapse\Capability;
@@ -45,6 +46,7 @@ final readonly class Speaker
         private Gateway $gateway,
         private Purpose $purpose,
         private ?CallPatience $patience = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -94,7 +96,7 @@ final readonly class Speaker
 
     private function spoken(string $text, CallContext $context): ResultInterface
     {
-        $ask = fn (): ResultInterface => $this->gateway->ask($this->purpose, new MessageBag(Message::ofUser($text)), [], $context, [Capability::SpeechOutput]);
+        $ask = fn (): ResultInterface => $this->gateway->ask($this->purpose, new MessageBag(Message::ofUser($this->brief->own('Le texte à dire', $text))), [], $context, [Capability::SpeechOutput]);
 
         for ($tries = 0;; ++$tries) {
             try {

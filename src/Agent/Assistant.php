@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
 use ArnaudMoncondhuy\Synapse\Approvals;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Capability;
@@ -103,6 +104,7 @@ final readonly class Assistant
         private ?Approvals $approvals = null,
         private ?ToolChoices $choices = null,
         private bool $quick = true,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -250,7 +252,7 @@ final readonly class Assistant
             $quick .= self::SEARCH_BEHIND;
         }
 
-        $asked = $original->withSystemMessage(Message::forSystem((\is_string($system) && '' !== $system ? $system."\n\n" : '').$quick));
+        $asked = $original->withSystemMessage(Message::forSystem((\is_string($system) && '' !== $system ? $system."\n\n" : '').$this->brief->own('Consigne du passage rapide', $quick)));
 
         try {
             $result = $this->gateway->ask($purpose, $asked, [] === $seen ? [] : ['tools' => $seen], $context->quickly());
@@ -295,7 +297,7 @@ final readonly class Assistant
             $quick .= self::SEARCH_BEHIND;
         }
 
-        $asked = $messages->withSystemMessage(Message::forSystem((null === $original ? '' : $original."\n\n").$quick));
+        $asked = $messages->withSystemMessage(Message::forSystem((null === $original ? '' : $original."\n\n").$this->brief->own('Consigne du passage rapide', $quick)));
         $own = $this->toolsFor([], $tools);
         $held = [];
         $lastRound = $asked;
@@ -664,7 +666,7 @@ final readonly class Assistant
         $original = self::withoutToolExchanges($request->asked);
         $record = [] === $made ? 'Aucun appel d\'outil n\'a été fait.' : "Les appels faits, dans l'ordre :\n- ".implode("\n- ", $made);
         $system = $original->getSystemMessage()?->getContent();
-        $instruction = $reason.' '.self::WRAP_UP_RECORD."\n\n".$record;
+        $instruction = $this->brief->own('Consigne pour conclure', $reason.' '.self::WRAP_UP_RECORD."\n\n".$record);
         $messages = $original->withSystemMessage(Message::forSystem((\is_string($system) && '' !== $system ? $system."\n\n" : '').$instruction));
 
         if ($live) {

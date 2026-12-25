@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -34,6 +35,7 @@ final readonly class Transcriber
     public function __construct(
         private Gateway $gateway,
         private Purpose $purpose,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -42,7 +44,7 @@ final readonly class Transcriber
      */
     public function transcribe(Audio $audio, CallContext $context = new CallContext()): ?Transcript
     {
-        $result = $this->gateway->ask($this->purpose, new MessageBag(Message::forSystem(self::INSTRUCTIONS), Message::ofUser($audio)), context: $context);
+        $result = $this->gateway->ask($this->purpose, new MessageBag(Message::forSystem($this->brief->own('Consigne de la transcription', self::INSTRUCTIONS)), Message::ofUser($audio)), context: $context);
         $content = $result->getContent();
         $text = \is_string($content) ? trim($content) : '';
 

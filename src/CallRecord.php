@@ -13,13 +13,15 @@ namespace ArnaudMoncondhuy\Synapse;
  *
  * L'origine dit ce qui a lancé l'appel ({@see Origin}) ; les outils, ceux que l'appel avait sous
  * la main et ceux que le modèle a demandés, par leur nom. Un appel sans outils n'en garde aucune
- * liste.
+ * liste. Ce qu'il a donné à lire se garde morceau par morceau, par leur nom et leur taille, jamais
+ * leur texte ({@see BriefReading}).
  */
 final class CallRecord
 {
     /**
      * @param list<string>|null $toolsOffered les outils offerts au modèle, nul quand l'appel n'en offrait aucun
      * @param list<string>|null $toolsCalled  les outils que le modèle a demandés, dans l'ordre, nul quand l'appel n'en offrait aucun
+     * @param array<mixed>|null $brief        ce qu'il a donné à lire ({@see BriefReading::toArray()}), nul quand l'application ne nomme rien
      */
     public function __construct(
         public readonly string $id,
@@ -50,7 +52,16 @@ final class CallRecord
         public readonly ?string $originParent = null,
         public readonly ?array $toolsOffered = null,
         public readonly ?array $toolsCalled = null,
+        public readonly ?array $brief = null,
     ) {
+    }
+
+    /**
+     * Ce que l'appel a donné à lire, ou nul quand le journal n'en garde rien.
+     */
+    public function reading(): ?BriefReading
+    {
+        return BriefReading::fromArray($this->brief);
     }
 
     public function usage(): Usage

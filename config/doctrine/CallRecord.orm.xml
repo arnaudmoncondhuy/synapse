@@ -45,5 +45,6 @@
         <field name="originParent" type="string" column="origin_parent" length="190" nullable="true"/>
         <field name="toolsOffered" type="json" column="tools_offered" nullable="true"/>
         <field name="toolsCalled" type="json" column="tools_called" nullable="true"/>
+        <field name="brief" type="json" column="brief" nullable="true"/>
     </entity>
 </doctrine-mapping>

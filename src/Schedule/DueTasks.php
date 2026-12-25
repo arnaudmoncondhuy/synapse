@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Schedule;
 
 use ArnaudMoncondhuy\Synapse\ActsForAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Conversation;
@@ -79,6 +80,7 @@ final readonly class DueTasks
         private iterable $deliveries = [],
         private ?LoggerInterface $logger = null,
         private ?ActsForAccount $acting = null,
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -157,14 +159,15 @@ final readonly class DueTasks
         }
 
         $run = Uuid::v7()->toRfc4122();
-        $instructions = '' === trim($this->instructions) ? self::RULE : $this->instructions."\n\n".self::RULE;
-        $brief = \sprintf(
+        $rule = $this->brief->own('Consigne d\'une tâche à heure dite', self::RULE);
+        $instructions = '' === trim($this->instructions) ? $rule : $this->brief->own('Consigne de l\'application pour ses tâches', $this->instructions)."\n\n".$rule;
+        $brief = $this->brief->own('La tâche à faire', \sprintf(
             "La tâche, posée %s : « %s ».\nCe qu'il faut faire : %s\nNous sommes %s.",
             $this->timing->moment($task->createdAt, $now),
             $task->title,
             $task->instruction,
             $this->timing->moment($now, $now),
-        );
+        ));
         $usable = null !== $conversation && $conversation->account === $task->account && $this->chat->canPost($conversation) ? $conversation : null;
 
         try {

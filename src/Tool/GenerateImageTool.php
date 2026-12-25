@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tool;
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\LeavesNoTrace;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
@@ -43,6 +44,7 @@ final readonly class GenerateImageTool implements LeavesNoTrace, Labeled
         private ImageStore $images,
         private RunScope $scope,
         private LoggerInterface $logger = new NullLogger(),
+        private Brief $brief = new Brief(),
     ) {
     }
 
@@ -54,7 +56,7 @@ final readonly class GenerateImageTool implements LeavesNoTrace, Labeled
         try {
             $result = $this->gateway->ask(
                 $this->purpose,
-                new MessageBag(Message::ofUser($prompt)),
+                new MessageBag(Message::ofUser($this->brief->own('La demande d\'image', $prompt))),
                 [],
                 ($this->scope->context() ?? new CallContext())->forOwnRole(),
                 [Capability::ImageOutput],

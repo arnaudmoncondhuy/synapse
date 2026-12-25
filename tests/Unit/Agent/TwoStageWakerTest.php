@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
 use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
@@ -136,6 +137,23 @@ final class TwoStageWakerTest extends TestCase
         self::assertStringContainsString('Tu te réveilles parce que rien ne t\'a réveillé depuis longtemps.', self::sent($this->client, 0));
         self::assertStringContainsString('Gestes permis : say, ask, keep, nothing.', self::sent($this->client, 0));
         self::assertStringContainsString('"decide"', self::sent($this->client, 2));
+    }
+
+    public function testEachStageNamesInTheLogTheInstructionsSynapseWritesAndWhatTheApplicationNamed(): void
+    {
+        $brief = new Brief();
+        $wake = self::wake();
+        $wake->lines = [$brief->part('Les dossiers', 'Le dossier 14 attend la relance du client.')];
+        $waker = $this->waker($wake, [self::triage(true, 'Le dossier 14 attend.'), self::decide(['gesture' => 'say', 'text' => 'Le client du dossier 14 attend ta relance.', 'why' => 'La relance traîne.'])], brief: $brief);
+
+        $waker->run();
+
+        [$triage, $thinking] = $this->log->records();
+        $names = static fn (CallRecord $record): array => array_column($record->reading()->pieces ?? [], 'name');
+        self::assertSame([Brief::OWN.'Consigne du premier tri', 'Les dossiers', Brief::OWN.'L\'instant du réveil et ses gestes'], $names($triage), 'dans l\'ordre où ils paraissent : la consigne, puis le message');
+        self::assertContains(Brief::OWN.'Consigne de la réflexion', $names($thinking));
+        self::assertContains(Brief::OWN.'Ce qu\'a vu le premier tri', $names($thinking));
+        self::assertSame(mb_strlen('Tu veilles sur les dossiers de la personne.'), $triage->reading()?->undescribed, 'la consigne de l\'application, qu\'elle ne nomme pas, reste non décrite');
     }
 
     public function testTheTriageSaysWhyBeforeItConcludes(): void
@@ -1192,7 +1210,7 @@ final class TwoStageWakerTest extends TestCase
      * @param list<ResultInterface|\Closure(): ResultInterface>|\Closure(): ResultInterface $script
      * @param array<string, mixed>                                                          $more
      */
-    private function waker(TestTwoStageWake $wake, array|\Closure $script, array $more = [], ?Approvals $approvals = null, ?ActsForAccount $acting = null): TwoStageWaker
+    private function waker(TestTwoStageWake $wake, array|\Closure $script, array $more = [], ?Approvals $approvals = null, ?ActsForAccount $acting = null, Brief $brief = new Brief()): TwoStageWaker
     {
         $queue = $script;
         $this->client = new MockModelClient(static function () use (&$queue): ResultInterface {
@@ -1205,7 +1223,7 @@ final class TwoStageWakerTest extends TestCase
         $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
         $this->settings->add(new SettingsVersion('v'.(\count($this->settings->history()) + 1), $this->clock->now(), 'test', null, self::document($more)));
         $ceilings = new Ceilings($this->log, $this->clock, $this->settings);
-        $gateway = new Gateway($this->settings, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $ceilings, $this->log, $this->clock);
+        $gateway = new Gateway($this->settings, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $ceilings, $this->log, $this->clock, brief: $brief);
 
         return new TwoStageWaker(
             $gateway,
@@ -1224,6 +1242,7 @@ final class TwoStageWakerTest extends TestCase
             $this->choices,
             $acting,
             log: $this->log,
+            brief: $brief,
         );
     }
 
