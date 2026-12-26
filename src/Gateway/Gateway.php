@@ -163,7 +163,7 @@ final readonly class Gateway implements ModelProbe
      */
     public const string CACHED = 'synapse_cached';
 
-    /** Ce que lit le modèle à la place d'un fichier que son fournisseur a refusé. */
+    /** Ce que lit le modèle à la place d'un fichier que son fournisseur a refusé, ou qu'il ne sait pas lire. */
     private const string REFUSED_FILE = '[Le fichier « %s » était joint ici, mais il n\'a pas pu être lu. S\'il compte pour la réponse, le dire à la personne.]';
 
     /** Combien de temps l'appel qui réessaie un modèle mis de côté le garde pour lui seul. */
@@ -509,20 +509,31 @@ final readonly class Gateway implements ModelProbe
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
-        $bare = false;
+        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context, $this->neededFor($purpose, $routes, $settings, $context, $carried)), $context, $settings, $call, $read, $carried);
+    }
 
-        try {
-            $able = $this->ableRoutes($purpose, $routes, $settings, $context, $carried->needs);
-        } catch (NoAbleModel $none) {
-            if (!$carried->onlyEarlierFiles) {
-                throw $none;
+    /**
+     * Ce que l'envoi demande au modèle de savoir faire : ce que porte le dernier message, et ce que
+     * demandent les fichiers anciens tant qu'un modèle sait tout prendre à la fois. Un fichier ancien
+     * que personne ne sait lire ne demande rien : l'appel part sans lui.
+     *
+     * @param non-empty-list<ModelRoute> $routes
+     *
+     * @return list<string>
+     */
+    private function neededFor(Purpose $purpose, array $routes, Settings $settings, CallContext $context, Carried $carried): array
+    {
+        $needs = $carried->needs;
+
+        foreach ($carried->wished as $wish) {
+            try {
+                $this->ableRoutes($purpose, $routes, $settings, $context, [...$needs, $wish], true);
+                $needs[] = $wish;
+            } catch (NoAbleModel) {
             }
-
-            $able = $this->ableRoutes($purpose, $routes, $settings, $context, $carried->withoutFiles());
-            $bare = true;
         }
 
-        return $this->across($purpose, $able, $context, $settings, $call, $read, $carried, $bare);
+        return $needs;
     }
 
     /**
@@ -552,20 +563,19 @@ final readonly class Gateway implements ModelProbe
      *
      * @param non-empty-list<ModelRoute> $routes
      * @param \Closure(OpenCall): T      $call
-     * @param bool                       $bare   la demande part déjà sans ses fichiers
      *
      * @return T
      *
      * @throws ModelUnavailable
      */
-    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, Carried $carried = new Carried(), bool $bare = false): mixed
+    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, Carried $carried = new Carried()): mixed
     {
         $attempts = [];
         $routes = $this->awake($purpose, $routes);
 
         $refused = [];
         $retried = false;
-        $bareFrom = $bare ? 0 : null;
+        $bareFrom = null;
 
         for ($index = 0; $index < \count($routes); ++$index) {
             $route = $routes[$index];
@@ -602,8 +612,8 @@ final readonly class Gateway implements ModelProbe
             } catch (\Throwable $failure) {
                 $reason = FailureReading::of($failure);
 
-                if (null === $reason && $carried->isSomething() && (null === $bareFrom || $index < $bareFrom) && FailureReading::refusesRequest($failure)) {
-                    if (null === $bareFrom && $carried->files) {
+                if (null === $reason && $carried->reaches($route->model) && (null === $bareFrom || $index < $bareFrom) && FailureReading::refusesRequest($failure)) {
+                    if (null === $bareFrom && $carried->filesReach($route->model)) {
                         $bareFrom = \count($routes);
                         $routes[] = $route;
                     }
@@ -1052,7 +1062,7 @@ final readonly class Gateway implements ModelProbe
             );
 
             $platform = $this->platformOf($route);
-            $prepared = $this->prepared($call->bare && $input instanceof MessageBag ? self::withoutFiles($input) : $input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
+            $prepared = $this->prepared($input instanceof MessageBag ? self::withoutFiles($input, $call->bare ? null : $route->model) : $input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
             $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withCache($route->family, self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options))))));
             $print = null;
 
@@ -1349,19 +1359,16 @@ final readonly class Gateway implements ModelProbe
     }
 
     /**
-     * La conversation, une phrase à la place de chaque fichier, joint par la personne ou montré par un outil.
+     * La conversation, une phrase à la place de chaque fichier, joint par la personne ou montré par un
+     * outil ; pour un modèle, à la place des seuls fichiers anciens qu'il ne sait pas lire.
      */
-    private static function withoutFiles(MessageBag $messages): MessageBag
+    private static function withoutFiles(MessageBag $messages, ?string $model): MessageBag
     {
-        $told = static fn (ContentInterface $part): ContentInterface => Carried::isFile($part)
-            ? new Text(\sprintf(self::REFUSED_FILE, strtr(Fence::name($part instanceof File ? $part->getFilename() ?? '' : ''), '[]', '()')))
-            : $part;
-
-        return new MessageBag(...array_map(static fn (MessageInterface $message): MessageInterface => match (true) {
-            $message instanceof UserMessage => new UserMessage(...array_map($told, $message->getContent())),
-            $message instanceof ToolCallMessage => Message::ofToolCall($message->getToolCall(), ...array_map($told, $message->getContent())),
-            default => $message,
-        }, $messages->getMessages()))->withId($messages->getId());
+        return Carried::without(
+            $messages,
+            static fn (ContentInterface $part): ContentInterface => new Text(\sprintf(self::REFUSED_FILE, strtr(Fence::name($part instanceof File ? $part->getFilename() ?? '' : ''), '[]', '()'))),
+            $model,
+        );
     }
 
     private static function withCarriedFiles(MessageInterface $message, Family $family): MessageInterface

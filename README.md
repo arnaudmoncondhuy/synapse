@@ -929,6 +929,11 @@ La discussion s'ouvre à `/assistant/`.
    elle-même peut donner son texte à `Chat::working()`, en troisième argument ; sans lui, seule
    l'étape se montre, comme avant.
 
+   Un fichier joint plus tôt dans le fil, qu'aucun modèle réglé ne sait lire, ne fait plus refuser la
+   photo jointe au dernier message : seuls les fichiers anciens que le modèle ne sait pas lire sont
+   remplacés par une phrase, les autres partent. Un fichier ancien montré par un outil suit la même
+   règle. Rien à faire.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

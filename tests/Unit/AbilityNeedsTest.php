@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\UnknownNeedPurpose;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -36,6 +37,8 @@ use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Provider;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
@@ -57,6 +60,12 @@ final class AbilityNeedsTest extends TestCase
 
     /** @var list<string> les modèles appelés, dans l'ordre */
     private array $asked = [];
+
+    /** @var list<string> ce que chaque modèle a reçu, dans l'ordre */
+    private array $sent = [];
+
+    /** @var list<string> les modèles dont le fournisseur refuse la demande */
+    private array $refusing = [];
 
     /** @var list<string> */
     private array $warnings = [];
@@ -170,6 +179,74 @@ final class AbilityNeedsTest extends TestCase
         self::assertSame('réponse de gpt-oss-120b', $result->getContent());
     }
 
+    public function testOnlyTheEarlierFilesTheModelCannotReadAreLeftOutAndANewPhotoIsStillRead(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'claude-haiku-4-5']]);
+        $thread = [
+            Message::ofUser('Écoute', new Audio('un vocal', 'audio/mpeg', 'vocal.mp3')),
+            Message::ofUser('Regarde', new Image('GIF89a-avant', 'image/webp', 'avant.webp')),
+        ];
+
+        $gateway->ask(TestPurpose::Chat, new MessageBag(...[...$thread, Message::ofUser('Et celle-ci ?', new Image('GIF89a-neuve', 'image/webp', 'neuve.webp'))]));
+        $gateway->ask(TestPurpose::Chat, new MessageBag(...[...$thread, Message::ofUser('Merci')]));
+
+        self::assertSame(['claude-haiku-4-5', 'claude-haiku-4-5'], $this->asked);
+        self::assertStringContainsString(base64_encode('GIF89a-neuve'), $this->sent[0]);
+
+        foreach ($this->sent as $sent) {
+            self::assertStringContainsString(base64_encode('GIF89a-avant'), $sent, 'la photo d\'avant, que le modèle sait lire, reste');
+            self::assertStringNotContainsString(base64_encode('un vocal'), $sent);
+            self::assertStringContainsString('« vocal.mp3 » était joint ici', $sent);
+        }
+    }
+
+    public function testAFileOfTheLastMessageNoModelCanReadIsStillRefusedWhateverTheThreadCarries(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'claude-haiku-4-5']]);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, new MessageBag(
+            Message::ofUser('Regarde', new Image('GIF89a', 'image/webp')),
+            Message::ofUser('Écoute', new Audio('un vocal', 'audio/mpeg')),
+        )));
+
+        self::assertInstanceOf(NoAbleModel::class, $failure);
+        self::assertSame(['écoute l\'audio'], $failure->needs, 'seul ce qui manque pour ce message se dit');
+        self::assertSame([], $this->asked);
+    }
+
+    public function testAnEarlierFileNoModelCanReadDoesNotDepriveTheThreadOfTheModelThatReadsTheOthers(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'gpt-oss-120b', 'fallbacks' => ['claude-haiku-4-5']]]);
+
+        $gateway->ask(TestPurpose::Chat, new MessageBag(
+            Message::ofUser('Regarde', new Image('GIF89a', 'image/webp', 'photo.webp')),
+            Message::ofUser('Écoute', new Audio('un vocal', 'audio/mpeg', 'vocal.mp3')),
+            Message::ofUser('Alors ?'),
+        ));
+
+        self::assertSame(['claude-haiku-4-5'], $this->asked);
+        self::assertStringContainsString(base64_encode('GIF89a'), $this->sent[0]);
+        self::assertStringContainsString('« vocal.mp3 » était joint ici', $this->sent[0]);
+    }
+
+    public function testAnEarlierFileAToolShowedIsLeftOutForAModelThatCannotReadItAndTheRefusedCallIsNotSentTwiceTheSame(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'gpt-oss-120b']]);
+        $this->refusing = ['gpt-oss-120b'];
+        $call = new ToolCall('c1', 'show_photo', []);
+
+        self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, new MessageBag(
+            Message::ofUser('Montre', new Image('GIF89a', 'image/webp', 'jointe.webp')),
+            Message::ofAssistant(new ToolCallResult([$call])),
+            Message::ofToolCall($call, 'Voici.', new Image('GIF89a', 'image/webp', 'montree.webp')),
+            Message::ofUser('Merci'),
+        )));
+
+        self::assertSame(['gpt-oss-120b'], $this->asked, 'plus aucun fichier ne part : la refaire sans fichiers serait la même demande');
+        self::assertStringContainsString('« jointe.webp » était joint ici', $this->sent[0]);
+        self::assertStringContainsString('« montree.webp » était joint ici', $this->sent[0]);
+    }
+
     public function testAForcedModelThatCannotDoWhatTheTaskNeedsIsRefusedNotReplaced(): void
     {
         $gateway = $this->gateway(['standard' => ['model' => 'gemini-3.5-flash-lite']], [
@@ -231,8 +308,14 @@ final class AbilityNeedsTest extends TestCase
             'models' => $models + $others,
         ])));
 
-        $client = new MockModelClient(function (Model $model): ResultInterface {
+        $client = new MockModelClient(function (Model $model, mixed $payload): ResultInterface {
             $this->asked[] = $model->getName();
+            $this->sent[] = json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+
+            if (\in_array($model->getName(), $this->refusing, true)) {
+                throw new BadRequestException('Mauvaise demande');
+            }
+
             $result = new TextResult('réponse de '.$model->getName());
             $result->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 100, completionTokens: 10));
 
