@@ -10,8 +10,8 @@ use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
+use ArnaudMoncondhuy\Synapse\NoAbleModel;
 use ArnaudMoncondhuy\Synapse\NoSettings;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -36,7 +36,7 @@ final class LiveAnswer
 
     public const string SPENT = 'L\'assistant a dépensé ce qui lui est permis pour le moment. Réessayez plus tard.';
 
-    public const string UNREADABLE_IMAGE = 'Cette image ne peut pas être envoyée : son format n\'est pas reconnu. Essayez avec une photo en JPEG ou en PNG.';
+    public const string NOT_ABLE = 'Aucun modèle réglé ici ne peut traiter ce message : il en faudrait un qui %s.';
 
     public const string FAILED = 'L\'assistant n\'a pas pu répondre. Réessayez dans un instant.';
 
@@ -116,7 +116,7 @@ final class LiveAnswer
                     'made' => \count($answer->made),
                 ] + (null === $done ? [] : $done($answer)));
             } catch (\Throwable $failure) {
-                if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings && !$failure instanceof UncleanableImage && !$failure instanceof AnswerFailed) {
+                if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings && !$failure instanceof AnswerFailed) {
                     $logger->error('Une réponse en direct a échoué.', ['exception' => $failure::class, 'code' => $failure->getCode()]);
                 }
 
@@ -136,7 +136,7 @@ final class LiveAnswer
         return match (true) {
             $failure instanceof NoSettings => self::NOT_READY,
             $failure instanceof CeilingReached => self::SPENT,
-            $failure instanceof UncleanableImage => self::UNREADABLE_IMAGE,
+            $failure instanceof NoAbleModel => \sprintf(self::NOT_ABLE, implode(', ', $failure->needs)),
             $failure instanceof AnswerFailed => $failure->getMessage(),
             default => self::FAILED,
         };

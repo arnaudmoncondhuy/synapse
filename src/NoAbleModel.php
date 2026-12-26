@@ -6,7 +6,7 @@ namespace ArnaudMoncondhuy\Synapse;
 
 /**
  * Un appel ne peut pas partir : aucun modèle que les réglages lui permettent ne sait faire ce dont
- * son usage a besoin ({@see NeedsAbilities}). Il n'est pas parti, et ne s'est donc pas payé.
+ * son usage ou son envoi a besoin ({@see NeedsAbilities}). Il n'est pas parti, et ne s'est donc pas payé.
  */
 final class NoAbleModel extends \RuntimeException
 {

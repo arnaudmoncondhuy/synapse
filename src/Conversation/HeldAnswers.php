@@ -12,7 +12,6 @@ use ArnaudMoncondhuy\Synapse\HeldAnswer;
 use ArnaudMoncondhuy\Synapse\HeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Purpose;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use Psr\Clock\ClockInterface;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
@@ -56,7 +55,6 @@ final readonly class HeldAnswers
      *
      * @throws \LogicException           pour une réponse qui n'attend l'accord de personne
      * @throws \InvalidArgumentException pour une clé vide ou trop longue
-     * @throws UncleanableImage          pour une photo de la conversation qui ne se nettoie pas
      */
     public function hold(Answer $answer, string $key, ?string $account): void
     {
@@ -144,8 +142,6 @@ final readonly class HeldAnswers
 
     /**
      * @return list<array<string, mixed>>
-     *
-     * @throws UncleanableImage
      */
     private static function encodeMessages(MessageBag $messages): array
     {

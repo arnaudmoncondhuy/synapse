@@ -12,7 +12,6 @@ use ArnaudMoncondhuy\Synapse\FileReference;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\ReferencedFile;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Audio;
@@ -58,8 +57,6 @@ final class MessageCodec
 
     /**
      * @return array{MessageRole, array<string, mixed>}|null nul pour une consigne
-     *
-     * @throws UncleanableImage
      */
     public static function encode(MessageInterface $message): ?array
     {
@@ -160,11 +157,7 @@ final class MessageCodec
     private static function opened(ReferencedFile $file): array
     {
         if (str_starts_with($file->format, 'image/')) {
-            $clean = ImageMetadata::strip($file->bytes, $file->format);
-
-            return null === $clean
-                ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, Fence::name($file->name))]
-                : ['type' => 'image', 'format' => $file->format, 'name' => $file->name, 'data' => base64_encode($clean)];
+            return ['type' => 'image', 'format' => $file->format, 'name' => $file->name, 'data' => base64_encode(ImageMetadata::strip($file->bytes, $file->format) ?? $file->bytes)];
         }
 
         if ('application/pdf' === $file->format) {
@@ -236,8 +229,6 @@ final class MessageCodec
 
     /**
      * @return array<string, mixed>|null
-     *
-     * @throws UncleanableImage
      */
     private static function part(ContentInterface $part): ?array
     {
@@ -250,7 +241,7 @@ final class MessageCodec
         return match (true) {
             $part instanceof Text => ['type' => 'text', 'text' => $part->getText()],
             $part instanceof CitedFile => ['type' => self::REFERENCE, 'reference' => $part->file->reference, 'name' => $part->file->name, 'format' => $part->file->format],
-            $part instanceof Image => self::file('image', $part, ImageMetadata::strip($part->asBinary(), $part->getFormat()) ?? throw UncleanableImage::of($part->getFormat())),
+            $part instanceof Image => self::file('image', $part, ImageMetadata::strip($part->asBinary(), $part->getFormat()) ?? $part->asBinary()),
             $part instanceof Document => self::file('document', $part, $part->asBinary()),
             $part instanceof Audio => self::file('audio', $part, $part->asBinary()),
             $part instanceof File => self::file('file', $part, $part->asBinary()),

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
@@ -22,6 +23,11 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\UnknownNeedPurpose;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use Symfony\AI\Platform\Message\Content\Audio;
+use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
@@ -33,6 +39,8 @@ use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\AI\Platform\Tool\ExecutionReference;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
@@ -126,6 +134,31 @@ final class AbilityNeedsTest extends TestCase
         self::assertStringContainsString('« Modèles »', $failure->getMessage());
         self::assertSame([], $this->asked);
         self::assertSame([], $this->log->records(), 'un appel qui ne part pas ne s\'écrit pas au journal');
+    }
+
+    public function testWhatACallCarriesOnlyGoesToAModelTheCatalogueSaysCanTakeIt(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'gpt-oss-120b', 'fallbacks' => ['Qwen2.5-VL-72B-Instruct', 'claude-haiku-4-5', 'gemini-3.5-flash-lite']]]);
+        $tool = new Tool(new ExecutionReference('X'), 'list_services', 'Les services.');
+        $carrying = static fn (ContentInterface $file): MessageBag => new MessageBag(Message::ofUser('Regarde', $file));
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour');
+        $gateway->ask(TestPurpose::Chat, $carrying(new Image('GIF89a', 'image/gif')));
+        $gateway->ask(TestPurpose::Chat, $carrying(new Image('GIF89a', 'image/gif')), ['tools' => [$tool]]);
+        $gateway->ask(TestPurpose::Chat, $carrying(new Audio('son', 'audio/mpeg')));
+
+        self::assertSame(['gpt-oss-120b', 'Qwen2.5-VL-72B-Instruct', 'claude-haiku-4-5', 'gemini-3.5-flash-lite'], $this->asked);
+    }
+
+    public function testAPhotoNoModelOfTheSettingsCanReadIsToldToThePersonAndDoesNotLeave(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'gpt-oss-120b']]);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif')))));
+
+        self::assertInstanceOf(NoAbleModel::class, $failure);
+        self::assertSame([], $this->asked);
+        self::assertSame('Aucun modèle réglé ici ne peut traiter ce message : il en faudrait un qui lit les images.', LiveAnswer::sentence($failure));
     }
 
     public function testAForcedModelThatCannotDoWhatTheTaskNeedsIsRefusedNotReplaced(): void

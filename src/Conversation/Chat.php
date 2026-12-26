@@ -34,7 +34,6 @@ use ArnaudMoncondhuy\Synapse\RecentMessages;
 use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\Reliability;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -1047,7 +1046,6 @@ final readonly class Chat
      * @return \Generator<int, Step|Text, mixed, Answer>
      *
      * @throws NoSettings
-     * @throws UncleanableImage
      * @throws RetiredPurpose            quand le fil garde un usage que l'application ne déclare plus, et qu'elle ne lui en donne pas d'autre
      * @throws AnswerFailed              quand le message est déjà gardé et que sa réponse se fait en ce moment
      * @throws \InvalidArgumentException quand l'identifiant n'est pas un UUID, ou qu'il est celui d'un autre message
@@ -1078,7 +1076,6 @@ final readonly class Chat
      *
      * @throws AnswerFailed              quand une réponse se fait en ce moment dans ce fil, et que l'application n'accepte pas de message pendant ce temps
      * @throws \InvalidArgumentException quand les données ne s'écrivent pas en JSON ou pèsent trop, que l'identifiant n'est pas un UUID ou qu'il est celui d'un autre message
-     * @throws UncleanableImage
      */
     public function write(Conversation $conversation, string|UserMessage $said, array $data = [], bool $dictated = false, ?string $id = null): ConversationMessage
     {

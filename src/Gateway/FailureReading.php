@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use Symfony\AI\Platform\Exception\AuthenticationException;
+use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Exception\ModelNotFoundException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException;
@@ -25,6 +26,8 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
  */
 final class FailureReading
 {
+    private const array REFUSED = [400, 413, 415, 422];
+
     public static function of(\Throwable $error): ?ProviderFailure
     {
         return match (true) {
@@ -55,6 +58,16 @@ final class FailureReading
         }
 
         return false;
+    }
+
+    /**
+     * Si le fournisseur a refusé la demande elle-même : un fichier ou un réglage qu'il ne prend pas.
+     */
+    public static function refusesRequest(\Throwable $error): bool
+    {
+        return $error instanceof BadRequestException
+            || ($error instanceof HttpExceptionInterface && \in_array($error->getResponse()->getStatusCode(), self::REFUSED, true))
+            || ($error instanceof RuntimeException && (\in_array(self::statusOf($error), self::REFUSED, true) || str_starts_with($error->getMessage(), 'API Error [invalid_request_error]')));
     }
 
     private static function ofStatus(int $status): ?ProviderFailure

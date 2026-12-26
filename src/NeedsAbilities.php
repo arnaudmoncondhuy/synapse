@@ -16,7 +16,8 @@ namespace ArnaudMoncondhuy\Synapse;
  * connaît pas les compétences, est cru capable. Un modèle forcé par `CallContext::$model` n'est jamais remplacé :
  * s'il ne sait pas, l'appel lève {@see NoAbleModel}.
  *
- * Sans cette interface, un usage n'a aucun besoin et rien ne change.
+ * Ce que l'appel porte vraiment (une image, un PDF, un son, une vidéo, des outils) compte de même,
+ * sans que l'usage le déclare.
  */
 interface NeedsAbilities extends Purpose
 {

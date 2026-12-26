@@ -8,7 +8,6 @@ use ArnaudMoncondhuy\Synapse\Bridge\Http\LiveAnswer;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\NoSettings;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
@@ -32,7 +31,7 @@ final readonly class AnswerInBackgroundHandler
         try {
             $this->chat->answerQueued($message->request);
         } catch (\Throwable $failure) {
-            if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings && !$failure instanceof UncleanableImage) {
+            if (!$failure instanceof CeilingReached && !$failure instanceof NoSettings) {
                 $this->logger->error('Une réponse faite en arrière-plan a échoué.', ['exception' => $failure::class, 'code' => $failure->getCode()]);
             }
 

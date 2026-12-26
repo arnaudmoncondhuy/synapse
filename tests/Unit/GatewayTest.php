@@ -37,8 +37,8 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\FailingCallLog;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FixedPrivateNames;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\UnreadableConverter;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
@@ -715,21 +715,32 @@ final class GatewayTest extends TestCase
         $png = "\x89PNG\r\n\x1A\n".$chunk('IHDR', pack('NN', 1, 1)."\x08\x02\x00\x00\x00").$chunk('tEXt', "GPS\x0049.6 1.4").$chunk('IEND', '');
         $call = new ToolCall('c1', 'show_photo', []);
 
-        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Montre'), Message::ofAssistant(new ToolCallResult([$call])), Message::ofToolCall($call, 'Voici.', new Image($png, 'image/png'), new Image('GIF89a', 'image/gif', 'plan.gif'))));
+        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Montre'), Message::ofAssistant(new ToolCallResult([$call])), Message::ofToolCall($call, 'Voici.', new Image($png, 'image/png'))));
 
         $sent = json_encode($this->client->getCalls()[0]['payload'], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
         self::assertStringNotContainsString(base64_encode($png), $sent);
-        self::assertStringNotContainsString(base64_encode('GIF89a'), $sent);
-        self::assertStringContainsString('plan.gif » ne t\'est pas montrée', $sent, 'une image qui ne se nettoie pas se dit au modèle');
     }
 
-    public function testAnImageThatCannotBeCleanedDoesNotLeave(): void
+    #[RequiresPhpExtension('gd')]
+    public function testAGifLeavesRemadeAsAPng(): void
+    {
+        $gateway = $this->gateway(static fn () => self::answer('ok', null));
+        $gif = (string) base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', true);
+
+        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Que vois-tu ?', new Image($gif, 'image/gif'))));
+
+        $sent = json_encode($this->client->getCalls()[0]['payload'], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES);
+        self::assertStringNotContainsString('image/gif', $sent);
+        self::assertStringContainsString('data:image/png;base64,iVBOR', $sent);
+    }
+
+    public function testAnImageTheServerCannotOpenLeavesAsItIs(): void
     {
         $gateway = $this->gateway(static fn () => self::answer('ok', null));
 
-        self::assertInstanceOf(UncleanableImage::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Et celle-ci ?', new Image('GIF89a', 'image/gif'))))));
-        self::assertCount(0, $this->client->getCalls());
-        self::assertSame(0, $this->onlyRecord()->costMicros);
+        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Et celle-ci ?', new Image('....ftypheic', 'image/heic'))));
+
+        self::assertStringContainsString(base64_encode('....ftypheic'), json_encode($this->client->getCalls()[0]['payload'], \JSON_THROW_ON_ERROR));
     }
 
     public function testAnInputWithoutInstructionLeavesAsItIs(): void

@@ -14,8 +14,8 @@ namespace ArnaudMoncondhuy\Synapse;
 final class ImageMetadata
 {
     /**
-     * L'image sans ses informations cachées, ou null pour un format qu'on ne sait pas nettoyer : une
-     * image qui ne se nettoie pas ne doit pas partir.
+     * L'image sans ses informations cachées, ou null pour un format qu'on ne sait pas nettoyer
+     * ou un fichier abîmé.
      */
     public static function strip(string $bytes, string $mimeType): ?string
     {
@@ -27,7 +27,7 @@ final class ImageMetadata
                 default => null,
             };
         } catch (\ValueError|\TypeError) {
-            // Un fichier abîmé ou piégé ne se nettoie pas : il ne part pas.
+            // Un fichier abîmé ou piégé ne se nettoie pas.
             return null;
         }
     }

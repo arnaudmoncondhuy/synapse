@@ -23,6 +23,9 @@ use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException;
+use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
@@ -91,6 +94,46 @@ final class FallbackTest extends TestCase
 
         self::assertSame(['first@eu'], $this->asked);
         self::assertCount(1, $this->log->records());
+    }
+
+    public function testAFileTheProviderRefusesIsTriedOnTheNextModel(): void
+    {
+        $rests = new InMemoryModelRests();
+        $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('Unsupported MIME type')], rests: $rests, setAside: ['after' => 1]);
+
+        $result = $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif'))));
+
+        self::assertSame('réponse de second', $result->getContent());
+        self::assertSame(['first@eu', 'second@eu'], $this->asked);
+        self::assertCount(2, $this->log->records(), 'le refus reste au journal');
+        self::assertSame([], $rests->all(), 'le modèle n\'est pas mis de côté');
+    }
+
+    public function testAFileEveryModelRefusesIsReplacedByASentenceSoThatTheThreadGoesOn(): void
+    {
+        $refused = 0;
+        $gateway = $this->gateway(['first' => static function () use (&$refused): void {
+            if (1 === ++$refused) {
+                throw new RuntimeException('Unexpected response code 400: "Unsupported MIME type"');
+            }
+        }]);
+
+        $result = $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif', 'plan.gif'))));
+
+        self::assertSame('réponse de first', $result->getContent());
+        self::assertSame(['first@eu', 'first@eu'], $this->asked);
+        [$whole, $bare] = array_map(static fn (mixed $payload): string => json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE), $this->payloads);
+        self::assertStringContainsString(base64_encode('GIF89a'), $whole);
+        self::assertStringNotContainsString(base64_encode('GIF89a'), $bare);
+        self::assertStringContainsString('« plan.gif » était joint ici', $bare);
+    }
+
+    public function testAFileRefusedEvenWithoutItsBytesStopsThere(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('Mauvaise demande')]);
+
+        self::assertInstanceOf(BadRequestException::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif'))))));
+        self::assertCount(2, $this->asked);
     }
 
     public function testAnAccessRefusedIsSaidClearlyAndTriesNoFallbackOfTheSamePlatform(): void
@@ -339,11 +382,15 @@ final class FallbackTest extends TestCase
     /** @var array<string, \Closure(): void> */
     private array $failures = [];
 
+    /** @var list<mixed> ce que chaque appel a envoyé */
+    private array $payloads = [];
+
     private function platformFor(string $region): PlatformInterface
     {
         $client = new MockModelClient(function (Model $model, mixed $payload, array $options) use ($region): ResultInterface {
             $name = $model->getName();
             $this->asked[] = $name.'@'.$region;
+            $this->payloads[] = $payload;
 
             if (isset($this->failures[$name])) {
                 ($this->failures[$name])();

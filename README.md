@@ -878,6 +878,20 @@ La discussion s'ouvre à `/assistant/`.
    PDF, une image) saute celui qui ne sait pas le remplir, là où il était cru capable. Le catalogue écrit
    la monnaie de chaque prix à côté de lui.
 
+   Le catalogue fait foi sur ce que sait faire un modèle, même quand la tâche n'a rien déclaré : une image,
+   un PDF, un son, une vidéo ou des outils ne partent plus vers un modèle qu'il dit incapable de les
+   prendre. Le premier modèle des réglages qui sait répond à sa place ; sans aucun, l'appel lève
+   `NoAbleModel` avant de partir, et la discussion dit ce qui manque. Un modèle absent du catalogue est
+   cru capable, comme avant. Si un fournisseur refuse malgré tout une demande qui porte un fichier ou des
+   outils, le modèle de secours suivant est essayé, puis la demande repart une fois sans ses fichiers, ce
+   que le modèle lit.
+
+   Une image qui ne se nettoie pas de ses informations cachées n'arrête plus l'appel. Un GIF est refait en
+   PNG avant de partir (sa première vue seulement, avec l'extension GD) ; une image que le serveur ne sait
+   pas ouvrir, comme un HEIC, part telle quelle : si la position d'une photo ne doit pas sortir, la convertir
+   avant. `UncleanableImage` et `LiveAnswer::UNREADABLE_IMAGE` n'existent plus : retirer le code qui les
+   nommait.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -927,7 +941,9 @@ La discussion s'ouvre à `/assistant/`.
      refusé (clé ou compte) vaut pour toute sa plateforme : ses autres replis sont sautés, et le
      premier repli d'une autre plateforme est essayé. Une demande que le fournisseur refuse
      parce qu'elle est mal formée (un réglage qu'il n'accepte pas) ne passe à aucun repli : elle
-     lève tout de suite, pour que la faute se voie et se corrige.
+     lève tout de suite, pour que la faute se voie et se corrige. Seule une demande qui porte un
+     fichier ou des outils essaie le repli, puis repart sans ses fichiers : le modèle ne savait
+     peut-être pas les prendre. Le journal garde le refus.
    - **La réflexion.** `thinking` (`minimal`, `low`, `medium`, `high`) se dit pour chaque modèle
      de Claude dans la forme que le catalogue lui donne : la plupart s'éteignent par `disabled`,
      Sonnet 5.5 par `between_tools`, Opus 5.5, Opus 5.6, Sonnet 5.6 et Fable ne s'éteignent pas

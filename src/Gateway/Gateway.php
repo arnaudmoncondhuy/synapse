@@ -22,7 +22,6 @@ use ArnaudMoncondhuy\Synapse\EmbeddingText;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
-use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
@@ -43,7 +42,6 @@ use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
-use ArnaudMoncondhuy\Synapse\UncleanableImage;
 use ArnaudMoncondhuy\Synapse\UnfinishedAnswer;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
 use ArnaudMoncondhuy\Synapse\Usage;
@@ -52,11 +50,16 @@ use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\Document;
+use Symfony\AI\Platform\Message\Content\DocumentUrl;
 use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Image;
+use Symfony\AI\Platform\Message\Content\ImageUrl;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
+use Symfony\AI\Platform\Message\Content\Video;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -94,8 +97,9 @@ use Symfony\Component\Uid\Uuid;
  * essaie aucun. Un modèle retiré, ou
  * servi hors de la zone de l'usage, n'est jamais essayé.
  *
- * Un usage qui dit ses besoins ({@see NeedsAbilities}) n'est servi que par un modèle qui sait les
- * remplir, d'après le catalogue du paquet : un modèle qui ne sait pas est sauté au profit du premier
+ * Ce qu'un appel porte (une image, un PDF, un son, une vidéo, des outils) et ce que son usage dit de
+ * ses besoins ({@see NeedsAbilities}) ne vont qu'à un modèle qui sait les prendre, d'après le
+ * catalogue du paquet : un modèle qui ne sait pas est sauté au profit du premier
  * modèle de secours qui sait, sinon du premier modèle des réglages qui sait et produit la même
  * chose. Un modèle dont le catalogue ne connaît pas les compétences est cru capable. Un modèle
  * forcé par le contexte n'est jamais remplacé.
@@ -163,8 +167,8 @@ final readonly class Gateway implements ModelProbe
      */
     public const string CACHED = 'synapse_cached';
 
-    /** Ce que lit le modèle à la place d'une image d'outil qui ne se nettoie pas. */
-    private const string KEPT_IMAGE = 'L\'image « %s » ne t\'est pas montrée : ses informations cachées, comme le lieu, ne se retirent pas dans ce format.';
+    /** Ce que lit le modèle à la place d'un fichier que son fournisseur a refusé. */
+    private const string REFUSED_FILE = '[Le fichier « %s » était joint ici, mais il n\'a pas pu être lu. S\'il compte pour la réponse, le dire à la personne.]';
 
     /** Combien de temps l'appel qui réessaie un modèle mis de côté le garde pour lui seul. */
     private const string TRIAL_HOLD = 'PT2M';
@@ -216,6 +220,7 @@ final readonly class Gateway implements ModelProbe
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
         $read = $this->readingOf($input, $options);
+        $carried = self::carriedNeeds($input, $options);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): ResultInterface {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -253,7 +258,7 @@ final readonly class Gateway implements ModelProbe
             $result->getMetadata()->add(self::FOUND, FamilyDialect::sources($call->route->family, $raw));
 
             return $result;
-        }, $estimate, $read);
+        }, $estimate, $read, $carried);
     }
 
     /**
@@ -279,6 +284,7 @@ final readonly class Gateway implements ModelProbe
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
         $read = $this->readingOf($input, $options);
+        $carried = self::carriedNeeds($input, $options);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): StreamResult {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -323,7 +329,7 @@ final readonly class Gateway implements ModelProbe
             ));
 
             return $result;
-        }, $estimate, $read);
+        }, $estimate, $read, $carried);
     }
 
     /**
@@ -487,6 +493,7 @@ final readonly class Gateway implements ModelProbe
      * @template T
      *
      * @param \Closure(OpenCall): T $call
+     * @param list<string>          $carried ce que l'envoi demande au modèle de savoir faire
      *
      * @return T
      *
@@ -495,7 +502,7 @@ final readonly class Gateway implements ModelProbe
      * @throws ModelUnavailable
      * @throws NoAbleModel
      */
-    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null, ?BriefReading $read = null): mixed
+    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null, ?BriefReading $read = null, array $carried = []): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->startingPresetOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
@@ -507,7 +514,7 @@ final readonly class Gateway implements ModelProbe
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
-        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context), $context, $settings, $call, $read);
+        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context, $carried), $context, $settings, $call, $read, $carried);
     }
 
     /**
@@ -531,20 +538,26 @@ final readonly class Gateway implements ModelProbe
      *
      * @template T
      *
+     * Un fournisseur peut refuser ce que le catalogue disait son modèle capable de prendre. Le modèle
+     * suivant est alors essayé ; après le dernier, la demande repart une fois sans ses fichiers, et le
+     * modèle lit à leur place qu'ils manquent.
+     *
      * @param non-empty-list<ModelRoute> $routes
      * @param \Closure(OpenCall): T      $call
+     * @param list<string>               $carried ce que l'envoi demande au modèle de savoir faire
      *
      * @return T
      *
      * @throws ModelUnavailable
      */
-    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null): mixed
+    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, array $carried = []): mixed
     {
         $attempts = [];
         $routes = $this->awake($purpose, $routes);
 
         $refused = [];
         $retried = false;
+        $bare = false;
 
         for ($index = 0; $index < \count($routes); ++$index) {
             $route = $routes[$index];
@@ -554,7 +567,7 @@ final readonly class Gateway implements ModelProbe
             }
 
             try {
-                $result = $this->inSlot($this->callOn($purpose, $route, $settings, $context, $read), $settings, $call);
+                $result = $this->inSlot($this->callOn($purpose, $route, $settings, $context, $read, $bare), $settings, $call);
                 $this->recovered($route);
 
                 return $result;
@@ -580,6 +593,27 @@ final readonly class Gateway implements ModelProbe
                 }
             } catch (\Throwable $failure) {
                 $reason = FailureReading::of($failure);
+
+                if (null === $reason && !$bare && [] !== $carried && FailureReading::refusesRequest($failure)) {
+                    $last = [] === array_filter(\array_slice($routes, $index + 1), static fn (ModelRoute $next): bool => !isset($refused[$next->platform]));
+
+                    if (!$last || [] !== array_diff($carried, [NeedsAbilities::TOOLS])) {
+                        $this->logger->warning($last
+                            ? 'Le modèle {model} a refusé la demande de l\'usage {purpose}, qui porte : {carried}. Elle repart sans ses fichiers.'
+                            : 'Le modèle {model} a refusé la demande de l\'usage {purpose}, qui porte : {carried}. Le repli suivant est essayé.', [
+                                'model' => $route->model,
+                                'purpose' => $purpose->value,
+                                'carried' => implode(', ', $carried),
+                            ]);
+
+                        if ($last) {
+                            $bare = true;
+                            --$index;
+                        }
+
+                        continue;
+                    }
+                }
 
                 if (null === $reason) {
                     throw $failure;
@@ -863,19 +897,20 @@ final readonly class Gateway implements ModelProbe
     }
 
     /**
-     * Les modèles de l'appel qui savent faire ce dont l'usage a besoin, dans leur ordre ; sans
+     * Les modèles de l'appel qui savent faire ce dont l'usage et son envoi ont besoin, dans leur ordre ; sans
      * aucun, le premier modèle des réglages qui sait, produit la même chose, n'est pas retiré et sert
      * dans la zone de l'usage, avec la réflexion du modèle qu'il remplace.
      *
      * @param non-empty-list<ModelRoute> $routes
+     * @param list<string>               $carried ce que l'envoi demande au modèle de savoir faire
      *
      * @return non-empty-list<ModelRoute>
      *
      * @throws NoAbleModel
      */
-    private function ableRoutes(Purpose $purpose, array $routes, Settings $settings, CallContext $context, bool $quiet = false): array
+    private function ableRoutes(Purpose $purpose, array $routes, Settings $settings, CallContext $context, array $carried = [], bool $quiet = false): array
     {
-        $needs = $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [];
+        $needs = array_values(array_unique([...$purpose instanceof NeedsAbilities ? $purpose->needs() : [], ...$carried]));
 
         if ([] === $needs) {
             return $routes;
@@ -893,7 +928,7 @@ final readonly class Gateway implements ModelProbe
         }
 
         if ($able[0] !== $routes[0] && !$quiet) {
-            $this->logger->warning('Le modèle {model} ne sait pas faire ce dont l\'usage {purpose} a besoin ({needs}) : {replacement} répond à sa place.', [
+            $this->logger->warning('Le modèle {model} ne sait pas faire ce que demande l\'usage {purpose} ({needs}) : {replacement} répond à sa place.', [
                 'model' => $routes[0]->model,
                 'purpose' => $purpose->value,
                 'needs' => implode(', ', $labels),
@@ -902,6 +937,34 @@ final readonly class Gateway implements ModelProbe
         }
 
         return $able;
+    }
+
+    /**
+     * Ce que l'envoi demande au modèle de savoir faire, dans les mots du catalogue : lire les fichiers
+     * joints aux messages de la personne, se servir des outils offerts.
+     *
+     * @param array<mixed>|string|object $input
+     * @param array<string, mixed>       $options
+     *
+     * @return list<string>
+     */
+    private static function carriedNeeds(array|string|object $input, array $options): array
+    {
+        $needs = [] === ($options['tools'] ?? []) ? [] : [NeedsAbilities::TOOLS];
+
+        foreach ($input instanceof MessageBag ? $input->getMessages() : [] as $message) {
+            foreach ($message instanceof UserMessage ? $message->getContent() : [] as $part) {
+                $needs[] = match (true) {
+                    $part instanceof Image, $part instanceof ImageUrl => NeedsAbilities::IMAGE,
+                    $part instanceof Document && 'application/pdf' === $part->getFormat(), $part instanceof DocumentUrl => NeedsAbilities::PDF,
+                    $part instanceof Audio => NeedsAbilities::AUDIO,
+                    $part instanceof Video => NeedsAbilities::VIDEO,
+                    default => null,
+                };
+            }
+        }
+
+        return array_values(array_unique(array_filter($needs)));
     }
 
     /**
@@ -937,7 +1000,7 @@ final readonly class Gateway implements ModelProbe
         return null;
     }
 
-    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, ?BriefReading $read = null): OpenCall
+    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, ?BriefReading $read = null, bool $bare = false): OpenCall
     {
         $role = match (true) {
             $context->quick => $settings->quickFor($purpose, $context->pace),
@@ -945,7 +1008,7 @@ final readonly class Gateway implements ModelProbe
             default => null === $context->pace ? null : $settings->pace($context->pace)?->role,
         };
 
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current(), brief: $read);
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current(), brief: $read, bare: $bare);
     }
 
     /**
@@ -1014,7 +1077,7 @@ final readonly class Gateway implements ModelProbe
             );
 
             $platform = $this->platformOf($route);
-            $prepared = $this->prepared($input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
+            $prepared = $this->prepared($call->bare && $input instanceof MessageBag ? self::withoutFiles($input) : $input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
             $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withCache($route->family, self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options))))));
             $print = null;
 
@@ -1277,17 +1340,15 @@ final readonly class Gateway implements ModelProbe
 
     /**
      * Une conversation part avec sa consigne suivie des protections : une consigne réécrite sans
-     * elles, ou une conversation sans consigne, les reçoit quand même. Chaque image y part sans ses
-     * informations cachées. Un fichier que la famille ne prend pas dans la réponse d'un outil y est
-     * remplacé par une phrase qui le dit. Un texte à lire à voix haute part seul, sans consigne ni
+     * elles, ou une conversation sans consigne, les reçoit quand même. Chaque image y part telle que
+     * {@see SendableImage} la rend. Un fichier que la famille ne prend pas dans la réponse d'un outil
+     * y est remplacé par une phrase qui le dit. Un texte à lire à voix haute part seul, sans consigne ni
      * protections : un modèle qui parle n'en suit aucune, et le fournisseur les refuse. Une autre
      * entrée (un texte à transformer en empreinte) n'a pas de consigne, et part telle quelle.
      *
      * @param array<mixed>|string|object $input
      *
      * @return array<mixed>|string|object
-     *
-     * @throws UncleanableImage
      */
     private function prepared(array|string|object $input, Family $family, bool $speaks): array|string|object
     {
@@ -1312,6 +1373,18 @@ final readonly class Gateway implements ModelProbe
             ->withSystemMessage(new SystemMessage(Safeguards::onto($content ?? '', $this->safeguards)));
     }
 
+    /**
+     * La conversation, une phrase à la place de chaque fichier joint par la personne.
+     */
+    private static function withoutFiles(MessageBag $messages): MessageBag
+    {
+        return new MessageBag(...array_map(static fn (MessageInterface $message): MessageInterface => $message instanceof UserMessage
+            ? new UserMessage(...array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof File || $part instanceof ImageUrl || $part instanceof DocumentUrl
+                ? new Text(\sprintf(self::REFUSED_FILE, Fence::name($part instanceof File ? $part->getFilename() ?? '' : '')))
+                : $part, $message->getContent()))
+            : $message, $messages->getMessages()))->withId($messages->getId());
+    }
+
     private static function withCarriedFiles(MessageInterface $message, Family $family): MessageInterface
     {
         if (!$message instanceof ToolCallMessage) {
@@ -1326,35 +1399,22 @@ final readonly class Gateway implements ModelProbe
     }
 
     /**
-     * Le message, ses images sans leurs informations cachées. Une image de la personne qui ne se
-     * nettoie pas arrête l'appel ; celle d'un outil laisse sa place à une phrase qui le dit.
-     *
-     * @throws UncleanableImage
+     * Le message, ses images telles qu'elles partent ({@see SendableImage}).
      */
     private static function withCleanImages(MessageInterface $message): MessageInterface
     {
         if ($message instanceof UserMessage && $message->hasImageContent()) {
             return new UserMessage(...array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof Image
-                ? self::cleaned($part) ?? throw UncleanableImage::of($part->getFormat()) : $part, $message->getContent()));
+                ? SendableImage::of($part) : $part, $message->getContent()));
         }
 
         if ($message instanceof ToolCallMessage && [] !== array_filter($message->getContent(), static fn (ContentInterface $part): bool => $part instanceof Image)) {
             return Message::ofToolCall($message->getToolCall(), ...array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof Image
-                ? self::cleaned($part) ?? new Text(\sprintf(self::KEPT_IMAGE, Fence::name($part->getFilename() ?? '')))
+                ? SendableImage::of($part)
                 : $part, $message->getContent()));
         }
 
         return $message;
-    }
-
-    /**
-     * L'image sans ses informations cachées ; nul quand son format ne se nettoie pas.
-     */
-    private static function cleaned(Image $image): ?Image
-    {
-        $clean = ImageMetadata::strip($image->asBinary(), $image->getFormat());
-
-        return null === $clean ? null : new Image($clean, $image->getFormat(), $image->asPath());
     }
 
     /**

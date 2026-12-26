@@ -31,6 +31,7 @@ final readonly class OpenCall
         public ?int $searches = null,
         public ?Origin $origin = null,
         public ?BriefReading $brief = null,
+        public bool $bare = false,
     ) {
     }
 }
