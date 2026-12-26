@@ -851,6 +851,13 @@ La discussion s'ouvre à `/assistant/`.
    `Testing\TrialSettings` joue un essai que les plafonds n'arrêtent pas, hors de la production, quand
    l'application le déclare. Rien à faire pour qui ne s'en sert pas.
 
+   « Commencer », en tête de « Brancher le paquet », mène d'une application vide à une première
+   question, aux pages de suivi, puis à la discussion. `synapse:doctor` dit aussi ce qui manque au
+   branchement : une table absente, une route importée sans ce qu'elle demande, un droit sans la sécurité
+   de Symfony. Il échoue alors : un déploiement qui le lance peut s'arrêter là où il passait. Un
+   rangement que l'application remplace ne demande pas sa table. Les pages de suivi disent quel paquet
+   ou quelle ligne leur manque ; `AdminController::UNWIRED` n'existe plus.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
