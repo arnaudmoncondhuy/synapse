@@ -1092,9 +1092,10 @@ La discussion s'ouvre à `/assistant/`.
    `CallLog` lit le nouveau critère `CallQuery::$unsuccessful` ; celle qui passe la recherche au journal
    du paquet, ou qui s'en remet à `CallQuery::matches()`, n'a rien à faire.
 
-   `synapse:doctor` et l'aperçu nomment les modèles dont les recherches sur internet se comptent à zéro
-   alors que le catalogue en connaît le prix : la dépense annoncée était trop basse sans que rien ne le
-   dise. C'est un avis, qui ne fait échouer aucune commande.
+   `synapse:doctor`, l'import des réglages et l'aperçu nomment les modèles dont les recherches sur
+   internet se comptent à zéro alors que le catalogue en connaît le prix : la dépense annoncée peut
+   être trop basse sans que rien ne le dise. Gemini offre des recherches chaque mois : tant qu'on ne
+   les dépasse pas, zéro reste juste. C'est un avis, qui ne fait échouer aucune commande.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1392,8 +1393,9 @@ attendre à chacun. Dans une page, au-delà d'une dizaine de secondes, un serveu
 couper la connexion. Seul un quota atteint se redemande ainsi, jamais une panne ni un accès refusé, et
 le passage rapide n'attend jamais.
 
-En mode debug, une réponse en flux d'une plateforme déclarée dans `ai.yaml` ne se redemande pas : la
-barre de débogage de Symfony AI lit la réponse avant la porte. L'essai se fait donc avec
+En mode debug, une réponse en flux d'une plateforme déclarée dans `ai.yaml` ne se redemande pas, et
+son modèle de secours ne prend pas le relais : la barre de débogage de Symfony AI ne laisse voir le
+refus du fournisseur qu'à la lecture du flux, une fois la porte passée. L'essai se fait donc avec
 `APP_DEBUG=0`, comme en production.
 
 Après la pause, les plafonds se vérifient de nouveau, estimation comprise : ce que d'autres appels ont

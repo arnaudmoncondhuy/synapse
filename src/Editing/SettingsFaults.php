@@ -302,7 +302,7 @@ final class SettingsFaults
         $leftOut = array_filter(array_combine($used, array_map(static fn (string $name): ?string => CatalogDefaults::searchLeftOut($name, $models[$name] ?? [], $today), $used)));
 
         if ([] !== $leftOut) {
-            $warnings[] = \sprintf('Les recherches sur internet de %s se comptent à zéro : si une tâche en fait, sa dépense est annoncée trop basse. Écrire « search » dans le prix en vigueur ; le catalogue le connaît, pour mille recherches.', implode(', ', array_map(static fn (string $name, string $price): string => \sprintf('« %s » (%s)', $name, $price), array_keys($leftOut), $leftOut)));
+            $warnings[] = \sprintf('Les recherches sur internet de %s se comptent à zéro : si une tâche en fait, sa dépense peut être annoncée trop basse. Entre parenthèses, le prix de mille recherches au catalogue, à écrire sous « search » dans le prix en vigueur ; zéro reste juste tant que les recherches offertes par le fournisseur suffisent.', implode(', ', array_map(static fn (string $name, string $price): string => \sprintf('« %s » (%s)', $name, $price), array_keys($leftOut), $leftOut)));
         }
 
         foreach ($own as $value => $purpose) {

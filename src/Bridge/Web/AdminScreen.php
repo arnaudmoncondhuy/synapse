@@ -274,7 +274,7 @@ final readonly class AdminScreen
         $since = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $bounds[0]) ?: null;
         $until = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $bounds[1] ?? '') ?: null;
 
-        if (2 !== \count($bounds) || null === $since || (null === $until && '' !== $bounds[1])) {
+        if (null === $since || (null !== $until && $until <= $since) || self::period($since, $until) !== $period) {
             return null;
         }
 
@@ -313,8 +313,8 @@ final readonly class AdminScreen
 
     /**
      * Les réponses que la recherche retient, la plus récente d'abord : chacune avec ses appels
-     * comptés, leur durée et leur coût additionnés. Une recherche par résultat choisit les réponses,
-     * et chacune se montre quand même avec tous ses appels. Seuls les appels d'une réponse (ceux qui
+     * comptés, leur durée et leur coût additionnés. La recherche choisit les réponses, et
+     * chacune se montre quand même avec tous ses appels. Seuls les appels d'une réponse (ceux qui
      * portent un identifiant de réponse) comptent, parmi les {@see self::RUN_WINDOW} plus récents.
      *
      * @return array{runs: list<array<string, mixed>>, total: int, page: int, pages: int}
@@ -335,7 +335,7 @@ final readonly class AdminScreen
         $page = min(max(1, $page), $pages);
         $shown = \array_slice($runs, ($page - 1) * self::PAGE, self::PAGE, true);
 
-        if (null !== $query->outcome || $query->unsuccessful) {
+        if ($query != new CallQuery(run: $query->run)) {
             $shown = array_map(fn (array $calls): array => $this->log->search(new CallQuery(run: $calls[0]->run), self::RUN_WINDOW), $shown);
         }
 

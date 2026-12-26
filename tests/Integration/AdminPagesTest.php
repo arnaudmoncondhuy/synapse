@@ -371,7 +371,7 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('1 appel', $total());
         self::assertStringNotContainsString('Période', $chips(), 'un jour choisi prend la place de la période');
 
-        foreach (['hier', '2026-12-11', '2026-12-11T00:00/demain', '/', '2026-12-11T00:00/2026-12-12T00:00/x'] as $unreadable) {
+        foreach (['hier', '2026-12-11', '2026-12-11T00:00/demain', '/', '2026-12-11T00:00/2026-12-12T00:00/x', '2026-12-12T00:00/2026-12-11T00:00', '2026-02-31T00:00/'] as $unreadable) {
             $this->browser->request('GET', '/ia/appels', ['periode' => $unreadable]);
             self::assertSame(200, $this->statusCode());
             self::assertStringContainsString('3 appels', $total(), $unreadable);
@@ -379,19 +379,22 @@ final class AdminPagesTest extends TestCase
         }
     }
 
-    public function testAnAnswerFoundByItsFailuresStillShowsAllItsCalls(): void
+    public function testAnAnswerFoundByAFilterStillShowsAllItsCalls(): void
     {
         $this->boot();
         $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'raison', run: 'reponse-1', at: '-1 minute');
-        $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-1');
-        $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-2');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 1000, run: 'reponse-1');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 1000, run: 'reponse-2');
 
-        $this->browser->request('GET', '/ia/appels', ['vue' => 'reponses', 'issue' => 'unsuccessful']);
+        foreach ([['issue' => 'unsuccessful'], ['issue' => 'failed'], ['usage' => 'chat'], ['modele' => 'scripted-light']] as $filter) {
+            $this->browser->request('GET', '/ia/appels', ['vue' => 'reponses'] + $filter);
 
-        $rows = $this->browser->getCrawler()->filter('tbody tr');
-        self::assertCount(1, $rows);
-        self::assertStringContainsString('1 échec en route', $rows->text());
-        self::assertStringNotContainsString('n\'a pas abouti', $rows->text());
+            $rows = $this->browser->getCrawler()->filter('tbody tr');
+            self::assertCount(1, $rows);
+            self::assertStringContainsString('2 appels', $rows->text());
+            self::assertStringContainsString('1 échec en route', $rows->text());
+            self::assertStringNotContainsString('n\'a pas abouti', $rows->text());
+        }
     }
 
     public function testTheCallLogFiltersByPurposeAndOutcomeAndShowsEveryCallOfTheSameAnswer(): void
