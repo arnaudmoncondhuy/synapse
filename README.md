@@ -626,6 +626,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    d'un milliard est refusé, à l'enregistrement. Rien à faire : sans la nouvelle clé, aucun appel n'est
    refusé de plus.
 
+   Le code d'une application lit aussi un outil d'un serveur de `mcp_clients` sans passer par un modèle
+   (`Bridge\Mcp\RemoteTools::read()`), en lecture seule et avec les gardes de l'assistant ; et
+   `Testing\TrialSettings` joue un essai que les plafonds n'arrêtent pas, hors de la production, quand
+   l'application le déclare. Rien à faire pour qui ne s'en sert pas.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
