@@ -23,6 +23,7 @@ use Doctrine\DBAL\Exception;
 use Doctrine\DBAL\Exception\TableNotFoundException;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\Routing\RouterInterface;
+use Twig\Environment;
 
 /**
  * Ce qui manque au branchement du paquet dans l'application : ses tables, et ce que demandent les
@@ -55,6 +56,7 @@ final readonly class Wiring
      * @param ?DoctrineHeldAnswerStore    $held      les réponses gardées dans la table du paquet, quand l'application a nommé un chiffreur
      * @param ?string                     $traces    la table des traces, quand elles sont coupées
      * @param list<string>                $clear     ce qui est branché et garde du texte en clair hors des conversations
+     * @param array<string, string>       $layouts   les gabarits de l'application que les pages étendent : `admin` pour le suivi, `chat` pour la discussion et les connecteurs
      */
     public function __construct(
         private ContainerInterface $services,
@@ -65,6 +67,7 @@ final readonly class Wiring
         private ?DoctrineHeldAnswerStore $held = null,
         private ?string $traces = null,
         private array $clear = [],
+        private array $layouts = [],
     ) {
     }
 
@@ -95,6 +98,12 @@ final readonly class Wiring
 
         if ($this->routed([ChatController::class]) && $this->services->has(ChatController::class) && !$this->services->has('asset_mapper')) {
             $notes[] = 'la fenêtre de discussion est branchée sans AssetMapper. Si l\'application ne sert pas ses scripts autrement : composer require symfony/asset-mapper, puis composer require symfony/stimulus-bundle.';
+        }
+
+        $pages = array_values(array_filter(self::CHAT, fn (string $class): bool => ApiController::class !== $class && $this->services->has($class)));
+
+        if (!$this->consentAsked() && $this->routed($pages) && $this->layoutMissing('chat')) {
+            $notes[] = \sprintf('synapse.chat.layout nomme le gabarit « %s », qui n\'existe pas : les pages entières de la discussion (chat.php) ne s\'affichent pas. Y écrire le gabarit de l\'application, sauf si elle ne montre que la fenêtre posée dans ses propres pages.', $this->layouts['chat']);
         }
 
         return [...$notes, ...$this->cipherNotes()];
@@ -206,7 +215,39 @@ final readonly class Wiring
             $faults[] = 'Les routes des connecteurs (oauth.php) sont importées sans que les connecteurs soient branchés : écrire synapse.mcp_oauth dans config/packages/synapse.yaml, ou retirer ces routes.';
         }
 
+        return [...$faults, ...$this->layoutFaults()];
+    }
+
+    /**
+     * L'accord d'un connecteur se demande toujours sur une page entière, comme le suivi se lit.
+     *
+     * @return list<string>
+     */
+    private function layoutFaults(): array
+    {
+        $faults = [];
+
+        if ($this->pagesRouted() && $this->layoutMissing('admin')) {
+            $faults[] = \sprintf('synapse.admin.layout nomme le gabarit « %s », qui n\'existe pas : les pages de suivi de l\'IA ne s\'affichent pas. Y écrire le gabarit de l\'application que ces pages étendent.', $this->layouts['admin']);
+        }
+
+        if ($this->consentAsked() && $this->layoutMissing('chat')) {
+            $faults[] = \sprintf('synapse.chat.layout nomme le gabarit « %s », qui n\'existe pas : la page où l\'on accepte un connecteur ne s\'affiche pas. Y écrire le gabarit de l\'application que cette page étend.', $this->layouts['chat']);
+        }
+
         return $faults;
+    }
+
+    private function consentAsked(): bool
+    {
+        return $this->routed(array_values(array_filter(self::OAUTH, $this->services->has(...))));
+    }
+
+    private function layoutMissing(string $part): bool
+    {
+        $twig = $this->services->has('twig') ? $this->services->get('twig') : null;
+
+        return $twig instanceof Environment && isset($this->layouts[$part]) && !$twig->getLoader()->exists($this->layouts[$part]);
     }
 
     /**

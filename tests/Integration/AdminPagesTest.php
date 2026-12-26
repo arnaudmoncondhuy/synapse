@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\ScheduledTask;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
@@ -1416,6 +1417,47 @@ final class AdminPagesTest extends TestCase
             'effort-2' => ['role' => '', 'model' => '', 'thinking' => ''],
         ]]]]);
         self::assertArrayNotHasKey('note_care', $this->store()->current()?->document['purposes'] ?? [], 'tout remis comme prévu, la tâche n\'a plus de réglage à part');
+    }
+
+    public function testWhatIsWorthKnowingAboutTheSettingsReadsUnderItsTitleNotBesideIt(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models'][$settings['roles']['standard']['model']]['retires'] = new \DateTimeImmutable('+10 days')->format('Y-m-d');
+        $this->boot(settings: $settings);
+
+        $this->browser->request('GET', '/ia/reglages');
+        $alert = $this->browser->getCrawler()->filter('.app-alert[data-tone="warning"]')->first();
+
+        self::assertCount(1, $alert->children(), 'l\'encadré range ses enfants côte à côte : il n\'en a qu\'un');
+        self::assertSame(['p', 'ul'], $alert->children()->first()->children()->each(static fn ($node): string => $node->nodeName()));
+        self::assertStringContainsString('À savoir', $alert->text());
+    }
+
+    public function testNoAlertOfTheAdminPagesPutsItsSentencesSideBySide(): void
+    {
+        $this->boot();
+
+        foreach (['chat', 'sorting'] as $purpose) {
+            $this->record($purpose, 'scripted-light', Outcome::Failed, 0, error: 'UnsupportedCapability');
+            $this->record($purpose, 'scripted-light', Outcome::Failed, 0, error: 'UnsupportedCapability');
+            $this->record($purpose, 'scripted-light', Outcome::Failed, 0, error: 'UnsupportedCapability');
+        }
+
+        $this->browser->request('GET', '/ia/');
+        $alert = $this->browser->getCrawler()->filter('.app-alert[data-tone="danger"]');
+        self::assertCount(1, $alert->children());
+        self::assertCount(2, $alert->filter('p'), 'une phrase par tâche en panne');
+
+        $token = $this->token();
+        $document = $this->store()->current()->document ?? [];
+        $document['ceilings']['purposes']['inconnu'] = 1.0;
+        $this->store()->add(new SettingsVersion('fautive', new \DateTimeImmutable('+1 second'), 'compte-7', null, $document));
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $token, 'id' => 'claude-haiku-4-5', 'enable' => '1']);
+
+        self::assertSame(422, $this->browser->getResponse()->getStatusCode());
+        $alert = $this->browser->getCrawler()->filter('.app-alert[data-tone="danger"]');
+        self::assertStringContainsString('Les réglages sont refusés', $alert->text());
+        self::assertCount(1, $alert->children());
     }
 
     public function testTheWaitForAQuotaIsShownWithTheTaskAndSavingThePageKeepsWhatItDoesNotShow(): void

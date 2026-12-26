@@ -448,6 +448,11 @@ pre.synapse-code {
     padding-inline: var(--app-space-md);
 }
 
+/* Six colonnes, dont quatre de listes : des marges plus fines laissent la dernière se lire. */
+.synapse-purposes :is(th, td) {
+    padding-inline: var(--app-space-sm);
+}
+
 /* Un tableau de listes à choisir : sur un écran étroit, chaque liste passe sous son étiquette et
    prend toute la largeur, pour que le nom du modèle se lise en entier. */
 @media (max-width: 39.99em) {

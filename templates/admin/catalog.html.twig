@@ -20,8 +20,10 @@
 
     {% if rejected is defined and rejected is not empty %}
         <div class="app-alert" data-tone="danger">
-            <p>Les réglages sont refusés :</p>
-            <ul>{% for fault in rejected %}<li>{{ fault }}</li>{% endfor %}</ul>
+            <div>
+                <p>Les réglages sont refusés :</p>
+                <ul>{% for fault in rejected %}<li>{{ fault }}</li>{% endfor %}</ul>
+            </div>
         </div>
     {% endif %}
 

@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Console\Wiring;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\Conversation;
@@ -34,8 +39,14 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Route;
+use Symfony\Component\Routing\RouteCollection;
+use Symfony\Component\Routing\RouterInterface;
+use Twig\Environment;
+use Twig\Loader\ArrayLoader;
 
 /**
  * Ce que `synapse:doctor` dit du branchement, et ce que les pages de suivi répondent quand il est
@@ -337,6 +348,57 @@ final class WiringTest extends TestCase
         self::assertStringContainsString('sous synapse.chat.setup', $said);
         self::assertStringContainsString('écrire synapse.mcp_oauth', $said);
         self::assertStringNotContainsString('AssetMapper', $said);
+    }
+
+    public function testTheDoctorNamesALayoutThatNoTemplateHolds(): void
+    {
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null, 'layout' => 'suivi/absent.html.twig']], withChat: true));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('synapse.admin.layout nomme le gabarit « suivi/absent.html.twig », qui n\'existe pas : les pages de suivi de l\'IA ne s\'affichent pas.', $said);
+    }
+
+    public function testAMissingLayoutOfTheChatIsOnlyMentionedBecauseItsWindowMayBeAllThatServes(): void
+    {
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null], 'chat' => ['layout' => 'absente.html.twig']], withChat: true));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : synapse.chat.layout nomme le gabarit « absente.html.twig », qui n\'existe pas : les pages entières de la discussion (chat.php) ne s\'affichent pas.', $said);
+    }
+
+    /**
+     * @param list<class-string> $routed
+     * @param list<string>       $faults les réglages dont le gabarit absent fait échouer le contrôle
+     * @param list<string>       $notes  ceux dont il est seulement parlé
+     */
+    #[TestWith([[], [], []])]
+    #[TestWith([[ApiController::class], [], []])]
+    #[TestWith([[ChatController::class], [], ['synapse.chat.layout']])]
+    #[TestWith([[MemoryController::class], [], ['synapse.chat.layout']])]
+    #[TestWith([[RegistrationController::class], ['synapse.chat.layout'], []])]
+    #[TestWith([[AdminController::class], ['synapse.admin.layout'], []])]
+    public function testALayoutIsLookedForOnlyWhenAnImportedPageExtendsIt(array $routed, array $faults, array $notes): void
+    {
+        $routes = new RouteCollection();
+
+        foreach ($routed as $class) {
+            $routes->add($class, new Route('/'.\count($routes), ['_controller' => [$class, 'page']]));
+        }
+
+        $router = $this->createStub(RouterInterface::class);
+        $router->method('getRouteCollection')->willReturn($routes);
+        $services = array_fill_keys([...$routed, 'csrf', 'asset_mapper'], static fn (): \stdClass => new \stdClass());
+        $services += ['router' => static fn (): RouterInterface => $router, 'twig' => static fn (): Environment => new Environment(new ArrayLoader())];
+
+        $wiring = new Wiring(new ServiceLocator($services), null, null, layouts: ['admin' => 'absent.html.twig', 'chat' => 'absent.html.twig']);
+        $settings = static fn (array $sentences): array => array_map(static fn (string $sentence): string => explode(' nomme le gabarit « absent.html.twig »', $sentence)[0], $sentences);
+
+        self::assertSame($faults, $settings($wiring->faults()));
+        self::assertSame($notes, $settings($wiring->notes()));
     }
 
     public function testTheDoctorAndThePageSayThatARoleIsAskedWithoutTheSecurityOfSymfony(): void

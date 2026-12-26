@@ -1065,7 +1065,8 @@ final class SynapseBundle extends AbstractBundle
                 'ce que l\'assistant programme' => \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true),
                 'les questions laissées à la personne' => \in_array(QuestionQueue::GESTURE, $config['common_tools'], true),
                 'ce que l\'assistant signale lui manquer' => \in_array('report_missing', $config['common_tools'], true),
-            ])));
+            ])))
+            ->arg('$layouts', ['admin' => $config['admin']['layout'], 'chat' => $config['chat']['layout']]);
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring')])
             ->tag('console.command');

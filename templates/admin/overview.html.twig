@@ -11,9 +11,9 @@
 
     {% if failing is not empty %}
         <div class="app-alert" data-tone="danger" role="alert">
-            {% for purpose in failing %}
+            <div>{% for purpose in failing %}
                 <p><strong>{{ purpose.value|synapse_purpose }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">Voir pourquoi</a></p>
-            {% endfor %}
+            {% endfor %}</div>
         </div>
     {% endif %}
 

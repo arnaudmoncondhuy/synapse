@@ -978,6 +978,13 @@ La discussion s'ouvre à `/assistant/`.
    réglage. L'enregistrement de l'onglet « Modèles » garde aussi les réglages d'une tâche qui ne
    portait que `searches`, `quick` ou `quick_tools`, qu'il effaçait.
 
+   Les encadrés des pages de suivi se lisent de haut en bas, le titre au-dessus de la liste.
+   `synapse:doctor` échoue quand `synapse.admin.layout` nomme un gabarit absent alors que les pages
+   de suivi sont importées, ou `synapse.chat.layout` alors que les connecteurs sont branchés (leur
+   page d'accord l'étend) : y écrire le bon nom. Pour la discussion seule, il le signale sans
+   échouer. Une application dont le gabarit n'étend pas celui du design system vérifie qu'il charge
+   ses trois feuilles (voir « Les feuilles du design system »).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -3497,7 +3504,27 @@ synapse_admin:
 ```
 
 Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body` : les pages y
-posent leur titre, leur petite feuille de style et leur contenu.
+posent leur titre, leur petite feuille de style et leur contenu. `synapse:doctor` échoue quand
+`synapse.admin.layout` nomme un gabarit absent, et parle seulement d'un `synapse.chat.layout` absent :
+la fenêtre posée dans une page de l'application s'en passe.
+
+**Les feuilles du design system.** Les pages de suivi et la fenêtre de discussion se servent de
+trois feuilles, dans cet ordre : `tokens.css` (couleurs, tailles, espaces), `base.css`
+(`app-stack`, `app-row`, `app-muted`, `app-tabular-nums`, `app-sr-only`…) et `components.css`
+(cartes, tableaux, boutons, encadrés, discussion). `@DesignSystem/layout.html.twig` les charge ; un
+gabarit qui ne l'étend pas les charge lui-même :
+
+```twig
+{% block stylesheets %}
+    <link rel="stylesheet" href="{{ asset('bundles/designsystem/tokens.css') }}">
+    <link rel="stylesheet" href="{{ asset('bundles/designsystem/base.css') }}">
+    <link rel="stylesheet" href="{{ asset('bundles/designsystem/components.css') }}">
+{% endblock %}
+```
+
+Sans `base.css`, les blocs se touchent et les textes réservés aux lecteurs d'écran s'affichent. Elle
+met aussi en forme la page entière (titres, textes, liens) : l'essayer sur une page de l'application
+avant de la charger partout.
 
 **Les outils réservés au serveur MCP.** Une application qui sert à son serveur MCP une boîte
 d'outils à part la montre dans l'onglet « Outils et options » en l'étiquetant ; ses outils y sont marqués
