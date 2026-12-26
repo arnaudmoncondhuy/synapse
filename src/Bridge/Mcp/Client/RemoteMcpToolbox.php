@@ -120,9 +120,73 @@ final class RemoteMcpToolbox implements ToolboxInterface
     }
 
     /**
+     * L'outil que ce serveur donne sous ce nom à ce compte ; nul quand il ne le donne pas.
+     */
+    public function toolOf(string $server, string $tool, ?string $account): ?Tool
+    {
+        foreach ($this->toolsOf($this->named($server, $account), $account) as $remote) {
+            if ($remote['name'] === $tool) {
+                return $remote['tool'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Le résultat entier de l'outil de ce serveur ; nul quand le serveur n'est pas ouvert à ce compte.
+     *
+     * @param array<string, mixed> $arguments
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws McpClientFailure
+     */
+    public function resultOf(string $server, string $tool, array $arguments, ?string $account): ?array
+    {
+        return $this->exchange($this->named($server, $account), $tool, $arguments, $account);
+    }
+
+    private function named(string $name, ?string $account): RemoteServer
+    {
+        foreach ($this->serversOf($account) as $server) {
+            if ($server->name === $name) {
+                return $server;
+            }
+        }
+
+        throw new \InvalidArgumentException(\sprintf('Aucun serveur MCP ne se nomme « %s ».', $name));
+    }
+
+    /**
      * @param array<string, mixed> $arguments
      */
     private function call(RemoteServer $server, string $tool, array $arguments, ?string $account): OutsideText|string
+    {
+        try {
+            $result = $this->exchange($server, $tool, $arguments, $account);
+        } catch (McpClientFailure) {
+            return \sprintf(self::UNREACHABLE, $server->title, $tool);
+        }
+
+        if (null === $result) {
+            return \sprintf(self::CLOSED, $server->title);
+        }
+
+        return new OutsideText(self::textOf($result), \sprintf(true === ($result['isError'] ?? false) ? self::ANSWERED_ERROR : self::ANSWERED, $server->title, $tool), $server->contacts);
+    }
+
+    /**
+     * Un appel d'outil, inscrit au relevé quelle que soit son issue ; nul quand le serveur n'est pas
+     * ouvert à ce compte.
+     *
+     * @param array<string, mixed> $arguments
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws McpClientFailure
+     */
+    private function exchange(RemoteServer $server, string $tool, array $arguments, ?string $account): ?array
     {
         $start = hrtime(true);
         $outcome = McpCall::FAILED;
@@ -133,19 +197,18 @@ final class RemoteMcpToolbox implements ToolboxInterface
             if (null === $headers) {
                 $outcome = McpCall::REFUSED;
 
-                return \sprintf(self::CLOSED, $server->title);
+                return null;
             }
 
             $result = $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->callTool($server, $headers, $server->key($account), $tool, $arguments));
-            $failed = true === ($result['isError'] ?? false);
-            $outcome = $failed ? McpCall::FAILED : McpCall::DONE;
+            $outcome = true === ($result['isError'] ?? false) ? McpCall::FAILED : McpCall::DONE;
 
-            return new OutsideText(self::textOf($result), \sprintf($failed ? self::ANSWERED_ERROR : self::ANSWERED, $server->title, $tool), $server->contacts);
+            return $result;
         } catch (McpClientFailure $failure) {
             $this->client->forget($server->key($account));
             $this->logger?->warning('L\'outil « {tool} » du serveur MCP « {server} » n\'a pas servi : {reason}', ['tool' => $tool, 'server' => $server->name] + self::told($server, $failure));
 
-            return \sprintf(self::UNREACHABLE, $server->title, $tool);
+            throw $failure;
         } finally {
             $this->record($server, $tool, $arguments, $account, intdiv(hrtime(true) - $start, 1_000_000), $outcome);
         }
@@ -413,7 +476,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
      *
      * @param array<string, mixed> $result
      */
-    private static function textOf(array $result): string
+    public static function textOf(array $result): string
     {
         $parts = [];
 

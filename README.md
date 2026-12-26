@@ -2706,6 +2706,23 @@ modèle en une phrase. Chaque appel s'inscrit au relevé des appels MCP avec son
 `server`), et ne compte pas dans la limite par minute du serveur de l'application. Ces outils ne
 sont jamais redonnés par le serveur MCP de l'application.
 
+**Lire un outil distant depuis le code**, sans modèle : le service `Bridge\Mcp\RemoteTools`, présent
+dès qu'un serveur est déclaré, rend ce que l'outil a rendu — son contenu structuré, sinon son texte,
+décodé quand c'est du JSON.
+
+```php
+$month = $this->remoteTools->read('budget', 'read_month', ['month' => '2026-12'], $userId);
+```
+
+Sans compte, c'est celui de la réponse en cours, sinon celui d'`ActingAccount`. L'appel a les gardes
+de ceux de l'assistant : les en-têtes de `McpServerCredentials`, `timeout`, le relevé des appels MCP,
+le droit du serveur (pour un compte, celui que l'application prête par `LendsRights` ; sans compte,
+celui de la personne connectée), l'outil coupé dans les réglages. Personne n'étant là pour accepter,
+seul un outil annoncé en lecture seule est appelé, et pas quand la personne l'a réglé sur « Bloqué »
+ou « Toujours demander ». Ce qui ne donne rien lève `RemoteToolFailed`, dont `reason` dit pourquoi
+(`absent`, `refused`, `unreachable`, `error`). Le résultat est un texte venu du dehors, secrets et
+contacts compris : s'il part ensuite à un modèle, il se met dans un `Agent\OutsideText`.
+
 ### Les serveurs qu'une personne ajoute
 
 Une personne peut brancher elle-même un serveur MCP, pour son seul compte. Éteint par défaut ; il
@@ -3058,6 +3075,29 @@ pris tout seul. Le cas nomme l'appel et ce qu'il reçoit, et juge chaque champ, 
 Un cas peut écrire l'appel lui-même à la place : `usage`, `consigne`, `message` et `format` (le
 schéma JSON de la réponse). Le contexte qu'il reçoit est en répétition, avec le modèle que nomme
 `--modele`.
+
+**Un essai que les plafonds n'arrêtent pas.** Une application qui joue ses propres essais décore ses
+réglages par `Testing\TrialSettings`, que le paquet ne déclare jamais lui-même :
+
+```yaml
+# config/services.yaml
+when@dev:
+    services:
+        ArnaudMoncondhuy\Synapse\Testing\TrialSettings:
+            decorates: ArnaudMoncondhuy\Synapse\SettingsStore
+            arguments: ['@.inner', '%kernel.environment%']
+```
+
+```php
+$results = $this->trialSettings->withoutCeilings(fn (): array => $this->playTheCases());
+```
+
+Le temps de cette fonction, et dans ce seul processus, la porte ne voit plus ni plafond du jour, du
+mois, d'un usage ou d'une personne, ni réserve, ni frein d'une heure. Le reste ne change pas :
+modèles, réflexion, prix, plafond d'une réponse (`ceilings.answer`), gestes comptés. Chaque appel
+s'écrit au journal avec son coût, qui compte donc dans les plafonds une fois l'essai fini. Aucun
+réglage ne s'enregistre pendant l'essai, et en environnement `prod` les plafonds restent.
+`synapse:bench`, lui, garde les plafonds.
 
 ## Les règles
 
