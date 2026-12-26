@@ -249,7 +249,8 @@ final readonly class MapScreen
 
     /**
      * La tâche d'un appel et le déclencheur qui l'a lancé : parmi les tâches de son usage, celle
-     * dont un déclencheur colle le mieux à son origine ; la première, quand aucun ne colle.
+     * dont un déclencheur colle le mieux à son origine ; quand aucun ne colle, celle qui répond dans
+     * les discussions du paquet si l'appel en vient, sinon la première.
      *
      * @param list<Task> $tasks
      *
@@ -281,7 +282,37 @@ final readonly class MapScreen
             }
         }
 
+        $own = null === $best ? OwnTrigger::tryFrom((string) $call->origin) : null;
+
+        if (null !== $own && self::comesFromAnAnswer($own)) {
+            $found = array_find($tasks, static fn (Task $task): bool => (string) $task->purpose->value === $call->purpose && self::answers($task)) ?? $found;
+        }
+
         return [$found, $best];
+    }
+
+    /**
+     * Si l'assistant y répond dans une discussion, ou y fait ce qu'il a programmé pendant une réponse.
+     */
+    private static function comesFromAnAnswer(OwnTrigger $own): bool
+    {
+        return $own->answers() || OwnTrigger::Tasks === $own;
+    }
+
+    /**
+     * Si cette tâche déclare répondre dans les discussions du paquet.
+     */
+    private static function answers(Task $task): bool
+    {
+        return array_any($task->triggers, static fn (Trigger $trigger): bool => true === self::ownOf($trigger)?->answers());
+    }
+
+    /**
+     * Le déclencheur du paquet que l'application nomme là, s'il en est un.
+     */
+    private static function ownOf(Trigger $trigger): ?OwnTrigger
+    {
+        return OwnTrigger::tryFrom((string) ($trigger->event ?? $trigger->command));
     }
 
     /**
@@ -298,25 +329,15 @@ final readonly class MapScreen
             return true;
         }
 
-        $answers = false;
+        $same = array_filter($tasks, static fn (Task $task): bool => (string) $task->purpose->value === $purpose);
 
-        foreach ($tasks as $task) {
-            if ((string) $task->purpose->value !== $purpose) {
-                continue;
-            }
-
-            foreach ($task->triggers as $trigger) {
-                $declared = OwnTrigger::tryFrom((string) ($trigger->event ?? $trigger->command));
-
-                if ($declared === $own && null !== $trigger->case) {
-                    return false;
-                }
-
-                $answers = $answers || true === $declared?->answers();
+        foreach ($same as $task) {
+            if (array_any($task->triggers, static fn (Trigger $trigger): bool => self::ownOf($trigger) === $own && null !== $trigger->case)) {
+                return false;
             }
         }
 
-        return $answers && ($own->answers() || OwnTrigger::Tasks === $own);
+        return self::comesFromAnAnswer($own) && array_any($same, self::answers(...));
     }
 
     private static function keyOf(Trigger $trigger): string

@@ -42,6 +42,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnTriggerTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\WakeBeforeAnswerTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
@@ -1393,6 +1394,22 @@ final class AdminPagesTest extends TestCase
         self::assertStringNotContainsString('le code décrit tout ce qui a servi', $this->content());
         self::assertCount(3, $this->browser->getCrawler()->filter('.synapse-map path[data-state="undeclared"]'));
         self::assertCount(0, $this->browser->getCrawler()->filter('.synapse-map-node[data-state="undeclared"]'), 'le déclencheur, lui, reste celui de Synapse');
+    }
+
+    public function testAnAnswerCountsForTheTaskThatAnswersEvenWhenAWakeOfTheSamePurposeIsDeclaredFirst(): void
+    {
+        $this->boot(tasks: WakeBeforeAnswerTestTasks::class);
+
+        foreach (['synapse_api_send', 'synapse_chat_retry', 'synapse:tasks:run'] as $origin) {
+            $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: $origin);
+        }
+
+        self::assertSame([], $this->gapsOfTheMap());
+        $rows = $this->browser->getCrawler()->filter('[data-task="chat"]');
+        self::assertCount(2, $rows);
+        self::assertStringContainsString('Réveil', $rows->first()->text());
+        self::assertStringContainsString('rien vu', $rows->first()->text());
+        self::assertStringContainsString('3 appels', $rows->last()->text());
     }
 
     public function testWhatTheBundleServesByItselfDuringAnAnswerIsNeverAGap(): void
