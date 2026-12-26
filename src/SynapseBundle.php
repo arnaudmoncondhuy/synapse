@@ -66,6 +66,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\McpHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\OauthClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteServer;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\RemoteTools;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\TokenCallAgent;
@@ -1398,6 +1399,16 @@ final class SynapseBundle extends AbstractBundle
                     service('cache.app')->nullOnInvalid(),
                 ])
                 ->tag('monolog.logger', ['channel' => 'synapse']);
+            $services->set(RemoteTools::class)
+                ->public()
+                ->args([
+                    service('synapse.toolbox.remote'),
+                    service(ToolAccess::class),
+                    service(RunScope::class),
+                    service(Features::class),
+                    service(ToolChoices::class),
+                    service(ActingAccount::class)->nullOnInvalid(),
+                ]);
         }
 
         if ($added['enabled']) {

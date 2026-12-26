@@ -24,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryGestures;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Testing\TrialSettings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
@@ -337,6 +338,59 @@ final class LimitsTest extends TestCase
         $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'));
         $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'));
         self::assertCount(4, $this->client->getCalls(), 'un appel fini rend sa place');
+    }
+
+    public function testATrialIsStoppedByNoCeilingWhileItLastsAndItsCallsAreStillWritten(): void
+    {
+        $gateway = $this->trialGateway($trial = new TrialSettings($this->store, 'dev'));
+        $ask = static fn () => $gateway->ask(TestPurpose::Sorting, 'Un', context: new CallContext(account: 'anne'));
+
+        self::assertInstanceOf(CeilingReached::class, self::failureOf($ask), 'les plafonds de départ arrêtent tout');
+
+        $trial->withoutCeilings(static function () use ($ask): void {
+            $ask();
+            $ask();
+        });
+        self::assertSame([Outcome::Refused, Outcome::Answered, Outcome::Answered], array_map(static fn ($record): Outcome => $record->outcome, $this->log->records()));
+        self::assertSame(2_000_000, $this->ceilings()->spentToday()->micros, 'ce que l\'essai coûte se lit au journal');
+
+        self::assertInstanceOf(\RuntimeException::class, self::failureOf(static fn () => $trial->withoutCeilings(static fn () => throw new \RuntimeException())));
+        self::assertInstanceOf(CeilingReached::class, self::failureOf($ask), 'l\'essai fini, même cassé, les plafonds reviennent');
+    }
+
+    public function testInProductionATrialKeepsEveryCeiling(): void
+    {
+        $gateway = $this->trialGateway($trial = new TrialSettings($this->store, 'prod'));
+
+        self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $trial->withoutCeilings(static fn () => $gateway->ask(TestPurpose::Sorting, 'Un'))));
+    }
+
+    public function testATrialChangesNothingElseOfTheSettingsAndCannotSaveThem(): void
+    {
+        $this->settingsWith(['daily' => 1.0, 'answer' => 0.5, 'mcp_per_minute' => 5, 'gestures' => ['check_note' => ['max' => 3]]]);
+        $trial = new TrialSettings($this->store, 'dev');
+        $usual = $this->store->current() ?? throw new \LogicException();
+        $read = $trial->withoutCeilings(static fn () => $trial->current()) ?? throw new \LogicException();
+
+        self::assertEquals(array_diff_key($usual->document, ['ceilings' => 1]), array_diff_key($read->document, ['ceilings' => 1]));
+        self::assertNull($read->settings()->daily);
+        self::assertSame(['check_note' => ['max' => 3, 'hours' => null]], $read->settings()->gestureLimits());
+        self::assertSame(5, $read->settings()->mcpCallsPerMinute());
+        self::assertNotNull($read->settings()->answerCeilingFor(TestPurpose::Sorting));
+
+        self::assertInstanceOf(\LogicException::class, self::failureOf(static fn () => $trial->withoutCeilings(static fn () => $trial->add($read))));
+        self::assertSame($usual, $this->store->current());
+    }
+
+    /**
+     * Une porte dont tous les plafonds sont déjà atteints, et qui lit ses réglages par l'essai.
+     */
+    private function trialGateway(TrialSettings $trial): Gateway
+    {
+        $this->gateway(['daily' => 0.0, 'purposes' => ['sorting' => 0.0], 'reserve' => ['amount' => 0.0], 'accounts' => ['daily' => 0.0, 'monthly' => 0.0, 'purposes' => ['sorting' => 0.0]], 'person_hourly' => 1]);
+        $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+
+        return new Gateway($trial, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $this->clock, $trial), $this->log, $this->clock);
     }
 
     public function testAFailedCallGivesItsPlaceBack(): void

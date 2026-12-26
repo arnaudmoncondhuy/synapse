@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\RemoteTools;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
@@ -1026,6 +1027,7 @@ final class BundleTest extends TestCase
         $this->kernel->boot();
 
         self::assertInstanceOf(RemoteMcpToolbox::class, $this->service('test.toolbox', ToolboxInterface::class));
+        self::assertInstanceOf(RemoteTools::class, $this->kernel->getContainer()->get(RemoteTools::class));
         self::assertSame(['look_up', 'server:budget'], $this->service('test.tool_places', ToolPlaces::class)->in('assistant'));
     }
 

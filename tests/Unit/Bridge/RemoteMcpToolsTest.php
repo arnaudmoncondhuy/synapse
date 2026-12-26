@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 
+use ArnaudMoncondhuy\Synapse\ActingAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
@@ -15,17 +16,21 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\McpClientFailure;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\McpHttpClient;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteServer;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\RemoteTools;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\McpServerCredentials;
+use ArnaudMoncondhuy\Synapse\RemoteToolFailed;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryToolChoices;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -472,6 +477,99 @@ final class RemoteMcpToolsTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         $consents->set('paul', 'budget_record_expense', ToolConsent::Always);
+    }
+
+    public function testTheCodeOfTheApplicationReadsARemoteToolWithTheGuardsOfTheAssistant(): void
+    {
+        $this->answers['read_month'] = ['content' => [['type' => 'text', 'text' => '{"month":"décembre"}']], 'structuredContent' => ['month' => '2026-12', 'left' => 120000]];
+        $tools = $this->readByCode();
+
+        self::assertSame(['month' => '2026-12', 'left' => 120000], $tools->read('budget', 'read_month', ['month' => '2026-12'], 'anne'), 'le contenu structuré, tel que le serveur le donne');
+        self::assertContains('Authorization: Bearer jeton-de-anne', $this->requestsOf('tools/call')[0]['headers']);
+        self::assertSame([['budget', 'read_month', 'anne', ['month'], McpCall::DONE]], array_map(static fn (McpCall $c): array => [$c->server, $c->tool, $c->account, $c->parameters, $c->outcome], $this->recorded), 'au relevé comme un appel de l\'assistant');
+
+        unset($this->answers['read_month']['structuredContent']);
+        self::assertSame(['month' => 'décembre'], $tools->read('budget', 'read_month', account: 'anne'), 'sans contenu structuré, son texte en JSON');
+        $this->answers['read_month'] = ['content' => [['type' => 'text', 'text' => 'Décembre']]];
+        self::assertSame('Décembre', $tools->read('budget', 'read_month', account: 'anne'));
+    }
+
+    public function testTheCodeOfTheApplicationNeverCallsARemoteToolThatWritesOrThatARightASettingOrThePersonCloses(): void
+    {
+        $refused = [
+            'un outil qui n\'est pas annoncé en lecture seule' => [$this->readByCode(), 'record_expense', 'anne', RemoteToolFailed::REFUSED],
+            'sans le droit du serveur' => [$this->readByCode(permission: 'ROLE_BUDGET'), 'read_month', 'anne', RemoteToolFailed::REFUSED],
+            'coupé dans les réglages' => [$this->readByCode(settings: ['tools' => ['budget_read_month' => 'off']]), 'read_month', 'anne', RemoteToolFailed::REFUSED],
+            'bloqué par la personne' => [$this->readByCode(self::choices(['budget_read_month' => ToolConsent::Forbidden])), 'read_month', 'anne', RemoteToolFailed::REFUSED],
+            'à demander à la personne' => [$this->readByCode(self::choices(['budget_read_month' => ToolConsent::Ask])), 'read_month', 'anne', RemoteToolFailed::REFUSED],
+            'serveur fermé à ce compte' => [$this->readByCode(), 'read_month', 'paul', RemoteToolFailed::ABSENT],
+            'outil inconnu' => [$this->readByCode(), 'budget_read_month', 'anne', RemoteToolFailed::ABSENT],
+        ];
+
+        foreach ($refused as $why => [$tools, $tool, $account, $reason]) {
+            self::assertSame($reason, self::readFailure($tools, $tool, $account)?->reason, $why);
+        }
+
+        self::assertSame([], $this->requestsOf('tools/call'), 'rien n\'est parti');
+    }
+
+    public function testAReadByTheCodeThatFailsSaysSoWithoutItsTechnicalDetailAndIsRecorded(): void
+    {
+        $tools = $this->readByCode();
+        self::assertSame(RemoteToolFailed::ERROR, self::readFailure($tools, 'ping', 'anne')?->reason);
+
+        $this->down = true;
+        $failure = self::readFailure($tools, 'read_month', 'anne');
+
+        self::assertSame(RemoteToolFailed::UNREACHABLE, $failure?->reason);
+        self::assertSame('Le serveur MCP « budget » n\'a pas répondu à « read_month ».', $failure->getMessage());
+        self::assertSame([McpCall::FAILED, McpCall::FAILED], array_map(static fn (McpCall $c): string => $c->outcome, $this->recorded));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $tools->read('budgets', 'read_month', account: 'anne');
+    }
+
+    public function testAReadByTheCodeIsMadeForTheAccountOfTheAnswerElseForTheOneTheApplicationActsFor(): void
+    {
+        $acting = new class implements ActingAccount {
+            public function actingId(): string
+            {
+                return 'anne';
+            }
+        };
+        $scope = new RunScope();
+        $tools = $this->readByCode(scope: $scope, acting: $acting);
+
+        $tools->read('budget', 'read_month');
+        self::assertSame('anne', $this->recorded[0]->account);
+
+        $inAnswer = $scope->during(TestPurpose::Chat, new CallContext(account: 'paul'), static fn (): ?RemoteToolFailed => self::readFailure($tools, 'read_month', null));
+        self::assertSame(RemoteToolFailed::ABSENT, $inAnswer?->reason, 'la réponse travaille pour paul, à qui le serveur est fermé');
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     */
+    private function readByCode(?ToolChoices $choices = null, string $permission = 'anyone', array $settings = [], RunScope $scope = new RunScope(), ?ActingAccount $acting = null): RemoteTools
+    {
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize($settings + [
+            'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
+            'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+        ])));
+
+        return new RemoteTools($this->remote($scope), new PermissionToolAccess(servers: ['budget_' => $permission]), $scope, new Features($store, new InMemoryFeatureChoices()), $choices ?? new InMemoryToolChoices(), $acting);
+    }
+
+    private static function readFailure(RemoteTools $tools, string $tool, ?string $account): ?RemoteToolFailed
+    {
+        try {
+            $tools->read('budget', $tool, account: $account);
+        } catch (RemoteToolFailed $failure) {
+            return $failure;
+        }
+
+        return null;
     }
 
     /**
