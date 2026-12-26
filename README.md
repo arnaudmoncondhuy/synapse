@@ -2388,8 +2388,8 @@ relit rien et ne propose rien.
 
 Une note est un fait de la mémoire à faits (`FactMemories`, rangé dans `synapse_fact`) : écrite,
 c'est un fait de la personne, appuyé sur ses mots ; acceptée, un fait qu'elle a accepté. **Oublier
-une note la ferme, sans l'effacer** : elle ne se relit ni ne se montre plus, et son histoire se
-garde. Ce qu'une réponse relit, ce sont les faits du compte qui valent encore, ceux que
+une note la ferme, sans l'effacer** : elle ne se relit, ne se montre ni ne se cherche plus, et son
+histoire se garde. Ce qu'une réponse relit, ce sont les faits du compte qui valent encore, ceux que
 l'application a retenus pour la personne compris : un fait seulement probable s'y lit
 « Probablement : », une piste « Peut-être : », un fait que seuls d'autres écrivent porte « (à
 vérifier) ». Un autre service se branche par `synapse.memories`.

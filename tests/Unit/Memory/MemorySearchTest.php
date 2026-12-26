@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\EvidenceReference;
 use ArnaudMoncondhuy\Synapse\EvidenceResolver;
 use ArnaudMoncondhuy\Synapse\Fact;
 use ArnaudMoncondhuy\Synapse\FactCertainty;
+use ArnaudMoncondhuy\Synapse\FactMemories;
 use ArnaudMoncondhuy\Synapse\FactOrigin;
 use ArnaudMoncondhuy\Synapse\Memory\FactChunks;
 use ArnaudMoncondhuy\Synapse\Memory\MemoryIndex;
@@ -144,6 +145,42 @@ final class MemorySearchTest extends TestCase
         $lilas = $this->search()->search('anne', 'Lilas', bySense: false);
         self::assertSame([$closed->id], self::ids($lilas));
         self::assertStringContainsString('qui ne vaut plus depuis le 01/12/2026 10:00 (A déménagé.)', $lilas[0]->text, 'l\'histoire d\'un fait se cherche');
+    }
+
+    public function testANoteThePersonForgotIsNoLongerFoundBeforeNorAfterTheNextFiling(): void
+    {
+        $at = new \DateTimeImmutable('2026-12-01 09:00');
+        $note = $this->fact('0193f1a0-0000-7000-8000-000000000105', 'Habite rue des Lilas.', $at);
+        $this->facts->save($note);
+        $chunks = new FactChunks('Europe/Paris');
+        $this->keep('anne', $chunks->of($note));
+        self::assertSame([$note->id], self::ids($this->search()->search('anne', 'Lilas', bySense: false)));
+
+        self::assertTrue(new FactMemories($this->facts)->forget($note->id, 'anne'));
+
+        self::assertSame([], self::ids($this->search()->search('anne', 'Lilas', bySense: false)), 'son morceau d\'avant est encore rangé');
+        self::assertSame([], self::ids($this->search()->asTyped('anne', 'Lilas')));
+        self::assertSame([], $chunks->of($this->facts->get($note->id) ?? self::fail('la note se garde')), 'et elle ne s\'y range plus');
+    }
+
+    public function testTheFormerChunkOfAFactClosedSinceIsToldAsHistoryNeverAsWhatIsKnown(): void
+    {
+        $at = new \DateTimeImmutable('2026-12-01 09:00');
+        $fact = $this->fact('0193f1a0-0000-7000-8000-000000000106', 'Habite rue des Lilas.', $at);
+        $this->facts->save($fact);
+        $this->keep('anne', new FactChunks('Europe/Paris')->of($fact));
+        self::assertStringStartsWith('Ce que l\'assistant sait (', $this->search()->search('anne', 'Lilas', bySense: false)[0]->text);
+
+        foreach ([$at->modify('+1 day'), $at] as $closedAt) {
+            $this->facts->save($fact->closed('A déménagé.', $closedAt));
+
+            foreach ([$this->search()->search('anne', 'Lilas', bySense: false), $this->search()->asTyped('anne', 'Lilas')] as $found) {
+                self::assertSame([$fact->id], self::ids($found), 'son histoire se cherche');
+                self::assertSame('Ce que l\'assistant croyait', $found[0]->title);
+                self::assertStringContainsString('qui ne vaut plus depuis le '.$closedAt->modify('+1 hour')->format('d/m/Y H:i').' (A déménagé.)', $found[0]->text);
+                self::assertEquals($closedAt, $found[0]->at);
+            }
+        }
     }
 
     public function testAFavouredKindKeepsOnePlaceInThreeWhenItAnswers(): void

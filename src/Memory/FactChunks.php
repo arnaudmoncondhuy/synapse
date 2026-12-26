@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Memory;
 
 use ArnaudMoncondhuy\Synapse\Fact;
+use ArnaudMoncondhuy\Synapse\FactMemories;
 use ArnaudMoncondhuy\Synapse\FactStatus;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
@@ -12,7 +13,8 @@ use ArnaudMoncondhuy\Synapse\MemoryScope;
 /**
  * Les morceaux de la mémoire que donne un fait du paquet : ce que l'assistant sait, avec sa
  * certitude, d'où il vient et ses dates ; un fait fermé dit qu'il ne vaut plus, depuis quand et
- * pourquoi, pour que son histoire se cherche. Un fait que la personne a écarté n'y entre pas.
+ * pourquoi, pour que son histoire se cherche. Un fait que la personne a écarté, ou
+ * une note qu'elle a oubliée, n'y entre pas.
  */
 final readonly class FactChunks
 {
@@ -31,7 +33,7 @@ final readonly class FactChunks
      */
     public function of(Fact $fact): array
     {
-        if (FactStatus::Rejected === $fact->status) {
+        if (FactStatus::Rejected === $fact->status || FactMemories::FORGOTTEN === $fact->closedWhy) {
             return [];
         }
 

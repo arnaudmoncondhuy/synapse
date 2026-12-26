@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\ChunkQuery;
 use ArnaudMoncondhuy\Synapse\EmbeddingMismatch;
 use ArnaudMoncondhuy\Synapse\EvidenceResolver;
 use ArnaudMoncondhuy\Synapse\Fact;
+use ArnaudMoncondhuy\Synapse\FactMemories;
 use ArnaudMoncondhuy\Synapse\Facts;
 use ArnaudMoncondhuy\Synapse\FactStatus;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
@@ -27,8 +28,9 @@ use Psr\Log\NullLogger;
  * recherche se calcule ({@see MemoryEmbeddings} : par défaut la porte), les deux classements
  * fusionnés. Ne rend que ce que la personne a le droit de lire ({@see MemorySources::readable()}),
  * une seule fois par chose trouvée, et revérifié à la source avant de sortir : ce que la source ne
- * montre plus, un fait écarté ou qui s'appuie sur une source qui ne se confie plus ne ressortent
- * pas, même avant le prochain rangement. Un fait fermé ressort : son histoire se cherche.
+ * montre plus, un fait écarté, une note oubliée ou un fait qui s'appuie sur une source qui ne se
+ * confie plus ne ressortent pas, même avant le prochain rangement. Un fait fermé pour une autre
+ * raison ressort : son histoire se cherche, et se dit toujours comme telle.
  *
  * Une recherche qui contient un secret ne part pas chez le fournisseur des empreintes ; une
  * empreinte qui ne se calcule pas (plafond atteint, fournisseur en panne, empreinte d'une autre
@@ -57,6 +59,7 @@ final readonly class MemorySearch
         private ?EvidenceResolver $resolver = null,
         private ?string $favoured = null,
         private LoggerInterface $logger = new NullLogger(),
+        private FactChunks $factChunks = new FactChunks(),
     ) {
     }
 
@@ -228,7 +231,7 @@ final readonly class MemorySearch
     }
 
     /**
-     * Les résultats que leur source montre encore, dans leur ordre.
+     * Les résultats que leur source montre encore, dans leur ordre ; un fait fermé s'y lit comme fermé.
      *
      * @param list<MemoryHit> $hits
      *
@@ -243,6 +246,7 @@ final readonly class MemorySearch
         }
 
         $shown = [];
+        $closed = [];
 
         foreach ($ids as $source => $listed) {
             $listed = array_map('strval', array_keys($listed));
@@ -251,8 +255,9 @@ final readonly class MemorySearch
                 foreach ($listed as $id) {
                     $fact = $this->facts->get($id);
 
-                    if (null !== $fact && $fact->belongsTo($account) && FactStatus::Rejected !== $fact->status && !$this->withheld($account, $fact)) {
+                    if (null !== $fact && $fact->belongsTo($account) && FactStatus::Rejected !== $fact->status && FactMemories::FORGOTTEN !== $fact->closedWhy && !$this->withheld($account, $fact)) {
                         $shown[$source][$id] = true;
+                        $closed[$id] = $fact->isClosed() ? $fact : null;
                     }
                 }
 
@@ -264,7 +269,35 @@ final readonly class MemorySearch
             }
         }
 
-        return array_values(array_filter($hits, static fn (MemoryHit $hit): bool => isset($shown[$hit->source][$hit->sourceId])));
+        $kept = [];
+
+        foreach ($hits as $hit) {
+            if (isset($shown[$hit->source][$hit->sourceId])) {
+                $fact = MemoryChunk::FACT === $hit->source ? $closed[$hit->sourceId] ?? null : null;
+                $kept[] = null === $fact ? $hit : $this->asHistory($hit, $fact);
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * Le morceau d'un fait fermé. Rangé avant la fermeture, il dirait encore le fait comme vrai : il
+     * se refait alors d'après le fait d'aujourd'hui.
+     */
+    private function asHistory(MemoryHit $hit, Fact $fact): MemoryHit
+    {
+        $closedAt = $fact->closedAt?->getTimestamp() ?? 0;
+
+        // Revu et fermé dans la même seconde, un fait donne la même date à ses deux morceaux.
+        if ($hit->at->getTimestamp() >= $closedAt && $fact->updatedAt->getTimestamp() < $closedAt) {
+            return $hit;
+        }
+
+        $chunks = $this->factChunks->of($fact);
+        $chunk = $chunks[$hit->part] ?? $chunks[0];
+
+        return new MemoryHit($hit->source, $hit->sourceId, $chunk->part, $chunk->at, $chunk->title, $chunk->text, $hit->score, $hit->near, $hit->byWords);
     }
 
     private function withheld(string $account, Fact $fact): bool

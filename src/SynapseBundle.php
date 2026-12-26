@@ -1350,6 +1350,7 @@ final class SynapseBundle extends AbstractBundle
                 $resolver,
                 $memory['favoured'],
                 service('logger')->nullOnInvalid(),
+                service(FactChunks::class),
             ])
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
