@@ -53,6 +53,13 @@ final class ScheduleTaskToolTest extends TestCase
         self::assertCount(1, $this->tasks->of('anne'));
     }
 
+    public function testTheModelIsToldToScheduleOnlyWhatThePersonAskedForOrAccepted(): void
+    {
+        $toolbox = new Toolbox([new ScheduleTaskTool($this->tasks, $this->scope, $this->clock, new \DateTimeZone('Europe/Paris'))]);
+
+        self::assertStringContainsString('Ne programme rien que la personne n\'ait demandé ou accepté.', $toolbox->getTools()[0]->getDescription());
+    }
+
     public function testATimeThatIsPastTooFarOrTooOftenIsRefused(): void
     {
         self::assertStringStartsWith('Rien n\'a été programmé : le 20/12/2026 à 08:00 est passé. Il est maintenant le 20/12/2026 à 09:00.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2026-12-20T08:00']));
@@ -71,11 +78,11 @@ final class ScheduleTaskToolTest extends TestCase
             $said[] = $this->post(['title' => 'Tâche '.$i, 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool);
         }
 
-        self::assertStringStartsWith('Rien n\'a été programmé : la personne a atteint sa limite, 2 en même temps', $said[2]);
+        self::assertStringStartsWith('Rien n\'a été programmé : la personne a déjà 2 tâches programmées en cours, le plus permis.', $said[2]);
         $this->tasks->stop($this->tasks->of('anne')[0]->id, 'anne', $this->clock->now(), 'anne');
         self::assertStringStartsWith('C\'est programmé', $this->post(['title' => 'x', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
         $this->tasks->stop($this->tasks->of('anne')[0]->id, 'anne', $this->clock->now(), 'anne');
-        self::assertStringStartsWith('Rien n\'a été programmé : la personne a atteint sa limite, 3 par vingt-quatre heures.', $this->post(['title' => 'y', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
+        self::assertStringStartsWith('Rien n\'a été programmé : 3 tâches ont déjà été programmées ces dernières vingt-quatre heures, le plus permis.', $this->post(['title' => 'y', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
     }
 
     public function testASecretInTheInstructionIsKeptHidden(): void

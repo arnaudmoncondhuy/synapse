@@ -653,7 +653,7 @@ final class SynapseBundle extends AbstractBundle
                     ->addDefaultsIfNotSet()
                     ->children()
                         ->scalarNode('timezone')->info('Le fuseau des heures des tâches. Nul : celui de PHP (date.timezone).')->defaultNull()->end()
-                        ->integerNode('per_day')->info('Combien de fois, au plus, une personne fait programmer quelque chose sur vingt-quatre heures.')->defaultValue(10)->min(1)->end()
+                        ->integerNode('per_day')->info('Le plus de tâches programmées par personne sur vingt-quatre heures.')->defaultValue(10)->min(1)->end()
                         ->integerNode('active')->info('Le plus de tâches en cours pour une personne.')->defaultValue(20)->min(1)->end()
                         ->integerNode('shortest_interval')->info('L\'intervalle le plus court d\'une tâche répétée, en minutes.')->defaultValue(60)->min(1)->end()
                         ->scalarNode('purpose')->info('La valeur de l\'usage sous lequel passe tout ce que l\'assistant programme. Nul : celui de la réponse qui l\'a programmé.')->defaultNull()->end()

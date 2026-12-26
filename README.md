@@ -540,7 +540,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    La 0.40.2 ne change ni les tables, ni aucun nom du code ou réglage. L'assistant dit « C'est
    programmé » au lieu de « C'est posé » : la description de l'outil `schedule_task`, ce qu'il rend et
    la consigne de ce qui passe à l'heure dite changent de mots, pas de règles. Un test ou une consigne
-   d'application qui cite « C'est posé » ou « Rien n'a été posé » les change chez elle.
+   d'application qui cite « C'est posé » ou « Rien n'a été posé » les change chez elle ; une consigne qui
+   dit que `schedule_task` « pose une tâche » gagne à dire « programme », sinon l'assistant entend les
+   deux mots.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

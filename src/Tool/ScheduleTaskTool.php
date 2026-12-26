@@ -121,11 +121,11 @@ final readonly class ScheduleTaskTool implements Labeled
         }
 
         if ($this->tasks->activeCount($account) >= $this->active) {
-            return \sprintf('Rien n\'a été programmé : la personne a atteint sa limite, %d en même temps. Elle peut en arrêter.', $this->active);
+            return \sprintf('Rien n\'a été programmé : la personne a déjà %d tâches programmées en cours, le plus permis. Elle peut en arrêter une.', $this->active);
         }
 
         if ($this->tasks->postedSince($account, $now->modify('-1 day')) >= $this->perDay) {
-            return \sprintf('Rien n\'a été programmé : la personne a atteint sa limite, %d par vingt-quatre heures.', $this->perDay);
+            return \sprintf('Rien n\'a été programmé : %d tâches ont déjà été programmées ces dernières vingt-quatre heures, le plus permis.', $this->perDay);
         }
 
         $this->tasks->add(new ScheduledTask(
