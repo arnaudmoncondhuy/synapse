@@ -33,6 +33,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ReindexConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\Wiring;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineAddedServers;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineBursts;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
@@ -107,6 +108,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
 use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\ListTablesInUsePass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseDelegateWithoutHelpersPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutBackendPass;
@@ -188,6 +190,7 @@ use Twig\Environment;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service_closure;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service_locator;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
 
 /**
@@ -1013,8 +1016,23 @@ final class SynapseBundle extends AbstractBundle
         $this->loadTasks($config, $services, $clock);
         $this->loadApplicationServices($config, $services, $clock);
 
+        $builder->setParameter(ListTablesInUsePass::PARAMETER, self::storedTables($config));
+        $watched = [AdminController::class, ChatController::class, ApiController::class, MemoryController::class, FeaturesController::class, InitiativesController::class, UsageController::class, MetadataController::class, RegistrationController::class];
+        $services->set('synapse.wiring', Wiring::class)
+            ->args([
+                service_locator([
+                    ...array_combine($watched, array_map(static fn (string $class): ReferenceConfigurator => service($class)->ignoreOnInvalid(), $watched)),
+                    'router' => service('router')->ignoreOnInvalid(),
+                    'twig' => service('twig')->ignoreOnInvalid(),
+                    'csrf' => service('security.csrf.token_manager')->ignoreOnInvalid(),
+                    'security' => service('security.authorization_checker')->ignoreOnInvalid(),
+                    'asset_mapper' => service('asset_mapper')->ignoreOnInvalid(),
+                ]),
+                service('doctrine.dbal.default_connection')->nullOnInvalid(),
+                $config['admin']['role'],
+            ]);
         $services->set('synapse.command.doctor', DoctorCommand::class)
-            ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class)])
+            ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring')])
             ->tag('console.command');
     }
 
@@ -1022,6 +1040,7 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
+        $container->addCompilerPass(new ListTablesInUsePass('synapse.wiring'));
         $container->addCompilerPass(new OpenClaudeCatalogPass());
         $container->addCompilerPass(new RefuseUnplacedToolsPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new RefuseToolsWithoutPermissionPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
@@ -1043,6 +1062,47 @@ final class SynapseBundle extends AbstractBundle
         $container->registerAttributeForAutoconfiguration(AsTool::class, static function (ChildDefinition $definition): void {
             $definition->addTag(self::TOOL_TAG);
         });
+    }
+
+    /**
+     * Les tables de chaque rangement du paquet, et si une application peut s'en passer.
+     *
+     * @param array{common_tools: list<string>, mcp_server: bool, memory: array{table: string, purpose: ?string, embeddings: ?string}} $config
+     *
+     * @return array<string, array{store: string, kind: string, tables: list<string>}>
+     */
+    private static function storedTables(array $config): array
+    {
+        $when = static fn (bool $used): string => $used ? Wiring::NEEDED : Wiring::OPTIONAL;
+        $searched = null !== $config['memory']['purpose'] || null !== $config['memory']['embeddings'] || \in_array(SearchMemoryTool::NAME, $config['common_tools'], true);
+        $stored = [
+            SettingsStore::class => ['synapse.settings_store.doctrine', Wiring::NEEDED, DoctrineSettingsStore::TABLE],
+            CallLog::class => ['synapse.call_log.doctrine', Wiring::NEEDED, DoctrineCallLog::TABLE],
+            CallTraces::class => ['synapse.call_traces.doctrine', Wiring::NEEDED, DoctrineCallTraces::TABLE],
+            ModelRests::class => ['synapse.model_rests.doctrine', Wiring::NEEDED, DoctrineModelRests::TABLE],
+            Gestures::class => ['synapse.gestures.doctrine', Wiring::NEEDED, DoctrineGestures::TABLE],
+            FeatureChoices::class => ['synapse.feature_choices.doctrine', Wiring::NEEDED, DoctrineFeatureChoices::TABLE],
+            ToolChoices::class => ['synapse.tool_choices.doctrine', Wiring::NEEDED, DoctrineToolChoices::TABLE],
+            Conversations::class => ['synapse.conversations.doctrine', Wiring::NEEDED, DoctrineConversations::TABLE, DoctrineConversations::MESSAGES, DoctrineConversations::ATTACHMENTS],
+            Facts::class => ['synapse.facts.doctrine', Wiring::NEEDED, DoctrineFacts::TABLE],
+            Initiatives::class => ['synapse.initiatives.doctrine', Wiring::NEEDED, DoctrineInitiatives::TABLE],
+            ScheduledTasks::class => ['synapse.scheduled_tasks.doctrine', Wiring::NEEDED, DoctrineScheduledTasks::TABLE],
+            TaskPasses::class => ['synapse.task_passes.doctrine', Wiring::NEEDED, DoctrineTaskPasses::TABLE],
+            MissingReports::class => ['synapse.missing_reports.doctrine', Wiring::NEEDED, DoctrineMissingReports::TABLE],
+            McpCalls::class => ['synapse.mcp_calls.doctrine', Wiring::NEEDED, DoctrineMcpCalls::TABLE],
+            AddedServers::class => ['synapse.added_servers.doctrine', Wiring::NEEDED, DoctrineAddedServers::TABLE],
+            HeldAnswerStore::class => ['synapse.held_answers.doctrine', Wiring::OPTIONAL, DoctrineHeldAnswerStore::TABLE],
+            KeptWords::class => ['synapse.kept_words.doctrine', Wiring::OPTIONAL, DoctrineKeptWords::TABLE],
+            Bursts::class => ['synapse.bursts.doctrine', Wiring::OPTIONAL, DoctrineBursts::TABLE],
+            Questions::class => ['synapse.questions.doctrine', $when(\in_array(QuestionQueue::GESTURE, $config['common_tools'], true)), DoctrineQuestions::TABLE],
+            McpAgents::class => ['synapse.mcp_agents.doctrine', $when($config['mcp_server']), DoctrineMcpAgents::TABLE],
+        ];
+
+        if ($searched) {
+            $stored[MemoryChunks::class] = ['synapse.memory_chunks.postgres', Wiring::CHUNKS, $config['memory']['table']];
+        }
+
+        return array_map(static fn (array $one): array => ['store' => $one[0], 'kind' => $one[1], 'tables' => \array_slice($one, 2)], $stored);
     }
 
     /**
@@ -1889,7 +1949,8 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * Les pages de suivi, quand l'application a de quoi les rendre.
+     * Les pages de suivi, quand l'application a de quoi les rendre ; sinon, un contrôleur qui dit
+     * ce qui manque à qui les ouvre.
      *
      * @param array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>} $admin
      * @param array<string, string>                                                                 $gestureNames
@@ -1901,6 +1962,10 @@ final class SynapseBundle extends AbstractBundle
     private function loadAdmin(array $admin, string $purposes, array $gestureNames, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $scheduling = false, array $served = [], ?string $scheduled = null): void
     {
         if (!class_exists(Environment::class) || !interface_exists(CsrfTokenManagerInterface::class) || !interface_exists(UrlGeneratorInterface::class)) {
+            $services->set(AdminController::class)
+                ->public()
+                ->factory([AdminController::class, 'unwired']);
+
             return;
         }
 

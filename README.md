@@ -112,6 +112,226 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 
 ## Brancher le paquet
 
+### Commencer
+
+Le plus petit chemin dans une application Symfony 8.1, avec un faux modèle : ni clé, ni dépense.
+`bin/console synapse:doctor` dit à tout moment ce qui manque au branchement, et quoi écrire.
+
+**Une première question.** Le paquet et le design system s'installent depuis GitHub, et le design
+system ne démarre pas sans Twig :
+
+```bash
+composer config minimum-stability beta
+composer config prefer-stable true
+composer config repositories.design-system '{"type":"vcs","url":"https://github.com/arnaudmoncondhuy/design-system","no-api":true}'
+composer config repositories.synapse '{"type":"vcs","url":"https://github.com/arnaudmoncondhuy/synapse","no-api":true}'
+composer require symfony/orm-pack symfony/twig-bundle
+```
+
+Trois fichiers s'écrivent avant d'installer le paquet, qui ne démarre pas sans eux :
+
+```php
+<?php
+// src/Ai/AiPurpose.php
+
+namespace App\Ai;
+
+use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\Role;
+
+enum AiPurpose: string implements Purpose
+{
+    case Diagnosis = 'diagnosis';
+    case Chat = 'chat';
+
+    public function role(): Role
+    {
+        return match ($this) {
+            self::Diagnosis => Role::Light,
+            self::Chat => Role::Standard,
+        };
+    }
+}
+```
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    purposes: App\Ai\AiPurpose
+    platforms: ['app.ai.scripted']
+
+services:
+    app.ai.scripted:
+        class: ArnaudMoncondhuy\Synapse\Bridge\Testing\ScriptedPlatform
+        arguments: ['Vérifier la pompe de vidange, puis le filtre.']
+```
+
+```php
+<?php
+// src/Controller/DiagnosisController.php
+
+namespace App\Controller;
+
+use App\Ai\AiPurpose;
+use ArnaudMoncondhuy\Synapse\CallContext;
+use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use Symfony\AI\Platform\Message\Message;
+use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Attribute\Route;
+
+final class DiagnosisController
+{
+    #[Route('/diagnostic')]
+    public function __invoke(Gateway $gateway): Response
+    {
+        $messages = new MessageBag(
+            Message::forSystem('Tu aides un réparateur d\'électroménager.'),
+            Message::ofUser('Le lave-linge ne vidange plus. Par où commencer ?'),
+        );
+        $answer = $gateway->ask(AiPurpose::Diagnosis, $messages, context: new CallContext(subject: 'repair:12'));
+
+        return new Response(htmlspecialchars($answer->getContent()));
+    }
+}
+```
+
+Les modèles et leurs prix sont des réglages, rangés en base. Les premiers viennent d'un fichier :
+
+```json
+{
+    "currency": "EUR",
+    "roles": {"light": {"model": "essai"}, "standard": {"model": "essai"}},
+    "models": {
+        "essai": {
+            "platform": "app.ai.scripted", "family": "gemini", "region": "eu",
+            "prices": [{"since": "2026-01-01", "currency": "EUR", "input": 1, "output": 2}]
+        }
+    }
+}
+```
+
+Une fois ce fichier écrit sous `reglages.json`, et `DATABASE_URL` réglée dans `.env` (pour un essai
+sans serveur : `sqlite:///%kernel.project_dir%/var/data.db`) :
+
+```bash
+composer require arnaudmoncondhuy/synapse
+bin/console doctrine:migrations:diff
+bin/console doctrine:migrations:migrate
+bin/console synapse:settings:import reglages.json
+bin/console synapse:doctor --live
+```
+
+La page `/diagnostic` répond. Un vrai modèle se branche ensuite par `vertex` ou `platforms`
+(étape 2 ci-dessous) et par les réglages (étape 4) ; le code ne change pas.
+
+**Les pages de suivi.** AssetMapper s'installe avant StimulusBundle, qui s'appuie sur lui :
+
+```bash
+composer require symfony/asset symfony/asset-mapper symfony/translation symfony/security-csrf
+composer require symfony/stimulus-bundle
+```
+
+```twig
+{# templates/base.html.twig #}
+{% extends '@DesignSystem/layout.html.twig' %}
+{% block brand_label %}Mon application{% endblock %}
+{% block javascripts %}{{ importmap('app') }}{% endblock %}
+```
+
+```yaml
+# config/routes/synapse.yaml
+synapse_admin:
+    resource: '@SynapseBundle/config/routes/admin.php'
+    prefix: /ia
+```
+
+Écrire `default_locale: fr` dans `config/packages/translation.yaml`, et retirer de `assets/app.js`
+la ligne qui importe `styles/app.css`, dont le fond d'exemple couvrirait celui du design system.
+
+Les pages, à `/ia/`, s'ouvrent au droit `ROLE_ADMIN`, que donne `symfony/security-bundle`. Pour un
+essai sur sa propre machine, sans comptes, `role: null` les ouvre à tout le monde :
+
+```yaml
+# config/packages/synapse.yaml, à ajouter sous synapse
+    admin:
+        role: null
+```
+
+**La discussion.** Elle demande `league/commonmark`, et une classe qui dit qui parle et de quoi :
+
+```bash
+composer require league/commonmark
+```
+
+```php
+<?php
+// src/Assistant/WorkshopChatSetup.php
+
+namespace App\Assistant;
+
+use App\Ai\AiPurpose;
+use ArnaudMoncondhuy\Synapse\ChatSetup;
+use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Purpose;
+
+final class WorkshopChatSetup implements ChatSetup
+{
+    /** Le compte de la personne connectée ; nul dans une application sans comptes, où les fils sont à tous. */
+    public function account(): ?string
+    {
+        return null;
+    }
+
+    /** Si la personne peut parler de ce sujet. */
+    public function allows(?string $subject): bool
+    {
+        return true;
+    }
+
+    /** L'usage des réponses. */
+    public function purpose(?string $subject): Purpose
+    {
+        return AiPurpose::Chat;
+    }
+
+    /** La consigne donnée au modèle. */
+    public function instructions(Conversation $conversation): string
+    {
+        return 'Tu aides le réparateur de l\'atelier.';
+    }
+
+    /** Ce que le fournisseur fait lui-même, comme chercher sur internet : ici, rien. */
+    public function capabilities(Conversation $conversation): array
+    {
+        return [];
+    }
+
+    /** Les noms des outils permis ; nul pour tous ceux que la personne a le droit d'utiliser. */
+    public function tools(Conversation $conversation): ?array
+    {
+        return null;
+    }
+}
+```
+
+```yaml
+# config/packages/synapse.yaml, à ajouter sous synapse
+    chat:
+        setup: App\Assistant\WorkshopChatSetup
+```
+
+```yaml
+# config/routes/synapse.yaml, à ajouter
+synapse_chat:
+    resource: '@SynapseBundle/config/routes/chat.php'
+    prefix: /assistant
+```
+
+La discussion s'ouvre à `/assistant/`.
+
+### Le branchement en détail
+
 1. Déclarer les usages de l'application, dans une énumération dont chaque valeur est un texte :
 
    ```php
@@ -3028,7 +3248,7 @@ services:
 | `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
-| `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
+| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : ce que l'assistant a programmé, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |

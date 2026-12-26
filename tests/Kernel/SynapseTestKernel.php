@@ -85,6 +85,7 @@ final class SynapseTestKernel extends Kernel
      * @param array<string, class-string> $services  des services de l'application, publics, par leur identifiant
      * @param array<string, string>       $aliases   des alias de l'application, comme dans son services_test.yaml
      * @param string                      $database  l'adresse de la base : en mémoire, ou un fichier que plusieurs processus se partagent
+     * @param list<string>                $routes    des fichiers de config/routes importés sans rien brancher de ce qu'ils demandent
      */
     public function __construct(
         private readonly array $synapse = [],
@@ -99,6 +100,7 @@ final class SynapseTestKernel extends Kernel
         private readonly array $services = [],
         private readonly array $aliases = [],
         private readonly string $database = 'sqlite:///:memory:',
+        private readonly array $routes = [],
     ) {
         parent::__construct('test', $debug);
     }
@@ -129,7 +131,7 @@ final class SynapseTestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases, $this->database]));
+        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases, $this->database, $this->routes]));
     }
 
     public function getProjectDir(): string
@@ -186,6 +188,10 @@ final class SynapseTestKernel extends Kernel
             $routes->import(\dirname(__DIR__, 2).'/config/routes/admin.php')->prefix('/ia');
             $routes->import(\dirname(__DIR__, 2).'/config/routes/api.php')->prefix('/api/assistant');
             $routes->add('app_prompts', '/consignes')->controller(PromptsPage::class);
+        }
+
+        foreach ($this->routes as $file) {
+            $routes->import(\dirname(__DIR__, 2).'/config/routes/'.$file)->prefix('/'.basename($file, '.php'));
         }
 
         if ($this->withOauth) {

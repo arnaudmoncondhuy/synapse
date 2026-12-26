@@ -55,8 +55,6 @@ final readonly class AdminController
 
     public const string NOT_OBJECT = 'Le document doit être un objet JSON, entre accolades.';
 
-    public const string UNWIRED = 'Les pages de suivi de l\'IA demandent symfony/twig-bundle et la protection des formulaires (framework.csrf_protection).';
-
     public const string SAVED = 'Les réglages sont enregistrés : ils servent dès le prochain appel.';
 
     /** Ce que la trace d'un appel donne à lire, une rubrique à la fois. */
@@ -84,6 +82,40 @@ final readonly class AdminController
         private ?TasksScreen $tasks = null,
         private ?MapScreen $map = null,
     ) {
+    }
+
+    /**
+     * Tient la place des pages quand un paquet leur manque : l'application démarre, et la page
+     * ouverte dit lequel.
+     */
+    public static function unwired(): self
+    {
+        throw new \LogicException(self::missing(class_exists(Environment::class), interface_exists(CsrfTokenManagerInterface::class)));
+    }
+
+    /**
+     * Ce qu'il faut ajouter à l'application pour que les pages s'ouvrent.
+     *
+     * @param bool $twig   si Twig est branché
+     * @param bool $tokens si la protection des formulaires est branchée
+     */
+    public static function missing(bool $twig, bool $tokens): string
+    {
+        $packages = array_keys(array_filter([
+            'symfony/twig-bundle' => !$twig,
+            'symfony/security-csrf' => !$tokens && !interface_exists(CsrfTokenManagerInterface::class),
+        ]));
+
+        if ([] !== $packages) {
+            return \sprintf('Il manque aux pages de suivi de l\'IA %1$s : composer require %2$s', implode(' et ', $packages), implode(' ', $packages));
+        }
+
+        return 'Les pages de suivi de l\'IA demandent la protection des formulaires : écrire csrf_protection: true et session: true sous framework, dans config/packages/framework.yaml.';
+    }
+
+    public static function withoutSecurity(string $role): string
+    {
+        return \sprintf('Les pages de suivi de l\'IA demandent le droit « %s » (synapse.admin.role), et la sécurité de Symfony n\'est pas branchée : composer require symfony/security-bundle, ou écrire role: null sous synapse.admin si l\'application garde elle-même l\'adresse.', $role);
     }
 
     public function overview(): Response
@@ -484,14 +516,18 @@ final readonly class AdminController
     private function guard(): void
     {
         if (null === $this->twig || null === $this->tokens) {
-            throw new \LogicException(self::UNWIRED);
+            throw new \LogicException(self::missing(null !== $this->twig, null !== $this->tokens));
         }
 
         if (null === $this->role) {
             return;
         }
 
-        if (null === $this->authorization || !$this->authorization->isGranted($this->role)) {
+        if (null === $this->authorization) {
+            throw new AccessDeniedHttpException(self::withoutSecurity($this->role));
+        }
+
+        if (!$this->authorization->isGranted($this->role)) {
             throw new AccessDeniedHttpException();
         }
     }
@@ -542,7 +578,7 @@ final readonly class AdminController
     private function render(string $template, string $tab, array $context, int $status = Response::HTTP_OK): Response
     {
         if (null === $this->twig || null === $this->tokens) {
-            throw new \LogicException(self::UNWIRED);
+            throw new \LogicException(self::missing(null !== $this->twig, null !== $this->tokens));
         }
 
         return new Response($this->twig->render('@Synapse/admin/'.$template.'.html.twig', $context + [
