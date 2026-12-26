@@ -1,0 +1,38 @@
+{#
+    Un outil de l'assistant, sur une ligne : son nom, son effet, où il est proposé et son réglage ; le
+    reste (ce que le modèle en lit, ses paramètres, son autorisation) s'ouvre dans une fenêtre.
+
+    Attendus :
+      tool   l'outil : name, label, effect, tone, confirmed, mcp_only, places (nul quand l'application ne place pas ses outils), feature, mode (nul quand il ne se règle pas un à un), switched_off, alerts, et ce que lit _tool_detail
+      mode   le réglage à montrer choisi, quand il se règle ici
+      modes  les réglages possibles, valeur → mots
+#}
+<div class="synapse-tool-row" data-controller="dialog" data-tool="{{ tool.name }}">
+    <div class="synapse-tool-name">
+        <span class="app-row">
+            {% if tool.mode %}<label for="synapse-tool-{{ tool.name }}"><strong>{{ tool.label }}</strong></label>{% else %}<strong>{{ tool.label }}</strong>{% endif %}
+            <code class="app-muted">{{ tool.name }}</code>
+            <span class="app-badge"{% if tool.tone %} data-tone="{{ tool.tone }}"{% endif %}>{{ tool.effect }}</span>
+            {% if tool.confirmed %}<span class="app-badge">demande confirmation</span>{% endif %}
+            {% if tool.alerts is not empty %}<span class="app-badge" data-tone="warning">à revoir</span>{% endif %}
+        </span>
+        {% if tool.places is not null %}<span class="app-field-hint" data-slot="places">{% if tool.places is empty %}Proposé nulle part{% else %}Proposé dans : {{ tool.places|map(place => place == 'mcp' ? 'serveur MCP' : place|replace({'_': ' '}))|join(', ') }}{% endif %}</span>{% endif %}
+    </div>
+    <div class="synapse-tool-setting" data-slot="setting">
+        {% if tool.mode %}
+            <div class="app-field"><select id="synapse-tool-{{ tool.name }}" name="tools[{{ tool.name }}]">
+                {% for value, label in modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></div>
+        {% else %}
+            <span class="app-muted">{% if tool.switched_off %}<span class="app-badge" data-tone="danger">désactivé</span> {% endif %}{% if tool.mcp_only %}réservé aux services reliés{% else %}suit l'option « {{ tool.feature }} »{% endif %}</span>
+        {% endif %}
+        <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="dialog#open" aria-label="Détail : {{ tool.label }}">Détail</button>
+    </div>
+    <dialog class="app-modal" data-size="lg" data-dialog-target="dialog" aria-labelledby="synapse-tool-title-{{ tool.name }}">
+        <div class="app-modal-header">
+            <h3 id="synapse-tool-title-{{ tool.name }}">{{ tool.label }} <code class="app-muted">{{ tool.name }}</code></h3>
+            <button type="button" class="app-btn" data-variant="ghost" data-size="sm" data-icon data-action="dialog#close" aria-label="Fermer">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'x'}, with_context = false) }}</button>
+        </div>
+        <div class="app-stack">{{ include('@Synapse/admin/_tool_detail.html.twig', {tool: tool}, with_context = false) }}</div>
+    </dialog>
+</div>

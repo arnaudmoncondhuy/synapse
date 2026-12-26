@@ -9,11 +9,11 @@ namespace ArnaudMoncondhuy\Synapse;
  * modèle, ce qui la lance, combien d'appels elle fait d'un passage, ce qu'elle écrit, et ce que son
  * passage envoie à la suite (un message, sous le nom que le journal lui donne comme origine).
  *
- * L'onglet « Carte » compare ces suites à ce que le journal voit : un appel dont l'origine a pour
+ * La carte des tâches compare ces suites à ce que le journal voit : un appel dont l'origine a pour
  * parent le passage d'une tâche est une suite de cette tâche, déclarée ou non.
  *
- * L'onglet « Tâches » des pages de suivi la montre avec ce que le paquet sait déjà : son niveau et
- * son modèle d'après les réglages, ses appels et sa dépense de la semaine d'après le journal.
+ * L'onglet « Tâches » des pages de suivi la montre avec ce que le paquet sait déjà : son préréglage
+ * et son modèle d'après les réglages, ses appels et sa dépense d'après le journal.
  */
 final readonly class Task
 {

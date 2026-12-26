@@ -7,14 +7,7 @@
     {% set narrowing = {usage: 'Tâche', modele: 'Modèle', compte: 'Personne', issue: 'Résultat', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
 
     <div class="synapse-toolbar">
-        <form method="get" action="{{ path('synapse_admin_calls') }}" data-controller="autosubmit">
-            {% for key, value in filter|filter((value, key) => value != '' and key != 'vue') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-            <div class="app-segmented" role="radiogroup" aria-label="Ce que la liste montre">
-                <label><input type="radio" name="vue" value=""{% if not by_run %} checked{% endif %} data-action="change->autosubmit#submit"><span>Chaque appel</span></label>
-                <label><input type="radio" name="vue" value="reponses"{% if by_run %} checked{% endif %} data-action="change->autosubmit#submit"><span>Chaque réponse</span></label>
-            </div>
-            <noscript><button class="app-btn" data-variant="subtle" type="submit">Voir</button></noscript>
-        </form>
+        {{ include('@Synapse/admin/_call_views.html.twig', {view: by_run ? 'runs' : 'calls', mcp: mcp, kept: kept|filter((value, key) => key != 'vue')}, with_context = false) }}
         <details class="app-menu" data-controller="menu" data-align="start">
             <summary class="app-btn" data-variant="subtle" data-size="sm">Filtrer{% if narrowing is not empty %} <span class="app-badge" data-tone="accent">{{ narrowing|length }}</span>{% endif %}</summary>
             <div class="app-menu-panel">

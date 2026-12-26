@@ -1912,7 +1912,7 @@ final class SynapseBundle extends AbstractBundle
         $services->set(LimitCards::class)
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);
         $services->set(TasksScreen::class)
-            ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
+            ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(MapScreen::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, service(PurposeNames::class), $scheduling]);
         $services->set(MapScreen::class)
             ->args([service(TaskBook::class), service(CallLog::class), $clock, service(Timing::class), service(PurposeNames::class), $served, $scheduled]);
         $services->alias(ModelProbe::class, Gateway::class);

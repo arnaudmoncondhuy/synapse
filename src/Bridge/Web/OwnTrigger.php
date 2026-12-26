@@ -13,7 +13,7 @@ use ArnaudMoncondhuy\Synapse\TriggerKind;
  * Ce que le paquet lance lui-même dans toute application qui l'installe, sous le nom que le journal
  * garde comme origine : ses pages, ses commandes, son message et sa recherche dans la mémoire.
  *
- * C'est la part du paquet dans les déclarations que lit l'onglet « Carte » ; l'application déclare
+ * C'est la part du paquet dans les déclarations que lit la carte des tâches ; l'application déclare
  * la sienne ({@see \ArnaudMoncondhuy\Synapse\TaskList}). Une page, une commande ou un message du
  * paquet qui appelle l'IA a sa ligne ici.
  */

@@ -56,16 +56,19 @@
     </dialog>
 {% endmacro %}
 
-{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant propose, et ce que chaque personne peut couper pour elle seule. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les préréglages de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant sait faire, et de quoi il se sert : les options, puis chaque outil, avec son réglage. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les préréglages de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set posted = form ?? null %}
     {% set section = section ?? 'models' %}
+    {% set origin = section == 'models' ? {} : {depuis: section} %}
     {% set save_route = {models: 'synapse_admin_settings', limits: 'synapse_admin_limits', features: 'synapse_admin_features'}[section] %}
 
     {% if app.request.query.get('enregistre') %}
         <p class="app-alert" data-tone="success">Les réglages sont enregistrés : ils servent dès le prochain appel.</p>
     {% endif %}
+
+    {% if section == 'models' %}{{ include('@Synapse/admin/_model_views.html.twig', {view: 'choice'}, with_context = false) }}{% endif %}
 
     {{ include('@Synapse/admin/_faults.html.twig', {faults: faults, warnings: warnings, rejected: rejected ?? []}, with_context = false) }}
 
@@ -76,8 +79,8 @@
             <p class="app-muted">Aucun réglage n'est encore enregistré.</p>
         {% endif %}
         <div class="synapse-toolbar">
-            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_versions') }}">Les versions</a>
-            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_document') }}">Modifier en texte (avancé)</a>
+            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_versions', origin) }}">Les versions</a>
+            <a class="app-btn" data-variant="subtle" data-size="sm" href="{{ path('synapse_admin_document', origin) }}">Modifier en texte (avancé)</a>
         </div>
     </div>
 
@@ -126,7 +129,7 @@
                 <p class="app-card-meta">{{ group.meta }}</p>
             </div>
             <div class="app-table-wrap">
-                <table class="app-table" data-stack="labels">
+                <table class="app-table synapse-compact synapse-choices" data-stack="labels">
                     <thead><tr><th scope="col">{{ group.head }}</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th></tr></thead>
                     <tbody>
                         {% for role in group.rows %}
@@ -165,13 +168,13 @@
         </section>
         {% endif %}{% endfor %}
 
-        <details class="app-card"{% if posted or purposes|filter(p => p.model or p.fallback or p.thinking or p.stages is not empty)|length > 0 %} open{% endif %}>
+        <details class="app-card" data-slot="purposes"{% if posted or purposes|filter(p => p.preset or p.model or p.fallback or p.thinking or p.stages|filter(s => s.role or s.model or s.thinking) is not empty) is not empty %} open{% endif %}>
             <summary><strong>Les tâches</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
             <div>
                 <p class="app-card-meta">Une tâche prend le modèle de son préréglage ou de son type, sauf si on lui en nomme un autre ici. Une tâche à plusieurs étages en a une ligne par étage : chacun suit ce que l'application a prévu pour lui, sauf si on lui donne ici un autre préréglage, un autre modèle ou une autre réflexion. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
             </div>
             <div class="app-table-wrap">
-                <table class="app-table synapse-purposes" data-stack="labels">
+                <table class="app-table synapse-compact synapse-choices synapse-purposes" data-stack="labels">
                     <thead><tr><th scope="col">Tâche</th><th scope="col">Type</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th><th scope="col">Autres réglages</th></tr></thead>
                     <tbody>
                         {% for purpose in purposes %}
@@ -274,41 +277,20 @@
             </div>
         </section>
 
-        {% if own_tools is not empty %}
+        {% if tools is not empty %}
+        {% set alerted = tools|filter(tool => tool.alerts is not empty)|length %}
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">Les outils</h2>
-                <p class="app-card-meta">Ceux qu'aucune option ci-dessus ne commande. Un outil désactivé n'est plus proposé à l'assistant, ni par le serveur MCP, pour tout le monde ; les droits de chacun restent ce qu'ils sont.</p>
+                <p class="app-card-meta">Tout ce que l'assistant peut prendre en main. Un outil désactivé n'est plus proposé à personne, ni à l'assistant, ni par le serveur MCP ; les droits de chacun restent ce qu'ils sont.{% if tools|filter(tool => tool.mcp_only) is not empty %} « Réservé aux services reliés » : l'assistant ne le voit pas, seuls s'en servent les services qui se connectent au serveur MCP de l'application.{% endif %}</p>
             </div>
-            <div class="app-stack">
-                {% for tool in own_tools %}
-                    {% set mode = posted ? (posted.tools[tool.name] ?? tool.mode) : tool.mode %}
-                    {% set detail = tool_details[tool.name]|default(null) %}
-                    {% set first = detail ? detail.description|split('. ')|first|trim('.') : '' %}
-                    <div class="synapse-tool-row" data-controller="dialog">
-                        <div class="synapse-tool-name">
-                            <label class="app-field-label" for="synapse-tool-{{ tool.name }}">{{ tool.label }} <code class="app-muted">{{ tool.name }}</code>{% if detail %} <span class="app-badge"{% if detail.tone %} data-tone="{{ detail.tone }}"{% endif %}>{{ detail.effect }}</span>{% endif %}</label>
-                            {% if first %}<span class="app-field-hint">{{ first|length > 160 ? first|slice(0, 160)|trim ~ '…' : first ~ '.' }}</span>{% endif %}
-                        </div>
-                        <div class="app-row">
-                            <select id="synapse-tool-{{ tool.name }}" name="tools[{{ tool.name }}]">
-                                {% for value, label in tool_modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                            </select>
-                            {% if detail %}<button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="dialog#open">Détail</button>{% endif %}
-                        </div>
-                        {% if detail %}
-                            <dialog class="app-modal" data-size="lg" data-dialog-target="dialog" aria-labelledby="synapse-tool-title-{{ tool.name }}">
-                                <div class="app-modal-header">
-                                    <h3 id="synapse-tool-title-{{ tool.name }}">{{ tool.label }} <code class="app-muted">{{ tool.name }}</code></h3>
-                                    <button type="button" class="app-btn" data-variant="ghost" data-size="sm" data-icon data-action="dialog#close" aria-label="Fermer">
-                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-                                    </button>
-                                </div>
-                                <div class="app-stack">{% include '@Synapse/admin/_tool_detail.html.twig' with {tool: detail, in_settings: true} only %}</div>
-                            </dialog>
-                        {% endif %}
-                    </div>
-                {% endfor %}
+            {% if alerted %}
+                <div class="app-alert" data-tone="warning">
+                    <p>{{ alerted > 1 ? alerted ~ ' outils sur ' ~ tools|length ~ ' sont à revoir' : 'Un outil sur ' ~ tools|length ~ ' est à revoir' }} : une description trop maigre, un paramètre sans explication ou un geste sans garde risquent d'égarer le modèle. « Détail » dit quoi.</p>
+                </div>
+            {% endif %}
+            <div class="synapse-tool-list">
+                {% for tool in tools %}{{ include('@Synapse/admin/_tool_row.html.twig', {tool: tool, mode: posted ? (posted.tools[tool.name] ?? tool.mode) : tool.mode, modes: tool_modes}, with_context = false) }}{% endfor %}
             </div>
         </section>
         {% endif %}

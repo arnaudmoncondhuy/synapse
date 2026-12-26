@@ -30,7 +30,7 @@ final class MoneyDisplayTest extends TestCase
         self::assertSame(['reason' => 'Le quota du fournisseur est atteint', 'code' => 'rate_limited'], AdminScreen::reason('rate_limited'));
         self::assertSame('Une limite de dépense a retenu l\'appel', AdminScreen::reason('refused')['reason']);
         self::assertSame(['reason' => 'Une erreur imprévue', 'code' => 'TransportException'], AdminScreen::reason('TransportException'));
-        self::assertStringContainsString('l\'onglet « Préréglages »', AdminScreen::reason('UnsupportedCapability')['reason'], 'un modèle qui ne sait pas faire dit où en changer');
+        self::assertStringContainsString('l\'onglet « Modèles »', AdminScreen::reason('UnsupportedCapability')['reason'], 'un modèle qui ne sait pas faire dit où en changer');
         self::assertStringNotContainsString('imprévue', AdminScreen::reason('NotNormalizableValueException')['reason']);
     }
 }

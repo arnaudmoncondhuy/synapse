@@ -1,0 +1,42 @@
+{#
+    Les appels d'outils échangés avec les services reliés : ceux que le serveur MCP de l'application a
+    reçus, et ceux que l'assistant a faits à un serveur distant.
+
+    Attendu :
+      calls  les derniers, le plus récent d'abord : at, tool, server (nul quand l'appel est reçu), account, parameters, duration, outcome (mots, ton)
+#}
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block synapse_intro %}<p class="app-muted">Les outils demandés par les services reliés au serveur MCP de l'application, et ceux que l'assistant a demandés à un serveur distant (« vers »), le plus récent d'abord. Le journal garde les noms des paramètres envoyés, jamais leurs valeurs.</p>{% endblock %}
+
+{% block synapse_admin %}
+    <div class="synapse-toolbar">
+        {{ include('@Synapse/admin/_call_views.html.twig', {view: 'mcp', mcp: true, kept: {}}, with_context = false) }}
+        {% if calls is not empty %}<span class="app-muted">{{ calls|length > 1 ? 'les ' ~ calls|length ~ ' derniers' : 'un seul appel' }}</span>{% endif %}
+    </div>
+
+    {% if calls is empty %}
+        <div class="app-empty">
+            <p class="app-empty-title">Aucun appel</p>
+            <p class="app-muted">Aucun service relié n'a encore demandé d'outil, et l'assistant n'en a demandé à aucun serveur distant.</p>
+        </div>
+    {% else %}
+        <div class="app-table-wrap">
+            <table class="app-table" data-stack="labels">
+                <thead><tr><th scope="col">Quand</th><th scope="col">Outil</th><th scope="col">Personne</th><th scope="col">Paramètres</th><th scope="col" data-numeric>Durée</th><th scope="col">Résultat</th></tr></thead>
+                <tbody>
+                    {% for call in calls %}
+                        <tr>
+                            <td data-label="Quand" class="synapse-nowrap">{{ call.at }}</td>
+                            <td data-label="Outil">{% if call.server %}<span class="app-badge" data-tone="info">vers {{ call.server }}</span> {% endif %}<code>{{ call.tool }}</code></td>
+                            <td data-label="Personne">{{ call.account ?? '—' }}</td>
+                            <td data-label="Paramètres">{{ call.parameters ?: '—' }}</td>
+                            <td data-label="Durée" data-numeric class="synapse-nowrap">{{ call.duration }}</td>
+                            <td data-label="Résultat"><span class="app-badge" data-tone="{{ call.outcome[1] }}">{{ call.outcome[0] }}</span></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+{% endblock %}

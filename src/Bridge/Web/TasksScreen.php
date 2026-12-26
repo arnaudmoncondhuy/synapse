@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
-use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
-use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
-use ArnaudMoncondhuy\Synapse\LabelledPurpose;
-use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\PurposeNames;
 use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
 use ArnaudMoncondhuy\Synapse\ScheduledTask;
@@ -30,14 +27,19 @@ use ArnaudMoncondhuy\Synapse\Turns;
 use Psr\Clock\ClockInterface;
 
 /**
- * Ce que montre l'onglet « Tâches », prêt à afficher : les tâches que l'application déclare, avec
- * ce qui les lance, leur prochain passage, leurs tours, leur niveau, leur modèle et ce qu'elles ont
- * coûté sur sept jours ; puis les tâches que l'assistant a posées lui-même.
+ * Ce que montre la liste de l'onglet « Tâches », prêt à afficher : une fiche par tâche, avec ce que
+ * l'application en déclare (ce qui la lance, son prochain passage, ses tours, son préréglage, son
+ * modèle) et ce que le journal en a vu sur la durée choisie, compté par la carte ({@see MapScreen}).
+ * Un usage qu'aucune tâche ne déclare a sa fiche aussi. Viennent ensuite les tâches que l'assistant a
+ * posées lui-même.
  */
 final readonly class TasksScreen
 {
     /** Combien de tâches posées par l'assistant la page montre. */
     public const int SHOWN = 100;
+
+    /** Ce que le journal dit d'une tâche qui n'a pas servi. */
+    private const array NOT_SEEN = ['count' => null, 'failed' => 0, 'models' => [], 'triggers' => [], 'tools_called' => [], 'tools_unused' => [], 'reads' => null, 'launches' => []];
 
     /**
      * @param class-string<Purpose> $purposes
@@ -47,50 +49,62 @@ final readonly class TasksScreen
         private TaskBook $book,
         private ScheduledTasks $scheduled,
         private TaskPasses $passes,
-        private CallLog $log,
+        private MapScreen $map,
         private SettingsStore $store,
         private ClockInterface $clock,
         private Timing $timing,
         private string $purposes,
+        private PurposeNames $names,
         private bool $offered = false,
     ) {
     }
 
     /**
+     * @param string $period la durée que les comptes couvrent, une clé de {@see MapScreen::PERIODS}
+     *
      * @return array<string, mixed>
      */
-    public function view(): array
+    public function view(string $period = MapScreen::DEFAULT_PERIOD): array
     {
         $now = $this->clock->now();
         $settings = $this->store->current()?->settings();
         $own = $this->store->current()?->document['purposes'] ?? [];
-        $week = $this->week($now);
-        $tasks = $this->book->all();
-        $declared = [];
+        $own = \is_array($own) ? $own : [];
+        $map = $this->map->view($period);
+        /** @var array<string, array<string, mixed>> $seen */
+        $seen = array_column($map['tasks'], null, 'key');
+        $declared = $this->book->all();
+        $rows = [];
 
-        foreach ($tasks as $task) {
-            $declared[] = $this->declaredRow($task, $settings, \is_array($own) ? $own : [], $week, $now);
+        foreach ($declared as $task) {
+            $rows[] = $this->declaredRow($task, $declared, $settings, $own, $seen[$task->name] ?? self::NOT_SEEN, $now);
+            unset($seen[$task->name]);
         }
 
-        $covered = array_flip(array_map(static fn (Task $task): string => (string) $task->purpose->value, $tasks));
-        $undeclared = [];
+        $covered = array_flip(array_map(static fn (Task $task): string => (string) $task->purpose->value, $declared));
 
         foreach ($this->purposes::cases() as $purpose) {
-            if (!isset($covered[(string) $purpose->value])) {
-                $undeclared[] = ['value' => (string) $purpose->value, 'title' => $purpose instanceof LabelledPurpose ? $purpose->label() : (string) $purpose->value] + $this->model($purpose, $settings, \is_array($own) ? $own : []) + $this->spent($week, (string) $purpose->value);
+            $value = (string) $purpose->value;
+
+            if (!isset($covered[$value])) {
+                $key = MapScreen::keyOfPurpose($value);
+                $rows[] = $this->undeclaredRow($value, $purpose, $settings, $own, $seen[$key] ?? self::NOT_SEEN);
+                unset($seen[$key]);
             }
         }
 
+        foreach ($seen as $card) {
+            $rows[] = $this->undeclaredRow((string) $card['value'], null, $settings, $own, $card);
+        }
+
         return [
-            'declared' => $declared,
-            'undeclared' => $undeclared,
-            'faults' => $this->book->faults(),
+            'tasks' => $rows,
+            'declares' => [] !== $declared,
             'posed' => array_map(fn (ScheduledTask $task): array => $this->posedRow($task, $now), $this->scheduled->latest(self::SHOWN)),
             'offered' => $this->offered,
-            'timezone' => $this->timing->zone->getName(),
             'ability_labels' => KnownModel::ABILITIES,
             'ability_icons' => KnownModel::ABILITY_ICONS,
-        ];
+        ] + array_intersect_key($map, array_flip(['period', 'periods', 'since', 'timezone', 'cut', 'read', 'faults', 'gaps']));
     }
 
     /**
@@ -104,28 +118,37 @@ final readonly class TasksScreen
     }
 
     /**
-     * @param array<array-key, mixed>                                           $own
-     * @param array<string, array{calls: int, failed: int, spent: list<Money>}> $week
+     * @param list<Task>              $declared
+     * @param array<array-key, mixed> $own
+     * @param array<string, mixed>    $seen     ce que le journal a vu de cette tâche
      *
      * @return array<string, mixed>
      */
-    private function declaredRow(Task $task, ?Settings $settings, array $own, array $week, \DateTimeImmutable $now): array
+    private function declaredRow(Task $task, array $declared, ?Settings $settings, array $own, array $seen, \DateTimeImmutable $now): array
     {
         $runner = null !== $this->book->runnerOf($task->name);
         $last = $runner ? $this->passes->last($task->name) : null;
         $sample = $this->book->sampleOf($task);
         $purpose = $task->purpose;
-        $triggers = array_map(fn (Trigger $trigger): array => $this->triggerRow($trigger, $runner, $now), $task->triggers);
+        $counts = array_column($seen['triggers'], 'count', 'id');
+        $triggers = array_map(fn (Trigger $trigger): array => $this->triggerRow($trigger, $runner, $now, $counts), $task->triggers);
         $model = $this->model($purpose, $settings, $own);
+        $sharing = array_filter($declared, static fn (Task $other): bool => $other !== $task && $other->purpose === $purpose);
 
         return [
+            'id' => MapScreen::anchorOfTask($task->name),
             'name' => $task->name,
             'value' => (string) $purpose->value,
             'title' => $task->title(),
-            'named' => $task->title() !== (string) $purpose->value,
+            'named' => $task->title() !== $task->name,
+            'declared' => true,
+            'known' => true,
+            'sharing' => array_values(array_map(static fn (Task $other): string => $other->title(), $sharing)),
             'about' => $task->about,
+            'writes' => $task->writes,
             'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
             'triggers' => $triggers,
+            'other_triggers' => array_values(array_filter($seen['triggers'], static fn (array $trigger): bool => !\in_array($trigger['id'], array_column($triggers, 'id'), true))),
             'when' => array_values(array_unique(array_column($triggers, 'short'))),
             'model_short' => self::shortModels($model),
             'turns' => $this->turns($task->turns, $purpose, $settings),
@@ -139,7 +162,45 @@ final readonly class TasksScreen
                 'last_sent' => $sample->lastSent,
                 'last_sent_at' => null === $sample->lastSentAt ? null : $this->timing->moment($sample->lastSentAt, $now),
             ],
-        ] + $model + $this->spent($week, (string) $purpose->value);
+        ] + $model + $seen;
+    }
+
+    /**
+     * La fiche d'un usage qu'aucune tâche ne déclare : son modèle d'après les réglages, et ce que le
+     * journal en a vu.
+     *
+     * @param ?Purpose                $purpose nul pour un usage que l'application n'a plus
+     * @param array<array-key, mixed> $own
+     * @param array<string, mixed>    $seen
+     *
+     * @return array<string, mixed>
+     */
+    private function undeclaredRow(string $value, ?Purpose $purpose, ?Settings $settings, array $own, array $seen): array
+    {
+        $model = null === $purpose ? null : $this->model($purpose, $settings, $own);
+        $title = $this->names->name($value);
+
+        return [
+            'id' => MapScreen::anchorOfTask(MapScreen::keyOfPurpose($value)),
+            'name' => $value,
+            'value' => $value,
+            'title' => $title,
+            'named' => $purpose instanceof Purpose && $title !== $value,
+            'declared' => false,
+            'known' => null !== $purpose,
+            'sharing' => [],
+            'about' => null,
+            'writes' => [],
+            'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
+            'triggers' => [],
+            'other_triggers' => $seen['triggers'],
+            'when' => [],
+            'model_short' => null === $model ? null : self::shortModels($model),
+            'turns' => null,
+            'runner' => false,
+            'last_pass' => null,
+            'sample' => null,
+        ] + ($model ?? ['preset' => null, 'model' => null, 'model_name' => null, 'own' => false, 'thinking' => null, 'region' => null, 'zone' => null, 'stages' => []]) + $seen;
     }
 
     /**
@@ -182,14 +243,19 @@ final readonly class TasksScreen
     }
 
     /**
+     * @param array<string, ?string> $counts ce que le journal a vu de chaque déclencheur, par son ancre
+     *
      * @return array<string, mixed>
      */
-    private function triggerRow(Trigger $trigger, bool $runner, \DateTimeImmutable $now): array
+    private function triggerRow(Trigger $trigger, bool $runner, \DateTimeImmutable $now, array $counts): array
     {
+        $id = MapScreen::anchorOfTrigger($trigger);
         $next = $trigger->isClock() ? $this->timing->next($trigger, $now) : null;
         $text = TriggerKind::Clock === $trigger->kind ? $this->timing->describe($trigger) : null;
 
         return [
+            'id' => $id,
+            'count' => $counts[$id] ?? null,
             'kind' => $trigger->kind->value,
             'kind_label' => $trigger->kind->label(),
             'text' => $text,
@@ -222,7 +288,7 @@ final readonly class TasksScreen
      *
      * Une tâche à étages ({@see StagedPurpose}) les donne chacun, dans l'ordre où ils servent
      *
-     * @return array{preset: string, model: ?string, model_name: ?string, own: bool, thinking: ?string, stages: list<array{name: string, title: string, preset: string, model: ?string, model_name: ?string, own: bool, thinking: ?string}>}
+     * @return array{preset: string, model: ?string, model_name: ?string, own: bool, thinking: ?string, region: ?string, zone: ?string, stages: list<array{name: string, title: string, preset: string, model: ?string, model_name: ?string, own: bool, thinking: ?string}>}
      */
     private function model(Purpose $purpose, ?Settings $settings, array $own): array
     {
@@ -255,39 +321,10 @@ final readonly class TasksScreen
             'model_name' => $route?->name,
             'own' => $ownModel,
             'thinking' => null === $route?->thinking ? null : AdminScreen::THINKING[$route->thinking->value],
+            'region' => $route?->region,
+            'zone' => null === $settings ? null : $settings->zoneFor($purpose)->value,
             'stages' => $stages,
         ];
-    }
-
-    /**
-     * @param array<string, array{calls: int, failed: int, spent: list<Money>}> $week
-     *
-     * @return array{calls: int, failed: int, spent: string}
-     */
-    private function spent(array $week, string $value): array
-    {
-        $seen = $week[$value] ?? ['calls' => 0, 'failed' => 0, 'spent' => []];
-
-        return ['calls' => $seen['calls'], 'failed' => $seen['failed'], 'spent' => DailyReport::money(DailyReport::total($seen['spent']))];
-    }
-
-    /**
-     * Les appels de chaque usage sur sept jours, aujourd'hui compris.
-     *
-     * @return array<string, array{calls: int, failed: int, spent: list<Money>}>
-     */
-    private function week(\DateTimeImmutable $now): array
-    {
-        $perPurpose = [];
-
-        foreach (DailyReport::byDay($this->log->tally($now->setTime(0, 0)->modify('-6 days'))) as $rows) {
-            foreach ($rows as $row) {
-                $known = $perPurpose[$row['purpose']] ?? ['calls' => 0, 'failed' => 0, 'spent' => []];
-                $perPurpose[$row['purpose']] = ['calls' => $known['calls'] + $row['calls'], 'failed' => $known['failed'] + $row['failed'], 'spent' => [...$known['spent'], ...$row['spent']]];
-            }
-        }
-
-        return $perPurpose;
     }
 
     /**

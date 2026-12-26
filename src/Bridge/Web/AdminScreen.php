@@ -135,8 +135,8 @@ final readonly class AdminScreen
     }
 
     /**
-     * La vue d'ensemble : la dépense du jour face à son plafond, ce que chaque usage emploie et
-     * a coûté sur sept jours, ce que les réglages ont de faux, et ce qui a manqué au modèle.
+     * La vue d'ensemble : ce qui demande d'agir (des réglages faux, un modèle mis de côté, une tâche
+     * en panne), la dépense du jour face à son plafond, et ce qui a manqué au modèle.
      *
      * @return array<string, mixed>
      */
@@ -150,36 +150,19 @@ final readonly class AdminScreen
         $daily = $settings?->daily;
         $calls = $this->log->count(new CallQuery(since: $today));
         $answered = $this->log->count(new CallQuery(outcome: Outcome::Answered, since: $today));
-        $perPurpose = [];
+        $failing = [];
 
         foreach (DailyReport::byDay($this->log->tally($week)) as $rows) {
             foreach ($rows as $row) {
-                $known = $perPurpose[$row['purpose']] ?? ['calls' => 0, 'failed' => 0, 'spent' => []];
-                $perPurpose[$row['purpose']] = ['calls' => $known['calls'] + $row['calls'], 'failed' => $known['failed'] + $row['failed'], 'spent' => [...$known['spent'], ...$row['spent']]];
+                $known = $failing[$row['purpose']] ?? ['value' => $row['purpose'], 'calls' => 0, 'failed' => 0];
+                $failing[$row['purpose']] = ['value' => $row['purpose'], 'calls' => $known['calls'] + $row['calls'], 'failed' => $known['failed'] + $row['failed']];
             }
         }
 
-        $purposes = [];
-
-        foreach ($this->purposes::cases() as $purpose) {
-            $value = (string) $purpose->value;
-            $route = $settings?->routeFor($purpose);
-            $seen = $perPurpose[$value] ?? ['calls' => 0, 'failed' => 0, 'spent' => []];
-            $purposes[] = [
-                'value' => $value,
-                'role' => self::ROLES[$purpose->role()->value],
-                'model' => $route?->name,
-                'model_id' => $route?->model,
-                'region' => $route?->region,
-                'thinking' => null === $route?->thinking ? null : self::THINKING[$route->thinking->value],
-                'zone' => null === $settings ? null : ('eu' === $settings->zoneFor($purpose)->value ? 'Europe' : 'partout'),
-                'calls' => $seen['calls'],
-                'failed' => $seen['failed'],
-                'failing' => self::failing($seen['calls'], $seen['failed']),
-                'spent' => DailyReport::money(DailyReport::total($seen['spent'])),
-            ];
-            unset($perPurpose[$value]);
-        }
+        $failing = array_filter($failing, static fn (array $purpose): bool => self::failing($purpose['calls'], $purpose['failed']));
+        $order = array_flip(array_map(static fn (Purpose $purpose): string => (string) $purpose->value, $this->purposes::cases()));
+        $failing = array_intersect_key($failing, $order);
+        uksort($failing, static fn (string $one, string $other): int => $order[$one] <=> $order[$other]);
 
         return [
             'today' => [
@@ -190,9 +173,7 @@ final readonly class AdminScreen
                 'failed' => $calls - $answered,
             ],
             'week' => DailyReport::money([$this->log->spentSince($week, $reference)]),
-            'purposes' => $purposes,
-            'failing' => array_values(array_filter($purposes, static fn (array $purpose): bool => $purpose['failing'])),
-            'others' => array_map(static fn (string $value, array $row): array => ['value' => $value, 'calls' => $row['calls'], 'spent' => DailyReport::money(DailyReport::total($row['spent']))], array_keys($perPurpose), $perPurpose),
+            'failing' => array_values($failing),
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
             'missing' => array_map(self::missingRow(...), $this->missing->latest(10)),
@@ -494,7 +475,7 @@ final readonly class AdminScreen
             Outcome::Interrupted->value => 'la réponse s\'est arrêtée en route',
             Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
             Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
-            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce préréglage, dans l\'onglet « Préréglages »',
+            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce préréglage, dans l\'onglet « Modèles »',
             'NotNormalizableValueException' => 'la réponse du fournisseur n\'avait pas la forme attendue et n\'a pas pu être lue',
             default => 'une erreur imprévue',
         };
@@ -504,8 +485,9 @@ final readonly class AdminScreen
 
     /**
      * Les outils que l'application propose au modèle, tels qu'il les voit : leur description, leurs
-     * paramètres et le droit qu'ils demandent, avec ce qui risque de l'égarer. Ceux que
-     * l'application ne sert qu'à son serveur MCP y sont, et le disent (`mcp_only`).
+     * paramètres et le droit qu'ils demandent, avec ce qui risque de l'égarer, les endroits où ils
+     * sont proposés et leur réglage. Ceux que l'application ne sert qu'à son serveur MCP y sont, et
+     * le disent (`mcp_only`).
      *
      * @return list<array<string, mixed>>
      */
@@ -613,6 +595,8 @@ final readonly class AdminScreen
             'feature' => is_subclass_of($class, NeedsFeature::class) ? $class::feature()->label() : null,
             'switched_off' => false === $this->features?->toolOn($tool->getName()) || (is_subclass_of($class, NeedsFeature::class) && FeatureMode::Off === $this->features?->modeOf($class::feature())),
             'mcp_only' => $mcpOnly,
+            'places' => $mcpOnly ? null : $this->placesOf($tool),
+            'mode' => $mcpOnly || is_subclass_of($class, NeedsFeature::class) ? null : (false === $this->features?->toolOn($tool->getName()) ? FeatureMode::Off : FeatureMode::On)->value,
             'parameters' => $rows,
             'alerts' => $alerts,
         ];
@@ -847,12 +831,7 @@ final readonly class AdminScreen
                 'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
                 'tools' => $this->toolsOfFeature($feature),
             ], $this->features?->offered() ?? Feature::cases()),
-            'own_tools' => array_map(fn (string $name): array => [
-                'name' => $name,
-                'label' => $this->toolLabelOf($name),
-                'mode' => 'off' === ($document['tools'][$name] ?? null) ? FeatureMode::Off->value : FeatureMode::On->value,
-            ], $this->toolsWithoutFeature()),
-            'tool_details' => array_column($this->tools(), null, 'name'),
+            'tools' => $this->tools(),
             'tool_modes' => [FeatureMode::On->value => 'Proposé', FeatureMode::Off->value => 'Désactivé'],
             'modes' => array_combine(
                 array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases()),
@@ -1130,17 +1109,6 @@ final readonly class AdminScreen
         }
 
         return is_subclass_of($class, Labeled::class) ? $class::label() : ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
-    }
-
-    private function toolLabelOf(string $name): string
-    {
-        foreach ($this->toolbox?->getTools() ?? [] as $tool) {
-            if ($tool->getName() === $name) {
-                return self::toolLabel($tool);
-            }
-        }
-
-        return ucfirst(str_replace(['_', '-'], ' ', $name));
     }
 
     /**
@@ -1664,34 +1632,19 @@ final readonly class AdminScreen
     }
 
     /**
-     * Où chaque outil est proposé, quand l'application place ses outils : un tableau des outils
-     * par endroit, ou nul.
+     * Les endroits où un outil est proposé, quand l'application place ses outils ; nul sinon.
      *
-     * @return array{places: list<string>, rows: list<array{tool: string, label: string, in: list<bool>}>}|null
+     * @return list<string>|null
      */
-    public function placements(): ?array
+    private function placesOf(Tool $tool): ?array
     {
-        if (!$this->places->declared() || null === $this->toolbox) {
+        if (!$this->places->declared()) {
             return null;
         }
 
-        $places = $this->places->places();
-        $servers = [];
+        $server = RemoteTool::serverOf($tool);
 
-        foreach ($this->toolbox->getTools() as $tool) {
-            $servers[$tool->getName()] = RemoteTool::serverOf($tool);
-        }
-
-        ksort($servers);
-
-        return [
-            'places' => $places,
-            'rows' => array_map(fn (string $tool, ?string $server): array => [
-                'tool' => $tool,
-                'label' => $this->toolLabelOf($tool),
-                'in' => array_map(fn (string $place): bool => null === $server ? $this->places->offers($tool, $place) : $this->places->offersServer($server, $place), $places),
-            ], array_map(strval(...), array_keys($servers)), array_values($servers)),
-        ];
+        return array_values(array_filter($this->places->places(), fn (string $place): bool => null === $server ? $this->places->offers($tool->getName(), $place) : $this->places->offersServer($server, $place)));
     }
 
     /**

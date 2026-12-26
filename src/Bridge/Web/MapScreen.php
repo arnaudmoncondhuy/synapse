@@ -24,14 +24,17 @@ use ArnaudMoncondhuy\Synapse\TriggerKind;
 use Psr\Clock\ClockInterface;
 
 /**
- * Ce que montre l'onglet « Carte » : ce qui lance chaque tâche de l'IA, tiré de deux sources qui
- * se contrôlent l'une l'autre. Les tâches que le code déclare donnent les liens attendus ; le
+ * Ce que montre la carte de l'onglet « Tâches » : ce qui lance chaque tâche de l'IA, tiré de deux
+ * sources qui se contrôlent l'une l'autre. Les tâches que le code déclare donnent les liens attendus ; le
  * journal, où chaque appel garde ce qui l'a lancé ({@see \ArnaudMoncondhuy\Synapse\Origin}), donne
  * ceux qui ont servi, avec leurs passages et leur dépense. Un lien déclaré que le journal ne voit
  * pas reste en pointillé ; un appel que les déclarations n'expliquent pas est un écart.
  *
  * Chaque appel garde aussi ce qu'il a donné à lire, morceau par morceau ({@see BriefReading}) :
  * la carte en tire ce que lit chaque tâche, qui lit quoi, et ce qui part sans être nommé.
+ *
+ * Elle range chaque appel sous la tâche qui l'a fait, même quand deux tâches partagent un usage : la
+ * liste des tâches ({@see TasksScreen}) prend ses comptes ici, sur la même durée.
  *
  * Ce que le paquet lance lui-même est déclaré par lui ({@see OwnTrigger}) : l'application n'a pas à
  * le redire, et la phrase qu'elle en donne, s'il y en a une, l'emporte. Une tâche de l'application
@@ -52,9 +55,9 @@ final readonly class MapScreen
      * Les durées que la carte relit, sous leur nom dans l'adresse : le décalage, les mots, puis les
      * heures d'une case de la frise.
      */
-    public const array PERIODS = ['24h' => ['-1 day', '24 heures', 1], '3j' => ['-3 days', '3 jours', 3], '7j' => ['-7 days', '7 jours', 6]];
+    public const array PERIODS = ['24h' => ['-1 day', '24 heures', 1], '3j' => ['-2 days', '3 jours', 3], '7j' => ['-6 days', '7 jours', 6]];
 
-    public const string DEFAULT_PERIOD = '3j';
+    public const string DEFAULT_PERIOD = '7j';
 
     /** Le plus d'appels que la carte relit ; au-delà, elle le dit. */
     public const int READ = 10_000;
@@ -105,9 +108,10 @@ final readonly class MapScreen
         $period = isset(self::PERIODS[$period]) ? $period : self::DEFAULT_PERIOD;
         $now = $this->clock->now();
         $hours = self::PERIODS[$period][2];
-        // La période commence au début d'une case de la frise, à l'heure du fuseau.
-        $start = $now->modify(self::PERIODS[$period][0])->setTimezone($this->timing->zone);
-        $since = $start->setTime((int) $start->format('G') - (int) $start->format('G') % $hours, 0);
+        // Des jours se comptent entiers, celui d'aujourd'hui compris, à l'heure du fuseau ; une journée
+        // glissante commence au début d'une heure.
+        $start = $now->setTimezone($this->timing->zone)->modify(self::PERIODS[$period][0]);
+        $since = $start->setTime(1 === $hours ? (int) $start->format('G') : 0, 0);
         $cell = $hours * 3600;
         $cells = max(1, (int) ceil(($now->getTimestamp() - $since->getTimestamp()) / $cell));
         $calls = $this->log->search(new CallQuery(since: $since), self::READ);
@@ -153,14 +157,14 @@ final readonly class MapScreen
 
         foreach ($calls as $call) {
             if (str_starts_with($call->purpose, self::OWN)) {
-                $own = self::add($own, $call);
+                self::add($own, $call);
 
                 continue;
             }
 
-            $total = self::add($total, $call);
+            self::add($total, $call);
             [$task, $trigger] = $this->placeOf($call, $tasks);
-            $to = null === $task ? 'purpose:'.$call->purpose : $task->name;
+            $to = null === $task ? self::keyOfPurpose($call->purpose) : $task->name;
 
             if (null === $task) {
                 $taskNodes[$to] ??= $this->undeclaredTaskNode($call->purpose, $to);
@@ -176,13 +180,13 @@ final readonly class MapScreen
                 default => 'none',
             };
             $triggers[$from] ??= null === $builtIn ? $this->observedNode($call, $from) : self::ownNode($builtIn, $call->originCase, $from);
-            $triggers[$from]['tally'] = self::add($triggers[$from]['tally'], $call);
+            self::add($triggers[$from]['tally'], $call);
 
             if (null !== $call->originParent) {
                 $triggers[$from]['parents'][$call->originParent] = ($triggers[$from]['parents'][$call->originParent] ?? 0) + 1;
             }
 
-            $taskNodes[$to]['tally'] = self::add($taskNodes[$to]['tally'], $call);
+            self::add($taskNodes[$to]['tally'], $call);
             $taskNodes[$to]['models'][$call->model] = ($taskNodes[$to]['models'][$call->model] ?? 0) + 1;
 
             foreach ($call->toolsOffered ?? [] as $name) {
@@ -204,7 +208,7 @@ final readonly class MapScreen
             }
 
             $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => $explained, 'tally' => self::tally()];
-            $links[$from."\n".$to]['tally'] = self::add($links[$from."\n".$to]['tally'], $call);
+            self::add($links[$from."\n".$to]['tally'], $call);
 
             if (null !== $call->origin && null !== $call->originParent) {
                 $passers = array_values(array_map(static fn (Task $task): string => $task->name, array_filter($tasks, static fn (Task $task): bool => $task->passesThrough((string) $call->originParent))));
@@ -214,12 +218,13 @@ final readonly class MapScreen
                     $chains[$chain] ??= ['parent' => $call->originParent, 'origin' => $call->origin, 'case' => $call->originCase, 'passers' => $passers, 'children' => [], 'own' => null !== $builtIn, 'tally' => self::tally()];
                     $chains[$chain]['children'][$to] = true;
                     $chains[$chain]['own'] = $chains[$chain]['own'] && $explained;
-                    $chains[$chain]['tally'] = self::add($chains[$chain]['tally'], $call);
+                    self::add($chains[$chain]['tally'], $call);
                 }
             }
 
             $at = min($cells - 1, max(0, intdiv($call->startedAt->getTimestamp() - $since->getTimestamp(), $cell)));
-            $timeline[$to][$at] = self::add($timeline[$to][$at] ?? self::tally(), $call);
+            $timeline[$to][$at] ??= self::tally();
+            self::add($timeline[$to][$at], $call);
         }
 
         $triggers = self::ordered($triggers);
@@ -338,6 +343,14 @@ final readonly class MapScreen
         }
 
         return self::comesFromAnAnswer($own) && array_any($same, self::answers(...));
+    }
+
+    /**
+     * La clé d'une tâche que le code ne déclare pas : son usage.
+     */
+    public static function keyOfPurpose(string $purpose): string
+    {
+        return 'purpose:'.$purpose;
     }
 
     private static function keyOf(Trigger $trigger): string
@@ -470,9 +483,7 @@ final readonly class MapScreen
         return [
             'key' => $task->name,
             'title' => $task->title(),
-            'about' => $task->about,
             'value' => (string) $task->purpose->value,
-            'writes' => $task->writes,
             'declared' => true,
             'models' => [],
             'tally' => self::tally(),
@@ -487,9 +498,7 @@ final readonly class MapScreen
         return [
             'key' => $key,
             'title' => $this->names->name($purpose),
-            'about' => null,
             'value' => $purpose,
-            'writes' => [],
             'declared' => false,
             'models' => [],
             'tally' => self::tally(),
@@ -693,14 +702,14 @@ final readonly class MapScreen
 
         foreach ($links as $link) {
             if ($link['to'] === $node['key'] && isset($triggers[$link['from']])) {
-                $from[] = ['id' => self::idOf('trigger', $link['from']), 'title' => $triggers[$link['from']]['title'], 'code' => $triggers[$link['from']]['code'], 'declared' => $link['declared'], 'count' => 0 === $link['tally']['calls'] ? null : self::countOf($link['tally'])];
+                $from[] = ['id' => self::idOf('trigger', $link['from']), 'kind' => $triggers[$link['from']]['kind'], 'title' => $triggers[$link['from']]['title'], 'code' => $triggers[$link['from']]['code'], 'declared' => $link['declared'], 'count' => 0 === $link['tally']['calls'] ? null : self::countOf($link['tally'])];
             }
         }
 
         return [
             'id' => self::idOf('task', (string) $node['key']),
+            'key' => $node['key'],
             'title' => $node['title'],
-            'about' => $node['about'],
             'value' => $node['value'],
             'declared' => $node['declared'],
             'count' => 0 === $tally['calls'] ? null : self::countOf($tally),
@@ -710,7 +719,6 @@ final readonly class MapScreen
             'tools_called' => array_map(static fn (string $name, int $count): array => ['name' => $name, 'calls' => $count], array_keys($called), array_values($called)),
             'tools_unused' => array_values(array_diff(array_keys($tools['offered'] ?? []), array_keys($called))),
             'reads' => null === $reads ? null : self::readsCard($reads),
-            'writes' => $node['writes'],
             'launches' => self::launchesOf((string) $node['key'], $tasks, $chains),
         ];
     }
@@ -1086,6 +1094,22 @@ final readonly class MapScreen
     }
 
     /**
+     * L'ancre de la fiche d'une tâche, d'après sa clé.
+     */
+    public static function anchorOfTask(string $key): string
+    {
+        return self::idOf('task', $key);
+    }
+
+    /**
+     * L'ancre de la fiche d'un déclencheur déclaré.
+     */
+    public static function anchorOfTrigger(Trigger $trigger): string
+    {
+        return self::idOf('trigger', self::keyOf($trigger));
+    }
+
+    /**
      * Un identifiant de page stable pour un nœud, quel que soit son nom.
      */
     private static function idOf(string $side, string $key): string
@@ -1117,18 +1141,19 @@ final readonly class MapScreen
     }
 
     /**
+     * Ajoute un appel à un compte, sur place : un compte de plusieurs milliers d'appels ne se recopie
+     * pas à chacun.
+     *
      * @param Tally $tally
      *
-     * @return Tally
+     * @param-out Tally $tally
      */
-    private static function add(array $tally, CallRecord $call): array
+    private static function add(array &$tally, CallRecord $call): void
     {
         ++$tally['calls'];
         $tally['failed'] += Outcome::Answered === $call->outcome ? 0 : 1;
         $tally['passes'][$call->run ?? $call->id] = true;
         $tally['spent'][] = $call->referenceCost();
-
-        return $tally;
     }
 
     /**

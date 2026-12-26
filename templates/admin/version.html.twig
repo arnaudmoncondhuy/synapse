@@ -5,7 +5,8 @@
 {% block synapse_intro %}<p class="app-muted">Par {{ version.author }}{% if version.note %} — « {{ version.note }} »{% endif %}.</p>{% endblock %}
 
 {% block synapse_admin %}
-    <p><a href="{{ path('synapse_admin_versions') }}">← Les versions</a></p>
+    {% set origin = from == 'models' ? {} : {depuis: from} %}
+    <p><a href="{{ path('synapse_admin_versions', origin) }}">← Les versions</a></p>
 
     {{ include('@Synapse/admin/_faults.html.twig', {rejected: rejected ?? []}, with_context = false) }}
 
@@ -33,7 +34,7 @@
                     </table>
                 </div>
             {% endif %}
-            <form class="app-row" method="post" action="{{ path('synapse_admin_version', {id: version.id}) }}"
+            <form class="app-row" method="post" action="{{ path('synapse_admin_version', {id: version.id}|merge(origin)) }}"
                   data-controller="confirm" data-action="submit->confirm#ask"
                   data-confirm-question-value="Revenir à la version du {{ version.saved_at }} ?{% if changes is not empty %} {{ changes|length }} réglage{{ changes|length > 1 ? 's' : '' }} changer{{ changes|length > 1 ? 'ont' : 'a' }} dès le prochain appel.{% endif %}">
                 <input type="hidden" name="_token" value="{{ synapse_token }}">

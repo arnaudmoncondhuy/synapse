@@ -28,6 +28,11 @@ pre.synapse-code {
     white-space: nowrap;
 }
 
+/* Un nom de classe n'a pas d'espace où se couper : il se coupe où il faut, sans élargir sa fenêtre. */
+.synapse-break {
+    overflow-wrap: anywhere;
+}
+
 /* Un message de la trace : son étiquette, puis son texte, serrés l'un contre l'autre. */
 .synapse-tight {
     --app-stack-gap: var(--app-space-xs);
@@ -36,7 +41,6 @@ pre.synapse-code {
 .synapse-tight > p {
     margin: 0;
 }
-
 
 /* Une rangée d'outils : ce qui choisit la page, côte à côte, et qui passe à la ligne au besoin.
    Étalée, elle pose son titre à gauche et ses réglages à droite. */
@@ -62,22 +66,81 @@ pre.synapse-code {
     padding: var(--app-space-sm);
 }
 
-/* La part d'une ligne dans la dépense prend la place que les chiffres laissent. */
-.synapse-share {
-    width: 40%;
-    min-width: 6rem;
+/* Où la dépense est partie : autant de tableaux côte à côte qu'il en tient sans les couper. */
+.synapse-breakdowns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr));
+    gap: var(--app-space-lg);
+    align-items: start;
 }
 
-/* Sur un écran étroit, les cinq pages ne tiennent pas sur une ligne : elles passent à la suivante
-   plutôt que de cacher la page courante hors de vue. */
+/* La part d'une ligne dans la dépense prend la place que les chiffres laissent. */
+.synapse-share {
+    width: 25%;
+    min-width: 4rem;
+}
+
+/* Les onglets, en groupes côte à côte : ce qui se lit, ce qui se règle, puis les pages de
+   l'application. Un groupe porte son nom au-dessus de ses onglets, et passe à la ligne entier. */
+.synapse-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-md) var(--app-space-2xl);
+}
+
+.synapse-tabs-group {
+    min-width: 0;
+}
+
+.synapse-tabs-label {
+    display: block;
+    font-size: var(--app-text-sm);
+    font-weight: var(--app-weight-semibold);
+    color: var(--app-ink-muted);
+}
+
+.synapse-tabs-group:has([aria-current="page"]) > .synapse-tabs-label {
+    color: var(--app-ink);
+}
+
+.synapse-tabs .app-tabs-item {
+    padding-inline: var(--app-space-md);
+}
+
 @media (max-width: 40em) {
     .synapse-tabs {
-        flex-wrap: wrap;
+        gap: var(--app-space-xs);
+    }
+
+    .synapse-tabs-group {
+        flex-basis: 100%;
     }
 
     .synapse-tabs .app-tabs-item {
         padding-inline: var(--app-space-sm);
     }
+}
+
+/* Les façons de lire un même onglet : des liens, peints comme un contrôle segmenté, qui passent à
+   la ligne quand l'écran est plus étroit qu'eux. */
+.synapse-views {
+    flex-wrap: wrap;
+    max-width: 100%;
+}
+
+.synapse-views a {
+    display: flex;
+    text-decoration: none;
+}
+
+.synapse-views a:hover > span {
+    color: var(--app-ink);
+}
+
+.synapse-views a[aria-current] > span {
+    background: var(--app-surface);
+    color: var(--app-ink);
+    box-shadow: var(--app-shadow-sm);
 }
 
 /* Un filtre en cours, qu'un clic ôte : une étiquette, pas un lien souligné. */
@@ -134,6 +197,17 @@ pre.synapse-code {
     flex-wrap: nowrap;
 }
 
+@media (max-width: 39.99em) {
+    .synapse-catalog-hint {
+        white-space: normal;
+    }
+
+    .synapse-catalog .synapse-abilities {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+}
+
 .synapse-abilities-filter {
     grid-column: 1 / -1;
     display: flex;
@@ -176,21 +250,47 @@ pre.synapse-code {
     height: 1rem;
 }
 
+/* Les outils, une ligne chacun : son nom et son effet, puis son réglage. */
+.synapse-tool-list {
+    display: grid;
+}
+
 .synapse-tool-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--app-space-2, 0.5rem) var(--app-space-4, 1rem);
-    align-items: start;
+    gap: var(--app-space-sm) var(--app-space-lg);
+    align-items: center;
+    padding-block: var(--app-space-md);
+    border-top: var(--app-line-width) solid var(--app-line);
+}
+
+.synapse-tool-row:first-child {
+    border-top: 0;
 }
 
 .synapse-tool-name {
     display: grid;
-    gap: 0.25rem;
+    gap: var(--app-space-2xs);
+}
+
+.synapse-tool-setting {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--app-space-sm);
+}
+
+.synapse-tool-setting select {
+    min-width: 9rem;
 }
 
 @media (max-width: 40rem) {
     .synapse-tool-row {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .synapse-tool-setting {
+        justify-content: space-between;
     }
 }
 
@@ -222,8 +322,8 @@ pre.synapse-code {
     cursor: help;
 }
 
-/* Les tâches de l'application : une ligne chacune, son nom, quand elle passe, son modèle et sa
-   semaine ; le reste se lit en l'ouvrant. Quand elle passe se coupe au bout de sa colonne, en
+/* Les tâches de l'application : une ligne chacune, son nom, quand elle passe, son modèle et ce
+   qu'elle a fait ; le reste se lit en l'ouvrant. Quand elle passe se coupe au bout de sa colonne, en
    entier au survol et dans le repli. */
 .synapse-tasks {
     display: grid;
@@ -239,7 +339,7 @@ pre.synapse-code {
     flex: 1;
     min-width: 0;
     display: grid;
-    grid-template-columns: minmax(12rem, 20rem) minmax(0, 1fr) 9rem 11rem;
+    grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr) minmax(7rem, 8rem) 16rem;
     gap: var(--app-space-xs) var(--app-space-lg);
     align-items: baseline;
 }
@@ -250,7 +350,7 @@ pre.synapse-code {
     white-space: nowrap;
 }
 
-.synapse-task-week {
+.synapse-task-count {
     text-align: end;
     font-variant-numeric: tabular-nums;
 }
@@ -268,7 +368,7 @@ pre.synapse-code {
         white-space: normal;
     }
 
-    .synapse-task-week {
+    .synapse-task-count {
         text-align: start;
     }
 }
@@ -333,7 +433,7 @@ pre.synapse-code {
     gap: var(--app-space-xs, 0.25rem);
 }
 
-/* L'étage d'une tâche, sous sa ligne dans l'onglet « Niveaux ». */
+/* L'étage d'une tâche, sous sa ligne dans l'onglet « Modèles ». */
 .synapse-stage-row > td:first-child {
     padding-inline-start: calc(var(--app-space-md, 1rem) * 1.5);
 }
@@ -341,6 +441,31 @@ pre.synapse-code {
 /* Dans le tableau des tâches, chaque liste garde assez de place pour lire son premier choix. */
 .synapse-purposes select {
     min-width: 9.5rem;
+}
+
+/* Un tableau à plusieurs colonnes dans une carte étroite serre ses cellules pour tenir en largeur. */
+.synapse-compact :is(th, td) {
+    padding-inline: var(--app-space-md);
+}
+
+/* Un tableau de listes à choisir : sur un écran étroit, chaque liste passe sous son étiquette et
+   prend toute la largeur, pour que le nom du modèle se lise en entier. */
+@media (max-width: 39.99em) {
+    .synapse-choices[data-stack="labels"] tbody :is(th, td) {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--app-space-2xs);
+        text-align: left;
+    }
+
+    .synapse-choices[data-stack="labels"] tbody :is(th, td):first-child {
+        font-weight: var(--app-weight-semibold);
+    }
+
+    .synapse-choices select {
+        width: 100%;
+        min-width: 0;
+    }
 }
 
 /* La carte : ce qui lance à gauche, les tâches à droite, et les traits entre les deux. Le dessin

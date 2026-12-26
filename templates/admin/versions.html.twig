@@ -5,7 +5,8 @@
 {% block synapse_intro %}<p class="app-muted">Chaque enregistrement, le plus récent d'abord. Revenir à une version en crée une nouvelle : rien ne s'efface.</p>{% endblock %}
 
 {% block synapse_admin %}
-    <p><a href="{{ path('synapse_admin_settings') }}">← Les réglages</a></p>
+    {% set origin = from == 'models' ? {} : {depuis: from} %}
+    <p><a href="{{ path(back) }}">← Les réglages</a></p>
 
     {% if versions is empty %}
         <div class="app-empty">
@@ -19,7 +20,7 @@
                 <tbody>
                     {% for version in versions %}
                         <tr>
-                            <td data-label="Enregistrée le"><a href="{{ path('synapse_admin_version', {id: version.id}) }}">{{ version.saved_at }}</a></td>
+                            <td data-label="Enregistrée le"><a href="{{ path('synapse_admin_version', {id: version.id}|merge(origin)) }}">{{ version.saved_at }}</a></td>
                             <td data-label="Par">{{ version.author }}</td>
                             <td data-label="Pourquoi">{{ version.note ?? '—' }}</td>
                             <td>{% if version.current %}<span class="app-badge" data-tone="success">en vigueur</span>{% endif %}</td>

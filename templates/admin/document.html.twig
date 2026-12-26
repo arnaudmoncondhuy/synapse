@@ -2,14 +2,15 @@
 
 {% block synapse_heading %}Le document des réglages{% endblock %}
 
-{% block synapse_intro %}<p class="app-muted">Tout ce que les réglages disent, en JSON : les modèles, leurs prix datés, les niveaux, les tâches, les zones et les limites. Rien ne s'enregistre tant qu'une tâche resterait sans modèle, un modèle sans prix ou une monnaie sans taux.</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">Tout ce que les réglages disent, en JSON : les modèles, leurs prix datés, les préréglages, les tâches, les zones et les limites. Rien ne s'enregistre tant qu'une tâche resterait sans modèle, un modèle sans prix ou une monnaie sans taux.</p>{% endblock %}
 
 {% block synapse_admin %}
-    <p><a href="{{ path('synapse_admin_settings') }}">← Les réglages</a></p>
+    {% set origin = from == 'models' ? {} : {depuis: from} %}
+    <p><a href="{{ path(back) }}">← Les réglages</a></p>
 
     {{ include('@Synapse/admin/_faults.html.twig', {rejected: rejected ?? []}, with_context = false) }}
 
-    <form class="app-stack" method="post" action="{{ path('synapse_admin_document') }}">
+    <form class="app-stack" method="post" action="{{ path('synapse_admin_document', origin) }}" data-controller="unsaved" data-unsaved-question-value="Le document changé n'est pas enregistré. Quitter quand même ?"{% if rejected is defined %} data-unsaved-dirty-value="true"{% endif %}>
         <input type="hidden" name="_token" value="{{ synapse_token }}">
         <div class="app-field">
             <label class="app-field-label" for="synapse-document">Le document</label>
@@ -21,7 +22,7 @@
         </div>
         <div class="app-row">
             <button class="app-btn" type="submit">Enregistrer</button>
-            <a class="app-btn" data-variant="subtle" href="{{ path('synapse_admin_settings') }}">Annuler</a>
+            <a class="app-btn" data-variant="subtle" href="{{ path(back) }}">Annuler</a>
         </div>
     </form>
 {% endblock %}

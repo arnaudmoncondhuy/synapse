@@ -1,0 +1,13 @@
+{#
+    Les vues de l'onglet « Appels » : chaque appel au modèle, chaque réponse avec ses appels
+    additionnés, et, dès qu'il y en a, les outils échangés avec les services reliés.
+
+    Attendus :
+      view  calls, runs ou mcp
+      mcp   vrai pour proposer la vue des services reliés
+      kept  les filtres que garde l'adresse des deux premières vues
+#}
+{{ include('@Synapse/admin/_views.html.twig', {label: 'Ce que la liste montre', current: view, views: {
+    calls: [path('synapse_admin_calls', kept), 'Chaque appel'],
+    runs: [path('synapse_admin_calls', kept|merge({vue: 'reponses'})), 'Chaque réponse'],
+}|merge(mcp ? {mcp: [path('synapse_admin_calls', {vue: 'mcp'}), 'Services reliés']} : {})}, with_context = false) }}

@@ -3,50 +3,26 @@
     journal des appels, sur la durée choisie.
 
     Attendus :
-      period, periods  la durée montrée et celles qu'on peut choisir (nom dans l'adresse → mots)
-      since, timezone  le début de la durée, et le fuseau des heures
-      cut, read        vrai quand le journal a plus d'appels que la carte n'en relit (read)
+      period, periods, since, timezone, cut, read, faults   le haut de l'onglet (voir _tasks_head), et le fuseau des heures
       calls, passes, spent   ce que la durée a coûté en tout
       drawing          le dessin : width, height, node_width, node_height, nodes (id, side, kind, state, x, y, title, full_title, line), links (from, to, path, width, state, label)
       triggers         les fiches des déclencheurs : id, kind, kind_label, title, code, declared, own (lancé par le paquet), sentences (task, text), count, parents (name, calls), tasks (id, title, declared, count)
-      tasks            les fiches des tâches : id, title, about, value, declared, count, failed, models (name, calls), triggers (id, title, code, declared, count), tools_called (name, calls), tools_unused,
-                       reads (calls, silent, signs, pieces (name, own, signs, count, share, present), undescribed (signs, share, over)) ou nul, writes, launches (name, code, declared, count)
       pieces           qui lit quoi : name, own, tasks (id, title, signs)
       chains           ce qui s'enchaîne : from (id, title), via, to, code, tasks (id, title), state (seen, idle, undeclared), count
       timeline         la frise : cells (label, tick), rows (id, title, count, cells (level de 0 à 4, label)) ; une case d'une heure sur 24 heures, de trois sur 3 jours, de six sur 7 jours
       gaps             ce que le journal montre et que les déclarations n'expliquent pas : text, target
       own              les appels du paquet lui-même (calls, spent), ou nul
-      faults           ce que les déclarations ont de faux
+
+    La fiche d'une tâche est dans la liste de l'onglet : la carte y renvoie.
 #}
 {% extends '@Synapse/admin/_frame.html.twig' %}
 
 {% block synapse_intro %}<p class="app-muted">Ce qui lance chaque tâche de l'IA, tiré du code et du journal des appels : un trait plein a servi, un trait en pointillé est déclaré mais n'a rien lancé, un trait rouge a servi sans être déclaré. Les heures sont celles de {{ timezone }}.</p>{% endblock %}
 
 {% block synapse_admin %}
+    {% set list = path('synapse_admin_tasks', {periode: period}) %}
     <div class="app-stack" data-controller="synapse-map">
-        <div class="synapse-toolbar">
-            <form method="get" action="{{ path('synapse_admin_map') }}" data-controller="autosubmit">
-                <div class="app-segmented" role="radiogroup" aria-label="Durée">
-                    {% for value, label in periods %}
-                        <label>
-                            <input type="radio" name="periode" value="{{ value }}"{% if value == period %} checked{% endif %} data-action="change->autosubmit#submit">
-                            <span>{{ label }}</span>
-                        </label>
-                    {% endfor %}
-                </div>
-                <noscript><button class="app-btn" data-variant="subtle" type="submit">Voir</button></noscript>
-            </form>
-            <span class="app-muted">depuis {{ since }}</span>
-        </div>
-
-        {% if faults is not empty %}
-            <div class="app-alert" data-tone="danger" role="alert">
-                <p><strong>Les déclarations des tâches ont des fautes :</strong></p>
-                <ul>{% for fault in faults %}<li>{{ fault }}</li>{% endfor %}</ul>
-            </div>
-        {% endif %}
-
-        {% if cut %}<p class="app-alert" data-tone="warning" role="status">Le journal compte plus de {{ read }} appels sur cette durée : la carte ne relit que les {{ read }} plus récents.</p>{% endif %}
+        {{ include('@Synapse/admin/_tasks_head.html.twig', {view: 'map', period: period, periods: periods, since: since, cut: cut, read: read, faults: faults}, with_context = false) }}
 
         <div class="app-grid" data-cols="4">
             <div class="app-stat">
@@ -72,7 +48,7 @@
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">La carte</h2>
-                <p class="app-card-meta">À gauche les déclencheurs, à droite les tâches. Un nœud s'ouvre d'un clic : sa fiche dit ce qu'il a lancé et ce qu'il a coûté.</p>
+                <p class="app-card-meta">À gauche les déclencheurs, à droite les tâches. Un déclencheur s'ouvre d'un clic, plus bas ; une tâche ouvre sa fiche dans la liste.</p>
             </div>
             {% if drawing.nodes is empty %}
                 <div class="app-empty">
@@ -89,7 +65,7 @@
                             {% endfor %}
                         </g>
                         {% for node in drawing.nodes %}
-                            <a href="#{{ node.id }}" class="synapse-map-node" data-node="{{ node.id }}" data-side="{{ node.side }}" data-kind="{{ node.kind }}" data-state="{{ node.state }}" data-action="synapse-map#pick mouseenter->synapse-map#light mouseleave->synapse-map#dim focus->synapse-map#light blur->synapse-map#dim">
+                            <a href="{{ node.side == 'task' ? list }}#{{ node.id }}" class="synapse-map-node" data-node="{{ node.id }}" data-side="{{ node.side }}" data-kind="{{ node.kind }}" data-state="{{ node.state }}" data-action="synapse-map#pick mouseenter->synapse-map#light mouseleave->synapse-map#dim focus->synapse-map#light blur->synapse-map#dim">
                                 <title>{{ node.full_title }} — {{ node.line }}</title>
                                 <rect x="{{ node.x }}" y="{{ node.y }}" width="{{ drawing.node_width }}" height="{{ drawing.node_height }}" rx="8"></rect>
                                 <text x="{{ node.x + 12 }}" y="{{ node.y + 21 }}" class="synapse-map-title">{{ node.title }}</text>
@@ -115,7 +91,7 @@
                 <div class="synapse-map-timeline" style="--synapse-cells: {{ timeline.cells|length }}">
                     {% for row in timeline.rows %}
                         <div class="synapse-map-timeline-row" data-timeline-row>
-                            <a href="#{{ row.id }}" data-action="synapse-map#pick">{{ row.title }}</a>
+                            <a href="{{ list }}#{{ row.id }}">{{ row.title }}</a>
                             <ol class="synapse-map-cells" aria-label="{{ row.title }} : {{ row.count }}">
                                 {% for cell in row.cells %}<li data-level="{{ cell.level }}" title="{{ cell.label }}"><span class="app-sr-only">{{ cell.label }}</span></li>{% endfor %}
                             </ol>
@@ -130,7 +106,7 @@
         {% endif %}
 
         {% if gaps is not empty or own %}
-            <section class="app-card">
+            <section class="app-card" id="synapse-map-gaps">
                 <div>
                     <h2 class="app-card-title">Les écarts</h2>
                     <p class="app-card-meta">Ce que le journal montre et que le code ne décrit pas : une tâche à déclarer, un déclencheur à ajouter, ou un appel qui part sans dire d'où.</p>
@@ -138,7 +114,7 @@
                 {% if gaps is not empty %}
                     <ul class="synapse-map-gaps">
                         {% for gap in gaps %}
-                            <li>{{ gap.text }}{% if gap.target %} <a href="#{{ gap.target }}" data-action="synapse-map#pick">Voir la fiche</a>{% endif %}</li>
+                            <li>{{ gap.text }}{% if gap.target %} <a href="{{ gap.target starts with 'carte-task-' ? list }}#{{ gap.target }}" data-action="synapse-map#pick">Voir la fiche</a>{% endif %}</li>
                         {% endfor %}
                     </ul>
                 {% else %}
@@ -158,7 +134,7 @@
                     {% for piece in pieces %}
                         <li data-piece>
                             <strong>{{ piece.name }}</strong>{% if piece.own %} <span class="app-badge">Synapse</span>{% endif %}
-                            <span>{% for task in piece.tasks %}<a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a> <span class="app-muted app-tabular-nums">({{ task.signs }})</span>{{ loop.last ? '' : ', ' }}{% endfor %}</span>
+                            <span>{% for task in piece.tasks %}<a href="{{ list }}#{{ task.id }}">{{ task.title }}</a> <span class="app-muted app-tabular-nums">({{ task.signs }})</span>{{ loop.last ? '' : ', ' }}{% endfor %}</span>
                         </li>
                     {% endfor %}
                 </ul>
@@ -180,11 +156,11 @@
                 <ul class="synapse-map-chains">
                     {% for chain in group %}
                         <li data-chain="{{ chain.state }}">
-                            <span>{% for task in chain.from %}<a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a>{{ loop.last ? '' : ', ' }}{% endfor %}</span>
+                            <span>{% for task in chain.from %}<a href="{{ list }}#{{ task.id }}">{{ task.title }}</a>{{ loop.last ? '' : ', ' }}{% endfor %}</span>
                             <span aria-hidden="true">→</span>
                             <code title="{{ chain.code }}">{{ chain.to }}</code>
                             {% if chain.tasks is not empty %}<span aria-hidden="true">→</span>
-                            <span>{% for task in chain.tasks %}<a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a>{{ loop.last ? '' : ', ' }}{% endfor %}</span>{% endif %}
+                            <span>{% for task in chain.tasks %}<a href="{{ list }}#{{ task.id }}">{{ task.title }}</a>{{ loop.last ? '' : ', ' }}{% endfor %}</span>{% endif %}
                             <span class="app-muted">·</span>
                             {% if chain.state == 'undeclared' %}<span class="app-badge" data-tone="danger">non déclaré</span> {% endif %}<span class="app-muted">{{ chain.count ?? 'déclaré, rien vu' }}</span>
                         </li>
@@ -207,7 +183,7 @@
                         <summary><span class="synapse-task-row synapse-map-row">
                             <strong data-slot="title">{{ trigger.title }}</strong>
                             <span class="app-muted synapse-task-when"><span class="app-badge"{% if trigger.kind == 'clock' %} data-tone="info"{% elseif not trigger.declared %} data-tone="warning"{% endif %}>{{ trigger.own ? 'Synapse' : trigger.kind_label }}</span> <code>{{ trigger.code }}</code></span>
-                            <span class="synapse-nowrap synapse-task-week" data-slot="count">{% if trigger.count %}{{ trigger.count }}{% else %}<span class="app-muted">rien vu</span>{% endif %}</span>
+                            <span class="synapse-task-count" data-slot="count">{% if trigger.count %}{{ trigger.count }}{% else %}<span class="app-muted">rien vu</span>{% endif %}</span>
                         </span></summary>
                         <div class="app-accordion-body app-stack">
                             <dl class="app-dl">
@@ -220,91 +196,13 @@
                                 <dt>{{ trigger.tasks|length > 1 ? 'Tâches' : 'Tâche' }}</dt>
                                 <dd>
                                     {% for task in trigger.tasks %}
-                                        <p class="synapse-trigger"><a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a>{% if not task.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ task.count ?? 'rien vu' }}</span></p>
+                                        <p class="synapse-trigger"><a href="{{ list }}#{{ task.id }}">{{ task.title }}</a>{% if not task.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ task.count ?? 'rien vu' }}</span></p>
                                     {% endfor %}
                                 </dd>
                                 {% if trigger.parents is not empty %}
                                     <dt>Ce qui l'a envoyé</dt>
                                     <dd>{% for parent in trigger.parents %}<code>{{ parent.name }}</code> <span class="app-muted">({{ parent.calls }} {{ parent.calls > 1 ? 'appels' : 'appel' }})</span>{{ loop.last ? '' : ', ' }}{% endfor %}</dd>
                                 {% endif %}
-                            </dl>
-                        </div>
-                    </details>
-                {% endfor %}
-            </div>
-        </section>
-
-        <section class="app-card">
-            <div>
-                <h2 class="app-card-title">Les tâches</h2>
-                <p class="app-card-meta">Ce que chaque tâche a fait sur la durée : ses passages, ses appels, ses modèles, ce qu'elle a lu, ce qu'elle écrit, ce qu'elle enchaîne et les outils qu'elle a demandés.</p>
-            </div>
-            <div class="synapse-tasks">
-                {% for task in tasks %}
-                    <details class="app-accordion" id="{{ task.id }}" data-task="{{ task.value }}">
-                        <summary><span class="synapse-task-row synapse-map-row">
-                            <strong data-slot="title">{{ task.title }}</strong>
-                            <span class="app-muted synapse-task-when">{% if not task.declared %}<span class="app-badge" data-tone="danger">non déclarée</span> {% endif %}<code>{{ task.value }}</code></span>
-                            <span class="synapse-nowrap synapse-task-week" data-slot="count">{% if task.count %}{{ task.count }}{% else %}<span class="app-muted">rien vu</span>{% endif %}</span>
-                        </span></summary>
-                        <div class="app-accordion-body app-stack">
-                            <dl class="app-dl">
-                                {% if task.about %}<dt>Ce qu'elle fait</dt><dd>{{ task.about }}</dd>{% endif %}
-                                <dt>{{ task.triggers|length > 1 ? 'Déclencheurs' : 'Déclencheur' }}</dt>
-                                <dd>
-                                    {% for trigger in task.triggers %}
-                                        <p class="synapse-trigger"><a href="#{{ trigger.id }}" data-action="synapse-map#pick">{{ trigger.title }}</a> <code class="app-muted">{{ trigger.code }}</code>{% if not trigger.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ trigger.count ?? 'rien vu' }}</span></p>
-                                    {% else %}
-                                        <p class="app-muted">Rien ne la lance d'elle-même : elle part d'une autre tâche ou à la main.</p>
-                                    {% endfor %}
-                                </dd>
-                                {% if task.models is not empty %}
-                                    <dt>Modèles</dt>
-                                    <dd>{% for model in task.models %}{{ model.name }} <span class="app-muted">({{ model.calls }})</span>{{ loop.last ? '' : ', ' }}{% endfor %}{% if task.failed %} <span class="app-muted">·</span> <span class="app-badge" data-tone="danger">{{ task.failed }} {{ task.failed > 1 ? 'échoués' : 'échoué' }}</span>{% endif %}</dd>
-                                {% endif %}
-                                {% if task.reads %}
-                                    <dt>Ce qu'elle lit</dt>
-                                    <dd>
-                                        {% if task.reads.calls %}
-                                            <p class="synapse-trigger app-muted">{{ task.reads.signs }} par appel en moyenne, sur {{ task.reads.calls }} {{ task.reads.calls > 1 ? 'appels' : 'appel' }}.</p>
-                                            <ul class="synapse-map-reads">
-                                                {% for piece in task.reads.pieces %}
-                                                    <li>
-                                                        <span><strong>{{ piece.name }}</strong>{% if piece.own %} <span class="app-badge">Synapse</span>{% endif %}</span>
-                                                        <span class="app-muted app-tabular-nums">{{ piece.signs }}{% if piece.count is not null %} · {{ piece.count }} {{ piece.count > 1 ? 'éléments' : 'élément' }}{% endif %}{% if piece.present %} · {{ piece.present }}{% endif %}</span>
-                                                        <div class="app-progress" style="--app-progress: {{ min(piece.share, 100) }}%" role="presentation"></div>
-                                                    </li>
-                                                {% endfor %}
-                                                <li data-undescribed>
-                                                    <span><strong>Non décrit</strong>{% if task.reads.undescribed.over %} <span class="app-badge" data-tone="danger">à nommer</span>{% endif %}</span>
-                                                    <span class="app-muted app-tabular-nums">{{ task.reads.undescribed.signs }} · {{ task.reads.undescribed.share }} %</span>
-                                                    <div class="app-progress"{% if task.reads.undescribed.over %} data-tone="danger"{% endif %} style="--app-progress: {{ task.reads.undescribed.share }}%" role="presentation"></div>
-                                                </li>
-                                            </ul>
-                                        {% endif %}
-                                        {% if task.reads.silent %}<p class="synapse-trigger"><span class="app-badge" data-tone="danger">{{ task.reads.silent }} {{ task.reads.silent > 1 ? 'appels' : 'appel' }} sans rien de nommé</span></p>{% endif %}
-                                    </dd>
-                                {% endif %}
-                                {% if task.writes is not empty %}
-                                    <dt>Ce qu'elle écrit</dt>
-                                    <dd><ul class="synapse-map-writes">{% for write in task.writes %}<li>{{ write }}</li>{% endfor %}</ul></dd>
-                                {% endif %}
-                                {% if task.launches is not empty %}
-                                    <dt>Ce qu'elle enchaîne</dt>
-                                    <dd>
-                                        {% for launch in task.launches %}
-                                            <p class="synapse-trigger"><code title="{{ launch.code }}">{{ launch.name }}</code>{% if not launch.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ launch.count ?? 'rien vu' }}</span></p>
-                                        {% endfor %}
-                                    </dd>
-                                {% endif %}
-                                {% if task.tools_called is not empty or task.tools_unused is not empty %}
-                                    <dt>Outils</dt>
-                                    <dd>
-                                        {% if task.tools_called is not empty %}<p class="synapse-trigger">Demandés : {% for tool in task.tools_called %}<code>{{ tool.name }}</code> <span class="app-muted">×{{ tool.calls }}</span>{{ loop.last ? '' : ', ' }}{% endfor %}</p>{% endif %}
-                                        {% if task.tools_unused is not empty %}<p class="synapse-trigger app-muted">Offerts, jamais demandés : {% for tool in task.tools_unused %}<code>{{ tool }}</code>{{ loop.last ? '' : ', ' }}{% endfor %}</p>{% endif %}
-                                    </dd>
-                                {% endif %}
-                                {% if task.count %}<dt>Le détail</dt><dd><a href="{{ path('synapse_admin_calls', {usage: task.value}) }}">Les appels de cette tâche</a></dd>{% endif %}
                             </dl>
                         </div>
                     </details>

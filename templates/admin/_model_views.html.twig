@@ -1,0 +1,8 @@
+{#
+    Les deux vues de l'onglet « Modèles » : ce que chaque préréglage emploie, et tous les modèles
+    disponibles.
+
+    Attendu :
+      view  choice ou catalog
+#}
+{{ include('@Synapse/admin/_views.html.twig', {label: 'Façon de voir les modèles', views: {choice: [path('synapse_admin_settings'), 'Choix des modèles'], catalog: [path('synapse_admin_catalog'), 'Catalogue']}, current: view}, with_context = false) }}

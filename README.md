@@ -71,10 +71,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Le serveur OAuth du serveur MCP** (`mcp_oauth`), pour qu'un connecteur — celui de claude.ai —
   agisse au nom d'une personne qui l'a autorisé. Voir « Brancher un connecteur ».
 - **Les tâches** (`TaskList`, `Task`, `Trigger`) : l'application déclare ce qui lance chaque appel
-  à l'IA, l'onglet « Tâches » le montre, `Testing\TaskCheck` vérifie que c'est vrai, et l'onglet
+  à l'IA, l'onglet « Tâches » le montre, `Testing\TaskCheck` vérifie que c'est vrai, et sa vue
   « Carte » le compare à ce qui a servi, d'après l'origine que le journal garde de chaque appel. Une tâche
   peut avoir plusieurs étages (`StagedPurpose`, `Stage`), chacun à son niveau et avec sa réflexion,
-  réglables un par un dans l'onglet « Niveaux ». L'assistant
+  réglables un par un dans l'onglet « Modèles ». L'assistant
   peut aussi programmer une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
 - **Les réveils** (`Wake`, `TwoStageWake`) : l'assistant regarde de lui-même pour une personne, aux
   heures ou aux événements que l'application choisit. Un réveil à deux étages trie d'abord à peu de
@@ -544,6 +544,21 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    dit que `schedule_task` « pose une tâche » gagne à dire « programme », sinon l'assistant entend les
    deux mots.
 
+   La 0.41 ne change pas les tables, ni aucun réglage, adresse ou nom de route. Les pages de suivi
+   passent de dix onglets à sept, en deux groupes : « Suivi » (Aperçu, Tâches, Dépenses, Appels) et
+   « Réglages » (Modèles, Outils et options, Limites). La carte devient une vue de « Tâches », le
+   catalogue une vue de « Modèles », et les outils échangés avec les services reliés une vue
+   d'« Appels » ; « Outils » et « Options » ne font qu'une page, que `/outils` et
+   `/reglages/fonctions` montrent toutes les deux. Chaque information n'a plus qu'une place : le
+   tableau des tâches quitte l'aperçu, et leurs fiches quittent la carte. Deux tâches qui partagent
+   un usage ont désormais chacune leurs chiffres, au lieu du total de l'usage sur les deux. La carte
+   montre sept jours par défaut au lieu de trois, comptés entiers comme dans les dépenses. Les
+   onglets que l'application ajoute (`admin.tabs`) se rangent dans leur propre groupe, sans rien
+   changer chez elle. Un test d'application qui lit le nom d'un onglet, le tableau des tâches sur
+   l'aperçu ou une fiche de tâche sur la carte les cherche à leur nouvelle place ; un gabarit qui
+   remplaçait `admin/tools.html.twig` n'a plus d'effet (la ligne d'un outil est
+   `admin/_tool_row.html.twig`).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -756,7 +771,7 @@ la pause, un seul appel le réessaie, et une réussite efface son compte. Chaque
 au journal. Un modèle mis de côté sans autre choix est essayé quand même. Le compte vit dans la
 table `synapse_model_rest`, partagée entre les requêtes et les processus qui durent (une migration
 de l'application la crée) ; `model_rests` nomme un autre service. Les pages « Aperçu » et
-« Préréglages » montrent chaque modèle mis de côté (« claude-haiku-5-5 mis de côté jusqu'à 11 h 10
+« Modèles » montrent chaque modèle mis de côté (« claude-haiku-5-5 mis de côté jusqu'à 11 h 10
 après 6 échecs de suite »), avec un bouton « Réessayer maintenant ».
 
 **Plus d'outil.** L'option `Gateway::NO_MORE_TOOLS => true` d'un appel interdit au modèle d'appeler
@@ -775,7 +790,7 @@ tant que la plateforme de Claude n'est pas construite avec `cacheRetention: 'non
 
 **Les secours qui savent moins.** Un secours qui ne sait pas faire, d'après le catalogue, ce que
 fait le modèle de son préréglage, ou ce dont une tâche de ce préréglage a besoin
-(`NeedsAbilities`), se signale : à côté de lui dans l'onglet « Préréglages », parmi les
+(`NeedsAbilities`), se signale : à côté de lui dans l'onglet « Modèles », parmi les
 avertissements après chaque enregistrement, et à l'importation. Ce n'est qu'un avertissement ; un
 modèle absent du catalogue ne se juge pas.
 
@@ -1766,7 +1781,7 @@ de Jarvis, rien ne se recalcule. Pour Jarvis : `table: memory_chunk`, `text_sear
 ### Les options qui se coupent
 
 La recherche sur internet, les pistes pour commencer, la voix et la mémoire peuvent se couper. Pour chacune, l'admin
-choisit, dans l'onglet « Réglages » des pages de suivi : **désactivée**, **toujours activée** ou
+choisit, dans l'onglet « Outils et options » des pages de suivi : **désactivée**, **toujours activée** ou
 **au choix de chaque personne**. Le choix se range dans le document de réglages, sous `features` :
 
 ```json
@@ -2058,9 +2073,11 @@ dans un service qui implémente `TaskList` (il se range seul) ; l'onglet « Tâc
 suivi les montre, avec leur prochain passage, leurs tours, le niveau et le modèle que les réglages
 leur donnent (« modèle propre » quand la tâche en nomme un) — pour une tâche à étages, chaque étage
 dans l'ordre, « Répondre vite · préréglage rapide · modèle, puis Avec les outils · préréglage courant ·
-modèle » —, et leurs appels et leur dépense sur sept jours. Une tâche prend le titre et les besoins de son usage (`LabelledPurpose`,
-`NeedsAbilities`) ; plusieurs tâches peuvent servir le même usage, sous des noms différents, et
-partagent alors ses chiffres de la semaine.
+modèle » —, et leurs appels et leur dépense sur la durée choisie (24 heures, 3 ou 7 jours). Une tâche
+prend le titre et les besoins de son usage (`LabelledPurpose`, `NeedsAbilities`). Plusieurs tâches
+peuvent servir le même usage, sous des noms différents : chacune a ses propres chiffres, un appel
+comptant pour celle dont un déclencheur l'a lancé (pour la première déclarée quand aucun ne colle).
+Les usages qu'aucune tâche ne déclare suivent dans la même liste.
 
 ```php
 use ArnaudMoncondhuy\Synapse\{Task, TaskList, Trigger, Turns};
@@ -2175,13 +2192,14 @@ $origins->mark($moment->name);
 La recherche par le sens nomme elle-même son empreinte, `GatewayMemoryEmbeddings::SEARCH_ORIGIN`,
 sous ce qui l'a demandée.
 
-L'onglet « Carte » rapproche chaque appel d'un déclencheur de sa tâche : un événement du même nom et
+La vue « Carte » de l'onglet « Tâches » rapproche chaque appel d'un déclencheur de sa tâche : un événement du même nom et
 du même cas (`Trigger::event(WakeUp::class, 'quand tu changes de lieu', case: 'place_change')`), puis
 un événement du même nom qui ne précise pas de cas, puis l'horloge dont la commande a lancé l'appel,
 ou a envoyé le message qui l'a lancé. Il dessine les liens que le code déclare, en trait plein
 quand ils ont servi et en pointillé sinon, et en rouge ceux qui ont servi sans être déclarés ; il
 liste ces écarts (un usage qu'aucune tâche ne déclare, une origine qu'aucun déclencheur de la tâche
-ne nomme, un appel parti sans origine), et donne une fiche à chaque déclencheur et à chaque tâche :
+ne nomme, un appel parti sans origine), et donne une fiche à chaque déclencheur ; celle de chaque
+tâche est dans la liste de l'onglet, où la carte renvoie :
 ses passages (une réponse ou un réveil de plusieurs appels compte une fois), ses appels, sa dépense,
 ses modèles, les outils demandés et ceux offerts sans jamais servir. Les appels d'avant la 0.36,
 sans origine, se rangent à part et ne sont pas des écarts.
@@ -2248,9 +2266,9 @@ discussion, ce qu'un outil a rendu, les réponses d'avant et les fichiers joints
 commencent par `Brief::OWN` et se lisent sans ce début. Les morceaux s'oublient au passage suivant
 (une page, une commande, un message).
 
-Dans l'onglet « Carte », la fiche de chaque tâche dit ce qu'elle lit en moyenne par appel, du plus
-gros morceau au plus petit, avec la part non décrite ; « Qui lit quoi » liste chaque morceau avec
-les tâches qui le lisent. Deux écarts s'y ajoutent : une tâche dont plus d'un dixième de ce qu'elle
+Dans l'onglet « Tâches », la fiche de chaque tâche dit ce qu'elle lit en moyenne par appel, du plus
+gros morceau au plus petit, avec la part non décrite ; sur la carte, « Qui lit quoi » liste chaque
+morceau avec les tâches qui le lisent. Deux écarts s'y ajoutent : une tâche dont plus d'un dixième de ce qu'elle
 donne à lire n'est pas nommé (`MapScreen::UNDESCRIBED_SHARE`), et un appel qui ne garde rien de ce
 qu'il a lu, après le premier qui l'a fait.
 
@@ -2274,8 +2292,8 @@ ce qu'elle enchaîne. Ce qu'une tâche écrit n'est pas comparé au journal, qui
 sont les mots du code.
 
 La frise montre, pour chaque tâche qui a servi, ses appels sur la période, en cases d'une heure
-sur 24 heures, de trois heures sur 3 jours et de six heures sur 7 jours ; la période commence au
-début d'une case, à l'heure du fuseau. Une case survolée dit son heure, ses appels et leur coût.
+sur 24 heures, de trois heures sur 3 jours et de six heures sur 7 jours. Les jours se comptent
+entiers, celui d'aujourd'hui compris, à l'heure du fuseau. Une case survolée dit son heure, ses appels et leur coût.
 
 ### Ce que l'assistant programme
 
@@ -2728,18 +2746,24 @@ Un service de l'application qui implémente `ShownData` choisit ce que l'API mon
 
 ## Les pages de suivi
 
-Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en dix onglets :
+Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en sept onglets et deux
+groupes. Chaque information n'y a qu'une place.
 
-- **l'aperçu** : la dépense du jour face à sa limite, les appels du jour et ceux qui n'ont pas
-  abouti, puis, pour chaque tâche, le modèle qui la sert (son nom et sa version chez le
-  fournisseur, avec le nom des réglages quand il diffère), son effort de réflexion, la zone de ses
-  données, et ses appels et sa dépense sur sept jours ; ce que les réglages ont de faux, et ce que
-  l'assistant n'a pas pu faire ;
-- **les appels** : le journal, filtré par tâche, par modèle, par résultat, par personne ou par jour —
-  les appels d'empreintes compris, chacun avec ses tokens envoyés et son coût ; un
-  appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; un appel qui sert
-  un étage de sa tâche le dit à côté d'elle ; chaque appel montre
-  ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe ;
+**Suivi**, ce que l'IA a fait et ce que cela coûte :
+
+- **l'aperçu** : ce qui demande d'agir — ce que les réglages ont de faux, les modèles mis de côté,
+  les tâches dont un appel sur cinq n'a pas abouti —, la dépense du jour face à sa limite, les appels
+  du jour et ceux qui n'ont pas abouti, la dépense sur sept jours, et ce que l'assistant n'a pas pu
+  faire ;
+- **les tâches** : une ligne par tâche, qui s'ouvre sur sa fiche — ce qui la lance et son prochain
+  passage, ses tours, son modèle (son nom et sa version chez le fournisseur, avec le nom des réglages
+  quand il diffère ; chaque étage, pour une tâche qui en a), son effort de réflexion, la zone de ses
+  données, ce qu'elle a fait et coûté sur 24 heures, 3 jours ou 7 jours, ce qu'elle lit, écrit et
+  enchaîne, et ses outils. Les tâches que l'application déclare viennent d'abord, puis ses usages
+  qu'aucune ne déclare ; ensuite, ce que l'assistant a programmé, qu'un bouton arrête (voir « Les
+  tâches »). La même durée se lit en **carte** : ce qui lance chaque tâche, dessiné d'après les
+  déclarations et d'après le journal, avec les passages, les appels et la dépense de chaque lien, et
+  les écarts entre le code et ce qui a servi (voir « La carte ») ;
 - **les dépenses** : sur 24 heures, 7, 30 ou 90 jours, un mois ou deux dates (366 jours au plus),
   filtrées par modèle, par tâche ou par personne ; la dépense, le coût moyen d'un appel (avec la part
   des tokens envoyés que le cache du fournisseur a resservie, à prix réduit), son rythme
@@ -2748,41 +2772,51 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en dix o
   l'application, de chaque tâche et des personnes qui dépensent le plus — une répartition d'une seule
   ligne se dit en une phrase — et les raisons des appels qui n'ont pas abouti. Deux dates illisibles ou à
   l'envers ne passent pas en silence : la page dit quelle période elle montre à la place ;
-- **les outils** : chaque outil de l'assistant tel que le modèle le lit — sa description, ses paramètres,
-  l'autorisation qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
-  (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
-- **les préréglages** : les modèles qui échouent et ceux mis de côté, avec « Réessayer
+- **les appels** : le journal, filtré par tâche, par modèle, par résultat, par personne ou par jour —
+  les appels d'empreintes compris, chacun avec ses tokens envoyés et son coût ; un
+  appel qui n'a pas abouti dit pourquoi en clair, avec le code que le journal garde ; un appel qui sert
+  un étage de sa tâche le dit à côté d'elle ; chaque appel montre
+  ce qu'il a consommé et coûté, les autres appels de la même réponse, et sa trace quand elle existe.
+  Il se lit aussi réponse par réponse, et une troisième vue liste les outils échangés avec les
+  services reliés, dès qu'il y en a.
+
+**Réglages**, ce qui se change :
+
+- **les modèles** : les modèles qui échouent et ceux mis de côté, avec « Réessayer
   maintenant », puis qui fait quoi — le modèle, son modèle de secours (et ce qu'il sait de moins)
   et l'effort de réflexion de chaque préréglage de texte (rapide, courant, puissant, puis ceux de
   l'application), de l'image, de la voix et des empreintes
-  (sans effort de réflexion, qu'un modèle d'empreintes n'a pas), puis, à part, de
+  (sans effort de réflexion, qu'un modèle d'empreintes n'a pas), puis, à part et replié tant
+  qu'aucune n'en a, de
   chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
   ses choix ne laissent prendre qu'un modèle qui sait les remplir ; une tâche à étages a, sous sa
   ligne, une ligne par étage, qui dit ce que l'application prévoit pour lui et laisse lui choisir
   un autre préréglage, un autre modèle ou une autre réflexion ; une tâche de texte peut prendre un
   préréglage de l'application. Une tâche ne se voit proposer que des
   modèles de sa sorte : une tâche de voix des modèles de voix, une tâche qui nomme un modèle
-  d'empreintes des modèles d'empreintes, et un niveau de texte jamais ni l'un ni l'autre ; le
-  niveau « empreintes » et ses tâches ne proposent que les modèles d'empreintes du catalogue, pas
+  d'empreintes des modèles d'empreintes, et un préréglage de texte jamais ni l'un ni l'autre ; le
+  préréglage « empreintes » et ses tâches ne proposent que les modèles d'empreintes du catalogue, pas
   même un modèle qu'il ne connaît pas ; un
-  modèle déjà choisi reste toujours dans sa liste, pour qu'enregistrer la page ne l'efface jamais ;
-- **les tâches** : ce qui lance chaque tâche que l'application déclare, son prochain passage, ses
-  tours, son modèle (chaque étage, pour une tâche qui en a) et sa semaine, puis ce que l'assistant a programmé, qu'un bouton arrête
-  (voir « Les tâches ») ; une application qui ne déclare rien y lit qu'elle ne le fait pas encore ;
-- **la carte** : ce qui lance chaque tâche, dessiné d'après les déclarations et d'après le journal,
-  sur 24 heures, 3 jours ou 7 jours, avec les passages, les appels et la dépense de chaque lien, et
-  les écarts entre le code et ce qui a servi (voir « La carte ») ;
-- **le catalogue** : la liste de tous les modèles des fournisseurs branchés, qu'ils soient activés ou
+  modèle déjà choisi reste toujours dans sa liste, pour qu'enregistrer la page ne l'efface jamais.
+  Une seconde vue est **le catalogue** : la liste de tous les modèles des fournisseurs branchés,
+  qu'ils soient activés ou
   non, avec leur type (texte, image, voix, empreintes), ce qu'ils savent faire en icônes, leur fenêtre de
   lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,
   type, état, et des pastilles cliquables par compétence) et on la trie par colonne (nom, fournisseur,
   type, fenêtre de lecture, prix, état) ; un interrupteur active ou désactive chaque modèle, et
-  refuse de retirer un modèle que les réglages choisissent encore. Le document entier, en JSON,
-  reste là pour un modèle absent de la liste, avec les versions, où l'on revient à une version
-  passée, et l'essai des modèles utilisés, qui se paie et demande donc confirmation ;
+  refuse de retirer un modèle que les réglages choisissent encore. L'essai des modèles utilisés s'y
+  lance ; il se paie, et demande donc confirmation ;
+- **les outils et les options** : pour chaque option, désactivée, toujours activée ou au choix de
+  chacun ; puis une ligne par outil de l'assistant, avec son effet, où il est proposé et son réglage.
+  « Détail » le montre tel que le modèle le lit — sa description, ses paramètres, l'autorisation qu'il
+  demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
+  (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
 - **les limites** : les limites de dépense (par jour, par réponse) et les limites d'utilisation
-  (demandes par personne et par heure, appels d'un outil externe par minute) ;
-- **les options** : pour chaque option, désactivée, toujours activée ou au choix de chacun.
+  (demandes par personne et par heure, appels d'un outil externe par minute).
+
+Le document entier des réglages, en JSON, reste là pour un modèle absent de la liste, avec les
+versions, où l'on revient à une version passée. L'un et l'autre s'ouvrent depuis chaque onglet de
+réglages, et y ramènent.
 
 Les montants se lisent partout de la même façon : deux décimales à partir d'une unité, et sous
 l'unité assez de décimales pour garder deux chiffres parlants — « 0,25 USD », « 0,0021 USD ».
@@ -2835,7 +2869,7 @@ Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body
 posent leur titre, leur petite feuille de style et leur contenu.
 
 **Les outils réservés au serveur MCP.** Une application qui sert à son serveur MCP une boîte
-d'outils à part la montre dans l'onglet « Outils » en l'étiquetant ; ses outils y sont marqués
+d'outils à part la montre dans l'onglet « Outils et options » en l'étiquetant ; ses outils y sont marqués
 « réservé aux services reliés », et rien n'est offert de plus à l'assistant. Un outil que
 l'assistant a déjà sous le même nom n'y paraît qu'une fois.
 

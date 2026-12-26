@@ -73,7 +73,7 @@
                     <div class="app-field">
                         <label class="app-field-label" for="synapse-spending-purpose">Tâche</label>
                         <select id="synapse-spending-purpose" name="usage">
-                            <option value="">Tous</option>
+                            <option value="">Toutes</option>
                             {% for value in purposes %}<option value="{{ value }}"{% if value == filter.usage %} selected{% endif %}>{{ value|synapse_purpose }}</option>{% endfor %}
                         </select>
                     </div>
@@ -174,12 +174,12 @@
     </section>
 
     {% if not quiet %}
-        <div class="app-grid" data-cols="2">
+        <div class="synapse-breakdowns">
             {% for breakdown in breakdowns|filter(breakdown => breakdown.rows|length > 1) %}
                 <section class="app-card">
                     <h2 class="app-card-title">{{ breakdown.title }}</h2>
                     <div class="app-table-wrap">
-                        <table class="app-table" data-stack>
+                        <table class="app-table synapse-compact" data-stack>
                             <thead><tr><th scope="col">Nom</th><th scope="col"><span class="app-sr-only">Part de la dépense</span></th><th scope="col" data-numeric>Appels</th><th scope="col" data-numeric>Dépense</th></tr></thead>
                             <tbody>
                                 {% for row in breakdown.rows %}
@@ -189,7 +189,7 @@
                                     <tr>
                                         <td data-slot="title">{% if narrowed is not empty %}<a href="{{ path('synapse_admin_spending', kept|merge(narrowed)) }}">{{ name }}</a>{% else %}{{ name }}{% endif %}{% if technical %} <code class="app-muted">{{ row.key }}</code>{% endif %}</td>
                                         <td class="synapse-share" data-slot="detail"><div class="app-progress" style="--app-progress: {{ row.percent }}%" role="presentation"></div></td>
-                                        <td class="synapse-nowrap" data-numeric>{{ row.calls }} {{ row.calls > 1 ? 'appels' : 'appel' }}{% if row.failed %}, {{ row.failed }} n'ont pas abouti{% endif %}</td>
+                                        <td class="synapse-nowrap" data-numeric>{{ row.calls }} {{ row.calls > 1 ? 'appels' : 'appel' }}{% if row.failed %}<br><span class="app-muted">{{ row.failed > 1 ? row.failed ~ ' n\'ont pas abouti' : '1 n\'a pas abouti' }}</span>{% endif %}</td>
                                         <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ row.spent }}</td>
                                     </tr>
                                 {% endfor %}

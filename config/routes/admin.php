@@ -36,7 +36,8 @@ return static function (RoutingConfigurator $routes): void {
         ->methods(['GET']);
 
     $routes->add('synapse_admin_tools', '/outils')
-        ->controller([AdminController::class, 'tools'])
+        ->controller([AdminController::class, 'settings'])
+        ->defaults(['section' => 'features'])
         ->methods(['GET']);
 
     $routes->add('synapse_admin_settings', '/reglages')

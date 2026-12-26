@@ -1,0 +1,12 @@
+{#
+    Les façons de lire un même onglet, chacune à son adresse : la liste ou la carte des tâches, le
+    choix des modèles ou leur catalogue.
+
+    Attendus :
+      label    ce que ces vues montrent, pour les lecteurs d'écran
+      views    les vues, dans l'ordre : nom → [adresse, mots]
+      current  le nom de celle qui est à l'écran
+#}
+<nav class="app-segmented synapse-views" aria-label="{{ label }}">
+    {% for name, view in views %}<a href="{{ view[0] }}"{% if name == current %} aria-current="true"{% endif %}><span>{{ view[1] }}</span></a>{% endfor %}
+</nav>

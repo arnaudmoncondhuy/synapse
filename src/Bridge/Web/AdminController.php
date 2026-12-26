@@ -26,8 +26,9 @@ use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Twig\Environment;
 
 /**
- * Les pages de suivi de l'IA : la vue d'ensemble, le journal des appels, les dépenses, et les
- * réglages qui se modifient à l'écran.
+ * Les pages de l'IA, en deux groupes. Le suivi dit ce qu'elle a fait et ce que cela coûte : la vue
+ * d'ensemble, les tâches (en liste ou en carte), les dépenses, le journal des appels. Les réglages
+ * disent ce qui se change : les modèles, les outils et les options, les limites.
  *
  * Chaque page demande le droit que l'application a nommé ; sans droit nommé, elle laisse à
  * l'application le soin de garder l'adresse. Tout ce qui écrit demande en plus le jeton que les
@@ -39,10 +40,13 @@ final readonly class AdminController
 
     /** Les trois pages de réglages : pour chacune, sa route et son onglet. */
     private const array SECTIONS = [
-        'models' => ['synapse_admin_settings', 'settings'],
+        'models' => ['synapse_admin_settings', 'models'],
         'limits' => ['synapse_admin_limits', 'limits'],
-        'features' => ['synapse_admin_features', 'features'],
+        'features' => ['synapse_admin_features', 'tools'],
     ];
+
+    /** La vue des appels qui montre ceux qui passent par MCP. */
+    private const string MCP_VIEW = 'mcp';
 
     public const string EXPIRED = 'La page a expiré. Rechargez-la, puis recommencez.';
 
@@ -100,12 +104,20 @@ final readonly class AdminController
         $run = $text($request->query->getString('reponse'));
         $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), $run, $model, $account);
 
-        $byRun = 'reponses' === $request->query->getString('vue');
+        $view = $request->query->getString('vue');
+        $mcpCalls = $this->screen->mcpCalls();
+
+        if (self::MCP_VIEW === $view) {
+            return $this->render('mcp_calls', 'calls', ['calls' => $mcpCalls]);
+        }
+
+        $byRun = 'reponses' === $view;
         $page = $request->query->getInt('page', 1);
         $listed = $this->screen->calls($query, $byRun ? 1 : $page);
 
         return $this->render('calls', 'calls', ($byRun ? $this->screen->runs($query, $page) + $listed : $listed) + [
             'by_run' => $byRun,
+            'mcp' => [] !== $mcpCalls,
             'erased' => $request->query->has('effacees') ? $request->query->getInt('effacees') : null,
             'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? '', 'vue' => $byRun ? 'reponses' : ''],
         ]);
@@ -179,13 +191,6 @@ final readonly class AdminController
         ]);
     }
 
-    public function tools(): Response
-    {
-        $this->guard();
-
-        return $this->render('tools', 'tools', ['tools' => $this->screen->tools(), 'mcp_calls' => $this->screen->mcpCalls(), 'placements' => $this->screen->placements()]);
-    }
-
     /**
      * La carte : ce qui lance chaque tâche, d'après le code et d'après le journal.
      */
@@ -197,17 +202,22 @@ final readonly class AdminController
             throw new NotFoundHttpException();
         }
 
-        return $this->render('map', 'map', $this->map->view($request->query->getString('periode', MapScreen::DEFAULT_PERIOD)));
+        return $this->render('map', 'tasks', $this->map->view($request->query->getString('periode', MapScreen::DEFAULT_PERIOD)));
     }
 
     /**
-     * Les tâches : celles que l'application déclare, et celles que l'assistant a posées.
+     * La liste des tâches : celles que l'application déclare, les usages qu'aucune ne déclare, et ce
+     * que l'assistant fera plus tard.
      */
     public function tasks(Request $request): Response
     {
         $this->guard();
 
-        return $this->render('tasks', 'tasks', ($this->tasks?->view() ?? ['declared' => [], 'undeclared' => [], 'faults' => [], 'posed' => [], 'offered' => false, 'timezone' => date_default_timezone_get(), 'ability_labels' => [], 'ability_icons' => []]) + [
+        if (null === $this->tasks) {
+            throw new NotFoundHttpException();
+        }
+
+        return $this->render('tasks', 'tasks', $this->tasks->view($request->query->getString('periode', MapScreen::DEFAULT_PERIOD)) + [
             'stopped' => $request->query->has('arretee'),
         ]);
     }
@@ -265,7 +275,7 @@ final readonly class AdminController
     {
         $this->guard();
 
-        return $this->render('catalog', 'catalog', $this->screen->catalogView(self::catalogFilters($request->query->all())));
+        return $this->render('catalog', 'models', $this->screen->catalogView(self::catalogFilters($request->query->all())));
     }
 
     public function catalogToggle(Request $request): Response
@@ -283,10 +293,10 @@ final readonly class AdminController
         }
 
         if ([] !== $usedBy) {
-            return $this->render('catalog', 'catalog', $this->screen->catalogView($filters) + ['refused' => ['model' => $id, 'by' => $usedBy]], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->render('catalog', 'models', $this->screen->catalogView($filters) + ['refused' => ['model' => $id, 'by' => $usedBy]], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return $this->save($document, null, 'catalog', fn (array $faults): array => $this->screen->catalogView($filters) + ['rejected' => $faults], 'catalog', 'synapse_admin_catalog', $filters);
+        return $this->save($document, null, 'catalog', fn (array $faults): array => $this->screen->catalogView($filters) + ['rejected' => $faults], 'models', 'synapse_admin_catalog', $filters);
     }
 
     /**
@@ -299,7 +309,7 @@ final readonly class AdminController
     private function toggleAnswer(array $document, array $usedBy, string $id): JsonResponse
     {
         if ([] !== $usedBy) {
-            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Préréglages ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Modèles ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         try {
@@ -349,45 +359,52 @@ final readonly class AdminController
     public function document(Request $request): Response
     {
         $this->guard();
+        $from = self::from($request);
+        [$route, $tab] = self::SECTIONS[$from];
+
         if (!$request->isMethod('POST')) {
             $current = $this->screen->currentDocument();
 
-            return $this->render('document', 'settings', ['json' => null === $current ? "{\n}" : AdminScreen::json($current), 'note' => '']);
+            return $this->render('document', $tab, ['json' => null === $current ? "{\n}" : AdminScreen::json($current), 'note' => '', 'from' => $from, 'back' => $route]);
         }
 
         $this->checkToken($request);
         $json = $request->request->getString('document');
         $note = self::note($request->request->all());
-        $again = static fn (array $faults): array => ['json' => $json, 'note' => $note ?? '', 'rejected' => $faults];
+        $again = static fn (array $faults): array => ['json' => $json, 'note' => $note ?? '', 'rejected' => $faults, 'from' => $from, 'back' => $route];
 
         try {
             $document = json_decode($json, true, 64, \JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            return $this->render('document', 'settings', $again([self::NOT_JSON]), Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->render('document', $tab, $again([self::NOT_JSON]), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         if (!\is_array($document) || array_is_list($document) && [] !== $document) {
-            return $this->render('document', 'settings', $again([self::NOT_OBJECT]), Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->render('document', $tab, $again([self::NOT_OBJECT]), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         /* @var array<string, mixed> $document */
-        return $this->save($document, $note, 'document', $again);
+        return $this->save($document, $note, 'document', $again, $tab, $route);
     }
 
-    public function versions(): Response
+    public function versions(Request $request): Response
     {
         $this->guard();
+        $from = self::from($request);
 
-        return $this->render('versions', 'settings', ['versions' => $this->screen->versions()]);
+        return $this->render('versions', self::SECTIONS[$from][1], ['versions' => $this->screen->versions(), 'from' => $from, 'back' => self::SECTIONS[$from][0]]);
     }
 
     public function version(Request $request, string $id): Response
     {
         $this->guard();
         $version = $this->screen->version($id) ?? throw new NotFoundHttpException();
+        $from = self::from($request);
+        [$route, $tab] = self::SECTIONS[$from];
 
         if (!$request->isMethod('POST')) {
-            return $this->render('version', 'settings', [
+            return $this->render('version', $tab, [
+                'from' => $from,
                 'version' => AdminScreen::versionRow($version, $this->screen->isCurrent($version) ? $version : null),
                 'json' => AdminScreen::json($version->document),
                 'changes' => AdminScreen::changes($this->screen->currentDocument() ?? [], $version->document),
@@ -399,11 +416,23 @@ final readonly class AdminController
         $changes = AdminScreen::changes($this->screen->currentDocument() ?? [], $version->document);
 
         return $this->save($version->document, $note, 'version', static fn (array $faults): array => [
+            'from' => $from,
             'version' => AdminScreen::versionRow($version, null),
             'json' => AdminScreen::json($version->document),
             'changes' => $changes,
             'rejected' => $faults,
-        ]);
+        ], $tab, $route);
+    }
+
+    /**
+     * La page de réglages d'où l'on ouvre les versions ou le document : son onglet reste marqué, et
+     * l'on y revient.
+     */
+    private static function from(Request $request): string
+    {
+        $from = $request->query->getString('depuis');
+
+        return \array_key_exists($from, self::SECTIONS) ? $from : 'models';
     }
 
     /**
@@ -428,7 +457,7 @@ final readonly class AdminController
             $results[] = ['model' => $model, 'reason' => $reason, 'duration' => number_format((hrtime(true) - $started) / 1e9, 1, ',', ' ').' s'];
         }
 
-        return $this->render('catalog', 'catalog', $this->screen->catalogView([]) + ['probes' => $results]);
+        return $this->render('catalog', 'models', $this->screen->catalogView([]) + ['probes' => $results]);
     }
 
     private function guard(): void
@@ -458,7 +487,7 @@ final readonly class AdminController
      * @param \Closure(list<string>): array<string, mixed> $again    ce que la page remontre quand les réglages sont refusés
      * @param array<string, string|list<string>>           $query    ce que l'adresse de retour garde de la demande
      */
-    private function save(array $document, ?string $note, string $page, \Closure $again, string $tab = 'settings', string $route = 'synapse_admin_settings', array $query = []): Response
+    private function save(array $document, ?string $note, string $page, \Closure $again, string $tab, string $route, array $query = []): Response
     {
         try {
             $this->editor->save($document, $this->author(), $note);

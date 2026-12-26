@@ -1,6 +1,6 @@
 {% extends '@Synapse/admin/_frame.html.twig' %}
 
-{% block synapse_intro %}<p class="app-muted">Ce que l'IA a fait aujourd'hui et ces sept derniers jours, et ce qui demande d'agir.</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">Ce qui demande d'agir, et ce que l'IA a coûté aujourd'hui et ces sept derniers jours. Le détail, tâche par tâche, est dans l'onglet « Tâches ».</p>{% endblock %}
 
 {% block synapse_admin %}
     {{ include('@Synapse/admin/_faults.html.twig', {faults: faults, warnings: warnings}, with_context = false) }}
@@ -45,46 +45,6 @@
             <p class="app-stat-hint"><a href="{{ path('synapse_admin_spending', {periode: '7'}) }}">jour par jour</a></p>
         </div>
     </div>
-
-    <section class="app-card">
-        <div>
-            <h2 class="app-card-title">Les tâches</h2>
-            <p class="app-card-meta">Le modèle qui sert chaque tâche, avant tout modèle de secours, et ce qu'elle a coûté ces sept jours.</p>
-        </div>
-        <div class="app-table-wrap">
-            <table class="app-table" data-stack>
-                <thead>
-                    <tr>
-                        <th scope="col">Tâche</th>
-                        <th scope="col">Modèle</th>
-                        <th scope="col" data-numeric>Appels</th>
-                        <th scope="col" data-numeric>Dépense</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for purpose in purposes %}
-                        <tr>
-                            <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: purpose.value}) }}">{{ purpose.value|synapse_purpose }}</a>{% if purpose.value is synapse_labelled_purpose %} <code class="app-muted">{{ purpose.value }}</code>{% endif %}</td>
-                            <td data-slot="detail">
-                                {% if purpose.model %}{{ purpose.model_id }}{% if purpose.model != purpose.model_id %} <span class="app-muted">(« {{ purpose.model }} » dans les réglages)</span>{% endif %}{% if purpose.region %} <span class="app-muted">· {{ purpose.region == 'global' ? 'monde entier' : purpose.region }}</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
-                                <br><span class="app-muted">{{ purpose.role }} · effort de réflexion : {{ purpose.thinking ?? 'au choix du modèle' }}{% if purpose.zone %} · {{ purpose.zone == 'Europe' ? 'données gardées en Europe' : 'données traitées n\'importe où dans le monde' }}{% endif %}</span>
-                            </td>
-                            <td class="synapse-nowrap" data-numeric>{{ purpose.calls }} {{ purpose.calls > 1 ? 'appels' : 'appel' }}{% if purpose.failed %}, <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">{{ purpose.failed }} n'ont pas abouti</a>{% endif %}{% if purpose.failing %} <span class="app-badge" data-tone="danger">en panne</span>{% endif %}</td>
-                            <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ purpose.spent }}</td>
-                        </tr>
-                    {% endfor %}
-                    {% for other in others %}
-                        <tr>
-                            <td data-slot="title"><a href="{{ path('synapse_admin_calls', {usage: other.value}) }}">{{ other.value|replace({'.': ' · '}) }}</a></td>
-                            <td data-slot="detail"><span class="app-muted">une tâche que l'application ne déclare plus</span></td>
-                            <td class="synapse-nowrap" data-numeric>{{ other.calls }} {{ other.calls > 1 ? 'appels' : 'appel' }}</td>
-                            <td class="synapse-nowrap" data-slot="aside" data-numeric>{{ other.spent }}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </section>
 
     <section class="app-card">
         <div>

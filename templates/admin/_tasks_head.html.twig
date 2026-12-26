@@ -1,0 +1,35 @@
+{#
+    Le haut de l'onglet « Tâches », le même pour sa liste et pour sa carte : la vue, la durée, et ce
+    que les déclarations ont de faux.
+
+    Attendus :
+      view             list ou map
+      period, periods  la durée montrée et celles qu'on peut choisir (nom dans l'adresse → mots)
+      since            le début de la durée
+      cut, read        vrai quand le journal a plus d'appels qu'il n'en est relu (read)
+      faults           ce que les déclarations ont de faux
+#}
+<div class="synapse-toolbar">
+    {{ include('@Synapse/admin/_views.html.twig', {label: 'Façon de lire les tâches', views: {list: [path('synapse_admin_tasks', {periode: period}), 'Liste'], map: [path('synapse_admin_map', {periode: period}), 'Carte']}, current: view}, with_context = false) }}
+    <form method="get" action="{{ path(view == 'map' ? 'synapse_admin_map' : 'synapse_admin_tasks') }}" data-controller="autosubmit">
+        <div class="app-segmented" role="radiogroup" aria-label="Durée">
+            {% for value, label in periods %}
+                <label>
+                    <input type="radio" name="periode" value="{{ value }}"{% if value == period %} checked{% endif %} data-action="change->autosubmit#submit">
+                    <span>{{ label }}</span>
+                </label>
+            {% endfor %}
+        </div>
+        <noscript><button class="app-btn" data-variant="subtle" type="submit">Voir</button></noscript>
+    </form>
+    <span class="app-muted">depuis {{ since }}</span>
+</div>
+
+{% if faults is not empty %}
+    <div class="app-alert" data-tone="danger" role="alert">
+        <p><strong>Les déclarations des tâches ont des fautes :</strong></p>
+        <ul>{% for fault in faults %}<li>{{ fault }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+
+{% if cut %}<p class="app-alert" data-tone="warning" role="status">Le journal compte plus de {{ read }} appels sur cette durée : seuls les {{ read }} plus récents sont comptés ici.</p>{% endif %}

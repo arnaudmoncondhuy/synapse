@@ -1,13 +1,29 @@
 import { Controller } from '@hotwired/stimulus';
 
 /*
- * La carte des pages de suivi : un nœud survolé éclaire ses traits et grise les autres ; un nœud
- * cliqué, ou un lien vers une fiche, ouvre la fiche et la fait venir à l'écran.
+ * Les tâches des pages de suivi, en liste et en carte. Sur la carte, un nœud survolé éclaire ses
+ * traits et grise les autres ; un lien vers une fiche de la même page l'ouvre et la fait venir à
+ * l'écran. Une page qui s'ouvre à l'adresse d'une fiche l'ouvre aussi : la carte renvoie ainsi à la
+ * fiche d'une tâche, qui est dans la liste.
  *
  * Sans script, chaque nœud reste un lien vers sa fiche : la page y saute, fiche fermée.
  */
 export default class extends Controller {
     static targets = ['drawing'];
+
+    connect() {
+        this.openAddressed();
+    }
+
+    openAddressed() {
+        const id = decodeURIComponent(window.location.hash.slice(1));
+        const card = id ? document.getElementById(id) : null;
+
+        if (card instanceof HTMLDetailsElement && this.element.contains(card)) {
+            card.open = true;
+            card.scrollIntoView({ block: 'start' });
+        }
+    }
 
     pick(event) {
         const id = (event.currentTarget.getAttribute('href') || '').replace(/^#/, '');
