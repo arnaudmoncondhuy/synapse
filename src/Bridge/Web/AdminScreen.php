@@ -160,7 +160,9 @@ final readonly class AdminScreen
         foreach (DailyReport::byDay($this->log->tally($week)) as $rows) {
             foreach ($rows as $row) {
                 $known = $failing[$row['purpose']] ?? ['value' => $row['purpose'], 'calls' => 0, 'failed' => 0];
-                $failing[$row['purpose']] = ['value' => $row['purpose'], 'calls' => $known['calls'] + $row['calls'], 'failed' => $known['failed'] + $row['failed']];
+                // Un essai redemandé après l'attente d'un quota n'est pas une demande qui échoue.
+                $retried = $row['reasons'][QuotaRetry::RETRIED] ?? 0;
+                $failing[$row['purpose']] = ['value' => $row['purpose'], 'calls' => $known['calls'] + $row['calls'] - $retried, 'failed' => $known['failed'] + $row['failed'] - $retried];
             }
         }
 

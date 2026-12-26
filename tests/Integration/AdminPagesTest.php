@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\ScheduledTask;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
@@ -178,6 +179,21 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/taches');
         self::assertSame('3 échecs', trim($this->browser->getCrawler()->filter('[data-task="chat"] > summary [data-slot="failed"]')->text()));
         self::assertSame('1 échec', trim($this->browser->getCrawler()->filter('[data-task="sorting"] > summary [data-slot="failed"]')->text()));
+    }
+
+    public function testATaskWhoseCallsWereServedAfterWaitingForAQuotaIsNotSaidToBeDown(): void
+    {
+        $this->boot();
+
+        foreach (range(1, 3) as $demand) {
+            $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: QuotaRetry::RETRIED);
+            $this->record('chat', 'scripted-light', Outcome::Answered, 1_000);
+        }
+
+        $this->browser->request('GET', '/ia/');
+
+        self::assertSame(200, $this->statusCode());
+        self::assertStringNotContainsString('ne marche plus', $this->content());
     }
 
     public function testGoingBackToAVersionShowsWhatWouldChangeAndAsksForConfirmationFirst(): void

@@ -978,8 +978,10 @@ La discussion s'ouvre à `/assistant/`.
    `purposes.<usage>.quota_retry` (voir « Les préréglages »). Éteint au départ : sans lui, rien ne
    change. Une application qui bouclait elle-même sur ce refus peut retirer sa boucle et écrire ce
    réglage. Avec lui, l'erreur d'un essai qu'un autre a suivi s'écrit `rate_limited_retried` au
-   journal (`QuotaRetry::RETRIED`) ; `rate_limited` reste celle du dernier. L'enregistrement de l'onglet « Modèles » garde aussi les réglages d'une tâche qui ne
-   portait que `searches`, `quick` ou `quick_tools`, qu'il effaçait.
+   journal (`QuotaRetry::RETRIED`) ; `rate_limited` reste celle du dernier.
+
+   L'enregistrement de l'onglet « Modèles » garde les réglages d'une tâche qui ne portait que
+   `searches`, `quick` ou `quick_tools`, qu'il effaçait.
 
    Les encadrés des pages de suivi se lisent de haut en bas, le titre au-dessus de la liste.
    `synapse:doctor` échoue quand `synapse.admin.layout` nomme un gabarit absent alors que les pages
