@@ -80,6 +80,7 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Testing\ScriptedMemoryEmbeddings;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\ApplicationToolFactory;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\DrawingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeServiceClient;
@@ -88,9 +89,11 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\IntPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlainSeal;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlannedReminders;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\AssignRepairTool;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
@@ -480,6 +483,35 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('l\'usage « inconnu », que l\'application ne déclare pas', $display);
         self::assertStringContainsString('le préréglage « absent », que les réglages ne déclarent pas', $display);
         self::assertStringContainsString('l\'outil « action_inconnue », que l\'application ne propose pas', $display);
+    }
+
+    public function testAToolWhoseChoicesComeFromAServiceIsDescribedByTheToolFactoryOfTheApplication(): void
+    {
+        $this->boot(new SynapseTestKernel(services: ['ai.tool_factory' => ApplicationToolFactory::class, AssignRepairTool::class => AssignRepairTool::class]));
+        $tools = array_column(array_map(static fn (Tool $tool): array => ['name' => $tool->getName(), 'schema' => $tool->getParameters()], $this->service('test.toolbox', ToolboxInterface::class)->getTools()), 'schema', 'name');
+
+        self::assertSame(['soudure', 'horlogerie'], $tools['assign_repair']['properties']['skill']['enum'] ?? null);
+        self::assertArrayHasKey('look_up', $tools);
+
+        $file = sys_get_temp_dir().'/synapse-test/declaration.json';
+        file_put_contents($file, json_encode(['purposes' => ['sorting' => [], 'chat' => [], 'research' => []]] + SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
+        $check = $this->command('synapse:declaration:check');
+
+        self::assertSame(Command::SUCCESS, $check->execute(['file' => $file]), $check->getDisplay());
+    }
+
+    public function testWithoutAToolFactoryOfTheApplicationThePackageDescribesTheToolsItself(): void
+    {
+        $this->boot();
+
+        self::assertSame(['name'], array_keys($this->service('test.toolbox', ToolboxInterface::class)->getTools()[0]->getParameters()['properties'] ?? []));
+    }
+
+    public function testAnApplicationThatReplacesTheToolboxKeepsItsOwn(): void
+    {
+        $this->boot(new SynapseTestKernel(services: ['ai.tool_factory' => ApplicationToolFactory::class, 'synapse.toolbox' => OwnMcpToolbox::class]));
+
+        self::assertInstanceOf(OwnMcpToolbox::class, $this->service('test.toolbox', ToolboxInterface::class));
     }
 
     public function testTheDoctorTriesEveryModelForRealOnlyWhenAskedLive(): void

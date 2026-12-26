@@ -119,6 +119,7 @@ use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseToolsWithoutPermissionPas
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnknownPlatformPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnplacedToolsPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
+use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationToolFactoryPass;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
@@ -167,6 +168,7 @@ use Mcp\Capability\Registry\Loader\LoaderInterface;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Agent\Toolbox\ToolFactory\ReflectionToolFactory;
 use Symfony\AI\Platform\Event\ResultEvent;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
@@ -1073,6 +1075,7 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
+        $container->addCompilerPass(new UseApplicationToolFactoryPass());
         $container->addCompilerPass(new ListTablesInUsePass('synapse.wiring', Wiring::NEEDED, [
             self::WAKE_TAG => [Initiatives::class, ToolChoices::class],
             self::TWO_STAGE_WAKE_TAG => [Initiatives::class, ToolChoices::class, KeptWords::class],
@@ -1493,10 +1496,11 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set(RunScope::class);
 
+        $services->set(UseApplicationToolFactoryPass::FACTORY, ReflectionToolFactory::class);
         $services->set('synapse.toolbox', Toolbox::class)
-            ->args([tagged_iterator(self::TOOL_TAG)]);
+            ->args([tagged_iterator(self::TOOL_TAG), service(UseApplicationToolFactoryPass::FACTORY)]);
         $services->set('synapse.toolbox.local', Toolbox::class)
-            ->args([tagged_iterator(self::TOOL_TAG)]);
+            ->args([tagged_iterator(self::TOOL_TAG), service(UseApplicationToolFactoryPass::FACTORY)]);
 
         if ([] !== $servers) {
             if (!interface_exists(HttpClientInterface::class)) {

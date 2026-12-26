@@ -958,6 +958,14 @@ La discussion s'ouvre à `/assistant/`.
    avant de montrer un champ de recherche. Un gabarit de l'application qui remplace
    `threads/page.html.twig` reçoit `closed`, à respecter de même.
 
+   La 0.46 ne change aucune table.
+
+   Une application qui a `symfony/ai-bundle` voit ses outils décrits par sa fabrique
+   (`ai.tool_factory`) : un champ dont les choix viennent d'un service
+   (`#[Schema(provider: …)]`) marche sans rien brancher. Celle qui redéfinissait `synapse.toolbox` et
+   `synapse.toolbox.local` pour cela peut retirer ces deux définitions ; les garder ne casse rien.
+   Sans `symfony/ai-bundle`, rien ne change.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1324,8 +1332,10 @@ consommation ».
 Un outil de l'application est une classe marquée `#[AsTool]` de Symfony AI : le paquet la trouve
 seul. Il dit qui peut s'en servir — un droit, ou `#[ToolPermission(ToolPermission::ANYONE)]` s'il
 est ouvert à tous ; un outil qui ne dit rien empêche l'application de démarrer, tant qu'elle laisse
-au paquet le soin des droits. Il peut aussi dire qu'il change quelque chose ou qu'il clôt la
-réponse :
+au paquet le soin des droits. Ses champs se décrivent au modèle par la fabrique de l'application
+(`ai.tool_factory`, celle de `symfony/ai-bundle`) quand elle existe : un champ peut alors prendre ses
+choix d'un service, par `#[Schema(provider: …)]`. Il peut aussi dire qu'il change quelque chose ou
+qu'il clôt la réponse :
 
 ```php
 #[AsTool('delete_note', 'Supprime une note.')]
