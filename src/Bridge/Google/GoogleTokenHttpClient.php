@@ -137,7 +137,7 @@ final class GoogleTokenHttpClient implements HttpClientInterface
      * L'échec tel que la porte le lit, sans l'erreur d'origine : ses arguments peuvent porter la clé
      * privée.
      */
-    private static function readable(\Throwable $failure): \Throwable
+    private static function readable(#[\SensitiveParameter] \Throwable $failure): \Throwable
     {
         $answer = $failure instanceof BadResponseException ? $failure->getResponse() : null;
 
@@ -154,6 +154,7 @@ final class GoogleTokenHttpClient implements HttpClientInterface
         $status = $answer->getStatusCode();
 
         return match (true) {
+            $status < 400, 408 === $status => new TransportException(\sprintf('Google n\'a pas pu être joint pour délivrer un jeton (HTTP %d).', $status)),
             429 === $status => new RateLimitExceededException(),
             $status >= 500 => new ServerException($status, 'Google n\'a pas délivré de jeton.'),
             default => new AuthenticationException(\sprintf('Google refuse un jeton au compte de service (HTTP %d%s) : clé révoquée, compte supprimé ou droits retirés.', $status, self::codeOf($answer))),
@@ -161,7 +162,7 @@ final class GoogleTokenHttpClient implements HttpClientInterface
     }
 
     /** Le code d'erreur d'OAuth (« invalid_grant »), quand la réponse en porte un. */
-    private static function codeOf(PsrResponse $answer): string
+    private static function codeOf(#[\SensitiveParameter] PsrResponse $answer): string
     {
         $body = json_decode((string) $answer->getBody(), true);
         $code = \is_array($body) ? ($body['error'] ?? null) : null;

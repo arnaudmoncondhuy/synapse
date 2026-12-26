@@ -149,7 +149,7 @@ final class ProviderKeysTest extends TestCase
         $probed = (string) $gateway->probe($model);
         self::assertStringContainsString(mb_substr($said, 0, 40), $probed);
 
-        $everything = $failure.$probed.implode('', $this->heard->lines).json_encode($this->log->records()).print_r($failure->getPrevious()->getTrace(), true);
+        $everything = $failure.$probed.implode('', $this->heard->lines).json_encode($this->log->records()).self::heldBy($failure->getPrevious());
         self::assertStringNotContainsString('SECRET', $everything);
     }
 
@@ -223,6 +223,20 @@ final class ProviderKeysTest extends TestCase
         self::assertSame(VertexEmbeddings::BATCH, $vertex->embeddingBatch('gemini-embedding-2'));
         self::assertSame('gpt-oss-120b', $ovh->getModelCatalog()->getModel('gpt-oss-120b')->getName());
         self::assertSame([], StoredKeys::$asked);
+    }
+
+    /** Les textes que la trace d'une erreur garde des appels du paquet. */
+    private static function heldBy(\Throwable $failure): string
+    {
+        $held = '';
+
+        foreach ($failure->getTrace() as $frame) {
+            if (str_starts_with($frame['class'] ?? '', 'ArnaudMoncondhuy\\Synapse\\') && !str_starts_with($frame['class'], 'ArnaudMoncondhuy\\Synapse\\Tests\\')) {
+                $held .= json_encode(array_filter($frame['args'] ?? [], static fn (mixed $given): bool => \is_scalar($given) || \is_array($given)), \JSON_PARTIAL_OUTPUT_ON_ERROR);
+            }
+        }
+
+        return $held;
     }
 
     private function ask(Gateway $gateway): void

@@ -529,6 +529,11 @@ La discussion s'ouvre à `/assistant/`.
    (`MissingProviderKey` en est la précédente). `synapse:doctor` échoue quand un modèle choisi attend
    cette clé, et le signale seulement sinon.
 
+   Une clé qui manquait sert dès qu'elle est donnée. Une clé que le fournisseur a refusée compte, elle,
+   parmi les échecs du modèle : s'il a été mis de côté (`set_aside`), son secours répond à sa place
+   et la clé corrigée ne sert qu'à la fin du délai, ou tout de suite par « Réessayer maintenant » sur
+   l'écran des modèles.
+
    Une application qui appelait déjà Vertex par Symfony AI n'a plus à déclarer ses modèles sous
    `ai.platform.vertexai.model_catalog`, ni sa région dans `ai.platform.vertexai.location` : un
    modèle Gemini se nomme dans les réglages, et sa région aussi. Son bloc `ai.agent` disparaît :

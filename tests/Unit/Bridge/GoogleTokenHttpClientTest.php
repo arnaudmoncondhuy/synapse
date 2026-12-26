@@ -160,6 +160,8 @@ final class GoogleTokenHttpClientTest extends TestCase
         yield '401' => [$says(401), ProviderFailure::Denied, AuthenticationException::class];
         yield '403' => [$says(403, 'pas du JSON'), ProviderFailure::Denied, AuthenticationException::class];
         yield 'trop de demandes' => [$says(429), ProviderFailure::RateLimited, RateLimitExceededException::class];
+        yield 'demande restée sans réponse' => [$says(408), ProviderFailure::Unreachable, TransportException::class];
+        yield 'renvoi ailleurs, par un portail ou un proxy' => [$says(302), ProviderFailure::Unreachable, TransportException::class];
         yield 'panne' => [$says(503), ProviderFailure::Unavailable, ServerException::class];
         yield 'réponse illisible' => [$says(200, '<html>'), ProviderFailure::Unavailable, ServerException::class];
         yield 'réponse sans jeton' => [$says(200, '{}'), ProviderFailure::Unavailable, ServerException::class];
