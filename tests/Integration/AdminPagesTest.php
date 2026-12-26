@@ -281,6 +281,29 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Les consignes de l\'application.', $this->content());
     }
 
+    public function testEachCountOfCallsThatDidNotSucceedOpensAsManyCalls(): void
+    {
+        $this->boot();
+
+        foreach ([Outcome::Answered, Outcome::Failed, Outcome::Refused, Outcome::Interrupted, Outcome::Unreadable] as $outcome) {
+            $this->record('chat', 'scripted-light', $outcome, 0, error: Outcome::Answered === $outcome ? null : 'raison');
+        }
+
+        foreach (['/ia/', '/ia/taches', '/ia/depenses'] as $page) {
+            $this->browser->request('GET', $page);
+            $links = $this->browser->getCrawler()->filter('a[href*="issue="]');
+            self::assertGreaterThan(0, $links->count(), $page);
+
+            foreach ($links->each(static fn ($link): string => (string) $link->attr('href')) as $href) {
+                $this->browser->request('GET', html_entity_decode($href));
+                $list = $this->browser->getCrawler();
+                self::assertStringContainsString('4 appels', $list->filter('body')->text(), $page.' : '.$href);
+                self::assertStringContainsString('Résultat : non abouti (tous)', implode(' | ', $list->filter('.synapse-chip')->each(static fn ($chip): string => $chip->text())));
+                self::assertSame('unsuccessful', $list->filter('#synapse-calls-outcome option[selected]')->attr('value'));
+            }
+        }
+    }
+
     public function testTheCallLogFiltersByPurposeAndOutcomeAndShowsEveryCallOfTheSameAnswer(): void
     {
         $this->boot();

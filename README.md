@@ -1084,6 +1084,13 @@ La discussion s'ouvre à `/assistant/`.
    décompressée, au lieu d'être sans borne : au-delà, l'appel échoue comme devant un serveur en panne.
    `max_bytes` la règle par serveur ; une application qui la bornait elle-même peut retirer son client.
 
+   La 0.49 ne change aucune table.
+
+   Dans les pages de suivi, « N n'ont pas abouti » ouvre ces N appels, et plus les seuls échoués ; la
+   liste des appels a ce filtre. Une application qui implémente elle-même `CallLog` lit le nouveau
+   critère `CallQuery::$unsuccessful` ; celle qui passe la recherche au journal du paquet, ou qui
+   s'en remet à `CallQuery::matches()`, n'a rien à faire.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

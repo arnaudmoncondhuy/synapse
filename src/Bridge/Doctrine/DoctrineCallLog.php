@@ -233,6 +233,10 @@ final readonly class DoctrineCallLog implements CallLog
             $builder->andWhere('outcome = :outcome')->setParameter('outcome', $query->outcome->value);
         }
 
+        if ($query->unsuccessful) {
+            $builder->andWhere('outcome <> :answered')->setParameter('answered', Outcome::Answered->value);
+        }
+
         if (null !== $query->since) {
             $builder->andWhere('started_at >= :since')->setParameter('since', $query->since, Types::DATETIME_IMMUTABLE);
         }

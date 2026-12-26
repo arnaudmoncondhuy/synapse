@@ -98,6 +98,9 @@ final readonly class AdminScreen
         'high' => 'poussée',
     ];
 
+    /** Ce que la liste des appels retient quand elle montre tous ceux qui n'ont pas abouti. */
+    public const string UNSUCCESSFUL = 'unsuccessful';
+
     /** Pour chaque issue, son nom et le ton qui la signale. */
     public const array OUTCOMES = [
         'answered' => ['réussi', 'success'],
@@ -268,7 +271,7 @@ final readonly class AdminScreen
             'pages' => $pages,
             'purposes' => array_map(static fn (Purpose $purpose): string => (string) $purpose->value, $this->purposes::cases()),
             'models' => $this->modelNames(),
-            'outcomes' => array_map(static fn (array $outcome): string => $outcome[0], self::OUTCOMES),
+            'outcomes' => array_map(static fn (array $outcome): string => $outcome[0], self::OUTCOMES) + [self::UNSUCCESSFUL => 'non abouti (tous)'],
             'tracing' => $this->tracing,
         ];
     }

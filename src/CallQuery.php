@@ -8,7 +8,8 @@ namespace ArnaudMoncondhuy\Synapse;
  * Les appels qu'on cherche dans le journal : ce que chaque critère non nul doit retenir.
  *
  * `since` compte le moment qu'il nomme, `until` l'écarte : une journée va de son minuit au
- * minuit suivant.
+ * minuit suivant. `unsuccessful` ne retient que les appels qui n'ont pas abouti, quelle qu'en soit
+ * la façon ({@see Outcome}).
  */
 final readonly class CallQuery
 {
@@ -21,6 +22,7 @@ final readonly class CallQuery
         public ?string $model = null,
         public ?string $account = null,
         public ?string $stage = null,
+        public bool $unsuccessful = false,
     ) {
     }
 
@@ -28,6 +30,7 @@ final readonly class CallQuery
     {
         return (null === $this->purpose || $record->purpose === $this->purpose)
             && (null === $this->outcome || $record->outcome === $this->outcome)
+            && (!$this->unsuccessful || Outcome::Answered !== $record->outcome)
             && (null === $this->since || $record->startedAt >= $this->since)
             && (null === $this->until || $record->startedAt < $this->until)
             && (null === $this->run || $record->run === $this->run)

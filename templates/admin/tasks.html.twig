@@ -100,7 +100,7 @@
                             <dt>{{ periods[period]|capitalize }}</dt>
                             <dd data-slot="seen">
                                 {% if task.count %}
-                                    <a href="{{ path('synapse_admin_calls', {usage: task.value}) }}">{{ task.count }}</a>{% if task.failed %} <span class="app-muted">·</span> <a href="{{ path('synapse_admin_calls', {usage: task.value, issue: 'failed'}) }}">{{ task.failed }} {{ task.failed > 1 ? 'n\'ont pas abouti' : 'n\'a pas abouti' }}</a>{% endif %}
+                                    <a href="{{ path('synapse_admin_calls', {usage: task.value}) }}">{{ task.count }}</a>{% if task.failed %} <span class="app-muted">·</span> <a href="{{ path('synapse_admin_calls', {usage: task.value, issue: 'unsuccessful'}) }}">{{ task.failed }} {{ task.failed > 1 ? 'n\'ont pas abouti' : 'n\'a pas abouti' }}</a>{% endif %}
                                     <br><span class="app-muted">Servie par {% for model in task.models %}{{ model.name }} ({{ model.calls }}){{ loop.last ? '' : ', ' }}{% endfor %}</span>
                                 {% else %}
                                     rien vu

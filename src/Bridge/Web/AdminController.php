@@ -132,10 +132,12 @@ final readonly class AdminController
         $purpose = $text($request->query->getString('usage'));
         $model = $text($request->query->getString('modele'));
         $account = $text($request->query->getString('compte'));
-        $outcome = Outcome::tryFrom($request->query->getString('issue'));
+        $issue = $request->query->getString('issue');
+        $outcome = Outcome::tryFrom($issue);
+        $unsuccessful = AdminScreen::UNSUCCESSFUL === $issue;
         $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $request->query->getString('jour')) ?: null;
         $run = $text($request->query->getString('reponse'));
-        $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), $run, $model, $account);
+        $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), $run, $model, $account, unsuccessful: $unsuccessful);
 
         $view = $request->query->getString('vue');
         $mcpCalls = $this->screen->mcpCalls();
@@ -153,7 +155,7 @@ final readonly class AdminController
             'answer' => $run,
             'mcp' => [] !== $mcpCalls,
             'erased' => $request->query->has('effacees') ? $request->query->getInt('effacees') : null,
-            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? '', 'vue' => $byRun ? 'reponses' : ''],
+            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $unsuccessful ? $issue : ($outcome->value ?? ''), 'jour' => $day?->format('Y-m-d') ?? '', 'vue' => $byRun ? 'reponses' : ''],
         ]);
     }
 

@@ -108,7 +108,7 @@
         <div class="app-stat">
             <p class="app-stat-label">Appels</p>
             <p class="app-stat-value app-tabular-nums">{{ calls }}</p>
-            <p class="app-stat-hint">{% if failed %}<a href="{{ path('synapse_admin_calls', {issue: 'failed', usage: filter.usage}|filter(value => value != '')) }}">dont {{ failed }} n'ont pas abouti</a>{% else %}tous ont abouti{% endif %}</p>
+            <p class="app-stat-hint">{% if failed %}<a href="{{ path('synapse_admin_calls', {issue: 'unsuccessful', usage: filter.usage}|filter(value => value != '')) }}">dont {{ failed }} n'ont pas abouti</a>{% else %}tous ont abouti{% endif %}</p>
         </div>
         <div class="app-stat">
             <p class="app-stat-label">Un appel coûte</p>
@@ -209,7 +209,7 @@
             <section class="app-card">
                 <div>
                     <h2 class="app-card-title">Pourquoi des appels n'ont pas abouti</h2>
-                    <p class="app-card-meta">Un appel qui n'a pas abouti ne se paie pas. <a href="{{ path('synapse_admin_calls', {issue: 'failed'}) }}">Voir les appels échoués</a></p>
+                    <p class="app-card-meta">Un appel échoué ou refusé ne se paie pas ; un appel interrompu ou illisible, si. <a href="{{ path('synapse_admin_calls', {issue: 'unsuccessful'}) }}">Voir ces appels</a></p>
                 </div>
                 <div class="app-table-wrap">
                     <table class="app-table" data-stack>

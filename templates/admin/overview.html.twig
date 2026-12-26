@@ -12,7 +12,7 @@
     {% if failing is not empty %}
         <div class="app-alert" data-tone="danger" role="alert">
             <div>{% for purpose in failing %}
-                <p><strong>{{ purpose.value|synapse_purpose }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'failed'}) }}">Voir pourquoi</a></p>
+                <p><strong>{{ purpose.value|synapse_purpose }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'unsuccessful'}) }}">Voir pourquoi</a></p>
             {% endfor %}</div>
         </div>
     {% endif %}
@@ -37,7 +37,7 @@
         <div class="app-stat"{% if today.failed > 0 %} data-tone="danger"{% endif %}>
             <p class="app-stat-label">N'ont pas abouti aujourd'hui</p>
             <p class="app-stat-value app-tabular-nums">{{ today.failed }}</p>
-            <p class="app-stat-hint">{% if today.failed %}<a href="{{ path('synapse_admin_calls', {jour: 'now'|date('Y-m-d'), issue: 'failed'}) }}">voir les échecs</a>{% else %}tous ont abouti{% endif %}</p>
+            <p class="app-stat-hint">{% if today.failed %}<a href="{{ path('synapse_admin_calls', {jour: 'now'|date('Y-m-d'), issue: 'unsuccessful'}) }}">les voir</a>{% else %}tous ont abouti{% endif %}</p>
         </div>
         <div class="app-stat">
             <p class="app-stat-label">Dépense sur 7 jours</p>
