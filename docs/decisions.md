@@ -7,13 +7,17 @@ avec ce qu'elle remplace.
 ## Périmètre
 
 - **17/12/2026 — Synapse est le tronc commun de toute l'IA des applications.** Il remplace la
-  passerelle réseau turnout, et il ne dépend d'aucun autre paquet maison : il demande seulement si
+  passerelle réseau d'avant, et il ne dépend d'aucun autre paquet maison : il demande seulement si
   une personne peut utiliser un outil, et chaque application y répond.
 - **17/12/2026 — Synapse prend tout ce qui peut être commun.** Ce qui sert, ou pourrait servir, à
   plus d'une application y entre — mécanique comme outils ; ne reste dans une application que ce
   qui lit ou modifie ses propres données, et cela passe quand même par la mécanique de synapse.
 - **17/12/2026 — Synapse est bâti sur Symfony AI 1.0**, sans jamais refaire ce que Symfony AI
   fournit : les clients des fournisseurs, les messages, le catalogue des modèles.
+- **26/12/2026 — Le paquet vaut pour toute application, et n'en nomme aucune.** Code, tests, démo et
+  documentation prennent leurs exemples dans l'atelier de réparation inventé de la démo ; un réglage
+  se décrit pour n'importe quelle application, et ce qui est propre à l'une s'écrit chez elle. Tenue
+  par `VocabularyTest::testThePackageNamesNoneOfTheApplicationsThatInstallIt`.
 
 ## Le compte de chaque appel
 
@@ -86,7 +90,7 @@ avec ce qu'elle remplace.
 | 18/12/2026 | Le passage rapide se compte dans la réponse, qu'il ait répondu ou passé la main, et il sait quels outils la réponse entière a — ceux que la personne a le droit d'utiliser — pour passer la main plutôt que de dire qu'il ne peut pas. | `AssistantTest::testAQuickPassHandsOverToTheModelOfThePurposeWhichAnswersWithItsTools`, `AssistantTest::testAQuickPassAnswersWhatCanBeAnsweredFastWithoutAnyToolAndCountsInTheAnswer` |
 | 18/12/2026 | Le passage rapide d'un fil est celui de son allure quand elle a une allure, sinon celui de son usage ; il garde la zone des données de l'usage, et son rôle doit être tenu par un modèle. (Recommandation de Claude, à revoir par Arnaud.) | `PaceSettingsTest::testTheQuickPassOfAThreadIsTheOneOfItsPaceOrElseTheOneOfItsPurpose`, `SettingsFaultsTest::testAQuickPassMustNameARoleThatAModelHolds` |
 | 19/12/2026 | Les modèles que le paquet sait décrire forment une liste tenue dans le paquet, avec leurs prix publics en USD par million de tokens : on active un modèle d'un interrupteur, prix déjà remplis, et un modèle absent s'ajoute en texte. Les catalogues des ponts Symfony AI ne servent pas de source : ils sont en retard sur les fournisseurs et ne donnent aucun prix. | `KnownModelsTest::testEveryKnownModelHasAUniqueNameAPositivePriceAndADatedPriceListInOrder`, `AdminPagesTest::testAModelOfTheCatalogueIsActivatedWithItsPriceAndTheMakersPlatformThenDeactivated` |
-| 19/12/2026 | Les promotions ne se comptent jamais dans la liste : elle garde le plein tarif (reprise de la décision du 25/11/2026 de l'assistant de Basile) ; le coût affiché est donc un plafond. | `KnownModelsTest::testNoPromotionIsCountedInTheListAndTheFullPriceIsKept` |
+| 19/12/2026 | Les promotions ne se comptent jamais dans la liste : elle garde le plein tarif ; le coût affiché est donc un plafond. | `KnownModelsTest::testNoPromotionIsCountedInTheListAndTheFullPriceIsKept` |
 | 19/12/2026 | La puissance du texte (rapide, courant, puissant) et le type de sortie (image, voix) ne se mélangent jamais dans un même tableau : le texte a son groupe de niveaux, l'image et la voix le leur. | `AdminPagesTest::testTextLevelsAndOutputTypesAreShownApartAndTheCatalogueSaysWhatEachModelCanDo` |
 | 19/12/2026 | Le catalogue dit ce que sait faire chaque modèle connu (images, PDF, audio, vidéo, actions, réflexion, forme imposée) par des icônes, chacune nommée pour les lecteurs d'écran et au survol ; une liste vide se lit « non renseigné », jamais « ne sait rien faire ». | `KnownModelsTest::testTheAbilitiesOfAModelAreKnownWordsAndAnEmptyListMeansWeDoNotKnow` |
 | 19/12/2026 | Le catalogue montre tous les modèles des fournisseurs branchés, filtrables (dont par compétence, en pastilles cliquables) et triables, un modèle inconnu d'une colonne triée passant toujours en dernier, et chaque modèle s'active ou se désactive d'un interrupteur ; un modèle que les réglages choisissent encore ne se désactive pas. | `AdminPagesTest::testTheCatalogueIsFilteredAndSorted`, `AdminPagesTest::testAModelStillChosenByALevelCannotBeDeactivatedFromTheCatalogue` |
@@ -112,7 +116,7 @@ avec ce qu'elle remplace.
 | 21/12/2026 | La porte découpe d'elle-même au-delà de ce que le fournisseur accepte en un appel (`Gateway\BatchesEmbeddings`, 50 textes chez Vertex AI, 50 sinon) ; chaque appel passe les limites, s'écrit au journal et se paie, l'ordre des textes est gardé, et tous les appels d'une même demande sont servis par le modèle qui a servi le premier, pour que ses empreintes se comparent. Un plafond atteint en cours de route arrête la suite ; les appels déjà faits restent payés. (Recommandation de Claude, à revoir par Arnaud.) | `EmbeddingsTest::testTheGatewaySplitsTheTextsBeyondWhatTheProviderAcceptsInOneCall`, `EmbeddingsTest::testAProviderThatCannotServeHandsTheCallToTheFallbackAndAllBatchesOfACallStayWithTheModelThatServed` |
 | 21/12/2026 | L'application déclare la longueur d'empreinte qu'elle attend : une autre longueur, ou pas une empreinte par texte, lève `EmbeddingMismatch` et la réponse arrivée se paie, écrite comme illisible ; une longueur plus courte que celle du modèle lui est demandée, une plus longue est refusée avant le départ. | `EmbeddingsTest::testAnEmbeddingOfAnotherLengthThanTheApplicationExpectsIsRefusedAndStillBilled`, `EmbeddingsTest::testAShorterLengthIsAskedOfTheProviderAndALongerOneThanTheModelGivesNeverLeaves`, `EmbeddingsTest::testTheFullLengthOfTheModelIsNotAskedSinceItIsTheOneItGives` |
 | 21/12/2026 | Ce que demande un modèle d'empreintes pour distinguer un morceau à ranger d'une recherche (les préfixes « title: … \| text: … » et « task: search result \| query: … » de Gemini Embedding) est l'affaire de sa plateforme : l'application ne dit que `EmbeddingTask` et, pour un morceau, son titre. Une recherche n'a pas de titre. | `EmbeddingsTest::testTheTaskPrefixesOfGeminiAreWrittenByTheProviderNotByTheApplication` |
-| 21/12/2026 | Des tokens que le fournisseur ne compte pas sont estimés à un pour quatre caractères, pour que les limites voient chaque envoi. (Reprise du calcul de Jarvis.) | `EmbeddingsTest::testTokensTheProviderDoesNotCountAreEstimatedAtOneForFourCharacters` |
+| 21/12/2026 | Des tokens que le fournisseur ne compte pas sont estimés à un pour quatre caractères, pour que les limites voient chaque envoi. | `EmbeddingsTest::testTokensTheProviderDoesNotCountAreEstimatedAtOneForFourCharacters` |
 | 21/12/2026 | Le contrôle essaie un modèle d'empreintes en lui demandant une empreinte, pas une réponse. | `EmbeddingsTest::testTheDoctorTriesAnEmbeddingModelByAskingAnEmbedding` |
 | 21/12/2026 | L'onglet « Modèles » propose le niveau « empreintes », rangé avec l'image et la voix, sans effort de réflexion, et lui (comme à ses tâches) ne propose que les modèles d'empreintes du catalogue, pas même un modèle qu'il ne connaît pas ; les onglets « Appels », « Dépenses » et « Tâches » montrent ces appels et le modèle de la tâche comme les autres. Précise la décision du 19/12 (« chaque niveau propose aussi les modèles dont on ne sait rien »), qui ne vaut plus pour les empreintes. | `AdminPagesTest::testTheEmbeddingLevelOffersOnlyEmbeddingModelsAndItsCallsAreShownInTheCallsSpendingAndTasksTabs` |
 | 21/12/2026 | Le prix de Gemini Embedding 2 est celui de la page de Vertex AI, vérifié le 21/12/2026 : 0,20 USD par million de tokens de texte envoyés en ligne, la sortie gratuite ; le catalogue garde ce prix et dit dans sa note ceux des images, de l'audio et de la vidéo. | `KnownModelsTest::testTheEmbeddingModelOfGeminiCostsWhatTheVertexAiPricePageSays` |
@@ -122,7 +126,7 @@ avec ce qu'elle remplace.
 | Date | Règle | Test |
 |---|---|---|
 | 17/12/2026 | Chaque consigne qui part reçoit les protections à sa fin, d'office : ce que l'IA lit est une donnée, jamais un ordre, et rien de privé ne part dans une recherche sur internet. Une application peut en changer le texte, pas s'en passer. | `GatewayTest::testEveryInstructionLeavesFollowedByTheSafeguards` |
-| 18/12/2026 | Un texte qu'un outil rapporte du dehors (`OutsideText`) part au modèle dans un cadre dont les marques portent un aléa neuf, que le texte ne peut pas fermer, sans ses caractères invisibles ni ceux qui retournent le sens de lecture, et derrière la phrase qui dit que c'est une donnée. Vaut pour l'assistant comme pour le serveur MCP. (D'après Basile.) | `FenceTest::testAnOutsideTextCannotCloseItsFenceNorHideCharactersInIt`, `AssistantTest::testATextAToolBringsFromOutsideReachesTheModelInAFenceItCannotClose` |
+| 18/12/2026 | Un texte qu'un outil rapporte du dehors (`OutsideText`) part au modèle dans un cadre dont les marques portent un aléa neuf, que le texte ne peut pas fermer, sans ses caractères invisibles ni ceux qui retournent le sens de lecture, et derrière la phrase qui dit que c'est une donnée. Vaut pour l'assistant comme pour le serveur MCP. | `FenceTest::testAnOutsideTextCannotCloseItsFenceNorHideCharactersInIt`, `AssistantTest::testATextAToolBringsFromOutsideReachesTheModelInAFenceItCannotClose` |
 | 18/12/2026 | Un fil s'exporte seulement par la personne à qui il est, et l'export ne contient que ce que l'écran lui montre : ni consigne, ni détail des outils, ni contenu des pièces jointes. | `ChatPagesTest::testAThreadIsExportedInMarkdownOnlyByItsOwnerAndOnlyWithWhatTheScreenShows` |
 | 18/12/2026 | Un texte à lire à voix haute part seul, sans consigne ni protections : un modèle qui parle n'en suit aucune, et Vertex refuse l'appel qui en porte une. C'est la seule entrée de conversation qui part sans les protections. | `VoiceTest::testATextReadAloudLeavesAloneWithoutInstructionNorSafeguardsWhichAModelThatSpeaksRefuses` |
 | 18/12/2026 (remplacée le 21/12) | Rien de privé dans une recherche sur internet est tenu par la consigne de protection, pas par un filtre de code : le modèle écrit et lance sa recherche chez le fournisseur, après le dernier passage par le paquet, qui ne voit donc jamais la recherche avant son départ. | — |
@@ -141,9 +145,9 @@ avec ce qu'elle remplace.
 | 17/12/2026 | Chaque aller-retour d'une réponse passe par la porte unique et se compte, sous le même identifiant de réponse. | `AssistantTest::testEveryRoundOfAnAnswerIsCountedUnderTheSameAnswer` |
 | 19/12/2026 | **Un outil se coupe pour tout le monde depuis l'onglet « Outils et options »** : l'admin le règle « proposé » ou « désactivé » (`tools.<nom>`) ; un outil coupé n'est ni montré à l'assistant, ni offert ni exécuté par le serveur MCP, et un outil que les réglages ne nomment pas est proposé. Un outil commandé par une option (`NeedsFeature`) n'a pas de réglage à lui : l'option le règle. Chaque outil y a son détail en fenêtre, sur la ligne de son réglage. Pas de « au choix de la personne » pour un outil seul. (Choix d'Arnaud.) | `ToolAccessTest::testAToolTheAdminSwitchedOffIsNeitherShownToTheAssistantNorOfferedNorRunByMcp`, `ToolAccessTest::testAnMcpToolSwitchedOffAfterTheListWasLoadedIsStillRefused`, `FeaturesTest::testAToolIsOfferedUnlessTheAdminSwitchedItOffAndNamingNoToolSwitchesNothingOff`, `AdminPagesTest::testTheAdminSwitchesOffAToolOnTheFeaturesTabAndTheToolsPageSaysSo` |
 | 17/12/2026 | Un outil que la personne n'a pas le droit d'utiliser n'est pas montré au modèle, et il est refusé s'il est demandé quand même. Un droit qu'on ne sait pas vérifier ne se suppose pas. | `AssistantTest::testAToolThePersonMayNotUseIsNeitherShownNorRun`, `ToolAccessTest::testAPermissionThatCannotBeCheckedIsNotAssumed` |
-| 18/12/2026 | Chaque outil dit qui peut s'en servir — un droit, ou `ToolPermission::ANYONE` s'il est ouvert à tous ; un outil qui ne dit rien est fermé, et l'application refuse de démarrer avec lui tant que le paquet tient les droits. Un oubli ne passe pas pour une ouverture. (Recommandation de Claude, d'après Basile ; remplace ce que faisait le code, qui ouvrait l'outil muet.) **À revoir par Arnaud.** | `ToolAccessTest::testAToolThatSaysNothingIsClosedAndOneOpenToAnyoneIsOpen`, `RefuseToolsWithoutPermissionPassTest::testAToolThatDoesNotSayWhoMayUseItStopsTheApplication` |
-| 18/12/2026 | Un outil qui échoue ne montre jamais son message au modèle : celui-ci lit en français ce qui s'est passé et qu'il ne doit pas prétendre que c'est fait ; seule une exception `ToldFailure`, écrite pour être lue, est redite. Vaut pour l'assistant comme pour le serveur MCP. (D'après Basile.) | `ToolFailureTest::testAnUnexpectedFailureNeverLeaksItsMessageToTheModel`, `AssistantTest::testAToolThatFailsTellsTheModelWhatHappenedInFrenchWithoutItsTechnicalMessage`, `ToolAccessTest::testAToolThatFailsThroughMcpExplainsItInFrenchWithoutItsTechnicalMessage` |
-| 18/12/2026 | Un tour exécute au plus 10 outils, et une réponse propose au plus 10 gestes ; le modèle apprend dans la réponse de chaque appel en trop qu'il n'a pas été fait. Un modèle détourné ne lance pas cent écritures d'un coup. (D'après Basile et Jarvis.) | `AssistantTest::testARoundRunsAtMostTenToolsAndTellsTheModelAboutTheOthers`, `AssistantTest::testAnAnswerProposesAtMostTenGesturesToThePerson` |
+| 18/12/2026 | Chaque outil dit qui peut s'en servir — un droit, ou `ToolPermission::ANYONE` s'il est ouvert à tous ; un outil qui ne dit rien est fermé, et l'application refuse de démarrer avec lui tant que le paquet tient les droits. Un oubli ne passe pas pour une ouverture. (Recommandation de Claude ; remplace ce que faisait le code, qui ouvrait l'outil muet.) **À revoir par Arnaud.** | `ToolAccessTest::testAToolThatSaysNothingIsClosedAndOneOpenToAnyoneIsOpen`, `RefuseToolsWithoutPermissionPassTest::testAToolThatDoesNotSayWhoMayUseItStopsTheApplication` |
+| 18/12/2026 | Un outil qui échoue ne montre jamais son message au modèle : celui-ci lit en français ce qui s'est passé et qu'il ne doit pas prétendre que c'est fait ; seule une exception `ToldFailure`, écrite pour être lue, est redite. Vaut pour l'assistant comme pour le serveur MCP. | `ToolFailureTest::testAnUnexpectedFailureNeverLeaksItsMessageToTheModel`, `AssistantTest::testAToolThatFailsTellsTheModelWhatHappenedInFrenchWithoutItsTechnicalMessage`, `ToolAccessTest::testAToolThatFailsThroughMcpExplainsItInFrenchWithoutItsTechnicalMessage` |
+| 18/12/2026 | Un tour exécute au plus 10 outils, et une réponse propose au plus 10 gestes ; le modèle apprend dans la réponse de chaque appel en trop qu'il n'a pas été fait. Un modèle détourné ne lance pas cent écritures d'un coup. | `AssistantTest::testARoundRunsAtMostTenToolsAndTellsTheModelAboutTheOthers`, `AssistantTest::testAnAnswerProposesAtMostTenGesturesToThePerson` |
 | 17/12/2026 | Un geste (un outil qui change quelque chose) ne s'exécute qu'après l'accord de la personne ; refusé, il n'est pas fait et le modèle le sait. | `AssistantTest::testAGestureWaitsForThePersonsApprovalBeforeItIsMade`, `AssistantTest::testARefusedGestureIsNotMadeAndTheModelIsTold` |
 | 17/12/2026 | Une réponse s'arrête après le nombre d'allers-retours réglé, ou quand elle a dépensé son plafond ; un dernier tour, sans outil, dit alors honnêtement ce qui a été fait, d'après le relevé exact des appels. | `AssistantTest::testAnAnswerThatRunsOutOfRoundsSaysHonestlyWhatWasDoneWithoutTools`, `AssistantTest::testAnAnswerThatSpendsItsCeilingStopsBeforeTheNextRound` |
 | 17/12/2026 | Un outil qui clôt la réponse l'arrête : ce qu'il rend est le résultat. Appelé à côté d'un geste, il la clôt une fois le geste décidé. | `AssistantTest::testAToolThatEndsTheAnswerClosesIt`, `AssistantTest::testAToolThatEndsTheAnswerBesideAGestureClosesItOnceTheGestureIsDecided` |
@@ -258,7 +262,7 @@ avec ce qu'elle remplace.
 
 | Date | Règle | Test |
 |---|---|---|
-| 21/12/2026 | **L'assistant se sert des outils d'un serveur MCP que l'application déclare** (Arnaud : « que Jarvis puisse aussi se connecter à des serveurs MCP ») : leurs schémas repris tels quels, derrière le préfixe du serveur, et ce qu'ils rendent traité comme un texte venu du dehors — un geste qui suit attend l'accord. L'application ouvre le serveur pour chaque personne par ses en-têtes (`McpServerCredentials`) ; le paquet ne garde aucun secret, et une personne pour qui elle ne l'ouvre pas n'en voit aucun outil. | `RemoteMcpToolsTest::testTheToolsOfARemoteServerReachTheModelWithTheirSchemaAndWhatTheyReturnIsATextFromOutside`, `RemoteMcpToolsTest::testAPersonTheApplicationDoesNotOpenTheServerForSeesNoneOfItsTools` |
+| 21/12/2026 | **L'assistant se sert des outils d'un serveur MCP que l'application déclare** (demandé par Arnaud) : leurs schémas repris tels quels, derrière le préfixe du serveur, et ce qu'ils rendent traité comme un texte venu du dehors — un geste qui suit attend l'accord. L'application ouvre le serveur pour chaque personne par ses en-têtes (`McpServerCredentials`) ; le paquet ne garde aucun secret, et une personne pour qui elle ne l'ouvre pas n'en voit aucun outil. | `RemoteMcpToolsTest::testTheToolsOfARemoteServerReachTheModelWithTheirSchemaAndWhatTheyReturnIsATextFromOutside`, `RemoteMcpToolsTest::testAPersonTheApplicationDoesNotOpenTheServerForSeesNoneOfItsTools` |
 | 21/12/2026 | Un outil distant que son serveur n'annonce pas en lecture seule attend l'accord de la personne ; l'application peut en décider autrement par `Approvals`, qui sait de quel serveur il vient. | `RemoteMcpToolsTest::testARemoteToolItsServerDoesNotAnnounceAsReadOnlyWaitsForTheAccordUnlessTheApplicationDecidesOtherwise` |
 | 21/12/2026 | Un serveur distant en panne n'a plus d'outils, le temps de réessayer (30 s), avec un avertissement au journal ; la réponse continue sans lui, et un appel qui échoue se dit au modèle en une phrase, sans le détail. Sa liste d'outils se garde peu de temps, par personne. | `RemoteMcpToolsTest::testAServerThatDoesNotAnswerLeavesItsToolsOutWithAWarningAndTheAnswerGoesOn`, `RemoteMcpToolsTest::testACallThatFailsIsToldToTheModelInASentenceWithoutItsTechnicalDetail`, `RemoteMcpToolsTest::testTheListOfToolsIsKeptForAShortTimeAndForEachAccount` |
 | 21/12/2026 | Les outils d'un serveur distant demandent le droit que l'application déclare pour ce serveur, sont permis à un endroit par le nom du serveur, et ne sont jamais redonnés par le serveur MCP de l'application. Une déclaration mal formée empêche l'application de démarrer. | `RemoteMcpToolsTest::testRemoteToolsArePermittedByTheirServerAndAskTheRightOfTheirServer`, `RemoteMcpToolsTest::testTheToolsOfARemoteServerAreNeverServedAgainByTheApplicationsMcpServer`, `BundleTest::testARemoteMcpServerIsDeclaredWithItsRightAndItsPlacesAndAMalformedOneStopsTheApplication` |
@@ -363,10 +367,9 @@ Points ouverts, à trancher plus tard :
 
 ## Les réveils à deux étages
 
-Repris du réveil de Jarvis pour toutes les applications (lot 7 du plan de Jarvis sur Synapse, accepté
-par Arnaud) : la mécanique est commune, ce qui est propre à une application (ses moments, sa
-situation, ses mains, sa façon de remettre un mot) reste chez elle. Les seuils sont des réglages de
-départ que l'application règle (`WakeRules`), à ajuster aux essais.
+Pour toutes les applications (accepté par Arnaud) : la mécanique est commune, ce qui est propre à
+une application (ses moments, sa situation, ses mains, sa façon de remettre un mot) reste chez elle.
+Les seuils sont des réglages de départ que l'application règle (`WakeRules`), à ajuster aux essais.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -415,7 +418,7 @@ départ que l'application règle (`WakeRules`), à ajuster aux essais.
 | 20/12/2026 | La porte dit d'avance le modèle et la réflexion qui répondraient à un appel, étage compris, sans rien envoyer ni rien écrire au journal (`Gateway::routeFor`), remplacé comme à l'appel quand il ne sait pas : l'application n'a plus à refaire ce choix. | `StagesTest::testTheGatewayTellsTheModelOfAStageWithoutCallingIt` |
 | 20/12/2026 | Un étage que la tâche ne déclare pas ne part pas, et ne se règle pas ; un étage réglé doit nommer un niveau tenu et des modèles déclarés ; deux étages du même nom, ou un nom qui n'est pas en minuscules, empêchent l'application de démarrer. | `StagesTest::testAStageTheTaskDoesNotDeclareIsRefusedInTheCodeAndInTheSettings`, `StagesTest::testATaskThatDeclaresTwoStagesOfTheSameNameStopsTheApplicationFromStarting` |
 | 20/12/2026 | L'onglet « Tâches » montre chaque étage d'une tâche, dans l'ordre, avec son niveau, son modèle et sa réflexion réels ; l'onglet « Modèles » donne une ligne à chaque étage, qui dit ce que l'application prévoit et laisse en changer le niveau, le modèle et la réflexion ; un étage remis « comme prévu » ne s'écrit plus dans les réglages. | `AdminPagesTest::testTheTasksTabShowsEachStageOfATaskWithItsLevelItsModelAndItsThinking`, `AdminPagesTest::testTheLevelsTabShowsEachStageOfATaskAndSetsItsLevelModelAndThinking` |
-| 20/12/2026 | Une phrase écrite par l'application ou par le modèle garde ses majuscules à l'écran : seule sa première lettre peut être mise en capitale (« Quand Jarvis lit un PDF »). | `AdminPagesTest::testTheSentenceOfATriggerKeepsItsCapitalsAndOnlyItsFirstLetterIsRaised` |
+| 20/12/2026 | Une phrase écrite par l'application ou par le modèle garde ses majuscules à l'écran : seule sa première lettre peut être mise en capitale (« Quand Nestor lit un PDF »). | `AdminPagesTest::testTheSentenceOfATriggerKeepsItsCapitalsAndOnlyItsFirstLetterIsRaised` |
 | 20/12/2026 | Une tâche posée s'arrête d'un geste, avec le jeton du formulaire : dans les pages de suivi pour toutes, sur sa page pour la personne, qui n'arrête et ne voit que les siennes. Une tâche arrêtée ne passe plus. | `AdminPagesTest::testATaskPostedByTheAssistantShowsWhoPostedItAndStopsInOneGestureWithTheFormToken`, `ChatPagesTest::testAPersonSeesTheTasksTheAssistantPostedForHerAndStopsThemButNeverThoseOfAnother`, `DueTasksTest::testAStoppedTaskNoLongerPasses` |
 
 ## Les préréglages, la mise de côté et la déclaration
@@ -430,8 +433,8 @@ mieux, en changeant son test.
 | 21/12/2026 | Un préréglage a un nom à lui (pas celui d'un préréglage de départ) et ne nomme que des modèles de texte déclarés ; une tâche ou un étage ne nomme qu'un préréglage déclaré, sinon les réglages ne s'enregistrent pas. | `PresetsTest::testAPresetMustHaveItsOwnNameDeclaredModelsAndATaskMustNameADeclaredOne` |
 | 21/12/2026 | L'onglet « Modèles » montre et règle les préréglages de l'application comme ceux de départ ; une tâche de texte et un étage peuvent y prendre un préréglage de l'application. | `AdminPagesTest::testThePresetsOfTheApplicationAreShownAndSetLikeTheStartingOnesAndATaskCanBeGivenOne` |
 | 21/12/2026 | **Un modèle qui échoue de suite est mis de côté** : après `set_aside.after` échecs de suite chez son fournisseur (accès refusé, quota, panne, injoignable, introuvable ; jamais un refus de contenu ni une demande mal formée), la porte le saute au profit de ses secours pendant une pause qui s'allonge (`set_aside.minutes`, 5, 15, 60 puis 240 minutes, réglages de départ à ajuster) ; à la fin, un seul appel le réessaie ; une réussite efface le compte. Un accès refusé, qui n'essayait aucun secours, y mène donc après plusieurs échecs. | `FallbackTest::testAModelThatFailsSeveralTimesInARowIsSetAsideAndItsFallbackServesWithoutTryingIt`, `FallbackTest::testAnAccessRefusedSeveralTimesInARowSetsTheModelAsideToo`, `FallbackTest::testAtTheEndOfItsPauseASingleCallRetriesTheModelAndASuccessClearsItsCount`, `FallbackTest::testWhileOneCallRetriesASetAsideModelTheOthersStillSkipIt`, `FallbackTest::testAMalformedCallDoesNotCountAsAFailureOfTheModel` |
-| 21/12/2026 | **Un accès refusé vaut pour la plateforme qui refuse** (sa clé, son compte), pas pour une autre (essai, trouvé à l'essai en prod de Jarvis : la clé d'Anthropic refusée laissait échouer trois appels avant que Gemini serve) : la porte saute les replis de la même plateforme, essaie le premier d'une autre, et l'écrit au journal de l'application ; sans repli d'une autre plateforme, l'appel lève `ModelUnavailable` comme avant. Une erreur `permission_error` ou `authentication_error` de Claude se lit comme un accès refusé. Les autres raisons ne changent pas. | `GatewayTest::testAnAccessRefusedByOnePlatformHandsTheFirstCallToAFallbackOfAnotherPlatform`, `FallbackTest::testAnAccessRefusedIsSaidClearlyAndTriesNoFallbackOfTheSamePlatform` |
-| 21/12/2026 | **Chaque modèle de Claude règle sa réflexion dans la forme qu'il accepte, d'après le catalogue** (essai, trouvé en prod de Jarvis : Sonnet 5.5 refuse `disabled` par une erreur 400) : `KnownModel::$thinking` dit la forme — `disabled` (la plupart), `between_tools` (Sonnet 5.5, avec l'effort faible), `always` (Opus 5.5, Fable : pas de réglage `thinking`, l'effort faible en `minimal`), `budget` (Haiku 4.5, Opus 4.5 : un budget de tokens par niveau, ramené à la moitié du plafond d'écriture, sans réflexion sous 1 024 et en `minimal`) ; un modèle absent du catalogue reçoit `disabled`. | `GatewayTest::testEachClaudeModelHearsItsThinkingLevelInTheFormTheCatalogueGivesIt`, `GatewayTest::testAThinkingBudgetStaysUnderTheWritingLimitOrIsLeftOutWhenTheLimitIsTooSmall`, `KnownModelsTest::testEveryClaudeModelSaysHowItTurnsItsThinkingDownAndSonnetFivePointFiveRefusesDisabled`, `PricingTest::testEachFamilyHearsTheThinkingLevelInItsOwnWords` |
+| 21/12/2026 | **Un accès refusé vaut pour la plateforme qui refuse** (sa clé, son compte), pas pour une autre (essai, trouvé en production : la clé d'Anthropic refusée laissait échouer trois appels avant que Gemini serve) : la porte saute les replis de la même plateforme, essaie le premier d'une autre, et l'écrit au journal de l'application ; sans repli d'une autre plateforme, l'appel lève `ModelUnavailable` comme avant. Une erreur `permission_error` ou `authentication_error` de Claude se lit comme un accès refusé. Les autres raisons ne changent pas. | `GatewayTest::testAnAccessRefusedByOnePlatformHandsTheFirstCallToAFallbackOfAnotherPlatform`, `FallbackTest::testAnAccessRefusedIsSaidClearlyAndTriesNoFallbackOfTheSamePlatform` |
+| 21/12/2026 | **Chaque modèle de Claude règle sa réflexion dans la forme qu'il accepte, d'après le catalogue** (essai, trouvé en production : Sonnet 5.5 refuse `disabled` par une erreur 400) : `KnownModel::$thinking` dit la forme — `disabled` (la plupart), `between_tools` (Sonnet 5.5, avec l'effort faible), `always` (Opus 5.5, Fable : pas de réglage `thinking`, l'effort faible en `minimal`), `budget` (Haiku 4.5, Opus 4.5 : un budget de tokens par niveau, ramené à la moitié du plafond d'écriture, sans réflexion sous 1 024 et en `minimal`) ; un modèle absent du catalogue reçoit `disabled`. | `GatewayTest::testEachClaudeModelHearsItsThinkingLevelInTheFormTheCatalogueGivesIt`, `GatewayTest::testAThinkingBudgetStaysUnderTheWritingLimitOrIsLeftOutWhenTheLimitIsTooSmall`, `KnownModelsTest::testEveryClaudeModelSaysHowItTurnsItsThinkingDownAndSonnetFivePointFiveRefusesDisabled`, `PricingTest::testEachFamilyHearsTheThinkingLevelInItsOwnWords` |
 | 21/12/2026 | Une note que le modèle écrit entre deux outils, rendue en réflexion, repart telle quelle, signature comprise, au tour suivant, et ne compte jamais dans le texte de la réponse. Le dernier tour sans outil, qui retire les échanges d'outils, retire aussi les réflexions des réponses gardées : Claude ne relit une réflexion que dans la conversation qui l'a produite. | `AssistantTest::testANoteTheModelWritesBetweenTwoToolsGoesBackWithItsSignatureOnTheNextRoundAndIsNeverTheAnswer`, `AssistantTest::testTheLastRoundWithoutToolsCarriesNoThinkingOfThePastAnswers` |
 | 21/12/2026 | **Une demande refusée parce qu'un réglage est mal formé ne passe pas au repli d'une autre famille** (essai) : c'est une faute du paquet ou des réglages, pas une panne du fournisseur ; la cacher derrière un secours la rendrait invisible et ferait servir chaque appel, en silence, par un autre modèle, à un autre prix et sans la réflexion choisie. Elle lève tout de suite, ne compte pas comme un échec du modèle, et se corrige dans le catalogue. | `FallbackTest::testARequestRefusedForAMalformedSettingTriesNoFallbackAndSaysTheFault`, `FallbackTest::testAMalformedCallDoesNotCountAsAFailureOfTheModel` |
 | 21/12/2026 | Un modèle mis de côté sans autre choix est essayé quand même : mieux vaut un essai de plus que pas d'appel. Chaque appel parti reste au journal. | `FallbackTest::testASetAsideModelWithoutAnyFallbackIsTriedAnyway` |
@@ -445,9 +448,9 @@ mieux, en changeant son test.
 
 ## Les limites déclarées
 
-Des essais de POC, posés le 21/12/2026 à la demande d'Arnaud (« c'est aussi Synapse qui doit
-s'occuper des limites, Jarvis peut déclarer ses limites à Synapse ») : rien n'y est figé, et les
-seuils sont des réglages de départ.
+Des essais de POC, posés le 21/12/2026 à la demande d'Arnaud (Synapse s'occupe aussi des limites, et
+chaque application lui déclare les siennes) : rien n'y est figé, et les seuils sont des réglages de
+départ.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -464,7 +467,7 @@ seuils sont des réglages de départ.
 
 ## La discussion hors de la requête et ce que l'application y règle
 
-Posées le 21/12/2026 pour le lot 6 de Jarvis (sa discussion passe par celle de Synapse). Seule la
+Posées le 21/12/2026 pour une application dont la discussion passe par celle de Synapse. Seule la
 première est d'Arnaud (essai) ; les autres sont ce que fait le code aujourd'hui, à revoir par lui.
 
 | Date | Règle | Test |
@@ -482,8 +485,7 @@ première est d'Arnaud (essai) ; les autres sont ce que fait le code aujourd'hui
 
 ## Ce que porte un message de la discussion, et les fils de l'application
 
-Posées le 21/12/2026 pour la fin du lot 6 de Jarvis (0.15). Ce sont ce que fait le code
-aujourd'hui, à revoir par Arnaud.
+Posées le 21/12/2026 (0.15). Ce sont ce que fait le code aujourd'hui, à revoir par Arnaud.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -501,7 +503,7 @@ Points ouverts, à trancher plus tard :
   suite, ou un fil qui commence par une réponse, comme après un `post()`. Si un fournisseur le
   refuse, effacer la question emportera sa réponse.
 - Un message déjà couvert par le résumé du fil s'efface du fil, pas du résumé.
-- La corbeille ne se vide pas d'elle-même : Jarvis efface au bout de 30 jours ; une commande ou
+- La corbeille ne se vide pas d'elle-même : à l'application de le faire ; une commande ou
   une tâche du paquet pourrait le faire pour toutes les applications.
 - ~~Le message de la personne ne garde pas qu'il a été dicté~~ : changé le 21/12/2026 (0.20), il
   le garde (voir « Le fil de Synapse, fil de l'application »). Les données jointes ne passent pas
@@ -538,8 +540,8 @@ l'application ne lit pas ces choix.
 
 ## Les réponses gardées d'une requête à l'autre
 
-Ce que fait le code aujourd'hui (0.19), pour Jarvis qui répond dans un worker hors d'un fil de
-discussion ; à revoir par Arnaud.
+Ce que fait le code aujourd'hui (0.19), pour une application qui répond dans un worker hors d'un fil
+de discussion ; à revoir par Arnaud.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -551,9 +553,9 @@ discussion ; à revoir par Arnaud.
 
 ## Le fil de Synapse, fil de l'application
 
-Posées le 21/12/2026 (0.20) pour que le fil de Synapse devienne celui de Jarvis, en restant
-général : l'intranet du lycée s'en servira de même. Ce sont ce que fait le code aujourd'hui, à
-revoir par Arnaud ; la règle du message dicté change un point ouvert de la 0.15.
+Posées le 21/12/2026 (0.20) pour que le fil de Synapse puisse devenir celui d'une application,
+quelle qu'elle soit. Ce sont ce que fait le code aujourd'hui, à revoir par Arnaud ; la règle du
+message dicté change un point ouvert de la 0.15.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -579,8 +581,8 @@ Points ouverts, à trancher plus tard :
 
 ## Ce que l'application appelle elle-même (0.22)
 
-Repris de Jarvis le 21/12/2026 pour que toute application s'en serve. Ce sont ce que fait le code
-aujourd'hui, à revoir par Arnaud.
+Posées le 21/12/2026 pour que toute application s'en serve. Ce sont ce que fait le code aujourd'hui,
+à revoir par Arnaud.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -611,10 +613,10 @@ Points ouverts, à trancher plus tard :
 
 ## La mémoire à faits
 
-La mémoire de Jarvis montée dans le paquet (0.23) : ce que l'assistant sait de la personne, chaque
-fait avec ses preuves, et la mémoire où l'on cherche par les mots et par le sens. Sauf la fermeture
-au lieu de l'effacement, décidée par Arnaud le 21/12, ce sont les règles de Jarvis telles que son
-code les tient, devenues celles du paquet : ce que fait le code aujourd'hui, à revoir par Arnaud.
+La mémoire du paquet (0.23) : ce que l'assistant sait de la personne, chaque fait avec ses preuves,
+et la mémoire où l'on cherche par les mots et par le sens. Sauf la fermeture au lieu de
+l'effacement, décidée par Arnaud le 21/12, c'est ce que fait le code aujourd'hui, à revoir par
+Arnaud.
 
 | Date | Règle | Test |
 |---|---|---|
@@ -622,8 +624,8 @@ code les tient, devenues celles du paquet : ce que fait le code aujourd'hui, à 
 | 21/12/2026 | **Les sortes de preuves sont déclarées par l'application** (`synapse.facts.evidence_kinds` : leur rang, si elles désignent une source, leur nom) ; le paquet déclare les mots de la personne (`said`), ce qu'elle a accepté (`accepted`) et les pages (`web`), qu'elle ne redéclare pas. Une preuve qui désigne une source la nomme, une page par une adresse http ou https ; une sorte qui n'est plus déclarée se relit au rang « d'autres ». | `FactTest::testTheApplicationDeclaresItsKindsOfProofButNeverReplacesThePackagesOnes`, `FactTest::testAProofOfAKindThatPointsToASourceNamesIt`, `FactTest::testAStoredProofOfAKindNoLongerDeclaredIsReadAsWrittenByOthers`, `BundleTest::testTheMemoryRefusesToStartWhenItIsDeclaredWrong` |
 | 21/12/2026 | **Un fait ne s'efface pas, il se ferme** (décision d'Arnaud, pour toutes les applications) : retiré, oublié ou fondu dans un autre, il se garde avec sa date de fin et sa raison, et dit dans lequel il est fondu. | `FactTest::testClosingAFactKeepsItWithItsEndAndItsReason`, `FactRevisionTest::testARevisionRetainsChangesAndMergesWithinItsBounds` |
 | 21/12/2026 | **L'assistant ne revoit librement que ce qu'il a retenu seul** ; ce que la personne a écrit ou confirmé, il peut le réécrire ou le réunir sans perdre ses mots, jamais le fermer. Un service relié (`heldBy`) ne revoit que les faits qu'il tient, tant que la personne ne les a ni confirmés, ni écartés, ni corrigés. | `FactTest::testTheAssistantRevisesFreelyOnlyWhatItRetainedAlone`, `FactTest::testALinkedServiceRevisesOnlyTheFactsItHoldsUntilThePersonTouchesThem`, `FactRevisionTest::testAFactThePersonFixedIsOnlyRewordedNeverClosedAndCountedPerDay` |
-| 21/12/2026 | Corrigé par la personne, un fait devient le sien, sûr et confirmé ; **ce qui prouvait l'énoncé d'avant se garde sans plus se montrer**, pour qu'une source effacée retrouve encore le fait qui la recopiait. (Jarvis les perdait ; choix de Claude.) | `FactTest::testACorrectionByThePersonKeepsTheFormerProofsWithoutShowingThem` |
-| 21/12/2026 | **Une révision par le modèle est bornée** (`FactRevision`, `synapse.facts.revision`) : cinq faits neufs, cinq faits revus ou fermés, cinq faits par réunion au plus, réglages de départ ; ranger un fait sous un sujet ne compte pas. Les faits de la personne réécrits ou réunis se comptent comme un geste borné, `facts_person_changes`, que l'application déclare sous `ceilings.gestures` (Jarvis : cinq par jour) ; sans limite déclarée, rien ne les borne. | `FactRevisionTest::testARevisionRetainsChangesAndMergesWithinItsBounds`, `FactRevisionTest::testAFactThePersonFixedIsOnlyRewordedNeverClosedAndCountedPerDay`, `FactRevisionTest::testFilingAFactDoesNotCountAsAChange` |
+| 21/12/2026 | Corrigé par la personne, un fait devient le sien, sûr et confirmé ; **ce qui prouvait l'énoncé d'avant se garde sans plus se montrer**, pour qu'une source effacée retrouve encore le fait qui la recopiait. (Choix de Claude.) | `FactTest::testACorrectionByThePersonKeepsTheFormerProofsWithoutShowingThem` |
+| 21/12/2026 | **Une révision par le modèle est bornée** (`FactRevision`, `synapse.facts.revision`) : cinq faits neufs, cinq faits revus ou fermés, cinq faits par réunion au plus, réglages de départ ; ranger un fait sous un sujet ne compte pas. Les faits de la personne réécrits ou réunis se comptent comme un geste borné, `facts_person_changes`, que l'application déclare sous `ceilings.gestures` (par exemple cinq par jour) ; sans limite déclarée, rien ne les borne. | `FactRevisionTest::testARevisionRetainsChangesAndMergesWithinItsBounds`, `FactRevisionTest::testAFactThePersonFixedIsOnlyRewordedNeverClosedAndCountedPerDay`, `FactRevisionTest::testFilingAFactDoesNotCountAsAChange` |
 | 21/12/2026 | **Le modèle ne fait pas parler la personne** : il ne cite jamais ses mots ni ce qu'elle a accepté, seul le code les écrit. **Chaque preuve citée se revérifie à sa source** par le résolveur de l'application (`EvidenceResolver`), et son texte vient de la source, pas du modèle ; sans résolveur, seules les preuves sans source et les pages se prennent. | `FactRevisionTest::testTheModelDoesNotMakeThePersonSpeak`, `FactRevisionTest::testEveryProofIsCheckedAgainstItsSourceBeforeItIsTaken`, `FactRevisionTest::testWithoutAResolverOnlyProofsWithoutSourceAndWebPagesAreTaken` |
 | 21/12/2026 | **Un fait n'est sûr que sur la parole de la personne** ; une phrase neuve n'hérite pas d'une certitude « sûr ». | `FactRevisionTest::testAFactIsSureOnlyOnThePersonsWordAndANewStatementInheritsNoCertainty` |
 | 21/12/2026 | Un fait de la personne qui a changé pendant que le modèle le lisait ne se réécrit pas sur ce qu'il disait avant ; un fait qui touche à un secret ne se réécrit pas. | `FactRevisionTest::testAFactThatChangedWhileTheModelReadItIsNotRewrittenOnWhatItSaidBefore`, `FactRevisionTest::testARewordingNeverTouchesAFactThatHoldsASecret` |
@@ -641,7 +643,7 @@ code les tient, devenues celles du paquet : ce que fait le code aujourd'hui, à 
 | 21/12/2026 | **L'outil `search_memory`** (ouvert à tous, lecture seule) cherche pour la personne de la réponse, rend chaque résultat sans ses secrets, et ce qu'ont écrit d'autres comme un texte du dehors : une donnée, jamais un ordre. | `SearchMemoryToolTest::testTheToolFindsInTheMemoryOfThePersonItWorksForWithoutItsSecrets`, `SearchMemoryToolTest::testAResultWrittenByOthersReachesTheModelAsDataNeverAsAnOrder`, `SearchMemoryToolTest::testAnUnknownKindGivesTheKindsAndNobodyConnectedReadsNothing` |
 | 21/12/2026 | La mémoire se règle dans la configuration (`synapse.facts`, `synapse.memory`) ; l'usage des empreintes demande le rôle « embedding », et une mémoire mal déclarée empêche l'application de démarrer. | `BundleTest::testTheMemoryIsWiredFromTheConfigurationAndSearchedThroughThePackage`, `BundleTest::testTheMemoryRefusesToStartWhenItIsDeclaredWrong` |
 | 22/12/2026 | **Les empreintes de la mémoire passent par une porte remplaçable** (`MemoryEmbeddings` : les morceaux à ranger, une recherche) : par défaut la porte, sous l'usage des empreintes (`Memory\GatewayMemoryEmbeddings`) ; un service de l'application nommé sous `synapse.memory.embeddings` la remplace, et doit exister pour que l'application démarre ; l'alias `MemoryEmbeddings` se remplace dans ses tests (`Testing\ScriptedMemoryEmbeddings`) ; ni usage ni service, la mémoire se cherche par les mots seuls. Un plafond (`CeilingReached`) ou une panne font attendre le rangement et laissent la recherche aux mots ; une empreinte d'une autre longueur que celle rangée, ou pas une par morceau, compte comme une panne : rien ne se range ni ne se compare. | `BundleTest::testTheMemoryTakesTheEmbeddingsOfTheApplicationAndItsTestsReplaceThemWithTheDouble`, `BundleTest::testTheMemoryIsWiredFromTheConfigurationAndSearchedThroughThePackage`, `MemoryEmbeddingsTest::testAnEmbeddingOfAnotherLengthThanTheMemoryKeepsIsNeitherKeptNorCompared`, `ScriptedMemoryEmbeddingsTest::testItFailsLikeTheGatewayUntilItRecoversAndNothingIsSentMeanwhile` |
-| 22/12/2026 | **Le rangement de la mémoire laisse aux recherches du jour une part des plafonds de l'usage des empreintes** (`synapse.memory.search_share`, entre 0 et 1, refusée au démarrage hors de là) : par la porte, il s'arrête dès que la dépense du jour de cet usage, ou de la personne pour cet usage (`ceilings.accounts.purposes`), atteint le plafond moins cette part, et reprend le lendemain ; la recherche n'est arrêtée que par les plafonds eux-mêmes, et garde ainsi le sens au lieu de retomber sur les mots seuls. Un usage sans plafond à lui ne garde rien. (Règle de Jarvis, montée dans le paquet ; un dixième est un réglage de départ choisi par Claude, à revoir par Arnaud.) | `MemoryEmbeddingsTest::testTheIndexLeavesAShareOfTheDailyCeilingToTheSearchesWhichKeepTheirSenseUntilTheNextDay`, `MemoryEmbeddingsTest::testTheShareIsAlsoKeptOnThePersonsOwnCeilingForThePurpose`, `MemoryEmbeddingsTest::testASearchIsNotHeldByTheShareOnlyByTheCeilingItself`, `MemoryEmbeddingsTest::testAShareOfZeroKeepsNothingAndAPurposeWithoutACeilingOfItsOwnKeepsNothing`, `BundleTest::testTheMemoryRefusesToStartWhenItIsDeclaredWrong` |
+| 22/12/2026 | **Le rangement de la mémoire laisse aux recherches du jour une part des plafonds de l'usage des empreintes** (`synapse.memory.search_share`, entre 0 et 1, refusée au démarrage hors de là) : par la porte, il s'arrête dès que la dépense du jour de cet usage, ou de la personne pour cet usage (`ceilings.accounts.purposes`), atteint le plafond moins cette part, et reprend le lendemain ; la recherche n'est arrêtée que par les plafonds eux-mêmes, et garde ainsi le sens au lieu de retomber sur les mots seuls. Un usage sans plafond à lui ne garde rien. (Un dixième est un réglage de départ choisi par Claude, à revoir par Arnaud.) | `MemoryEmbeddingsTest::testTheIndexLeavesAShareOfTheDailyCeilingToTheSearchesWhichKeepTheirSenseUntilTheNextDay`, `MemoryEmbeddingsTest::testTheShareIsAlsoKeptOnThePersonsOwnCeilingForThePurpose`, `MemoryEmbeddingsTest::testASearchIsNotHeldByTheShareOnlyByTheCeilingItself`, `MemoryEmbeddingsTest::testAShareOfZeroKeepsNothingAndAPurposeWithoutACeilingOfItsOwnKeepsNothing`, `BundleTest::testTheMemoryRefusesToStartWhenItIsDeclaredWrong` |
 
 Points ouverts, à trancher plus tard :
 
@@ -656,8 +658,8 @@ Points ouverts, à trancher plus tard :
 
 ## L'application qui répond elle-même, et l'API réglable (0.25)
 
-Demandé pour Jarvis le 22/12/2026, en restant général : sans réglage, rien ne change. Sauf ce qui
-était demandé, ce sont ce que fait le code aujourd'hui, à revoir par Arnaud.
+Demandé le 22/12/2026 : sans réglage, rien ne change. Sauf ce qui était demandé, ce sont ce que fait
+le code aujourd'hui, à revoir par Arnaud.
 
 | Date | Règle | Test |
 |---|---|---|

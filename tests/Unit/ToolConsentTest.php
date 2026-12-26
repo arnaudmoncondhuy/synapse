@@ -18,9 +18,9 @@ final class ToolConsentTest extends TestCase
 
     public function testEachChoiceExplainsItselfToThePersonWithTheNameTheApplicationGivesTheAssistant(): void
     {
-        self::assertSame('Jarvis s\'en sert sans demander à chaque fois.', ToolConsent::Always->explain('Jarvis'));
-        self::assertSame('Jarvis demande ton accord avant chaque utilisation.', ToolConsent::Ask->explain('Jarvis'));
-        self::assertSame('Jarvis ne peut pas utiliser cet outil.', ToolConsent::Forbidden->explain(' Jarvis '));
+        self::assertSame('Nestor s\'en sert sans demander à chaque fois.', ToolConsent::Always->explain('Nestor'));
+        self::assertSame('Nestor demande ton accord avant chaque utilisation.', ToolConsent::Ask->explain('Nestor'));
+        self::assertSame('Nestor ne peut pas utiliser cet outil.', ToolConsent::Forbidden->explain(' Nestor '));
         self::assertSame('L\'assistant ne peut pas utiliser cet outil.', ToolConsent::Forbidden->explain(''));
     }
 

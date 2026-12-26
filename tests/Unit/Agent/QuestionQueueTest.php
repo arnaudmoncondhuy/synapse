@@ -39,9 +39,9 @@ final class QuestionQueueTest extends TestCase
     public function testOnlyOneQuestionWaitsForAPersonAtATimePostponedOnesIncluded(): void
     {
         $queue = $this->queue();
-        $first = $queue->ask('anne', 'Où travailles-tu le mercredi ?', ['Au lycée', 'À la maison']);
+        $first = $queue->ask('anne', 'Où travailles-tu le mercredi ?', ['À l\'atelier', 'À la maison']);
 
-        self::assertSame(['Au lycée', 'À la maison'], $first->choices);
+        self::assertSame(['À l\'atelier', 'À la maison'], $first->choices);
         self::assertSame('Une question attend déjà la réponse de la personne : n\'en pose pas d\'autre.', $queue->refusal('anne', 'As-tu une voiture ?'));
         self::assertNull($queue->refusal('paul', 'As-tu une voiture ?'), 'chaque personne a sa file');
 

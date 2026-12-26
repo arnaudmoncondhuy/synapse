@@ -28,7 +28,7 @@ final readonly class GatewayMemoryEmbeddings implements MemoryEmbeddings
 {
     /**
      * La part de départ : une empreinte de recherche coûte un millionième de dollar, un dixième du
-     * plafond suffit large aux recherches d'une journée (règle venue de Jarvis, le 22/12/2026).
+     * plafond suffit large aux recherches d'une journée.
      */
     public const float SEARCH_SHARE = 0.1;
 

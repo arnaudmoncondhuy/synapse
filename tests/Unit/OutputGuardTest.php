@@ -50,11 +50,11 @@ final class OutputGuardTest extends TestCase
             {
                 return '/dossiers/14' === $path;
             }
-        }, ['basile.exemple.fr']);
+        }, ['atelier.exemple.fr']);
 
         self::assertSame(
             'Voir [le dossier](/dossiers/14?onglet=suivi), les projets, la fiche et [la doc](https://symfony.com/x) ![image](/inventee.png)',
-            $guard->clean('Voir [le dossier](/dossiers/14?onglet=suivi), [les projets](/projects/), [la fiche](https://basile.exemple.fr/fiches/9) et [la doc](https://symfony.com/x) ![image](/inventee.png)'),
+            $guard->clean('Voir [le dossier](/dossiers/14?onglet=suivi), [les projets](/projects/), [la fiche](https://atelier.exemple.fr/fiches/9) et [la doc](https://symfony.com/x) ![image](/inventee.png)'),
         );
     }
 }

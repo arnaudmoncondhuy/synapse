@@ -36,7 +36,7 @@ enum ToolConsent: string
     /**
      * Ce que le choix veut dire, en une phrase adressée à la personne.
      *
-     * @param string $assistant le nom de l'assistant tel que l'application le donne (« Jarvis »)
+     * @param string $assistant le nom de l'assistant tel que l'application le donne (« Nestor »)
      */
     public function explain(string $assistant): string
     {

@@ -19,7 +19,7 @@ final class TaskCheckTest extends TestCase
         # Chaque nuit, les notes repartent à la lecture.
         5 0 * * * cd /app && php bin/console app:notes:lire
 
-        */5 * * * * cd /app && php bin/console app:jarvis:reveiller
+        */5 * * * * cd /app && php bin/console app:reveils:lancer
         50 3 * * * cd /app && php bin/console cache:pool:prune
         CRON;
 
@@ -27,7 +27,7 @@ final class TaskCheckTest extends TestCase
     {
         $tasks = [
             new Task(TestPurpose::Sorting, [Trigger::cron('5 0 * * *', 'app:notes:lire')]),
-            new Task(TestPurpose::Chat, [Trigger::cron('*/5 * * * *', 'app:jarvis:reveiller'), Trigger::event('App\\Message\\PlaceChanged', 'quand la personne change de lieu')]),
+            new Task(TestPurpose::Chat, [Trigger::cron('*/5 * * * *', 'app:reveils:lancer'), Trigger::event('App\\Message\\PlaceChanged', 'quand la personne change de lieu')]),
         ];
 
         self::assertSame([], TaskCheck::againstCrontab($tasks, self::CRONTAB, withoutAi: ['cache:pool:prune']));
@@ -44,7 +44,7 @@ final class TaskCheckTest extends TestCase
             'La tâche « sorting » dit que « app:notes:lire » passe à « 0 1 * * * », mais la crontab la lance à « 5 0 * * * ».',
             'La tâche « research » dit que la crontab lance « app:veille » (0 7 * * *), mais aucune ligne ne le fait.',
             '« app:inconnue » est dite sans IA, mais aucune ligne de la crontab ne la lance.',
-            'La ligne « */5 * * * * cd /app && php bin/console app:jarvis:reveiller » de la crontab ne lance aucune tâche déclarée : déclarez sa tâche, ou dites sa commande sans IA.',
+            'La ligne « */5 * * * * cd /app && php bin/console app:reveils:lancer » de la crontab ne lance aucune tâche déclarée : déclarez sa tâche, ou dites sa commande sans IA.',
         ], TaskCheck::againstCrontab($tasks, self::CRONTAB, withoutAi: ['cache:pool:prune', 'app:inconnue']));
     }
 
@@ -52,7 +52,7 @@ final class TaskCheckTest extends TestCase
     {
         $tasks = [new Task(TestPurpose::Sorting, [Trigger::cron('5 0 * * *', 'app:notes')])];
 
-        self::assertContains('La tâche « sorting » dit que la crontab lance « app:notes » (5 0 * * *), mais aucune ligne ne le fait.', TaskCheck::againstCrontab($tasks, self::CRONTAB, withoutAi: ['cache:pool:prune', 'app:jarvis:reveiller']));
+        self::assertContains('La tâche « sorting » dit que la crontab lance « app:notes » (5 0 * * *), mais aucune ligne ne le fait.', TaskCheck::againstCrontab($tasks, self::CRONTAB, withoutAi: ['cache:pool:prune', 'app:reveils:lancer']));
     }
 
     public function testATaskPassedByTheBundleMustLeaveTheCrontab(): void
@@ -61,7 +61,7 @@ final class TaskCheckTest extends TestCase
 
         self::assertSame(
             ['La tâche « sorting » passe par synapse:tasks:run : la ligne « 5 0 * * * cd /app && php bin/console app:notes:lire » de la crontab la ferait passer une seconde fois.'],
-            TaskCheck::againstCrontab($tasks, self::CRONTAB, withoutAi: ['cache:pool:prune', 'app:jarvis:reveiller'], runners: ['sorting']),
+            TaskCheck::againstCrontab($tasks, self::CRONTAB, withoutAi: ['cache:pool:prune', 'app:reveils:lancer'], runners: ['sorting']),
         );
     }
 

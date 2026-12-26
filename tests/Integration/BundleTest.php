@@ -538,7 +538,7 @@ final class BundleTest extends TestCase
     public function testAThreadAndItsMessagesAreKeptInTheDatabase(): void
     {
         $this->boot();
-        $this->service('test.editor', SettingsEditor::class)->save(SynapseTestKernel::settings(), 'arnaud');
+        $this->service('test.editor', SettingsEditor::class)->save(SynapseTestKernel::settings(), 'anne');
         $chat = $this->service('test.chat', Chat::class);
         $thread = $chat->open(TestPurpose::Chat, 'compte-1', 'devis:12');
 

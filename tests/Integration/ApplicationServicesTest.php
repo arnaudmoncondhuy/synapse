@@ -41,20 +41,20 @@ final class ApplicationServicesTest extends TestCase
         $manager = $this->boot();
         $queue = $this->service('test.questions', QuestionQueue::class);
 
-        $question = $queue->ask('anne', 'Où travailles-tu le mercredi ?', ['Au lycée', 'À la maison'], 'note:12', 'Pour placer les rappels.');
+        $question = $queue->ask('anne', 'Où travailles-tu le mercredi ?', ['À l\'atelier', 'À la maison'], 'note:12', 'Pour placer les rappels.');
 
-        self::assertSame(['Au lycée', 'À la maison'], $queue->shown('anne')[0]->choices, 'les réponses toutes faites se relisent');
+        self::assertSame(['À l\'atelier', 'À la maison'], $queue->shown('anne')[0]->choices, 'les réponses toutes faites se relisent');
         self::assertSame('note:12', $queue->shown('anne')[0]->subject);
         self::assertNotNull($queue->refusal('anne', 'As-tu une voiture ?'), 'une seule ouverte à la fois');
         self::assertSame('Cette question a déjà été posée.', $this->queueFor(2)->refusal('anne', 'Où travailles tu le mercredi'));
         self::assertTrue($queue->postpone('anne', $question->id, new \DateTimeImmutable('+1 day')));
         self::assertSame([], $queue->shown('anne'));
-        self::assertTrue($queue->answer('anne', $question->id, 'Au lycée'));
+        self::assertTrue($queue->answer('anne', $question->id, 'À l\'atelier'));
         self::assertFalse($queue->answer('anne', $question->id, 'À la maison'), 'fermée une fois, par une écriture conditionnelle');
         self::assertFalse($queue->answer('anne', 'pas-un-uuid', 'Oui'), 'un identifiant qui n\'en est pas un ne désigne aucune question');
 
         $row = $manager->getConnection()->fetchAssociative('SELECT account, answer, closed_as FROM synapse_question');
-        self::assertSame(['account' => 'anne', 'answer' => 'Au lycée', 'closed_as' => QuestionClosing::Answered->value], $row);
+        self::assertSame(['account' => 'anne', 'answer' => 'À l\'atelier', 'closed_as' => QuestionClosing::Answered->value], $row);
 
         $manager->getConnection()->executeStatement("UPDATE synapse_question SET closed_at = NULL, closed_as = NULL, asked_at = '2026-01-01 10:00:00'");
         self::assertSame(1, $queue->expireStale());
@@ -84,15 +84,15 @@ final class ApplicationServicesTest extends TestCase
         $agents = $this->service('test.mcp_agents', McpAgents::class);
         $now = new \DateTimeImmutable('2026-12-21 10:00:00');
 
-        $agents->see('ada', '203.0.113.7', null, $now);
-        $agents->see('ada', '203.0.113.7', 'anne', $now->modify('+1 hour'));
-        $agents->see('ada', '198.51.100.20', 'anne', $now->modify('+2 hours'));
+        $agents->see('tablette', '203.0.113.7', null, $now);
+        $agents->see('tablette', '203.0.113.7', 'anne', $now->modify('+1 hour'));
+        $agents->see('tablette', '198.51.100.20', 'anne', $now->modify('+2 hours'));
         $agents->see('connecteur', '192.0.2.1', 'paul', $now->modify('+3 hours'));
 
-        $addresses = $agents->addresses('ada', $now->modify('-1 day'));
+        $addresses = $agents->addresses('tablette', $now->modify('-1 day'));
         self::assertSame(['198.51.100.20', '203.0.113.7'], array_map(static fn ($seen): string => $seen->address, $addresses), 'de la plus récente à la plus ancienne');
         self::assertSame(['2026-12-21 10:00', '2026-12-21 11:00', 'anne'], [$addresses[1]->firstSeenAt->format('Y-m-d H:i'), $addresses[1]->lastSeenAt->format('Y-m-d H:i'), $addresses[1]->account]);
-        self::assertSame(['connecteur', 'ada'], array_map(static fn ($seen): string => $seen->agent, $agents->latest()), 'le dernier passage de chaque agent');
+        self::assertSame(['connecteur', 'tablette'], array_map(static fn ($seen): string => $seen->agent, $agents->latest()), 'le dernier passage de chaque agent');
         self::assertSame(2, $agents->forget($now->modify('+150 minutes')));
     }
 

@@ -930,18 +930,18 @@ final class AdminPagesTest extends TestCase
         $asking = $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-2');
         $answering = $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-2');
         $traces = $this->service('test.call_traces', CallTraces::class);
-        $traces->record(new CallTrace($asking->id, new \DateTimeImmutable(), null, [], [], null, [['name' => 'look_up', 'arguments' => '{"name": "Basile"}']], 'tool_use', null, null));
+        $traces->record(new CallTrace($asking->id, new \DateTimeImmutable(), null, [], [], null, [['name' => 'look_up', 'arguments' => '{"name": "Paul"}']], 'tool_use', null, null));
         $traces->record(new CallTrace($answering->id, new \DateTimeImmutable(), null, [
             ['role' => 'user', 'text' => 'Et Anne ?', 'files' => 0, 'tool' => null],
             ['role' => 'tool', 'text' => 'Fiche de Anne', 'files' => 0, 'tool' => 'look_up'],
             ['role' => 'assistant', 'text' => 'Anne est là.', 'files' => 0, 'tool' => null],
-            ['role' => 'user', 'text' => 'Et Basile ?', 'files' => 0, 'tool' => null],
-            ['role' => 'tool', 'text' => 'Fiche de Basile', 'files' => 0, 'tool' => 'look_up'],
-        ], [], 'Basile est là.', [], 'end_turn', null, null));
+            ['role' => 'user', 'text' => 'Et Paul ?', 'files' => 0, 'tool' => null],
+            ['role' => 'tool', 'text' => 'Fiche de Paul', 'files' => 0, 'tool' => 'look_up'],
+        ], [], 'Paul est là.', [], 'end_turn', null, null));
 
         $this->browser->request('GET', '/ia/appels/'.$asking->id, ['vue' => 'outils']);
 
-        self::assertStringContainsString('Fiche de Basile', $this->content());
+        self::assertStringContainsString('Fiche de Paul', $this->content());
         self::assertStringNotContainsString('Fiche de Anne', $this->content());
     }
 
@@ -1242,7 +1242,7 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/taches');
 
         $chat = $this->browser->getCrawler()->filter('[data-task="chat"] .synapse-trigger')->text();
-        self::assertStringContainsString('Quand Jarvis lit un PDF', $chat);
+        self::assertStringContainsString('Quand Nestor lit un PDF', $chat);
         self::assertStringContainsString('Quand la personne fait lire une réponse', $this->browser->getCrawler()->filter('[data-task="voice"] .synapse-trigger')->text());
     }
 

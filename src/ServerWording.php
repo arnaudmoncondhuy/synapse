@@ -15,7 +15,7 @@ namespace ArnaudMoncondhuy\Synapse;
 interface ServerWording
 {
     /**
-     * @return array<string, string> ce qui remplace chaque mot, par le mot remplacé (« %assistant% » => « Jarvis »)
+     * @return array<string, string> ce qui remplace chaque mot, par le mot remplacé (« %assistant% » => « Nestor »)
      */
     public function words(): array;
 

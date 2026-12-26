@@ -48,7 +48,7 @@ final class McpAgentsTest extends TestCase
                 $this->told[] = [$seen->address, array_map(static fn (McpAgentAddress $address): string => $address->address, $known)];
             }
         };
-        $watch = new AgentWatch($agents, $requests, $clock, new FixedAgent('ada'), $alerts, days: 90);
+        $watch = new AgentWatch($agents, $requests, $clock, new FixedAgent('tablette'), $alerts, days: 90);
         $from = static function (string $address) use ($requests, $watch): void {
             $requests->push(Request::create('/mcp', 'POST', server: ['REMOTE_ADDR' => $address]));
             $watch->seen('anne');
@@ -66,12 +66,12 @@ final class McpAgentsTest extends TestCase
         self::assertSame([['198.51.100.20', ['203.0.113.7']]], $told(), 'une adresse nouvelle pour un agent connu alerte');
 
         $latest = $agents->latest()[0];
-        self::assertSame(['ada', '198.51.100.20', 'anne', '2026-12-21 12:00'], [$latest->agent, $latest->address, $latest->account, $latest->lastSeenAt->format('Y-m-d H:i')], 'le dernier passage de l\'agent se lit');
+        self::assertSame(['tablette', '198.51.100.20', 'anne', '2026-12-21 12:00'], [$latest->agent, $latest->address, $latest->account, $latest->lastSeenAt->format('Y-m-d H:i')], 'le dernier passage de l\'agent se lit');
 
         $clock->modify('+100 days');
         $from('192.0.2.1');
         self::assertSame([['198.51.100.20', ['203.0.113.7']]], $alerts->told, 'au-delà de la fenêtre, l\'agent repart comme neuf');
-        self::assertCount(1, $agents->addresses('ada', $clock->now()->modify('-1 year')), 'et ses vieilles adresses s\'oublient');
+        self::assertCount(1, $agents->addresses('tablette', $clock->now()->modify('-1 year')), 'et ses vieilles adresses s\'oublient');
     }
 
     public function testAnMcpCallIsFollowedAndWhatItsToolWritesIsSetByAConnector(): void

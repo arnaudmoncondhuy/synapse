@@ -116,7 +116,7 @@ final class GatewayTest extends TestCase
         $this->client = new MockModelClient(static fn (): ResultInterface => new ToolCallResult([new ToolCall('1', 'lire_la_note', ['id' => '7'])]));
         $gateway = $this->build($this->platform($this->client), $this->log, null, [], origins: $origins);
 
-        $origins->during('app:jarvis:reveiller', static function () use ($gateway, $origins): void {
+        $origins->during('app:reveils:lancer', static function () use ($gateway, $origins): void {
             $origins->during('App\\Message\\WakeUp', static function () use ($gateway, $origins): void {
                 $origins->mark('place_change');
                 $gateway->ask(TestPurpose::Sorting, 'Trie ceci', ['tools' => [self::noteTool()]]);
@@ -125,7 +125,7 @@ final class GatewayTest extends TestCase
         $gateway->ask(TestPurpose::Sorting, 'Sans outil ni origine');
 
         [$first, $second] = $this->log->records();
-        self::assertSame(['App\\Message\\WakeUp', 'place_change', 'app:jarvis:reveiller'], [$first->origin, $first->originCase, $first->originParent]);
+        self::assertSame(['App\\Message\\WakeUp', 'place_change', 'app:reveils:lancer'], [$first->origin, $first->originCase, $first->originParent]);
         self::assertSame(['lire_la_note'], $first->toolsOffered);
         self::assertSame(['lire_la_note'], $first->toolsCalled);
         self::assertSame([null, null, null, null, null], [$second->origin, $second->originCase, $second->originParent, $second->toolsOffered, $second->toolsCalled], 'un appel sans outils n\'en garde aucune liste');

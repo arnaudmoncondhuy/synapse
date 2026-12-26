@@ -576,7 +576,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
-   bin/console synapse:settings:import reglages.json --author="console:arnaud" --note="Premiers réglages"
+   bin/console synapse:settings:import reglages.json --author="console:anne" --note="Premiers réglages"
    bin/console synapse:doctor --live
    ```
 
@@ -1214,8 +1214,8 @@ distants compris, par son nom tel que le modèle le voit (`budget_record_expense
 
 Les libellés (`label()`) reprennent ceux de l'écran des connecteurs de Claude ; les valeurs gardées
 restent `forbidden`, `ask` et `always`. `explain($assistant)` dit le choix en une phrase, au
-tutoiement, avec le nom de l'assistant que l'application donne : `ToolConsent::Always->explain('Jarvis')`
-rend « Jarvis s'en sert sans demander à chaque fois. », `Ask` « … demande ton accord avant chaque
+tutoiement, avec le nom de l'assistant que l'application donne : `ToolConsent::Always->explain('Nestor')`
+rend « Nestor s'en sert sans demander à chaque fois. », `Ask` « … demande ton accord avant chaque
 utilisation. », `Forbidden` « … ne peut pas utiliser cet outil. » (« L'assistant » sans nom).
 
 Sans choix, rien ne change : un geste, ou un outil distant que son serveur n'annonce pas en lecture
@@ -1679,8 +1679,8 @@ texte d'une source effacée pour de bon de toutes les preuves, faits fermés com
 
 **Reprendre sa propre table de faits.** Les identifiants de faits sont des UUID choisis par
 l'application : sa migration recopie sa table dans `synapse_fact` sous les mêmes identifiants,
-faits fermés et écartés compris. Pour une table comme celle de Jarvis (preuves en JSON
-`{kind, text, note, url?, mail?, proved?}`, compte en UUID), vérifié sur PostgreSQL 18 :
+faits fermés et écartés compris. Par exemple, pour une table `fact` dont les preuves sont en JSON
+(`{kind, text, note, url?, mail?, proved?}`) et le compte en UUID, vérifié sur PostgreSQL 18 :
 
 ```sql
 INSERT INTO synapse_fact (id, scope, account, subject, author, statement, reasoning, certainty, evidence, origin, status,
@@ -1695,8 +1695,9 @@ FROM fact f
 ON CONFLICT (id) DO NOTHING;
 ```
 
-Les valeurs de certitude (`sure`, `probable`, `hypothesis`), d'état (`active`, `confirmed`,
-`rejected`) et d'origine (`human`, `ai`) sont celles de Jarvis.
+Cette table écrit déjà les valeurs de Synapse : `sure`, `probable` et `hypothesis` pour la certitude,
+`active`, `confirmed` et `rejected` pour l'état, `human` et `ai` pour l'origine. Une table qui en a
+d'autres les traduit dans la même requête.
 
 ### Chercher dans la mémoire
 
@@ -1788,9 +1789,17 @@ compte des accents se crée par `PostgresMemoryChunks::unaccented('mon_fr', 'fre
 **Garder sa propre table de morceaux.** Une application qui a déjà sa table, aux mêmes colonnes
 (`id`, `account_id`, `source`, `source_id`, `part`, `happened_at`, `title`, `text`, `digest`,
 `by_sense`, `words`, `embedding`, `model`, `kept_at`, unicité sur `account_id, source, source_id,
-part`), la nomme et garde ses empreintes : l'empreinte de contenu d'un morceau est la même que celle
-de Jarvis, rien ne se recalcule. Pour Jarvis : `table: memory_chunk`, `text_search: jarvis_fr`,
-`dimensions: 3072`, `chunks: synapse.memory_chunks.postgres`.
+part`), la nomme et garde ses empreintes. Rien ne se recalcule quand sa colonne `digest` porte déjà ce
+que rend `MemoryChunk::digest()` ; sinon, chaque morceau se refait à son premier rangement. Avec une
+table et une configuration de recherche à elle :
+
+```yaml
+synapse:
+    memory:
+        table: app_memory_chunk
+        text_search: mon_fr          # celle qui a rempli la colonne `words`
+        dimensions: 3072             # celles de la colonne `embedding`
+```
 
 ### Les options qui se coupent
 
@@ -2106,7 +2115,7 @@ final class AppTasks implements TaskList
             Trigger::event(NoteWritten::class, 'quand la personne écrit une note'),
             Trigger::cron('5 0 * * *', 'app:notes:lire', 'les notes restées sans lecture repartent'),
         ], Turns::one());
-        yield new Task(AppPurpose::Wake, [Trigger::cron('*/5 * * * *', 'app:jarvis:reveiller')], Turns::upTo(8), about: 'Regarde la journée de la personne.');
+        yield new Task(AppPurpose::Wake, [Trigger::cron('*/5 * * * *', 'app:reveils:lancer')], Turns::upTo(8), about: 'Regarde la journée de la personne.');
         yield new Task(AppPurpose::Chat, [Trigger::event('synapse_chat_send', 'quand la personne écrit à l\'assistant')], Turns::rounds());
     }
 }
@@ -2523,9 +2532,9 @@ serveur passe par `ServerInstructions::fit` :
 
 ```yaml
 # config/services.yaml
-mcp.server.basile.builder.instructed:
+mcp.server.atelier.builder.instructed:
     class: Mcp\Server\Builder
-    decorates: 'mcp.server.basile.builder'
+    decorates: 'mcp.server.atelier.builder'
     factory: ['@ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions', 'fit']
     arguments: ['@.inner']
 ```
@@ -2546,7 +2555,7 @@ service `ArnaudMoncondhuy\Synapse\McpCallAccount` qui le dit autrement.
 Les mêmes fiches deviennent une compétence pour claude.ai, à téléverser dans ses réglages :
 
 ```sh
-bin/console synapse:guides:skill basile "Méthodes pour travailler dans Basile avec les outils de son connecteur." -o var/basile-skill.zip
+bin/console synapse:guides:skill atelier "Méthodes pour travailler dans l'atelier avec les outils de son connecteur." -o var/atelier-skill.zip
 ```
 
 ## Brancher un connecteur
@@ -2561,7 +2570,7 @@ l'application ne l'allume pas.
 synapse:
     mcp_server: true
     mcp_oauth:
-        application: 'Basile'          # le nom que la personne lit sur l'écran d'accord
+        application: 'Atelier du Pont' # le nom que la personne lit sur l'écran d'accord
         # callbacks: les adresses de retour admises (claude.ai et claude.com par défaut)
         # scopes: ['mcp']               # celles de league_oauth2_server.scopes.available
         # resource_route: 'mcp'         # la route du serveur MCP

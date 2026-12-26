@@ -77,7 +77,7 @@ final class OauthTest extends TestCase
     public function testTheCodeLeavesOnlyAfterTheAccordOfThePersonOnAScreenThatNoPageCanFrame(): void
     {
         $requests = new RequestStack();
-        $listener = new ConsentListener($requests, self::csrf(), self::twig(), new ConnectorCallbacks([self::CLAUDE]), 'Basile', 'layout.html.twig');
+        $listener = new ConsentListener($requests, self::csrf(), self::twig(), new ConnectorCallbacks([self::CLAUDE]), 'Atelier du Pont', 'layout.html.twig');
 
         $requests->push(Request::create('/oauth/authorize?client_id=c'));
         $shown = self::event();
@@ -108,7 +108,7 @@ final class OauthTest extends TestCase
     {
         $requests = new RequestStack();
         $requests->push(Request::create('/oauth/authorize', 'POST', ['_csrf_token' => 'bon', 'decision' => 'allow']));
-        $listener = new ConsentListener($requests, self::csrf(), self::twig(), new ConnectorCallbacks([self::CLAUDE]), 'Basile', 'layout.html.twig');
+        $listener = new ConsentListener($requests, self::csrf(), self::twig(), new ConnectorCallbacks([self::CLAUDE]), 'Atelier du Pont', 'layout.html.twig');
 
         $withoutPkce = self::event(challenge: null);
         $elsewhere = self::event(redirect: 'https://ailleurs.example/retour');
@@ -152,7 +152,7 @@ final class OauthTest extends TestCase
         }
 
         self::assertSame(401, $answer->getStatusCode());
-        self::assertSame('Bearer realm="Basile", resource_metadata="https://appli.example/.well-known/oauth-protected-resource/mcp"', $answer->headers->get('WWW-Authenticate'));
+        self::assertSame('Bearer realm="Atelier du Pont", resource_metadata="https://appli.example/.well-known/oauth-protected-resource/mcp"', $answer->headers->get('WWW-Authenticate'));
 
         $request->headers->set('Authorization', 'Bearer faux');
         $this->expectException(AuthenticationException::class);
@@ -300,6 +300,6 @@ final class OauthTest extends TestCase
             }
         };
 
-        return new TokenAuthenticator($server, new InMemoryUserProvider(['anne@exemple.fr' => []]), new Psr17Factory(), self::urls(), ['mcp'], 'Basile', 'mcp');
+        return new TokenAuthenticator($server, new InMemoryUserProvider(['anne@exemple.fr' => []]), new Psr17Factory(), self::urls(), ['mcp'], 'Atelier du Pont', 'mcp');
     }
 }

@@ -41,7 +41,7 @@ final class OriginsTest extends TestCase
         $origins = new Origins();
         $seen = [];
 
-        $origins->during('app:jarvis:reveiller', static function () use ($origins, &$seen): void {
+        $origins->during('app:reveils:lancer', static function () use ($origins, &$seen): void {
             $origins->during('App\\Message\\WakeUp', static function () use ($origins, &$seen): void {
                 $origins->mark('place_change');
                 $seen[] = $origins->current();
@@ -55,7 +55,7 @@ final class OriginsTest extends TestCase
             $seen[] = $origins->current();
         });
 
-        self::assertEquals([new Origin('App\\Message\\WakeUp', 'place_change', 'app:jarvis:reveiller'), new Origin('app:jarvis:reveiller')], $seen);
+        self::assertEquals([new Origin('App\\Message\\WakeUp', 'place_change', 'app:reveils:lancer'), new Origin('app:reveils:lancer')], $seen);
         self::assertNull($origins->current(), 'tout se referme');
     }
 
@@ -134,15 +134,15 @@ final class OriginsTest extends TestCase
 
     public function testTheTriggerOfACallIsTheOneThatFitsItsOriginBest(): void
     {
-        $clock = Trigger::cron('*/5 * * * *', 'app:jarvis:reveiller');
+        $clock = Trigger::cron('*/5 * * * *', 'app:reveils:lancer');
         $place = Trigger::event('App\\Message\\WakeUp', 'quand tu changes de lieu', 'place_change');
         $any = Trigger::event('App\\Message\\WakeUp', 'à un réveil');
         $task = new Task(TestPurpose::Sorting, [$clock, $place, $any]);
 
         self::assertSame($place, $task->triggerOf('App\\Message\\WakeUp', 'place_change', 'app_place'), 'le même cas d\'abord');
-        self::assertSame($any, $task->triggerOf('App\\Message\\WakeUp', 'mails', 'app:jarvis:reveiller'), 'puis le même événement sans cas, avant la commande qui l\'a envoyé');
-        self::assertSame($clock, $task->triggerOf('app:jarvis:reveiller'), 'la commande elle-même');
-        self::assertSame($clock, new Task(TestPurpose::Sorting, [$clock, $place])->triggerOf('App\\Message\\WakeUp', 'morning', 'app:jarvis:reveiller'), 'puis la commande qui a envoyé le message');
+        self::assertSame($any, $task->triggerOf('App\\Message\\WakeUp', 'mails', 'app:reveils:lancer'), 'puis le même événement sans cas, avant la commande qui l\'a envoyé');
+        self::assertSame($clock, $task->triggerOf('app:reveils:lancer'), 'la commande elle-même');
+        self::assertSame($clock, new Task(TestPurpose::Sorting, [$clock, $place])->triggerOf('App\\Message\\WakeUp', 'morning', 'app:reveils:lancer'), 'puis la commande qui a envoyé le message');
         self::assertNull($task->triggerOf('app_note_new'));
         self::assertNull($task->triggerOf(null));
     }
