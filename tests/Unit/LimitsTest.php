@@ -13,9 +13,11 @@ use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Gateway\CallSlots;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
+use ArnaudMoncondhuy\Synapse\Gateway\OpenCall;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -35,11 +37,15 @@ use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
 use Symfony\AI\Platform\Platform;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Provider;
+use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\HttpClient\Exception\TransportException;
@@ -262,13 +268,74 @@ final class LimitsTest extends TestCase
         self::assertSame(3, $merged['document']['ceilings']['gestures']['check_note']['max']);
     }
 
+    public function testAPersonHasOnlySoManyCallsUnderWayAtOnceSoTheyCannotAllSlipUnderACeiling(): void
+    {
+        $slots = new CallSlots(new ArrayAdapter());
+        $gateway = $this->gateway(['daily' => 1000.0], slots: $slots);
+        $under = [];
+
+        for ($made = 0; $made < CallSlots::PER_PERSON; ++$made) {
+            $under[] = $call = $this->openCall('anne');
+            self::assertTrue($slots->take($call));
+        }
+
+        $refusal = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne')));
+        self::assertInstanceOf(CeilingReached::class, $refusal);
+        self::assertTrue($refusal->hourly, 'un travail remis reprend bientôt, sans attendre demain');
+        self::assertSame(Outcome::Refused, $this->log->records()[0]->outcome);
+
+        $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('paul'));
+        $gateway->ask(TestPurpose::Sorting, 'Bonjour');
+        $slots->release($under[3]);
+        $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'));
+        $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'));
+        self::assertCount(4, $this->client->getCalls(), 'un appel fini rend sa place');
+    }
+
+    public function testAFailedCallGivesItsPlaceBack(): void
+    {
+        $slots = new CallSlots(new ArrayAdapter());
+        $gateway = $this->gateway(['daily' => 1000.0], slots: $slots, answer: static fn (): TextResult => throw new \RuntimeException('panne'));
+
+        for ($made = 0; $made <= CallSlots::PER_PERSON; ++$made) {
+            self::assertNotInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'))));
+        }
+    }
+
+    public function testAStreamGivenUpGivesItsPlaceBackBeforeThePersonIsRefused(): void
+    {
+        $gateway = $this->gateway(['daily' => 1000.0], slots: new CallSlots(new ArrayAdapter()), answer: static fn (): StreamResult => new StreamResult((static function (): \Generator {
+            yield new TextDelta('un');
+            yield new TextDelta('deux');
+        })()));
+        gc_disable();
+
+        try {
+            for ($made = 0; $made <= CallSlots::PER_PERSON; ++$made) {
+                $content = $gateway->stream(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'))->getContent();
+                self::assertInstanceOf(TextDelta::class, $content->current());
+                unset($content);
+            }
+        } finally {
+            gc_enable();
+        }
+    }
+
+    private function openCall(string $account): OpenCall
+    {
+        $settings = $this->store->current()?->settings() ?? throw new \LogicException();
+
+        return new OpenCall(TestPurpose::Sorting, $settings->routeFor(TestPurpose::Sorting) ?? throw new \LogicException(), $settings->exchange, new CallContext($account), $this->clock->now(), 0);
+    }
+
     /**
-     * @param array<string, mixed> $ceilings
+     * @param array<string, mixed>               $ceilings
+     * @param (\Closure(): ResultInterface)|null $answer
      */
-    private function gateway(array $ceilings, ?ActingAccount $acting = null): Gateway
+    private function gateway(array $ceilings, ?ActingAccount $acting = null, ?CallSlots $slots = null, ?\Closure $answer = null): Gateway
     {
         $this->settingsWith($ceilings);
-        $this->client = new MockModelClient(static function (): TextResult {
+        $this->client = new MockModelClient($answer ?? static function (): TextResult {
             $result = new TextResult('ok');
             $result->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 1_000_000, completionTokens: 0));
 
@@ -276,7 +343,7 @@ final class LimitsTest extends TestCase
         });
         $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
 
-        return new Gateway($this->store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $this->ceilings(), $this->log, $this->clock, acting: $acting);
+        return new Gateway($this->store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $this->ceilings(), $this->log, $this->clock, acting: $acting, slots: $slots);
     }
 
     private function claudeGateway(\Closure $http): Gateway

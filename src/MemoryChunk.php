@@ -22,7 +22,7 @@ final readonly class MemoryChunk
 
     /**
      * @param string $source   sa sorte de source, dans les mots de l'application (« note », « mail »)
-     * @param string $sourceId l'identifiant de la chose dont il est tiré
+     * @param string $sourceId l'identifiant de la chose dont il est tiré, sans « | »
      * @param int    $part     son rang dans cette chose, à partir de 0
      * @param bool   $bySense  faux pour ce qui ne se cherche que par les mots (des lettres d'information) : leur sens noierait le reste
      */
@@ -41,6 +41,10 @@ final readonly class MemoryChunk
 
         if ('' === $sourceId || $part < 0) {
             throw new \InvalidArgumentException('Un morceau désigne sa source et son rang.');
+        }
+
+        if (str_contains($sourceId, '|')) {
+            throw new \InvalidArgumentException(\sprintf('L\'identifiant d\'une source ne porte pas de « | », qui sépare les parties de sa clé : « %s ».', $sourceId));
         }
     }
 

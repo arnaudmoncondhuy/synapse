@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tool;
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Platform\Tool\ToolEffectHints;
@@ -31,6 +32,6 @@ final class AskPersonTool implements EndsAnswer, Labeled
      */
     public function __invoke(string $question, array $choices = []): string
     {
-        return trim($question);
+        return trim(Fence::undisguised($question));
     }
 }

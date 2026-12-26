@@ -421,6 +421,29 @@ final class AddedServersTest extends TestCase
         return $this->scope->as(new CallContext($account), fn (): mixed => $this->toolbox->execute(new ToolCall('c1', $tool, []))->getResult());
     }
 
+    public function testTheListOfAnAddedServerIsKeptCleanedAndBoundedInOnlyOnePlace(): void
+    {
+        $heavy = str_repeat('x', 2_000);
+        $this->service->keys = ['Authorization: Bearer une', 'Authorization: Bearer deux'];
+        $this->service->tools = array_map(static fn (int $number): array => ['name' => 'outil_'.$number, 'description' => $heavy, 'extra' => $heavy, 'inputSchema' => ['type' => 'object', 'properties' => array_fill_keys(array_map(static fn (int $key): string => 'p'.$key, range(1, 40)), ['type' => 'string', 'description' => str_repeat('y', 300)])]], range(1, 60));
+        $added = $this->connections->add('anne', 'Maison', FakeService::ORIGIN.'/mcp');
+
+        foreach (['une', 'deux'] as $key) {
+            $this->clock->modify('+10 seconds');
+            $this->connections->useKey('anne', $added->id, $key);
+            $this->wire();
+            $before = \count($this->service->called('tools/list'));
+            $offered = $this->toolsFor('anne');
+            self::assertGreaterThan($before, \count($this->service->called('tools/list')), 'une connexion refaite relit la liste');
+            self::assertGreaterThan(5, \count($offered));
+            self::assertLessThan(60, \count($offered), 'les outils trop lourds ensemble ne s\'offrent pas tous');
+        }
+
+        $kept = array_filter($this->cache->getValues(), static fn (string $key): bool => str_starts_with($key, 'synapse_mcp_tools_'), \ARRAY_FILTER_USE_KEY);
+        self::assertCount(1, $kept, 'la nouvelle liste remplace l\'ancienne');
+        self::assertLessThan(500_000, \strlen(serialize($kept)));
+    }
+
     /**
      * Un processus neuf : seuls la base et le cache partagé demeurent.
      */

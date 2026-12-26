@@ -190,6 +190,24 @@ final class FactRevisionTest extends TestCase
         }
     }
 
+    public function testAPrivateNoteNeverMergesWithANoteOthersRead(): void
+    {
+        $private = $this->mine('Absente le vendredi.');
+        $facts = [$private];
+
+        foreach (['chantier-12' => 'ab', 'chantier-13' => 'ac'] as $subject => $end) {
+            $facts[] = $shared = Fact::retained('0193f1a0-0000-7000-8000-0000000000'.$end, MemoryScope::Subject, null, $subject, 'anne', 'Fermé le vendredi.', 'Dit.', FactCertainty::Sure, [Evidence::said('Fermé le vendredi.')], FactOrigin::Person, $this->clock->now());
+            $this->facts->save($shared);
+        }
+
+        foreach ([[$private, $facts[1]], [$facts[1], $private], [$facts[1], $facts[2]]] as [$a, $b]) {
+            $outcome = $this->revision()->apply('anne', new RevisionVerdict(merges: [new MergeFacts([$a->id, $b->id], 'Fermé le vendredi, Anne est absente.', 'Redits.')]), [$a->id => $a->statement, $b->id => $b->statement]);
+
+            self::assertSame([], $outcome->merged);
+            self::assertStringContainsString('ne se réunissent pas', $outcome->refused[0]);
+        }
+    }
+
     public function testAMergeThePersonRejectedIsNotRedoneAndARejectedFactDoesNotComeBack(): void
     {
         $a = $this->retained('Va souvent au garage.', 'n-1', '2026-12-01');

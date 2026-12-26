@@ -25,6 +25,7 @@ final class OwnTriggerTest extends TestCase
         'synapse_api_file',
         'synapse:settings:import', 'synapse:settings:export', 'synapse:memories:to-facts', 'synapse:report',
         'synapse:conversations:reindex', 'synapse:guides:skill', 'synapse:doctor', 'synapse:declaration:check',
+        'synapse:traces:purge',
     ];
 
     public function testEachPageCommandAndMessageOfTheBundleIsATriggerOrSaidWithoutAi(): void

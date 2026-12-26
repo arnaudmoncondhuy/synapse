@@ -13,11 +13,10 @@ final class MemoryWords
     /** Combien de mots de la recherche comptent au plus. */
     public const int MAX = 12;
 
-    private const array ACCENTS = [
-        'à' => 'a', 'á' => 'a', 'â' => 'a', 'ä' => 'a', 'ã' => 'a', 'å' => 'a', 'æ' => 'ae', 'ç' => 'c',
-        'è' => 'e', 'é' => 'e', 'ê' => 'e', 'ë' => 'e', 'ì' => 'i', 'í' => 'i', 'î' => 'i', 'ï' => 'i',
-        'ñ' => 'n', 'ò' => 'o', 'ó' => 'o', 'ô' => 'o', 'ö' => 'o', 'õ' => 'o', 'ø' => 'o', 'œ' => 'oe',
-        'ù' => 'u', 'ú' => 'u', 'û' => 'u', 'ü' => 'u', 'ý' => 'y', 'ÿ' => 'y', 'ß' => 'ss',
+    /** Les lettres qu'aucune décomposition ne ramène à une lettre simple. */
+    private const array LETTERS = [
+        'æ' => 'ae', 'œ' => 'oe', 'ß' => 'ss', 'ø' => 'o', 'đ' => 'd', 'ð' => 'd', 'ħ' => 'h', 'ı' => 'i',
+        'ł' => 'l', 'ŧ' => 't', 'þ' => 'th',
     ];
 
     private function __construct()
@@ -41,6 +40,9 @@ final class MemoryWords
      */
     public static function fold(string $word): string
     {
-        return strtr(mb_strtolower($word, 'UTF-8'), self::ACCENTS);
+        $word = mb_strtolower($word, 'UTF-8');
+        $apart = \Normalizer::normalize($word, \Normalizer::FORM_D);
+
+        return strtr((string) preg_replace('/\p{Mn}+/u', '', false === $apart ? $word : $apart), self::LETTERS);
     }
 }

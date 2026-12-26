@@ -645,6 +645,26 @@ final class GatewayTest extends TestCase
         self::assertSame(3000, $record->costMicros);
     }
 
+    public function testAStreamStoppedBeforeItsCountIsChargedForWhatWasSentAndReceived(): void
+    {
+        $gateway = $this->gateway(static fn () => new StreamResult((static function () {
+            yield new TextDelta(str_repeat('a', 4000));
+            yield new TokenUsage(promptTokens: 1000, completionTokens: 1000);
+        })()));
+
+        $stream = $gateway->stream(TestPurpose::Sorting, new MessageBag(Message::forSystem(str_repeat('b', 2000)), Message::ofUser(str_repeat('c', 6000))));
+        foreach ($stream->getContent() as $delta) {
+            break;
+        }
+        unset($stream, $delta);
+        gc_collect_cycles();
+
+        $record = $this->onlyRecord();
+        self::assertSame(Outcome::Interrupted, $record->outcome);
+        self::assertGreaterThanOrEqual(12_000, $record->costMicros, '2 000 tokens lus à 1 $ et 1 000 écrits à 10 $ le million, un pour quatre caractères');
+        self::assertLessThan(20_000, $record->costMicros);
+    }
+
     public function testAStreamReadToTheEndKeepsItsUsage(): void
     {
         $gateway = $this->gateway(static fn () => new StreamResult((static function () {
@@ -686,6 +706,21 @@ final class GatewayTest extends TestCase
         $sent = json_encode($this->client->getCalls()[0]['payload'], \JSON_THROW_ON_ERROR);
         self::assertStringNotContainsString(base64_encode($png), $sent);
         self::assertStringContainsString(base64_encode((string) ImageMetadata::strip($png, 'image/png')), $sent);
+    }
+
+    public function testAnImageShownByAToolLeavesWithoutItsHiddenInformationToo(): void
+    {
+        $gateway = $this->gateway(static fn () => self::answer('ok', null));
+        $chunk = static fn (string $type, string $data): string => pack('N', \strlen($data)).$type.$data.pack('N', crc32($type.$data));
+        $png = "\x89PNG\r\n\x1A\n".$chunk('IHDR', pack('NN', 1, 1)."\x08\x02\x00\x00\x00").$chunk('tEXt', "GPS\x0049.6 1.4").$chunk('IEND', '');
+        $call = new ToolCall('c1', 'show_photo', []);
+
+        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Montre'), Message::ofAssistant(new ToolCallResult([$call])), Message::ofToolCall($call, 'Voici.', new Image($png, 'image/png'), new Image('GIF89a', 'image/gif', 'plan.gif'))));
+
+        $sent = json_encode($this->client->getCalls()[0]['payload'], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
+        self::assertStringNotContainsString(base64_encode($png), $sent);
+        self::assertStringNotContainsString(base64_encode('GIF89a'), $sent);
+        self::assertStringContainsString('plan.gif » ne t\'est pas montrée', $sent, 'une image qui ne se nettoie pas se dit au modèle');
     }
 
     public function testAnImageThatCannotBeCleanedDoesNotLeave(): void

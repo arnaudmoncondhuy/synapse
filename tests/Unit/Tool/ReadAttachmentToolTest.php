@@ -48,6 +48,23 @@ final class ReadAttachmentToolTest extends TestCase
         self::assertSame(ReadAttachmentTool::NO_CONVERSATION, $tool('devis.pdf'), 'hors d\'une conversation, rien ne se relit');
     }
 
+    public function testAFileWhoseNameWasCleanedIsStillFoundByTheNameTheModelRead(): void
+    {
+        $kept = new InMemoryConversations();
+        $now = new \DateTimeImmutable('2026-12-17 10:00:00');
+        $kept->add(new Conversation('fil-1', 'anne', null, 'chat', 'Pièces', $now, $now));
+        $encoded = MessageCodec::encode(Message::ofUser('Voici', new Document('%PDF-1.4 x', 'application/pdf', "devis «\u{200B}cuisine»\n.pdf")));
+        \assert(null !== $encoded);
+        $kept->replaceFrom('fil-1', 0, [new ConversationMessage('m-1', 'fil-1', 0, $encoded[0], $encoded[1], $now)]);
+        $scope = new RunScope();
+        $tool = new ReadAttachmentTool($kept, $scope);
+
+        $found = $scope->during(TestPurpose::Chat, new CallContext('anne', null, 'r', 'fil-1'), static fn (): ToolFiles|OutsideText|string => $tool('devis "cuisine" .pdf'));
+
+        self::assertInstanceOf(ToolFiles::class, $found);
+        self::assertSame('Voici la pièce jointe « devis "cuisine" .pdf ».', $found->text);
+    }
+
     public function testACitedFileIsReopenedByTheApplicationForThePersonOfTheThread(): void
     {
         $kept = new InMemoryConversations();

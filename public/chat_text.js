@@ -20,11 +20,15 @@ export const escape = (text) => String(text).replace(/[&<>"']/g, (character) => 
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[character]));
 
+/** Le texte protégé, sans recoder les entités déjà écrites (`&amp;`, `&lt;`…). */
+const escapeText = (text) => String(text).replace(/[<>"']|&(?!(?:#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escape);
+
 /*
  * Rien de ce que dit la réponse ne s'exécute ni ne se charge : le HTML s'affiche en toutes
  * lettres, un lien qui lancerait du code perd son adresse, et une image se lit par son texte —
  * charger l'image d'une adresse dictée par la réponse enverrait une requête que personne n'a
- * voulue.
+ * voulue. Le texte ordinaire se protège aussi : après une balise `<code>` ou `<pre>` écrite dans une
+ * phrase, marked rend tel quel ce qu'il prend pour du texte, une balise pas encore refermée comprise.
  */
 const markdown = new Marked({
     gfm: true,
@@ -32,6 +36,9 @@ const markdown = new Marked({
     renderer: {
         html(token) {
             return escape(token.text ?? token.raw ?? '');
+        },
+        text(token) {
+            return token.tokens ? this.parser.parseInline(token.tokens) : escapeText(token.text);
         },
         link(token) {
             const text = this.parser.parseInline(token.tokens);

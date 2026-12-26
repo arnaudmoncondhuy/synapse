@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Console\PurgeTracesCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MapScreen;
@@ -54,6 +55,8 @@ use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Uid\Uuid;
 
 final class AdminPagesTest extends TestCase
@@ -922,6 +925,22 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Un échange effacé : le journal des appels reste.', $this->content());
         self::assertNull($this->service('test.call_traces', CallTraces::class)->get($call->id));
         self::assertCount(1, $this->log()->search(new CallQuery(), 10, 0), 'le journal garde l\'appel');
+    }
+
+    public function testATraceTooOldIsNeitherShownNorKeptEvenWhenNoOtherCallPasses(): void
+    {
+        $this->boot();
+        $call = $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+        $traces = $this->service('test.call_traces', CallTraces::class);
+        $traces->record(new CallTrace($call->id, new \DateTimeImmutable('-400 days'), 'Consigne ancienne', [], [], null, [], null, null, null));
+
+        $this->browser->request('GET', '/ia/appels/'.$call->id);
+        self::assertStringNotContainsString('Consigne ancienne', $this->content());
+
+        $tester = new CommandTester(new PurgeTracesCommand($traces, new NativeClock(), 7));
+        $tester->execute([]);
+        self::assertStringContainsString('1 trace(s)', $tester->getDisplay());
+        self::assertNull($traces->get($call->id));
     }
 
     public function testATraceShowsWhatEachToolReturnedForThisCallAndNotAnEarlierOneOfTheSameName(): void

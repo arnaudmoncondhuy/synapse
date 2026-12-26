@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
@@ -49,6 +50,8 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 
     public const string SWITCHED_OFF = 'Cette option est coupée : l\'outil ne s\'emploie pas.';
 
+    public const string GESTURE_LIMIT = 'Pas fait : cette personne a déjà fait « %s » autant de fois que les réglages le permettent pour le moment. Elle pourra recommencer plus tard.';
+
     public const string TOO_FAST = 'Trop d\'appels en une minute pour cette personne : attendez un peu avant de recommencer.';
 
     public function __construct(
@@ -66,6 +69,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
         private ?McpCallAccount $callAccount = null,
         private ?Authorship $authorship = null,
         private ?AgentWatch $watch = null,
+        private ?GestureQuota $quota = null,
     ) {
     }
 
@@ -103,9 +107,16 @@ final readonly class McpToolHandler implements ToolHandlerInterface
                 throw new ToolCallException($call);
             }
 
+            if (false === $this->quota?->allows($this->name, $this->account())) {
+                $outcome = McpCall::REFUSED;
+
+                throw new ToolCallException(\sprintf(self::GESTURE_LIMIT, $this->name));
+            }
+
             $tools = $this->tools;
             $result = null === $this->authorship ? $tools->execute($call)->getResult() : $this->authorship->during(SetBy::Connector, static fn (): mixed => $tools->execute($call)->getResult());
             $outcome = McpCall::DONE;
+            $this->quota?->record($this->name, $this->account());
 
             if ($result instanceof OutsideText) {
                 return $result->told();

@@ -313,7 +313,7 @@ final readonly class FactRevision
 
     /**
      * Les faits d'une réunion, s'ils peuvent se réunir : deux au moins, tous différents, encore là,
-     * à ce compte, aucun écarté par la personne, changé pendant l'appel ni déjà réuni dans cette
+     * à ce compte, de la même portée et du même sujet, aucun écarté par la personne, changé pendant l'appel ni déjà réuni dans cette
      * relecture, et pas une réunion qu'elle a déjà écartée.
      *
      * @param array<string, string> $read
@@ -339,6 +339,10 @@ final readonly class FactRevision
             }
 
             $group[] = $fact;
+
+            if ([$fact->scope, $fact->account, $fact->subject] !== [$group[0]->scope, $group[0]->account, $group[0]->subject]) {
+                return 'Une note pour la personne et une note pour un sujet, ou les notes de deux sujets, ne se réunissent pas : d\'autres comptes ne liraient pas les mêmes.';
+            }
         }
 
         sort($ids);

@@ -7,6 +7,9 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use Symfony\AI\Platform\Result\Stream\AbstractStreamListener;
 use Symfony\AI\Platform\Result\Stream\CompleteEvent;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolInputDelta;
 use Symfony\AI\Platform\Result\Stream\DeltaEvent;
 use Symfony\AI\Platform\Result\Stream\ErrorEvent;
 use Symfony\AI\Platform\TokenUsage\TokenUsageAggregation;
@@ -25,8 +28,10 @@ final class StreamRecorder extends AbstractStreamListener
 
     private bool $written = false;
 
+    private int $received = 0;
+
     /**
-     * @param \Closure(Outcome, ?TokenUsageInterface, ?\Throwable): void $write
+     * @param \Closure(Outcome, ?TokenUsageInterface, ?\Throwable, int): void $write l'issue, la consommation annoncée, la panne, et combien de caractères sont arrivés
      */
     public function __construct(
         private readonly \Closure $write,
@@ -41,6 +46,13 @@ final class StreamRecorder extends AbstractStreamListener
         if ($delta instanceof TokenUsageInterface) {
             $this->usage->add($delta);
         }
+
+        $this->received += mb_strlen(match (true) {
+            $delta instanceof TextDelta => $delta->getText(),
+            $delta instanceof ThinkingDelta => $delta->getThinking(),
+            $delta instanceof ToolInputDelta => $delta->getPartialJson(),
+            default => '',
+        });
     }
 
     public function onComplete(CompleteEvent $event): void
@@ -66,6 +78,6 @@ final class StreamRecorder extends AbstractStreamListener
 
         $this->written = true;
 
-        ($this->write)($outcome, 0 === $this->usage->count() ? null : $this->usage, $error);
+        ($this->write)($outcome, 0 === $this->usage->count() ? null : $this->usage, $error, $this->received);
     }
 }

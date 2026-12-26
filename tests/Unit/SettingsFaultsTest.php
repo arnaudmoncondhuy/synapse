@@ -165,6 +165,17 @@ final class SettingsFaultsTest extends TestCase
         self::assertStringContainsString('Le modèle « claude » passe par la plateforme régionale « ai.platform.vertexai » sans dire sa région', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu'], ['ai.platform.vertexai'])));
     }
 
+    public function testARegionThatIsNotOneIsRefusedWhenSaved(): void
+    {
+        foreach (['europe-west9.pirate.example#' => true, 'europe-west4' => false, 'EU' => false] as $region => $refused) {
+            $config = self::config();
+            $config['models']['gemini']['region'] = $region;
+            $faults = implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], ['ai.platform.vertexai']));
+
+            self::assertSame($refused, str_contains($faults, 'une région qui n\'en est pas une'), $region);
+        }
+    }
+
     public function testARoleWhoseModelsAreAllRetiredIsRefused(): void
     {
         $config = self::config();

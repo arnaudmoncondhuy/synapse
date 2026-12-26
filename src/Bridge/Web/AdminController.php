@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\NativeClock;
@@ -471,7 +472,7 @@ final readonly class AdminController
             try {
                 $reason = null === $this->probe ? 'la porte n\'est pas branchée' : $this->probe->probe($model);
             } catch (\Throwable $failure) {
-                $reason = $failure->getMessage();
+                $reason = SecretMask::hideInFailure($failure->getMessage());
             }
 
             $results[] = ['model' => $model, 'reason' => $reason, 'duration' => number_format((hrtime(true) - $started) / 1e9, 1, ',', ' ').' s'];

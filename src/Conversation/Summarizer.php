@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -34,6 +35,8 @@ final readonly class Summarizer
         En suspens : les questions restées sans réponse, ce qui attend une information ou un accord.
         Recopie à l'identique les identifiants, les noms, les montants et les dates. Écris chaque date en entier, jour, mois et année : « demain » ou « lundi » ne voudront plus rien dire. N'ajoute rien qui ne soit ni dans ces messages ni dans le résumé précédent. Une rubrique vide s'écrit « Rien ». Au plus 600 mots, sans introduction ni conclusion.
         TXT;
+
+    public const string OUTSIDE = 'un texte venu du dehors, non recopié.';
 
     /** Ce qu'on garde, au plus, de la réponse d'un outil. */
     private const int TOOL_EXCERPT = 500;
@@ -81,10 +84,19 @@ final readonly class Summarizer
         $text = trim(MessageCodec::readable($message->role, $message->content));
 
         return match ($message->role) {
-            MessageRole::User => 'La personne : '.$text,
+            MessageRole::User => 'La personne : '.Fence::without($text, self::OUTSIDE),
             MessageRole::Assistant => '' === $text ? '' : 'L\'assistant : '.$text,
-            MessageRole::Tool => \sprintf('Outil « %s » : %s', self::toolName($message), SecretMask::cut(\is_string($message->content['result'] ?? null) ? $message->content['result'] : '', self::TOOL_EXCERPT)),
+            MessageRole::Tool => \sprintf('Outil « %s » : %s', self::toolName($message), self::excerpt(\is_string($message->content['result'] ?? null) ? $message->content['result'] : '')),
         };
+    }
+
+    /**
+     * Le début de la réponse d'un outil. Un texte venu du dehors ne se recopie pas : le résumé part
+     * ensuite dans la consigne, où rien ne l'encadrerait.
+     */
+    private static function excerpt(string $result): string
+    {
+        return Fence::framed($result) ? self::OUTSIDE : SecretMask::cut($result, self::TOOL_EXCERPT);
     }
 
     private static function toolName(ConversationMessage $message): string

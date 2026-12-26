@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use ArnaudMoncondhuy\Synapse\Agent\RemoteTool;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -53,6 +54,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         private ?McpCallAccount $callAccount = null,
         private ?Authorship $authorship = null,
         private ?AgentWatch $watch = null,
+        private ?GestureQuota $quota = null,
     ) {
     }
 
@@ -75,7 +77,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
                     $tool->getDescription(),
                     self::annotations($tool, is_subclass_of($class, Gesture::class)),
                 ),
-                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings, $this->features, $this->callAccount, $this->authorship, $this->watch),
+                'handler' => new McpToolHandler($this->tools, $this->access, $tool->getName(), $class, $this->calls, $this->clock, $this->tokens, $this->logger, $tool->getReference(), $this->settings, $this->features, $this->callAccount, $this->authorship, $this->watch, $this->quota),
             ];
         }
 

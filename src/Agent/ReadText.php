@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Fence;
+
 /**
  * Le texte qu'une application a déjà tiré d'une pièce jointe, tel que le modèle le reçoit à la
  * place du fichier : la parole de la personne pour un audio, une donnée venue du dehors pour le
@@ -36,6 +38,8 @@ final class ReadText
      */
     public static function told(string $type, string $name, string $read): string
     {
+        $name = Fence::name($name);
+
         return 'audio' === $type
             ? \sprintf(self::HEARD, $name)."\n".$read
             : new OutsideText($read, \sprintf(self::READ, $name), contacts: true)->told();

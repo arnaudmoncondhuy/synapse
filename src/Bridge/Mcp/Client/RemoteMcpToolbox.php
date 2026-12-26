@@ -44,6 +44,9 @@ final class RemoteMcpToolbox implements ToolboxInterface
     /** Combien de secondes un serveur qui n'a pas répondu reste sans outils avant d'être relu. */
     public const int RETRY_AFTER = 30;
 
+    /** Combien de secondes les serveurs d'une personne font attendre une réponse, tous ensemble, avant que les suivants soient laissés. */
+    private const float PATIENCE = 30.0;
+
     public const string UNREACHABLE = 'Pas fait : le service « %s » ne répond pas, l\'outil « %s » n\'a pas servi. Dis-le à la personne, sans prétendre que c\'est fait.';
 
     public const string CLOSED = 'Pas fait : le service « %s » n\'est pas ouvert pour cette personne.';
@@ -54,6 +57,9 @@ final class RemoteMcpToolbox implements ToolboxInterface
 
     /** @var array<string, array{until: int, tools: array<string, array{tool: Tool, server: RemoteServer, name: string}>}> */
     private array $lists = [];
+
+    /** @var array<string, true> les outils distants écartés, déjà dits au journal */
+    private array $told = [];
 
     /**
      * @param list<RemoteServer>|RemoteServers $servers ceux que l'application déclare, ou ceux qui dépendent de la personne
@@ -68,6 +74,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
         private readonly ClockInterface $clock = new NativeClock(),
         private readonly ?LoggerInterface $logger = null,
         private readonly ?CacheInterface $cache = null,
+        private readonly float $patience = self::PATIENCE,
     ) {
     }
 
@@ -76,11 +83,14 @@ final class RemoteMcpToolbox implements ToolboxInterface
         $tools = $this->inner->getTools();
         $taken = array_flip(array_map(static fn (Tool $tool): string => $tool->getName(), $tools));
 
-        foreach ($this->serversOf($this->account()) as $server) {
-            foreach ($this->toolsOf($server, $this->account()) as $name => $remote) {
+        foreach ($this->offered($this->account()) as $remotes) {
+            foreach ($remotes as $name => $remote) {
                 if (!isset($taken[$name])) {
                     $tools[] = $remote['tool'];
                     $taken[$name] = true;
+                } elseif (!isset($this->told[$name])) {
+                    $this->told[$name] = true;
+                    $this->logger?->warning('L\'outil « {tool} » du serveur MCP « {server} » est écarté : un autre outil porte déjà ce nom.', ['tool' => $name, 'server' => $remote['server']->name]);
                 }
             }
         }
@@ -90,10 +100,16 @@ final class RemoteMcpToolbox implements ToolboxInterface
 
     public function execute(ToolCall $toolCall): ToolResult
     {
+        foreach ($this->inner->getTools() as $tool) {
+            if ($tool->getName() === $toolCall->getName()) {
+                return $this->inner->execute($toolCall);
+            }
+        }
+
         $account = $this->account();
 
-        foreach ($this->serversOf($account) as $server) {
-            $remote = $this->toolsOf($server, $account)[$toolCall->getName()] ?? null;
+        foreach ($this->offered($account) as $remotes) {
+            $remote = $remotes[$toolCall->getName()] ?? null;
 
             if (null !== $remote) {
                 return new ToolResult($toolCall, $this->call($remote['server'], $remote['name'], $toolCall->getArguments(), $account));
@@ -136,6 +152,33 @@ final class RemoteMcpToolbox implements ToolboxInterface
     }
 
     /**
+     * Les outils de chaque serveur de ce compte. Passé le temps que leurs listes peuvent prendre
+     * ensemble, un serveur dont la liste n'est pas déjà lue reste sans outils, le temps de réessayer.
+     *
+     * @return iterable<array<string, array{tool: Tool, server: RemoteServer, name: string}>>
+     */
+    private function offered(?string $account): iterable
+    {
+        $spent = 0.0;
+
+        foreach ($this->serversOf($account) as $server) {
+            $key = $server->key($account);
+            $now = $this->clock->now()->getTimestamp();
+
+            if ($spent >= $this->patience && ($this->lists[$key]['until'] ?? 0) <= $now) {
+                $this->lists[$key] = ['until' => $now + self::RETRY_AFTER, 'tools' => []];
+                $this->logger?->warning('Les serveurs MCP répondent trop lentement : les outils de « {server} » manquent à l\'assistant pendant {seconds} secondes.', ['server' => $server->name, 'seconds' => self::RETRY_AFTER]);
+            }
+
+            $start = microtime(true);
+            $tools = $this->toolsOf($server, $account);
+            $spent += microtime(true) - $start;
+
+            yield $tools;
+        }
+    }
+
+    /**
      * Les outils de ce serveur pour ce compte, par le nom que le modèle voit.
      *
      * @return array<string, array{tool: Tool, server: RemoteServer, name: string}>
@@ -157,7 +200,9 @@ final class RemoteMcpToolbox implements ToolboxInterface
 
         $fetch = function () use ($server, $account, $headers, $key): array {
             try {
-                return ['ok' => true, 'tools' => $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->listTools($server, $headers, $key))];
+                $tools = $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->listTools($server, $headers, $key));
+
+                return ['ok' => true, 'tools' => $server->added() ? AddedToolText::kept($tools) : $tools];
             } catch (McpClientFailure $failure) {
                 $this->client->forget($key);
                 $this->logger?->warning('Le serveur MCP « {server} » n\'a pas donné ses outils : ils manquent à l\'assistant pendant {seconds} secondes. {reason}', ['server' => $server->name, 'seconds' => self::RETRY_AFTER] + self::told($server, $failure));
@@ -166,7 +211,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
             }
         };
 
-        $listed = $this->listed($fetch, $server, $key);
+        $listed = $this->listed($fetch, $server, $account);
         $ok = \is_array($listed) && true === ($listed['ok'] ?? null);
         $tools = [];
 
@@ -190,19 +235,11 @@ final class RemoteMcpToolbox implements ToolboxInterface
     {
         $tools = [];
 
-        foreach ($described as $one) {
-            $built = match (true) {
-                !\is_array($one) => null,
-                $server->added() => self::build($server, AddedToolText::cleaned($one)),
-                default => self::build($server, $one),
-            };
+        foreach ($server->added() ? AddedToolText::kept($described) : $described as $one) {
+            $built = \is_array($one) ? self::build($server, $one) : null;
 
             if (null !== $built && !isset($tools[$built->getName()])) {
                 $tools[$built->getName()] = $built;
-            }
-
-            if ($server->added() && \count($tools) >= AddedToolText::TOOLS) {
-                break;
             }
         }
 
@@ -271,22 +308,33 @@ final class RemoteMcpToolbox implements ToolboxInterface
 
     /**
      * La liste lue du serveur, ou celle que le cache de l'application garde : ce qu'il rend ne se
-     * suppose pas bien formé.
+     * suppose pas bien formé. Une connexion refaite relit la liste, et la range à la place de
+     * l'ancienne.
      *
-     * @param \Closure(): array{ok: bool, tools: list<array<string, mixed>>} $fetch
+     * @param \Closure(): array{ok: bool, tools: list<array<mixed>>} $fetch
      */
-    private function listed(\Closure $fetch, RemoteServer $server, string $key): mixed
+    private function listed(\Closure $fetch, RemoteServer $server, ?string $account): mixed
     {
         if (null === $this->cache) {
             return $fetch();
         }
 
-        return $this->cache->get('synapse_mcp_tools_'.hash('sha256', $server->url.'|'.$key), static function (ItemInterface $item) use ($fetch, $server): array {
+        $key = 'synapse_mcp_tools_'.hash('sha256', $server->url.'|'.$server->name.'|'.($account ?? ''));
+        $read = static function (ItemInterface $item) use ($fetch, $server): array {
             $listed = $fetch();
             $item->expiresAfter($listed['ok'] ? $server->listFor : self::RETRY_AFTER);
 
-            return $listed;
-        });
+            return $listed + ['connection' => $server->connection];
+        };
+        $connection = static fn (mixed $listed): mixed => \is_array($listed) ? ($listed['connection'] ?? null) : null;
+        $listed = $this->cache->get($key, $read);
+
+        if ($connection($listed) !== $server->connection) {
+            $this->cache->delete($key);
+            $listed = $this->cache->get($key, $read);
+        }
+
+        return $listed;
     }
 
     /**

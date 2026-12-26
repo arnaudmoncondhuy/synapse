@@ -10,6 +10,25 @@ test('le HTML que dicte la réponse s\'affiche en toutes lettres et ne s\'exécu
     assert.ok(html.includes('&lt;script&gt;'));
 });
 
+test('à aucun moment de son arrivée une réponse ne pose dans la page une balise qu\'elle dicte', () => {
+    const trapped = ['code', 'pre', 'kbd', 'script'].flatMap((tag) => [
+        `Exemple : <${tag}><img src=x onerror=run() alt=photo></${tag}> voilà.`,
+        `Exemple : <${tag}> <img src=x onerror=run() </${tag}> voilà.`,
+        `Exemple : \`<${tag}><img src="x" onerror="run()" alt="photo">\` voilà.`,
+        `- un\n- **deux** <${tag}> <svg onload=run() `,
+    ]);
+
+    trapped.forEach((text) => {
+        for (let length = 1; length <= text.length; length += 1) {
+            assert.doesNotMatch(shown(text.slice(0, length)), /<(img|svg|script|kbd)/i, text.slice(0, length));
+        }
+    });
+});
+
+test('le texte ordinaire garde ses signes et ses entités, sans être recodé deux fois', () => {
+    assert.equal(shown('Tom & Jerry &amp; co, 1 < 2 **gras** `a < b`'), '<p>Tom &amp; Jerry &amp; co, 1 &lt; 2 <strong>gras</strong> <code>a &lt; b</code></p>\n');
+});
+
 test('un lien qui lancerait du code perd son adresse, un lien ordinaire la garde', () => {
     assert.equal(shown('[clic](javascript:alert(1))'), '<p>clic</p>\n');
     assert.equal(shown('[le dossier](/dossiers/14)'), '<p><a href="/dossiers/14" rel="noopener noreferrer">le dossier</a></p>\n');

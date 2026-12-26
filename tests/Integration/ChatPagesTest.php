@@ -328,8 +328,12 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('GET', $url);
         self::assertSame(200, $this->statusCode());
         self::assertSame('image/png', $this->browser->getResponse()->headers->get('Content-Type'));
+        self::assertStringContainsString('no-cache', (string) $this->browser->getResponse()->headers->get('Cache-Control'), 'le navigateur redemande le fichier, qui ne se rouvre donc plus une fois effacé');
+        self::assertStringNotContainsString('3600', (string) $this->browser->getResponse()->headers->get('Cache-Control'));
         self::assertStringStartsWith('sandbox', (string) $this->browser->getResponse()->headers->get('Content-Security-Policy'));
         self::assertStringStartsWith("\x89PNG", $this->content());
+        $this->browser->request('GET', $url, server: ['HTTP_IF_NONE_MATCH' => (string) $this->browser->getResponse()->headers->get('ETag')]);
+        self::assertSame(304, $this->statusCode(), 'sans le renvoyer quand il n\'a pas changé');
 
         $this->chat()->trash($this->chat()->find($id, 'anne') ?? self::fail('le fil existe'));
         $this->browser->request('GET', $url);
@@ -374,6 +378,11 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('POST', '/assistant/'.$thread->id.'/corbeille', ['_token' => $this->token(), 'back' => '//ailleurs.example']);
         self::assertTrue($this->browser->getResponse()->isRedirect('/assistant/'), 'une adresse d\'un autre site n\'est pas suivie');
         self::assertNotNull($this->chat()->find($thread->id, 'anne')?->trashedAt);
+
+        foreach (['/\\ailleurs.example', "/\t/ailleurs.example", "/fiche\r\nSet-Cookie: x", 'https://ailleurs.example'] as $elsewhere) {
+            $this->browser->request('POST', '/assistant/'.$thread->id.'/nom', ['_token' => $this->token(), 'title' => 'Nom', 'back' => $elsewhere]);
+            self::assertStringStartsWith('/assistant/', (string) $this->browser->getResponse()->headers->get('Location'), json_encode($elsewhere) ?: '');
+        }
     }
 
     public function testAnAnswerThatNeverCameCanBeRetriedFromThePageOnceItsMessageWasKept(): void

@@ -52,6 +52,22 @@ final class VertexPlatformsTest extends TestCase
         self::assertSame('https://europe-west4-aiplatform.googleapis.com/v1/projects/projet-test/locations/europe-west4/endpoints/openapi', $platforms->openAddressIn('europe-west4'));
     }
 
+    public function testARegionNeverLeadsTheKeyToAnotherMachine(): void
+    {
+        $platforms = new VertexPlatforms('projet-test', new MockHttpClient(static fn (): never => self::fail('Aucun appel ne part.')));
+
+        foreach (['', 'europe-west9.pirate.example/a?b=', 'europe-west9.pirate.example#', 'europe-x@pirate.example/', 'europe-169.254.169.254/', "eu\n"] as $region) {
+            foreach ([$platforms->in(...), $platforms->openAddressIn(...)] as $reach) {
+                try {
+                    $reach($region);
+                    self::fail($region);
+                } catch (\InvalidArgumentException $refused) {
+                    self::assertStringContainsString('Une région de Vertex AI', $refused->getMessage());
+                }
+            }
+        }
+    }
+
     public function testAGeminiModelTheLibraryDoesNotKnowYetIsServedAnyway(): void
     {
         $model = new GeminiCatalog()->getModel('gemini-9-inconnu');

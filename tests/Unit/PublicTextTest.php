@@ -59,6 +59,13 @@ final class PublicTextTest extends TestCase
         self::assertFalse(PublicText::allows('Hélène Dupont pharmacie', ["He\u{301}le\u{300}ne"]), 'des accents à part dans le nom privé');
         self::assertFalse(PublicText::allows("Hé\u{200B}lène Dupont pharmacie", ['Hélène']), 'un signe invisible au milieu du nom');
 
+        self::assertFalse(PublicText::allows("pharmacie\u{200B}Hélène Dupont", ['Hélène']), 'un signe invisible qui colle le nom à un autre mot');
+
+        foreach (['Łukasz' => 'Lukasz', 'Němcová' => 'Nemcova', 'Trần' => 'Tran', 'Ionuț' => 'Ionut', 'Đorđević' => 'Dordevic', 'Işık' => 'Isik'] as $name => $plain) {
+            self::assertFalse(PublicText::allows($plain.' pharmacie', [$name]), $name);
+            self::assertFalse(PublicText::allows($name.' pharmacie', [$plain]), $plain);
+        }
+
         self::assertTrue(PublicText::allows('pharmacie de garde ce soir', ['Hélène']), 'un mot sans rapport passe toujours');
     }
 

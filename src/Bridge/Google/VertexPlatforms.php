@@ -28,6 +28,9 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings
 {
+    /** Une région : « eu », « global », « europe-west4 ». Elle fait partie de l'adresse appelée. */
+    public const string REGION = '/^[a-z]+(?:-[a-z]+\d+)?$/D';
+
     /** @var array<string, PlatformInterface> */
     private array $platforms = [];
 
@@ -43,7 +46,7 @@ final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings
 
     public function in(string $region): PlatformInterface
     {
-        $region = strtolower($region);
+        $region = self::checked(strtolower($region));
 
         return $this->platforms[$region] ??= new VertexRegion(
             Factory::createPlatform(
@@ -81,9 +84,26 @@ final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings
      */
     public function openAddressIn(string $region): string
     {
+        $region = self::checked($region);
         $host = 'global' === $region ? 'aiplatform.googleapis.com' : $region.'-aiplatform.googleapis.com';
 
         return \sprintf('https://%s/v1/projects/%s/locations/%s/endpoints/openapi', $host, $this->projectId, $region);
+    }
+
+    /**
+     * La région, si c'en est une : un autre texte mènerait la clé et l'échange vers une autre machine.
+     *
+     * @return non-empty-string
+     *
+     * @throws \InvalidArgumentException
+     */
+    private static function checked(string $region): string
+    {
+        if ('' === $region || 1 !== preg_match(self::REGION, $region)) {
+            throw new \InvalidArgumentException('Une région de Vertex AI s\'écrit comme « eu », « global » ou « europe-west4 ».');
+        }
+
+        return $region;
     }
 
     private function openIn(string $region): PlatformInterface

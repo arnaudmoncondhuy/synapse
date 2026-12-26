@@ -120,6 +120,12 @@ final class MemoryIndexTest extends TestCase
         self::assertTrue($stillClosed->restsOn('note', 'n-1'), 'la preuve garde qu\'elle a existé');
     }
 
+    public function testASourceIdentifierThatWouldNeverBeErasedIsRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new MemoryChunk('note', 'a|b', 0, new \DateTimeImmutable('2026-12-10'), 'Note', 'Texte');
+    }
+
     private function index(): MemoryIndex
     {
         return new MemoryIndex($this->chunks, $this->sense->embeddings($this->clock), ThemedEmbeddings::DIMENSIONS);

@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\MemoriesToFactsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\OriginOfCommands;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\PurgeTracesCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReindexConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
@@ -114,6 +115,7 @@ use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnplacedToolsPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
+use ArnaudMoncondhuy\Synapse\Gateway\CallSlots;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
@@ -791,6 +793,10 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.call_traces.doctrine', DoctrineCallTraces::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(CallTraces::class, $config['traces']['store']);
+        $builder->setParameter('synapse.traces_days', $config['traces']['keep_days']);
+        $services->set('synapse.command.traces_purge', PurgeTracesCommand::class)
+            ->args([service(CallTraces::class), $clock, $config['traces']['keep_days']])
+            ->tag('console.command');
 
         if ($tracing) {
             $services->set(Tracer::class)
@@ -873,7 +879,9 @@ final class SynapseBundle extends AbstractBundle
             ])
             ->arg('$origins', service(Origins::class))
             ->arg('$brief', service(Brief::class))
+            ->arg('$slots', service(CallSlots::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
+        $services->set(CallSlots::class)->args([service('cache.app')->nullOnInvalid()]);
 
         // Ce qui a lancé chaque appel : la commande, le message ({@see OriginMiddleware}) ou la page.
         $services->set(Origins::class)->tag('kernel.reset', ['method' => 'reset']);
@@ -1585,6 +1593,7 @@ final class SynapseBundle extends AbstractBundle
                     service(McpCallAccount::class)->nullOnInvalid(),
                     service(Authorship::class),
                     service(AgentWatch::class),
+                    service(GestureQuota::class),
                 ])
                 ->tag('mcp.loader');
 
@@ -1908,6 +1917,7 @@ final class SynapseBundle extends AbstractBundle
                 service(GestureQuota::class),
                 service(LimitCards::class),
                 tagged_iterator(self::MCP_TOOLBOX_TAG),
+                '%synapse.traces_days%',
             ]);
         $services->set(LimitCards::class)
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);

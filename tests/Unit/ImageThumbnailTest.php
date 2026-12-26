@@ -29,6 +29,15 @@ final class ImageThumbnailTest extends TestCase
         self::assertLessThan(\strlen($original), \strlen($copy['bytes']));
     }
 
+    public function testAnImageThatAnnouncesAnEnormousSizeIsNeverDecoded(): void
+    {
+        $png = static fn (int $width, int $height): string => "\x89PNG\r\n\x1A\n".pack('N', 13).'IHDR'.pack('NN', $width, $height)."\x08\x02\0\0\0".str_repeat("\0", 16);
+
+        self::assertTrue(ImageThumbnail::decodable($png(8000, 5000)), 'une grande photo de téléphone passe');
+        self::assertFalse(ImageThumbnail::decodable($png(30000, 30000)));
+        self::assertFalse(ImageThumbnail::decodable('pas une image'));
+    }
+
     public function testAnImageAlreadySmallOrUnreadableHasNoCopy(): void
     {
         self::assertNull(ImageThumbnail::of('pas une image'));

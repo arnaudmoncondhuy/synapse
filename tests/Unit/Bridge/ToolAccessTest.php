@@ -13,11 +13,13 @@ use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureChoice;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCall;
 use ArnaudMoncondhuy\Synapse\McpCallAccount;
 use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryFeatureChoices;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryGestures;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
@@ -311,6 +313,35 @@ final class ToolAccessTest extends TestCase
 
         self::assertSame([null, null, McpToolHandler::TOO_FAST, null, null], $told);
         self::assertSame(McpCall::REFUSED, $calls->kept[2]->outcome, 'le refus s\'inscrit, sans compter dans le frein');
+    }
+
+    public function testTheLimitOfAnActionHoldsForAnMcpAgentTooAndTheSameCountServesBoth(): void
+    {
+        $calls = self::calls();
+        $clock = new MockClock('2026-12-18 10:00:00');
+        $tokens = new TokenStorage();
+        $tokens->setToken(new UsernamePasswordToken(new InMemoryUser('anne', null), 'mcp'));
+        $settings = new InMemorySettingsStore();
+        $settings->add(new SettingsVersion('v1', $clock->now(), 'test', null, self::document(['ceilings' => ['gestures' => ['look_up' => ['max' => 2]]]])));
+        $quota = new GestureQuota(new InMemoryGestures(), $settings, $clock);
+        $quota->record('look_up', 'anne');
+        $registry = new Registry();
+        $tool = new LookUpTool();
+        new ToolboxMcpLoader(new Toolbox([$tool]), new PermissionToolAccess(), calls: $calls, clock: $clock, tokens: $tokens, settings: $settings, quota: $quota)->load($registry);
+        $call = static fn (): mixed => new ReferenceHandler()->handle($registry->getTool('look_up'), ['name' => 'Durand', '_session' => new Session(new InMemorySessionStore())]);
+
+        $call();
+        self::assertSame(2, $quota->count('look_up', 'anne'), 'un appel du serveur MCP se compte');
+
+        try {
+            $call();
+            self::fail('Le deuxième appel devait être refusé.');
+        } catch (ToolCallException $refusal) {
+            self::assertSame(\sprintf(McpToolHandler::GESTURE_LIMIT, 'look_up'), $refusal->getMessage());
+        }
+
+        self::assertSame(['Durand'], $tool->asked);
+        self::assertSame(McpCall::REFUSED, $calls->kept[1]->outcome);
     }
 
     public function testAnMcpToolOfAFeatureSwitchedOffForThePersonIsRefusedToHer(): void

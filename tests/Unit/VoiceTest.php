@@ -91,6 +91,7 @@ final class VoiceTest extends TestCase
         self::assertSame(['speaking.voice'], array_map(static fn (CallRecord $record): string => $record->purpose, $log->records()));
         self::assertSame(Role::Voice, $log->records()[0]->role);
         self::assertNull(new Speaker($gateway, SpeakingPurpose::Voice)->say('**  **'), 'rien à dire : aucun appel');
+        self::assertNull(new Speaker($gateway, SpeakingPurpose::Voice)->say(str_repeat('*', 5_000).'Trop loin.'), 'un texte démesuré ne se lit que par son début');
         self::assertCount(1, $client->getCalls());
     }
 

@@ -29,8 +29,47 @@ final class AddedToolText
 
     private const int DEPTH = 12;
 
+    /** Le plus d'octets que pèse la liste gardée d'un serveur. */
+    private const int LIST = 300_000;
+
     private function __construct()
     {
+    }
+
+    /**
+     * Les outils gardés de cette liste, nettoyés : les premiers qui s'offrent, tant qu'ils ne sont ni
+     * trop nombreux ni trop lourds ensemble.
+     *
+     * @param array<mixed> $described
+     *
+     * @return list<array<mixed>>
+     */
+    public static function kept(array $described): array
+    {
+        $kept = [];
+        $weight = 0;
+
+        foreach ($described as $one) {
+            $clean = \is_array($one) ? self::cleaned($one) : [];
+
+            if ([] === $clean) {
+                continue;
+            }
+
+            $weight += \strlen(json_encode($clean, \JSON_INVALID_UTF8_SUBSTITUTE) ?: '');
+
+            if ($weight > self::LIST) {
+                break;
+            }
+
+            $kept[] = $clean;
+
+            if (\count($kept) >= self::TOOLS) {
+                break;
+            }
+        }
+
+        return $kept;
     }
 
     /**

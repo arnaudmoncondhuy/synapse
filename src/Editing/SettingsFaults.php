@@ -135,6 +135,10 @@ final class SettingsFaults
                 $faults[] = \sprintf('Le modèle « %s » passe par la plateforme régionale « %s » sans dire sa région : « eu », « global »…', $name, $model['platform']);
             }
 
+            if (\in_array($model['platform'], $regional, true) && null !== $model['region'] && 1 !== preg_match('/^[a-z]+(?:-[a-z]+\d+)?$/iD', $model['region'])) {
+                $faults[] = \sprintf('Le modèle « %s » donne une région qui n\'en est pas une : elle s\'écrit comme « eu », « global » ou « europe-west4 ».', $name);
+            }
+
             $retires = $model['retires'] ?? null;
 
             if (null !== $retires && false === \DateTimeImmutable::createFromFormat('!Y-m-d', $retires)) {

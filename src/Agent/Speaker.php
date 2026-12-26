@@ -35,6 +35,9 @@ final readonly class Speaker
 {
     public const int LONGEST = 400;
 
+    /** Ce qui se lit au plus du texte reçu, avant d'en retirer ce qui ne se prononce pas. */
+    private const int READ = 4_000;
+
     public const float PATIENCE = 20.0;
 
     public const int RETRIES = 1;
@@ -69,7 +72,7 @@ final readonly class Speaker
      */
     public function speak(string $text, CallContext $context = new CallContext()): ?Speech
     {
-        $text = mb_substr(Speakable::of($text), 0, self::LONGEST);
+        $text = mb_substr(Speakable::of(mb_substr($text, 0, self::READ)), 0, self::LONGEST);
 
         if ('' === trim($text)) {
             return null;

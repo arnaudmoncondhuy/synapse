@@ -83,7 +83,8 @@ final class PublicText
             return false;
         }
 
-        $words = self::words($text);
+        // Un signe invisible peut couper un mot comme en coller deux : les deux lectures comptent.
+        $words = [...self::words($text), ...self::words((string) preg_replace('/\p{Cf}+/u', ' ', $text))];
 
         foreach ($private as $name) {
             $name = self::words($name);

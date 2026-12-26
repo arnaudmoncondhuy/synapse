@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
 use ArnaudMoncondhuy\Synapse\Approvals;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\LendsRights;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
@@ -59,6 +60,12 @@ final class GuardedToolbox implements ToolboxInterface
 
     /** Un appel que l'application soumet à l'accord de la personne sans qu'il soit un geste. */
     public const string ASKED_GESTURE = '%s (%s).';
+
+    public const string DISGUISED = 'Pas fait : cette demande porte des caractères invisibles ou un sens de lecture forcé, et la personne ne lirait pas ce qu\'elle accepte. Refais-la en texte simple.';
+
+    public const string NAMELESS = 'Pas fait : cette demande est arrivée sans identifiant, et l\'accord de la personne ne peut pas s\'y rattacher. Ne la refais pas : dis-lui que ce n\'est pas fait.';
+
+    public const string CONFUSED = 'Pas fait : ce geste ne se distingue pas d\'un autre qui attend déjà l\'accord de la personne. Propose-les un à la fois.';
 
     private int $gestures = 0;
 
@@ -214,6 +221,18 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         if (($asks || (true === $this->context?->rehearsal && !$readOnly)) && !isset($this->approved[$toolCall->getId()])) {
+            if (Fence::disguises(self::argumentsOf($toolCall))) {
+                return new ToolResult($toolCall, self::DISGUISED);
+            }
+
+            if ('' === $toolCall->getId()) {
+                return new ToolResult($toolCall, self::NAMELESS);
+            }
+
+            if (\in_array($toolCall->getId(), array_map(static fn (PendingGesture $one): string => $one->id(), $this->pending), true)) {
+                return new ToolResult($toolCall, self::CONFUSED);
+            }
+
             if (++$this->gestures > self::GESTURES_PER_ANSWER) {
                 return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
             }
@@ -251,9 +270,12 @@ final class GuardedToolbox implements ToolboxInterface
         if ($result->getResult() instanceof OutsideText) {
             $result = new ToolResult($toolCall, $result->getResult()->told(), $result->getSources());
             $this->outside = true;
+        } elseif (\is_string($result->getResult()) && Fence::framed($result->getResult())) {
+            $this->outside = true;
         }
 
         if ($result->getResult() instanceof ToolFiles) {
+            $this->outside = true;
             $this->files[$toolCall->getId()] = $result->getResult()->files;
             $result = new ToolResult($toolCall, $result->getResult()->text, $result->getSources());
         }

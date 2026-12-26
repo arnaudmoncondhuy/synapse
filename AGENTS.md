@@ -7,6 +7,12 @@ sans que son test change avec elle.
 `.local/archive-ancien-moteur/` garde les notes d'une version abandonnée : elles ne décrivent pas
 le paquet d'aujourd'hui.
 
+## Ce qui entre dans le paquet
+
+Une fonction ou une protection n'entre que si une application en a besoin, ou si un défaut réel a
+été montré : un essai qui échoue, pas une supposition. Une idée « au cas où » se note, elle ne se
+code pas. Dans le doute, demander avant d'écrire.
+
 ## Publier une version
 
 Une version est une étiquette git `vX.Y.Z` sur `main`. Dès qu'elle est poussée, une application

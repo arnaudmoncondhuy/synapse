@@ -96,12 +96,12 @@ final readonly class PopplerFileText implements FileText
     }
 
     /**
-     * La commande lancée : un environnement vide, « nobody » quand on est root, la mémoire bornée, et
-     * la sortie coupée à la source (couper le tube arrête pdftotext).
+     * La commande lancée : un environnement vide, « nobody » quand on est root, la mémoire et le
+     * temps de calcul bornés (pdftotext s'arrête même si le processus qui l'attend est mort), et la sortie coupée à la source (couper le tube arrête pdftotext).
      */
     public function command(): string
     {
-        $run = 'ulimit -v '.self::MEMORY_KB.' && pdftotext -q -enc UTF-8 -nopgbrk -l '.$this->pages.' - - | head -c '.self::MAX_OUTPUT;
+        $run = 'ulimit -v '.self::MEMORY_KB.' && ulimit -t '.max(1, $this->seconds).' && pdftotext -q -enc UTF-8 -nopgbrk -l '.$this->pages.' - - | head -c '.self::MAX_OUTPUT;
         $drop = 'setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs';
 
         return 'command -v pdftotext >/dev/null || exit '.self::MISSING.'; '

@@ -48,6 +48,6 @@ final readonly class Memory
      */
     public static function textOf(string $text): string
     {
-        return SecretMask::cut(SecretMask::hide(trim(str_replace(["\r\n", "\r"], "\n", $text))), self::MAX_LENGTH);
+        return SecretMask::cut(SecretMask::hide(trim(str_replace(["\r\n", "\r"], "\n", Fence::undisguised($text)))), self::MAX_LENGTH);
     }
 }

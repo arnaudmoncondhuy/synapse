@@ -110,6 +110,7 @@ final readonly class AdminScreen
      * @param class-string<Purpose>      $purposes
      * @param array<string, string>      $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
      * @param iterable<ToolboxInterface> $mcpToolboxes    les boîtes que l'application ne sert qu'à son serveur MCP
+     * @param int|null                   $traceDays       combien de jours une trace se montre ; nul, tant qu'elle est là
      */
     public function __construct(
         private CallLog $log,
@@ -131,6 +132,7 @@ final readonly class AdminScreen
         private ?GestureQuota $quota = null,
         private ?LimitCards $limits = null,
         private iterable $mcpToolboxes = [],
+        private ?int $traceDays = null,
     ) {
     }
 
@@ -351,7 +353,7 @@ final readonly class AdminScreen
             ],
             'run' => array_map(self::callRow(...), $run),
             'served' => $this->servedAt($record->startedAt),
-            'trace' => $trace = $this->traces?->get($record->id),
+            'trace' => $trace = $this->traceOf($record->id),
             'tool_results' => null === $trace ? [] : $this->toolResults($trace, $record, $run),
             'tracing' => $this->tracing,
             'run_spent' => DailyReport::money(DailyReport::total(array_map(static fn (CallRecord $call): Money => $call->referenceCost(), $run))),
@@ -661,7 +663,7 @@ final readonly class AdminScreen
 
         $ids = array_map(static fn (CallRecord $call): string => $call->id, $run);
         $place = array_search($record->id, $ids, true);
-        $next = false === $place || !isset($run[$place + 1]) ? null : $this->traces?->get($run[$place + 1]->id);
+        $next = false === $place || !isset($run[$place + 1]) ? null : $this->traceOf($run[$place + 1]->id);
         $answers = [];
 
         foreach ($next->messages ?? [] as $message) {
@@ -1619,6 +1621,16 @@ final readonly class AdminScreen
         }
 
         return null;
+    }
+
+    /**
+     * La trace d'un appel, tant qu'elle n'a pas passé l'âge où elle s'efface.
+     */
+    private function traceOf(string $callId): ?CallTrace
+    {
+        $trace = $this->traces?->get($callId);
+
+        return null !== $trace && null !== $this->traceDays && $trace->recordedAt < $this->clock->now()->modify(\sprintf('-%d days', $this->traceDays)) ? null : $trace;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ReadText;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\FileReference;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\MessageRole;
@@ -147,7 +148,7 @@ final class MessageCodec
 
             $name = self::text($part['name'] ?? '');
             $file = $open(self::text($part['reference']));
-            $parts[$place] = null === $file ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_GONE, $name)] : self::opened($file);
+            $parts[$place] = null === $file ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_GONE, Fence::name($name))] : self::opened($file);
         }
 
         return ['parts' => $parts] + $content;
@@ -162,7 +163,7 @@ final class MessageCodec
             $clean = ImageMetadata::strip($file->bytes, $file->format);
 
             return null === $clean
-                ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, $file->name)]
+                ? ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, Fence::name($file->name))]
                 : ['type' => 'image', 'format' => $file->format, 'name' => $file->name, 'data' => base64_encode($clean)];
         }
 
@@ -171,10 +172,10 @@ final class MessageCodec
         }
 
         if (str_starts_with($file->format, 'text/') && mb_check_encoding($file->bytes, 'UTF-8')) {
-            return ['type' => 'text', 'text' => new OutsideText(mb_substr($file->bytes, 0, self::REFERENCE_TEXT_LENGTH), \sprintf(self::REFERENCE_TEXT, $file->name), contacts: true)->told()];
+            return ['type' => 'text', 'text' => new OutsideText(mb_substr($file->bytes, 0, self::REFERENCE_TEXT_LENGTH), \sprintf(self::REFERENCE_TEXT, Fence::name($file->name)), contacts: true)->told()];
         }
 
-        return ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, $file->name)];
+        return ['type' => 'text', 'text' => \sprintf(self::REFERENCE_UNREADABLE, Fence::name($file->name))];
     }
 
     /**

@@ -135,6 +135,11 @@ final readonly class AddressGuard
             return null;
         }
 
+        // « 0x7f.1 », « 127.1 » ou « 2130706433 » : un nombre, que certains lecteurs prennent pour une machine.
+        if (false === filter_var(trim($host, '[]'), \FILTER_VALIDATE_IP) && 1 === preg_match('/(^|\.)(\d+|0x[0-9a-f]*)$/', $host)) {
+            return null;
+        }
+
         $port = $parts['port'] ?? null;
         $usual = 'https' === $scheme ? 443 : 80;
 

@@ -32,6 +32,7 @@ use Symfony\AI\Agent\Toolbox\SequentialToolExecutor;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResultConverter;
 use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Text as TextContent;
 use Symfony\AI\Platform\Message\Content\Text as TextPart;
@@ -41,6 +42,7 @@ use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
 use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Message\ToolCallMessage;
+use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\TextResult;
@@ -388,7 +390,7 @@ final readonly class Assistant
                 $outcome = self::REFUSED;
             }
 
-            $messages = self::replaceToolResult($messages, $gesture->id(), $outcome ?? '');
+            $messages = self::replaceToolResult($messages, \count($paused->asked->getMessages()), $gesture->id(), $outcome ?? '');
         }
 
         $made = [...$paused->made, ...$toolbox->made()];
@@ -473,26 +475,49 @@ final readonly class Assistant
     }
 
     /**
-     * Vrai quand la réponse a déjà lu un texte venu du dehors — par un outil, depuis qu'elle a
-     * commencé — ou que le fournisseur peut chercher lui-même sur internet pendant qu'elle se fait.
-     * Une recherche faite par l'outil de recherche ne compte qu'une fois faite : le résumé qu'il
-     * rend est un texte du dehors.
+     * Vrai quand la réponse a déjà lu un texte venu du dehors — dans le message auquel elle répond,
+     * par un fichier joint ou cité, dans les notes d'un autre compte sur le sujet, ou par un outil depuis qu'elle a commencé — ou que le fournisseur
+     * peut chercher lui-même sur internet pendant qu'elle se fait. Une recherche faite par l'outil de
+     * recherche ne compte qu'une fois faite : le résumé qu'il rend est un texte du dehors.
      */
     private function readOutside(Answer $request): bool
     {
-        if (\in_array(Capability::WebSearch, $this->capabilitiesFor($request->capabilities), true)) {
+        if ([] !== array_uintersect([Capability::WebSearch, Capability::PageReading], $this->capabilitiesFor($request->capabilities), static fn (Capability $one, Capability $other): int => $one->value <=> $other->value)) {
             return true;
         }
 
-        foreach (\array_slice($request->messages->getMessages(), \count($request->asked->getMessages())) as $message) {
-            if (!$message instanceof ToolCallMessage) {
-                continue;
+        if (str_contains((string) $request->asked->getSystemMessage()?->getContent(), Fence::OTHERS_NOTES)) {
+            return true;
+        }
+
+        foreach (array_reverse($request->asked->getMessages()) as $message) {
+            if (!$message instanceof UserMessage) {
+                break;
             }
 
-            foreach ($message->getContent() as $part) {
-                if ($part instanceof TextPart && Fence::marks($part->getText())) {
-                    return true;
-                }
+            if (self::carriesOutside($message)) {
+                return true;
+            }
+        }
+
+        foreach (\array_slice($request->messages->getMessages(), \count($request->asked->getMessages())) as $message) {
+            if ($message instanceof ToolCallMessage && self::carriesOutside($message)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Vrai quand le message porte un texte encadré, ou un fichier qu'un autre a pu écrire. Un
+     * enregistrement est la parole de la personne.
+     */
+    private static function carriesOutside(UserMessage|ToolCallMessage $message): bool
+    {
+        foreach ($message->getContent() as $part) {
+            if ($part instanceof TextPart ? Fence::framed($part->getText()) : !$part instanceof Audio) {
+                return true;
             }
         }
 
@@ -577,7 +602,7 @@ final readonly class Assistant
         $files = $toolbox->takeFiles();
 
         if ([] !== $files) {
-            $lastRound = self::withToolFiles($lastRound, $files);
+            $lastRound = self::withToolFiles($lastRound, \count($request->asked->getMessages()), $files);
 
             if (!$toolbox->hasPending() && null === $toolbox->endedBy()) {
                 // La boucle s'est arrêtée pour que les fichiers rejoignent la réponse de leur outil :
@@ -806,11 +831,12 @@ final readonly class Assistant
     /**
      * La conversation où la réponse de chaque outil porte les fichiers qu'il a remis au modèle.
      *
+     * @param int                                   $from  où commence la réponse en cours : un appel plus ancien peut porter le même identifiant
      * @param array<string, list<ContentInterface>> $files par l'identifiant de l'appel
      */
-    private static function withToolFiles(MessageBag $messages, array $files): MessageBag
+    private static function withToolFiles(MessageBag $messages, int $from, array $files): MessageBag
     {
-        foreach ($messages->getMessages() as $message) {
+        foreach (\array_slice($messages->getMessages(), $from) as $message) {
             if ($message instanceof ToolCallMessage && isset($files[$message->getToolCall()->getId()])) {
                 $messages = $messages->replace($message->getId(), Message::ofToolCall($message->getToolCall(), ...[...$message->getContent(), ...$files[$message->getToolCall()->getId()]]));
             }
@@ -819,10 +845,14 @@ final readonly class Assistant
         return $messages;
     }
 
-    private static function replaceToolResult(MessageBag $messages, string $callId, string $outcome): MessageBag
+    /**
+     * La conversation où le geste décidé a sa réponse à la place de son attente. Seul un message de
+     * la réponse en cours qui attend encore se remplace.
+     */
+    private static function replaceToolResult(MessageBag $messages, int $from, string $callId, string $outcome): MessageBag
     {
-        foreach ($messages->getMessages() as $message) {
-            if ($message instanceof ToolCallMessage && $message->getToolCall()->getId() === $callId) {
+        foreach (\array_slice($messages->getMessages(), $from) as $message) {
+            if ($message instanceof ToolCallMessage && $message->getToolCall()->getId() === $callId && GuardedToolbox::AWAITING_APPROVAL === $message->asText()) {
                 return $messages->replace($message->getId(), Message::ofToolCall($message->getToolCall(), $outcome));
             }
         }

@@ -573,6 +573,52 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    que le filtre ne peut pas lire (mal encodé, ou une suite de chiffres démesurée). Un tel texte est
    aussi écarté par `PublicText::asksToContact()` et `disguisedContact()`.
 
+   La 0.42 ne change ni les tables, ni aucun réglage. Trois corrections de sécurité : prendre cette
+   version sans attendre. Le texte d'une réponse qui s'écrit dans la fenêtre de discussion ne peut plus
+   poser de balise dans la page. Et un fichier joint ou cité dans le message de la personne, ou montré
+   au modèle par un outil (`ToolFiles`), compte comme un texte venu du dehors : la réponse qui le lit
+   demande l'accord avant tout outil qui n'est pas déclaré en lecture seule, même réglé « Toujours
+   autoriser ». Un vocal reste la parole de la personne. Un outil d'application qui ne fait que lire se
+   déclare en lecture seule (`readOnlyHint: true`), sinon il demande l'accord après une photo ou un
+   document. Une application qui écrit elle-même le texte d'un fichier dans le message l'encadre avec
+   `Fence` ou `OutsideText`, sans quoi rien ne le distingue de la parole de la personne. Enfin, la note
+   de sujet qu'un autre compte a retenue n'est plus prise pour acquise : elle part à part, marquée à
+   vérifier, et la réponse qui la lit demande l'accord de la même façon. Une note de sujet sans auteur
+   est traitée comme celle d'un autre.
+
+   La même version ferme des sorties de données privées. Une image montrée au modèle par un outil part
+   sans ses informations cachées ; dans un format qui ne se nettoie pas (HEIC, GIF), elle ne part plus
+   et le modèle le lit. Un nom privé se reconnaît dans une recherche sur internet quel que soit
+   l'accent retiré (« Łukasz », « Lukasz ») ou le signe invisible qui le touche. La révision de la
+   mémoire ne réunit plus une note privée et une note de sujet. Une région de modèle qui n'a pas la
+   forme d'une région (« eu », « global », « europe-west4 ») est refusée à l'enregistrement et à l'appel.
+
+   Elle resserre enfin les limites. Une action bornée par `ceilings.gestures` l'est aussi quand un agent
+   la demande par le serveur MCP, sur le même compte. Dès qu'un plafond s'applique, une personne a au
+   plus dix appels en route à la fois, tenus dans `cache.app` : le suivant lève `CeilingReached`, avec
+   `hourly` à vrai (réessayer bientôt). Une application qui lance plus de dix appels en parallèle pour
+   un même compte les étale, ou les fait sans compte ; plusieurs serveurs qui ne partagent pas ce cache
+   comptent chacun de leur côté. Une réponse arrêtée en route se paie dans les plafonds au moins pour le
+   texte envoyé et reçu. Un serveur MCP a vingt secondes pour donner ses outils, et ceux d'une personne
+   trente ensemble. Le nom d'un fichier part au modèle sur une seule ligne, cent caractères au plus ; une
+   action dont le texte porte des caractères invisibles est refusée ; et une réponse qui peut faire lire
+   une page web au fournisseur (`Capability::PageReading`) demande l'accord avant de changer quoi que ce
+   soit.
+
+   Enfin, `bin/console synapse:traces:purge` efface les traces passées de leur durée de garde, sans
+   attendre un autre appel (`--all` les efface toutes) : à lancer une fois dans une application qui a
+   coupé ses traces. L'identifiant de source d'un `MemoryChunk` ne porte plus de « | » : il est refusé.
+   `SecretMask` masque aussi le jeton d'une adresse (`?token=`, `?key=`, `?code=`…, seize signes ou plus),
+   que l'assistant ne peut donc plus redonner. Un outil distant du même nom qu'un outil de l'application
+   est écarté. Un fichier joint se redemande au serveur à chaque affichage. `SecretMask` masque
+   aussi ce qui suit « Bearer », un jeton signé et une clé d'hébergeur (`AKIA…`).
+
+   Quatre changements se voient à l'écran ou dans les réponses. Le résumé d'un fil long ne recopie plus
+   un texte venu du dehors, lu par un outil ou encadré dans un message. Une image de plus de quarante
+   millions de points n'a plus de vignette : la bulle montre l'original. Une trace plus vieille que
+   `traces.keep_days` ne se montre plus dans les pages de suivi. Un bouton de réponse proposé qui porte
+   des lettres invisibles disparaît, et une note les perd.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

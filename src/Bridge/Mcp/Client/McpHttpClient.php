@@ -13,7 +13,8 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * `initialize` et suivie par l'en-tête `Mcp-Session-Id`, des réponses en JSON ou en flux
  * `text/event-stream`.
  *
- * Une session que le serveur a oubliée se rouvre une fois. Tout ce qui n'aboutit pas lève
+ * Une session que le serveur a oubliée se rouvre une fois par échange, et une fois par liste
+ * d'outils, dont la lecture entière a une durée bornée. Tout ce qui n'aboutit pas lève
  * {@see McpClientFailure}.
  *
  * @internal
@@ -25,6 +26,9 @@ final class McpHttpClient
     /** Le plus de pages de liste d'outils lues d'un serveur. */
     private const int PAGES = 20;
 
+    /** Combien de secondes dure, au plus, la lecture de la liste entière. */
+    private const float LISTING = 20.0;
+
     /** @var array<string, array{id: ?string, protocol: string}> */
     private array $sessions = [];
 
@@ -33,6 +37,7 @@ final class McpHttpClient
     public function __construct(
         private readonly HttpClientInterface $http,
         private readonly string $client = 'synapse',
+        private readonly float $listing = self::LISTING,
     ) {
     }
 
@@ -56,9 +61,11 @@ final class McpHttpClient
         $tools = [];
         $cursor = null;
         $pages = 0;
+        $until = microtime(true) + $this->listing;
+        $reopened = false;
 
         do {
-            $result = $this->request($server, $headers, $session, 'tools/list', null === $cursor ? [] : ['cursor' => $cursor]);
+            $result = $this->request($server, $headers, $session, 'tools/list', null === $cursor ? [] : ['cursor' => $cursor], $until, $reopened);
 
             foreach (\is_array($result['tools'] ?? null) ? $result['tools'] : [] as $tool) {
                 if (\is_array($tool) && \is_string($tool['name'] ?? null)) {
@@ -97,21 +104,30 @@ final class McpHttpClient
     /**
      * @param array<string, string> $headers
      * @param array<string, mixed>  $params
+     * @param float|null            $until    l'instant où l'échange doit être fini, quand il est une étape d'un plus long
+     * @param bool                  $reopened si la session a déjà été rouverte ; vrai au retour quand elle vient de l'être
      *
      * @return array<string, mixed>
      */
-    private function request(RemoteServer $server, array $headers, string $session, string $method, array $params): array
+    private function request(RemoteServer $server, array $headers, string $session, string $method, array $params, ?float $until = null, bool &$reopened = false): array
     {
-        $opened = $this->sessions[$session] ??= $this->initialize($server, $headers);
+        $opened = $this->sessions[$session] ??= $this->initialize($server, $headers, $until);
 
         try {
-            return $this->send($server, $headers, $opened, $method, $params);
-        } catch (ForgottenSession) {
-            $this->sessions[$session] = $this->initialize($server, $headers);
+            return $this->send($server, $headers, $opened, $method, $params, $until);
+        } catch (ForgottenSession $forgotten) {
+            unset($this->sessions[$session]);
+
+            if ($reopened) {
+                throw new McpClientFailure('Le serveur MCP oublie sa session à chaque page de sa liste.', previous: $forgotten);
+            }
+
+            $reopened = true;
+            $this->sessions[$session] = $this->initialize($server, $headers, $until);
         }
 
         try {
-            return $this->send($server, $headers, $this->sessions[$session], $method, $params);
+            return $this->send($server, $headers, $this->sessions[$session], $method, $params, $until);
         } catch (ForgottenSession $forgotten) {
             unset($this->sessions[$session]);
 
@@ -124,7 +140,7 @@ final class McpHttpClient
      *
      * @return array{id: ?string, protocol: string}
      */
-    private function initialize(RemoteServer $server, array $headers): array
+    private function initialize(RemoteServer $server, array $headers, ?float $until): array
     {
         $id = ++$this->requests;
         $response = $this->post($server, $headers, null, self::PROTOCOL, [
@@ -136,7 +152,7 @@ final class McpHttpClient
                 'capabilities' => new \stdClass(),
                 'clientInfo' => ['name' => $this->client, 'version' => '1.0'],
             ],
-        ]);
+        ], $until);
 
         $result = $this->resultOf($response, $id, null);
         $session = $response->getHeaders(false)['mcp-session-id'][0] ?? null;
@@ -146,7 +162,7 @@ final class McpHttpClient
         ];
 
         try {
-            $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'])->getStatusCode();
+            $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $until)->getStatusCode();
         } catch (ExceptionInterface $failure) {
             throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), McpClientFailure::UNREACHABLE, $failure);
         }
@@ -161,7 +177,7 @@ final class McpHttpClient
      *
      * @return array<string, mixed>
      */
-    private function send(RemoteServer $server, array $headers, array $session, string $method, array $params): array
+    private function send(RemoteServer $server, array $headers, array $session, string $method, array $params, ?float $until): array
     {
         $id = ++$this->requests;
         $response = $this->post($server, $headers, $session['id'], $session['protocol'], [
@@ -169,7 +185,7 @@ final class McpHttpClient
             'id' => $id,
             'method' => $method,
             'params' => [] === $params ? new \stdClass() : $params,
-        ]);
+        ], $until);
 
         return $this->resultOf($response, $id, $session['id']);
     }
@@ -178,10 +194,16 @@ final class McpHttpClient
      * @param array<string, string> $headers
      * @param array<string, mixed>  $message
      */
-    private function post(RemoteServer $server, array $headers, ?string $session, string $protocol, array $message): ResponseInterface
+    private function post(RemoteServer $server, array $headers, ?string $session, string $protocol, array $message, ?float $until): ResponseInterface
     {
         if (!self::reachable($server->url)) {
             throw new McpClientFailure(\sprintf('L\'adresse du serveur MCP « %s » ne commence ni par https:// ni par http:// : il n\'est pas appelé.', $server->name));
+        }
+
+        $left = null === $until ? $server->timeout : min($server->timeout, $until - microtime(true));
+
+        if ($left <= 0) {
+            throw new McpClientFailure(\sprintf('Le serveur MCP « %s » met trop de temps à donner ses outils.', $server->name), McpClientFailure::UNREACHABLE);
         }
 
         $sent = ['Accept' => 'application/json, text/event-stream', 'Content-Type' => 'application/json', 'MCP-Protocol-Version' => $protocol, ...$headers];
@@ -194,8 +216,8 @@ final class McpHttpClient
             return $this->http->request('POST', $server->url, [
                 'headers' => $sent,
                 'body' => json_encode($message, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE),
-                'timeout' => $server->timeout,
-                'max_duration' => $server->timeout,
+                'timeout' => $left,
+                'max_duration' => $left,
                 'max_redirects' => 0,
             ]);
         } catch (ExceptionInterface|\JsonException $failure) {

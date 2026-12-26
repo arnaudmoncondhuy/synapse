@@ -157,15 +157,23 @@ final readonly class ChatController
     {
         $attachment = $this->screen->attachment($id, $message, $place) ?? throw new NotFoundHttpException();
         $shown = ChatFiles::known($attachment->format);
-        $thumbnail = $shown && $attachment->image() && $request->query->getBoolean('vignette') ? ImageThumbnail::of($attachment->bytes) : null;
+        $small = $shown && $attachment->image() && $request->query->getBoolean('vignette');
+        // Le navigateur redemande le fichier à chaque fois : effacé, ou la personne déconnectée, il ne se rouvre pas.
+        $kept = new Response();
+        $kept->setCache(['private' => true, 'no_cache' => true, 'etag' => hash('xxh128', ($small ? 'vignette' : 'fichier').$attachment->bytes)]);
+
+        if ($kept->isNotModified($request)) {
+            return $kept;
+        }
+
+        $thumbnail = $small ? ImageThumbnail::of($attachment->bytes) : null;
         $response = new Response($thumbnail['bytes'] ?? $attachment->bytes, Response::HTTP_OK, [
             'Content-Type' => $thumbnail['format'] ?? ($shown ? $attachment->format : 'application/octet-stream'),
             'Content-Security-Policy' => 'sandbox; default-src \'none\'; img-src \'self\'; style-src \'unsafe-inline\'',
             'X-Content-Type-Options' => 'nosniff',
         ]);
         $response->headers->set('Content-Disposition', $response->headers->makeDisposition($shown ? 'inline' : 'attachment', '' === $attachment->name ? 'fichier' : str_replace(['/', '\\'], '_', $attachment->name), self::ascii($attachment->name)));
-        $response->setPrivate();
-        $response->setMaxAge(3600);
+        $response->setCache(['private' => true, 'no_cache' => true, 'etag' => trim((string) $kept->getEtag(), '"')]);
 
         return $response;
     }
@@ -507,7 +515,7 @@ final readonly class ChatController
     {
         $back = $request->request->getString('back');
 
-        if ('' !== $back && str_starts_with($back, '/') && !str_starts_with($back, '//')) {
+        if (1 === preg_match('#^/(?!/)[^\\\\\x00-\x1F\x7F]*$#D', $back)) {
             return new RedirectResponse($back);
         }
 

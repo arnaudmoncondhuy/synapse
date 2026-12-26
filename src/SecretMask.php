@@ -13,7 +13,9 @@ namespace ArnaudMoncondhuy\Synapse;
  *   quand elle a un chiffre ou un signe ;
  * - un numéro de carte bancaire ou un IBAN, reconnus à leur chiffre de contrôle ;
  * - un mot qui a la forme d'un mot de passe (minuscules, majuscules, chiffres et signes mêlés) ou
- *   d'une clé tirée au hasard (une longue suite de lettres et de chiffres).
+ *   d'une clé tirée au hasard (une longue suite de lettres et de chiffres) ;
+ * - ce qui a la forme d'un accès : le paramètre d'une adresse qui porte un jeton ou une clé, un
+ *   jeton signé, une clé d'hébergeur, ce qui suit « Bearer ».
  *
  * Le repérage se fait sans IA, sur le serveur. Il ne voit pas un mot de passe banal écrit sans rien
  * qui l'annonce.
@@ -21,6 +23,14 @@ namespace ArnaudMoncondhuy\Synapse;
 final class SecretMask
 {
     public const string MASK = '•••';
+
+    /** Les formes d'un accès ; la première parenthèse en est la valeur. */
+    private const array ACCESSES = [
+        '/[?&#;](?:[\w-]*[_-])?(?:token|key|apikey|code|secret|sig|signature)=([^\s&#"\'<>]{16,})/i',
+        '/\bBearer\s+(?=\S*\d|\S{20})([\w.~+\/=-]{16,})/i',
+        '/\b(eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]{5,})/',
+        '/\b((?:AKIA|ASIA)[A-Z0-9]{16})\b/',
+    ];
 
     /** Une adresse de courriel. */
     private const string EMAIL = '/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/u';
@@ -85,6 +95,15 @@ final class SecretMask
         }
 
         return $text;
+    }
+
+    /**
+     * Le message d'une panne, sans les paramètres des adresses qu'il cite ni ses secrets : une clé
+     * se passe souvent dans l'adresse.
+     */
+    public static function hideInFailure(string $message): string
+    {
+        return self::hide((string) preg_replace('#(\bhttps?://[^\s?"\'<>]*)\?[^\s"\'<>]*#i', '$1', $message));
     }
 
     /**
@@ -181,7 +200,7 @@ final class SecretMask
      */
     private static function ranges(string $text): array
     {
-        $ranges = [...self::cards($text), ...self::ibans($text), ...self::announced($text), ...self::shaped($text)];
+        $ranges = [...self::cards($text), ...self::ibans($text), ...self::announced($text), ...self::shaped($text), ...self::accesses($text)];
         usort($ranges, static fn (array $a, array $b): int => $a[0] <=> $b[0] ?: $b[1] <=> $a[1]);
         $kept = [];
         $end = -1;
@@ -328,6 +347,26 @@ final class SecretMask
             $key = mb_strlen($value) >= 24 && 1 === preg_match('/^[A-Za-z0-9_\-]+$/', $value) && 1 === preg_match('/\d/', $value) && 1 === preg_match('/[A-Za-z]/', $value);
             if ($password || $key) {
                 $ranges[] = $core;
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * Ce qui ouvre un accès à qui le tient.
+     *
+     * @return list<array{int, int}>
+     */
+    private static function accesses(string $text): array
+    {
+        $ranges = [];
+
+        foreach (self::ACCESSES as $form) {
+            preg_match_all($form, $text, $found, \PREG_OFFSET_CAPTURE);
+
+            foreach ($found[1] as [$value, $offset]) {
+                $ranges[] = [$offset, \strlen($value)];
             }
         }
 

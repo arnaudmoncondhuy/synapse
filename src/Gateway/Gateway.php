@@ -21,6 +21,7 @@ use ArnaudMoncondhuy\Synapse\EmbeddingTask;
 use ArnaudMoncondhuy\Synapse\EmbeddingText;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\ImageMetadata;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
@@ -39,6 +40,7 @@ use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ResearchFinding;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
+use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\UncleanableImage;
@@ -161,6 +163,9 @@ final readonly class Gateway implements ModelProbe
      */
     public const string CACHED = 'synapse_cached';
 
+    /** Ce que lit le modèle à la place d'une image d'outil qui ne se nettoie pas. */
+    private const string KEPT_IMAGE = 'L\'image « %s » ne t\'est pas montrée : ses informations cachées, comme le lieu, ne se retirent pas dans ce format.';
+
     /** Combien de temps l'appel qui réessaie un modèle mis de côté le garde pour lui seul. */
     private const string TRIAL_HOLD = 'PT2M';
 
@@ -184,6 +189,7 @@ final readonly class Gateway implements ModelProbe
         private ThoughtBonds $thoughts = new ThoughtBonds(),
         private ?Origins $origins = null,
         private ?Brief $brief = null,
+        private ?CallSlots $slots = null,
     ) {
     }
 
@@ -311,8 +317,8 @@ final readonly class Gateway implements ModelProbe
             }
 
             $result->addListener(new StreamRecorder(
-                function (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error) use ($call, $tally): void {
-                    $this->close($call, $outcome, $usage, $error, $tally?->searched());
+                function (Outcome $outcome, ?TokenUsageInterface $usage, ?\Throwable $error, int $received) use ($call, $tally, $input): void {
+                    $this->close($call, $outcome, $usage, $error, $tally?->searched(), Outcome::Interrupted === $outcome ? self::chargeOf($call, $usage, $input, $received, $tally?->searched()) : null);
                 },
             ));
 
@@ -548,7 +554,7 @@ final readonly class Gateway implements ModelProbe
             }
 
             try {
-                $result = $call($this->callOn($purpose, $route, $settings, $context, $read));
+                $result = $this->inSlot($this->callOn($purpose, $route, $settings, $context, $read), $settings, $call);
                 $this->recovered($route);
 
                 return $result;
@@ -603,6 +609,38 @@ final readonly class Gateway implements ModelProbe
         }
 
         throw new \LogicException('Aucun modèle n\'a été essayé.');
+    }
+
+    /**
+     * Fait l'appel dans une des places de la personne quand un plafond la concerne : le journal ne
+     * connaît une dépense qu'une fois l'appel fini, et trop d'appels à la fois les passeraient tous.
+     *
+     * @template T
+     *
+     * @param \Closure(OpenCall): T $call
+     *
+     * @return T
+     *
+     * @throws CeilingReached
+     */
+    private function inSlot(OpenCall $open, Settings $settings, \Closure $call): mixed
+    {
+        $bounded = null !== $settings->daily || null !== $settings->ceilingFor($open->purpose) || null !== $settings->personHourlyCalls() || null !== $settings->accountDaily() || null !== $settings->accountCeilingFor($open->purpose);
+
+        if ($bounded && false === $this->slots?->take($open)) {
+            $refusal = CeilingReached::atOnce(CallSlots::PER_PERSON);
+            $this->close($open, Outcome::Refused, null, $refusal);
+
+            throw $refusal;
+        }
+
+        try {
+            return $call($open);
+        } catch (\Throwable $failure) {
+            $this->slots?->release($open);
+
+            throw $failure;
+        }
     }
 
     /**
@@ -932,7 +970,7 @@ final readonly class Gateway implements ModelProbe
     private static function reasonOf(\Throwable $failure): string
     {
         $reason = FailureReading::of($failure);
-        $detail = mb_substr(trim(preg_replace('/\s+/', ' ', $failure->getMessage()) ?? ''), 0, 240);
+        $detail = mb_substr(trim(preg_replace('/\s+/', ' ', SecretMask::hideInFailure($failure->getMessage())) ?? ''), 0, 240);
 
         return (null === $reason ? new \ReflectionClass($failure)->getShortName() : $reason->describe()).('' === $detail ? '' : ' — '.$detail);
     }
@@ -1282,29 +1320,41 @@ final readonly class Gateway implements ModelProbe
 
         $parts = array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof Text || !$part instanceof File || FamilyDialect::carriesInToolResult($family, $part)
             ? $part
-            : new Text(\sprintf(FamilyDialect::UNREADABLE_FILE, $part->getFilename() ?? '')), $message->getContent());
+            : new Text(\sprintf(FamilyDialect::UNREADABLE_FILE, Fence::name($part->getFilename() ?? ''))), $message->getContent());
 
         return $parts === $message->getContent() ? $message : Message::ofToolCall($message->getToolCall(), ...$parts);
     }
 
     /**
+     * Le message, ses images sans leurs informations cachées. Une image de la personne qui ne se
+     * nettoie pas arrête l'appel ; celle d'un outil laisse sa place à une phrase qui le dit.
+     *
      * @throws UncleanableImage
      */
     private static function withCleanImages(MessageInterface $message): MessageInterface
     {
-        if (!$message instanceof UserMessage || !$message->hasImageContent()) {
-            return $message;
+        if ($message instanceof UserMessage && $message->hasImageContent()) {
+            return new UserMessage(...array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof Image
+                ? self::cleaned($part) ?? throw UncleanableImage::of($part->getFormat()) : $part, $message->getContent()));
         }
 
-        return new UserMessage(...array_map(static function (ContentInterface $part): ContentInterface {
-            if (!$part instanceof Image) {
-                return $part;
-            }
+        if ($message instanceof ToolCallMessage && [] !== array_filter($message->getContent(), static fn (ContentInterface $part): bool => $part instanceof Image)) {
+            return Message::ofToolCall($message->getToolCall(), ...array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof Image
+                ? self::cleaned($part) ?? new Text(\sprintf(self::KEPT_IMAGE, Fence::name($part->getFilename() ?? '')))
+                : $part, $message->getContent()));
+        }
 
-            $clean = ImageMetadata::strip($part->asBinary(), $part->getFormat()) ?? throw UncleanableImage::of($part->getFormat());
+        return $message;
+    }
 
-            return new Image($clean, $part->getFormat(), $part->asPath());
-        }, $message->getContent()));
+    /**
+     * L'image sans ses informations cachées ; nul quand son format ne se nettoie pas.
+     */
+    private static function cleaned(Image $image): ?Image
+    {
+        $clean = ImageMetadata::strip($image->asBinary(), $image->getFormat());
+
+        return null === $clean ? null : new Image($clean, $image->getFormat(), $image->asPath());
     }
 
     /**
@@ -1360,6 +1410,54 @@ final readonly class Gateway implements ModelProbe
     }
 
     /**
+     * Ce que coûte une réponse en flux arrêtée avant sa fin : ce que le fournisseur en a dit, et au
+     * moins le texte reçu, un token pour quatre caractères ; le texte envoyé de même quand il n'a
+     * pas dit ce qu'il a lu. Nul sans prix connu.
+     *
+     * @param array<mixed>|string|object $input
+     * @param array<mixed>|null          $raw
+     */
+    private static function chargeOf(OpenCall $call, ?TokenUsageInterface $reported, array|string|object $input, int $received, ?array $raw): ?Money
+    {
+        $family = $call->route->family;
+        $told = null === $reported ? new Usage() : FamilyDialect::usage($family, $reported, FamilyDialect::searches($family, $reported, $raw));
+        $read = $told->input + $told->cacheRead + $told->cacheWrite;
+
+        return $call->route->tariff->at($call->startedAt)?->cost(new Usage(
+            0 === $read ? intdiv(self::lengthOf($input) + 3, 4) : $told->input,
+            $told->cacheRead,
+            $told->cacheWrite,
+            max($told->output, intdiv($received + 3, 4) - $told->thinking),
+            $told->thinking,
+            $told->searches,
+        ));
+    }
+
+    /**
+     * Combien de caractères de texte porte cette demande.
+     *
+     * @param array<mixed>|string|object $input
+     */
+    private static function lengthOf(array|string|object $input): int
+    {
+        if (!$input instanceof MessageBag) {
+            return \is_string($input) ? mb_strlen($input) : 0;
+        }
+
+        $length = 0;
+
+        foreach ($input->getMessages() as $message) {
+            $content = $message->getContent();
+
+            foreach (\is_array($content) ? $content : [$content] as $part) {
+                $length += mb_strlen($part instanceof Text ? $part->getText() : (\is_string($part) ? $part : ''));
+            }
+        }
+
+        return $length;
+    }
+
+    /**
      * @param array<string, mixed> $options
      */
     private static function estimateOf(array $options): float|Money|null
@@ -1380,6 +1478,8 @@ final readonly class Gateway implements ModelProbe
      */
     private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null, ?Money $charged = null): array
     {
+        $this->slots?->release($call);
+
         $route = $call->route;
         $usage = null === $reported || !$outcome->isBilled()
             ? new Usage()

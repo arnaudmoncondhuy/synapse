@@ -36,6 +36,11 @@ final class SecretMaskTest extends TestCase
         yield 'carte bancaire' => ['carte 4970 1012 3456 7893 exp 12/28', 'carte ••• exp 12/28'];
         yield 'IBAN' => ['virer sur FR76 3000 6000 0112 3456 7890 189 demain', 'virer sur ••• demain'];
         yield 'mot de passe seul, en forme de mot de passe' => ['netflix Tr0ub4dor!42', 'netflix •••'];
+        yield 'lien à jeton' => ['Clique : https://exemple.fr/reset?id=4&token=abcdefghijklmnopqrst&x=1 vite', 'Clique : https://exemple.fr/reset?id=4&token=•••&x=1 vite'];
+        yield 'lien signé' => ['https://stock.exemple/f.pdf?X-Amz-Signature=0123456789abcdef0123', 'https://stock.exemple/f.pdf?X-Amz-Signature=•••'];
+        yield 'en-tête d\'accès' => ['Authorization: Bearer abcdefghijklmnopqrstuv', 'Authorization: Bearer •••'];
+        yield 'jeton signé' => ['(eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl)', '(•••)'];
+        yield 'clé d\'hébergeur' => ['voir AKIA'.str_repeat('A1', 8).' ici', 'voir ••• ici'];
         yield 'clé tirée au hasard' => ['clé api sk-ant-api03-a8F3kL9mQ2xR7tY1', 'clé api •••'];
     }
 
@@ -52,6 +57,8 @@ final class SecretMaskTest extends TestCase
     public static function kept(): iterable
     {
         yield 'note ordinaire' => ['acheter du pain et rappeler à 18h'];
+        yield 'lien de partage ordinaire' => ['https://docs.exemple.fr/d/1aBcDeFgHiJkLmNoPqRsTuVwXyZ/edit?tab=t.0'];
+        yield 'le mot « bearer » dans une phrase' => ['the bearer responsibilities are listed'];
         yield 'code postal' => ['envoyer le colis, code postal 76270'];
         yield 'code de la route' => ['réviser le code de la route avant le 12/01'];
         yield 'mot de passe à changer, sans valeur' => ['changer le mot de passe de la box demain 14h'];
@@ -91,6 +98,11 @@ final class SecretMaskTest extends TestCase
         self::assertSame($cut, substr($text, 0, \strlen($cut)));
         self::assertSame('court', SecretMask::cut('court', 400));
         self::assertSame('éé', SecretMask::cut('ééé', 2));
+    }
+
+    public function testTheMessageOfAFailureKeepsNoKeyPassedInAnAddress(): void
+    {
+        self::assertSame('HTTP 403 returned for "https://ia.exemple/v1/models/m:generate".', SecretMask::hideInFailure('HTTP 403 returned for "https://ia.exemple/v1/models/m:generate?key=court&alt=sse".'));
     }
 
     public function testHidingTwiceChangesNothing(): void

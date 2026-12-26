@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFiles;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolStep;
@@ -57,6 +58,7 @@ final readonly class ReadAttachmentTool implements Labeled
             return self::NO_CONVERSATION;
         }
 
+        $name = Fence::name($name);
         $found = null;
         $names = [];
 
@@ -64,18 +66,18 @@ final readonly class ReadAttachmentTool implements Labeled
 
         foreach ($this->conversations->messages($conversation, 0, false) as $message) {
             foreach ($message->files() as $place => $part) {
-                $named = \is_string($part['name'] ?? null) ? $part['name'] : '';
+                $named = Fence::name(\is_string($part['name'] ?? null) ? $part['name'] : '');
                 $names[] = $named;
 
-                if (trim($named) === trim($name)) {
+                if ($named === $name) {
                     $found = [$message->id, $place, ReadText::of($part), \is_string($part['type'] ?? null) ? $part['type'] : 'file'];
                 }
             }
 
             foreach ($message->references() as $part) {
-                $names[] = $part['name'];
+                $names[] = $named = Fence::name($part['name']);
 
-                if (trim($part['name']) === trim($name)) {
+                if ($named === $name) {
                     $cited = $part;
                 }
             }
@@ -86,11 +88,11 @@ final readonly class ReadAttachmentTool implements Labeled
         }
 
         if (null !== $cited) {
-            return $this->cited($cited['reference'], $cited['name']);
+            return $this->cited($cited['reference'], $name);
         }
 
         if (null !== $found && null !== $found[2]) {
-            return ReadText::told($found[3], trim($name), $found[2]);
+            return ReadText::told($found[3], $name, $found[2]);
         }
 
         $attachment = null === $found ? null : $this->conversations->attachment($conversation, $found[0], $found[1]);
@@ -99,7 +101,7 @@ final readonly class ReadAttachmentTool implements Labeled
             return \sprintf('Aucune pièce jointe de cette conversation ne s\'appelle « %s ». Celles qu\'elle contient : %s.', $name, implode(', ', array_map(static fn (string $known): string => '« '.$known.' »', array_values(array_unique($names)))));
         }
 
-        return new ToolFiles(\sprintf('Voici la pièce jointe « %s ».', $attachment->name), [self::content($attachment)]);
+        return new ToolFiles(\sprintf('Voici la pièce jointe « %s ».', Fence::name($attachment->name)), [self::content($attachment)]);
     }
 
     private function cited(string $reference, string $name): ToolFiles|OutsideText|string
@@ -111,10 +113,10 @@ final readonly class ReadAttachmentTool implements Labeled
         }
 
         if (str_starts_with($file->format, 'text/')) {
-            return new OutsideText($file->bytes, \sprintf('Voici le fichier « %s ».', $file->name), contacts: true);
+            return new OutsideText($file->bytes, \sprintf('Voici le fichier « %s ».', Fence::name($file->name)), contacts: true);
         }
 
-        return new ToolFiles(\sprintf('Voici le fichier « %s ».', $file->name), [self::content(new ConversationAttachment('', '', 0, $file->name, $file->format, $file->bytes))]);
+        return new ToolFiles(\sprintf('Voici le fichier « %s ».', Fence::name($file->name)), [self::content(new ConversationAttachment('', '', 0, $file->name, $file->format, $file->bytes))]);
     }
 
     private static function content(ConversationAttachment $attachment): File

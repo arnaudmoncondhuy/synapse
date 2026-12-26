@@ -39,6 +39,7 @@ final class FileTextTest extends TestCase
         self::assertStringContainsString('env -i PATH=/usr/bin:/bin', $command, 'aucune variable de l\'application, ses clés comprises, n\'atteint pdftotext');
         self::assertStringContainsString('setpriv --reuid=65534', $command, 'en root, la lecture se fait sous « nobody »');
         self::assertStringContainsString('ulimit -v', $command, 'la mémoire est bornée');
+        self::assertStringContainsString('ulimit -t 5', $command, 'le temps de calcul aussi, même quand plus personne n\'attend la lecture');
         self::assertStringContainsString('-l 3 - -', $command, 'les pages sont bornées, le fichier arrive par l\'entrée');
         self::assertStringContainsString('head -c', $command, 'la sortie est bornée à la source');
     }
