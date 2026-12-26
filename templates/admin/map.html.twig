@@ -8,7 +8,7 @@
       cut, read        vrai quand le journal a plus d'appels que la carte n'en relit (read)
       calls, passes, spent   ce que la durée a coûté en tout
       drawing          le dessin : width, height, node_width, node_height, nodes (id, side, kind, state, x, y, title, full_title, line), links (from, to, path, width, state, label)
-      triggers         les fiches des déclencheurs : id, kind, kind_label, title, code, declared, sentences (task, text), count, parents (name, calls), tasks (id, title, declared, count)
+      triggers         les fiches des déclencheurs : id, kind, kind_label, title, code, declared, own (lancé par le paquet), sentences (task, text), count, parents (name, calls), tasks (id, title, declared, count)
       tasks            les fiches des tâches : id, title, about, value, declared, count, failed, models (name, calls), triggers (id, title, code, declared, count), tools_called (name, calls), tools_unused,
                        reads (calls, silent, signs, pieces (name, own, signs, count, share, present), undescribed (signs, share, over)) ou nul, writes, launches (name, code, declared, count)
       pieces           qui lit quoi : name, own, tasks (id, title, signs)
@@ -72,7 +72,7 @@
         <section class="app-card">
             <div>
                 <h2 class="app-card-title">La carte</h2>
-                <p class="app-card-meta">À gauche ce qui lance, à droite les tâches. Un nœud s'ouvre d'un clic : sa fiche dit ce qu'il a lancé et ce qu'il a coûté.</p>
+                <p class="app-card-meta">À gauche les déclencheurs, à droite les tâches. Un nœud s'ouvre d'un clic : sa fiche dit ce qu'il a lancé et ce qu'il a coûté.</p>
             </div>
             {% if drawing.nodes is empty %}
                 <div class="app-empty">
@@ -198,26 +198,26 @@
 
         <section class="app-card">
             <div>
-                <h2 class="app-card-title">Ce qui lance</h2>
-                <p class="app-card-meta">Les horloges et les événements que le code déclare, puis ce que seul le journal connaît.</p>
+                <h2 class="app-card-title">Les déclencheurs</h2>
+                <p class="app-card-meta">Ce qui lance une tâche : ce que l'application déclare, ce que Synapse lance lui-même dès qu'il a servi, puis ce que seul le journal connaît.</p>
             </div>
             <div class="synapse-tasks">
                 {% for trigger in triggers %}
                     <details class="app-accordion" id="{{ trigger.id }}" data-trigger>
                         <summary><span class="synapse-task-row synapse-map-row">
                             <strong data-slot="title">{{ trigger.title }}</strong>
-                            <span class="app-muted synapse-task-when"><span class="app-badge"{% if trigger.kind == 'clock' %} data-tone="info"{% elseif not trigger.declared %} data-tone="warning"{% endif %}>{{ trigger.kind_label }}</span> <code>{{ trigger.code }}</code></span>
+                            <span class="app-muted synapse-task-when"><span class="app-badge"{% if trigger.kind == 'clock' %} data-tone="info"{% elseif not trigger.declared %} data-tone="warning"{% endif %}>{{ trigger.own ? 'Synapse' : trigger.kind_label }}</span> <code>{{ trigger.code }}</code></span>
                             <span class="synapse-nowrap synapse-task-week" data-slot="count">{% if trigger.count %}{{ trigger.count }}{% else %}<span class="app-muted">rien vu</span>{% endif %}</span>
                         </span></summary>
                         <div class="app-accordion-body app-stack">
                             <dl class="app-dl">
-                                <dt>Son nom dans le code</dt>
+                                <dt>Nom technique</dt>
                                 <dd><code>{{ trigger.code }}</code></dd>
                                 {% if trigger.sentences is not empty %}
-                                    <dt>Ce que dit le code</dt>
+                                    <dt>Déclencheur</dt>
                                     <dd>{% for sentence in trigger.sentences %}<p class="synapse-trigger"><strong>{{ sentence.task }}</strong> : {{ sentence.text }}</p>{% endfor %}</dd>
                                 {% endif %}
-                                <dt>Ce qu'il a lancé</dt>
+                                <dt>{{ trigger.tasks|length > 1 ? 'Tâches' : 'Tâche' }}</dt>
                                 <dd>
                                     {% for task in trigger.tasks %}
                                         <p class="synapse-trigger"><a href="#{{ task.id }}" data-action="synapse-map#pick">{{ task.title }}</a>{% if not task.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ task.count ?? 'rien vu' }}</span></p>
@@ -250,7 +250,7 @@
                         <div class="app-accordion-body app-stack">
                             <dl class="app-dl">
                                 {% if task.about %}<dt>Ce qu'elle fait</dt><dd>{{ task.about }}</dd>{% endif %}
-                                <dt>Ce qui l'a lancée</dt>
+                                <dt>{{ task.triggers|length > 1 ? 'Déclencheurs' : 'Déclencheur' }}</dt>
                                 <dd>
                                     {% for trigger in task.triggers %}
                                         <p class="synapse-trigger"><a href="#{{ trigger.id }}" data-action="synapse-map#pick">{{ trigger.title }}</a> <code class="app-muted">{{ trigger.code }}</code>{% if not trigger.declared %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ trigger.count ?? 'rien vu' }}</span></p>

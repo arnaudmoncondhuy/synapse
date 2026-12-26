@@ -58,7 +58,7 @@
                                     <dt>A besoin de</dt>
                                     <dd><span class="synapse-needs">{% for need in task.needs %}<span class="app-badge synapse-need">{% if ability_icons[need] is defined %}{{ include('@Synapse/chat/elements/_icon.html.twig', {name: ability_icons[need]}, with_context = false) }} {% endif %}{{ ability_labels[need] ?? need }}</span>{% endfor %}</span></dd>
                                 {% endif %}
-                                <dt>Ce qui la lance</dt>
+                                <dt>{{ task.triggers|length > 1 ? 'Déclencheurs' : 'Déclencheur' }}</dt>
                                 <dd>
                                     {% for trigger in task.triggers %}
                                         <p class="synapse-trigger">

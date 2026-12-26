@@ -509,6 +509,10 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    donné à son serveur, le second ce que le modèle a recopié. Les appels déjà au journal ne
    changent pas.
 
+   La 0.39 ne change pas les tables. La carte connaît ce que Synapse lance lui-même (ses pages, ses
+   commandes, sa recherche dans la mémoire) et n'en fait plus des écarts ; une application qui les
+   déclarait n'a rien à retirer, sa phrase l'emporte (voir « La carte »).
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2039,7 +2043,7 @@ final class AppTasks implements TaskList
             Trigger::cron('5 0 * * *', 'app:notes:lire', 'les notes restées sans lecture repartent'),
         ], Turns::one());
         yield new Task(AppPurpose::Wake, [Trigger::cron('*/5 * * * *', 'app:jarvis:reveiller')], Turns::upTo(8), about: 'Regarde la journée de la personne.');
-        yield new Task(AppPurpose::Chat, [Trigger::event('message de la personne', 'quand la personne écrit')], Turns::rounds());
+        yield new Task(AppPurpose::Chat, [Trigger::event('synapse_chat_send', 'quand la personne écrit à l\'assistant')], Turns::rounds());
     }
 }
 ```
@@ -2049,10 +2053,32 @@ final class AppTasks implements TaskList
   (« chaque jour à 0 h 05 », « toutes les 15 minutes, aux minutes 7, 22, 37 et 52 ») et donne son
   prochain passage, dans le fuseau de `tasks.timezone` (celui de PHP par défaut).
 - `Trigger::every('PT6H')` : une horloge en intervalle, d'une minute à une semaine.
-- `Trigger::event($nom, $phrase, $cas)` : un événement, par exemple la classe d'un message Messenger ;
-  le cas, facultatif, distingue deux raisons du même événement (voir « La carte »).
+- `Trigger::event($nom, $phrase, $cas)` : un événement, sous le nom que le journal lui donne — la
+  classe d'un message Messenger, la route d'une page ; le cas, facultatif, distingue deux raisons du
+  même événement (voir « La carte »).
 - `Turns::one()`, `Turns::upTo(6)`, `Turns::rounds()` : un seul appel, au plus tant, ou les
   allers-retours que les réglages donnent à la tâche.
+
+**Bien nommer un déclencheur.** Il a deux noms, un pour chaque lecteur :
+
+| | Pour qui | Ce qu'on y met | À éviter |
+|---|---|---|---|
+| Le nom (`$nom`) | le journal, qui le compare à la lettre | ce que le code porte vraiment : `ReadNote::class`, `synapse_chat_send`, `app:notes:lire` | un nom inventé, « message de la personne » : la carte montre alors deux lignes, l'une « rien vu », l'autre « Non déclaré » |
+| La phrase (`$phrase`) | la personne qui lit la carte | le moment, vu de celle qui s'en sert : « quand la personne écrit à l'assistant » | un mot du code (« route », « message », « POST »), ou ce que fait la tâche, qui se dit dans `about` |
+
+- La phrase commence par « quand », « à chaque », « trois minutes après »…, et tient en 40 signes
+  avant sa première virgule, parenthèse, deux-points ou point-virgule : ce début est le titre sur la
+  carte, la suite se lit dans la fiche.
+- Un même événement qui lance deux tâches se déclare dans chacune, avec sa propre phrase ; la carte
+  n'en fait qu'un nœud, qui prend le titre de la première.
+- Un même événement qui lance une tâche pour deux raisons se déclare deux fois, avec un cas chacune.
+- Un outil n'est pas un déclencheur : l'image dessinée pendant une réponse part de la page qui a
+  reçu le message.
+- Ce qui n'est ni une page, ni une commande, ni un message se nomme par `Origins::during()`, du
+  geste qu'il fait (`SortMessage::class`), pas de l'écran où il se trouve.
+- Ce que Synapse lance lui-même (`synapse_chat_send`…), Synapse le déclare : la carte le connaît sans
+  vous. Le déclarer aussi sert à deux choses : l'onglet « Tâches » dit alors ce qui lance la tâche, et
+  votre phrase remplace la sienne.
 
 **Ce qu'elle envoie.** Un service qui implémente `TaskShowcase` rend, pour une tâche, un
 `TaskSample` : ce qui part, la consigne, la forme de réponse, un exemple, le dernier message envoyé.
@@ -2127,6 +2153,19 @@ ne nomme, un appel parti sans origine), et donne une fiche à chaque déclencheu
 ses passages (une réponse ou un réveil de plusieurs appels compte une fois), ses appels, sa dépense,
 ses modèles, les outils demandés et ceux offerts sans jamais servir. Les appels d'avant la 0.36,
 sans origine, se rangent à part et ne sont pas des écarts.
+
+**Chacun déclare ce qu'il lance** : l'application ses pages, ses commandes et ses messages, Synapse
+les siens. Synapse connaît d'office (`Bridge\Web\OwnTrigger`) ce qu'il lance dans toute application
+qui l'installe ; la carte le montre dès qu'il a servi, sous sa phrase et l'étiquette « Synapse », et
+n'en fait jamais un écart :
+
+| Ce qui lance | Son nom au journal |
+|---|---|
+| La fenêtre de discussion : écrire, donner ou refuser un accord, relancer, lire à voix haute | `synapse_chat_send`, `synapse_chat_decide`, `synapse_chat_retry`, `synapse_chat_speech` |
+| L'API : les mêmes gestes, et réécouter une réponse | `synapse_api_send`, `synapse_api_decide`, `synapse_api_retry`, `synapse_api_speak`, `synapse_api_voice` |
+| La réponse faite en fond, dans un worker | la classe `AnswerInBackground` |
+| La recherche dans la mémoire | `synapse:memory-search` |
+| Les réveils, les tâches prévues, le banc d'essai | `synapse:wake`, `synapse:tasks:run`, `synapse:bench` |
 
 #### Ce que lit chaque appel
 

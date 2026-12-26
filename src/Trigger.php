@@ -31,7 +31,7 @@ final readonly class Trigger
     /**
      * @param string|null $cron     l'expression cron, en cinq champs (minute, heure, jour, mois, jour de la semaine)
      * @param string|null $every    l'intervalle, en durée ISO 8601 (PT5M, PT1H, P1D)
-     * @param string|null $event    ce qui arrive : le nom d'un message, d'une commande, d'un geste
+     * @param string|null $event    ce qui arrive, sous le nom que le journal lui donne : la classe d'un message, la route d'une page, un nom posé par {@see Origins::during()}
      * @param string|null $command  la commande que lance le planificateur, telle que la crontab l'écrit
      * @param string|null $sentence une phrase courte qui dit ce qui la lance
      * @param string|null $case     le cas précis d'un événement qui en a plusieurs, tel que l'application le marque ({@see Origins::mark()})

@@ -37,6 +37,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FarModelProbe;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnMcpToolbox;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnTriggerTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -1315,6 +1316,54 @@ final class AdminPagesTest extends TestCase
         self::assertGreaterThanOrEqual(3, $crawler->filter('.synapse-map path[data-state="undeclared"]')->count());
         self::assertCount(2, $crawler->filter('.synapse-map path[data-state="idle"]'), 'les deux déclencheurs déclarés n\'ont rien lancé');
         self::assertStringContainsString('pour lui-même, l\'essai des modèles', $this->content());
+    }
+
+    public function testTheMapKnowsWhatTheBundleLaunchesItselfAndKeepsAsAGapWhatNobodyDeclares(): void
+    {
+        $this->boot(tasks: true);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse_api_send');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse:tasks:run');
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse:memory-search', parent: 'app:notes:lire');
+
+        $this->browser->request('GET', '/ia/carte');
+
+        $crawler = $this->browser->getCrawler();
+        self::assertSame('0', $crawler->filter('[data-slot="gaps"]')->text());
+        self::assertCount(0, $crawler->filter('.synapse-map path[data-state="undeclared"]'));
+        self::assertStringNotContainsString('on déclaré', $crawler->filter('body')->text());
+        $rows = $crawler->filter('[data-trigger]')->each(static fn ($row): string => $row->text());
+        self::assertCount(5, $rows, 'les deux de l\'application, et les trois du paquet qui ont servi, sans les autres');
+        $own = array_values(array_filter($rows, static fn (string $row): bool => str_contains($row, 'Synapse')));
+        self::assertCount(3, $own);
+        self::assertStringContainsString('À l\'heure d\'une tâche prévue Synapse synapse:tasks:run', $own[0]);
+        self::assertStringContainsString('Quand l\'appli envoie un message Synapse synapse_api_send', $own[1].$own[2]);
+        self::assertStringContainsString('À chaque recherche dans la mémoire Synapse synapse:memory-search', $own[1].$own[2]);
+        self::assertSame(['seen'], array_values(array_unique(array_filter($crawler->filter('[data-chain]')->each(static fn ($chain): string => (string) $chain->attr('data-chain')), static fn (string $state): bool => 'idle' !== $state))), 'la recherche que lance le passage d\'une tâche n\'est pas à déclarer');
+        self::assertStringContainsString('memory-search · 1 appel', $crawler->filter('[data-task="sorting"]')->text());
+
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app_note_new');
+        $this->browser->request('GET', '/ia/carte');
+
+        $gaps = $this->browser->getCrawler()->filter('.synapse-map-gaps li')->each(static fn ($gap): string => $gap->text());
+        self::assertCount(1, $gaps, 'une page de l\'application qu\'elle ne déclare pas reste un écart');
+        self::assertStringContainsString('« app_note_new »', $gaps[0]);
+    }
+
+    public function testTheSentenceOfTheApplicationReplacesTheOneOfTheBundleOnTheSameTrigger(): void
+    {
+        $this->boot(tasks: OwnTriggerTestTasks::class);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse_chat_send');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse_chat_send');
+
+        $this->browser->request('GET', '/ia/carte');
+
+        $crawler = $this->browser->getCrawler();
+        self::assertCount(1, $crawler->filter('[data-trigger]'), 'un seul nœud pour les deux déclarations');
+        $row = $crawler->filter('[data-trigger]')->text();
+        self::assertStringContainsString('Quand Anne parle Synapse synapse_chat_send', $row);
+        self::assertStringContainsString('2 appels', $row);
+        self::assertStringNotContainsString('Quand la personne écrit à l\'assistant', $row);
+        self::assertSame('0', $crawler->filter('[data-slot="gaps"]')->text());
     }
 
     public function testTheMapSaysWhatEachTaskReadsWhoReadsWhatAndWhatLeavesUnnamed(): void

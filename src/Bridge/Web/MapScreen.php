@@ -33,6 +33,9 @@ use Psr\Clock\ClockInterface;
  * Chaque appel garde aussi ce qu'il a donné à lire, morceau par morceau ({@see BriefReading}) :
  * la carte en tire ce que lit chaque tâche, qui lit quoi, et ce qui part sans être nommé.
  *
+ * Ce que le paquet lance lui-même est déclaré par lui ({@see OwnTrigger}) : l'application n'a pas à
+ * le redire, et la phrase qu'elle en donne, s'il y en a une, l'emporte.
+ *
  * Un appel dont l'origine a pour parent le passage d'une tâche (un de ses déclencheurs) est une
  * suite de cette tâche : la carte la compare à ce que la tâche déclare envoyer
  * ({@see Task::$launches}). La frise range les appels de la période en cases d'une heure (24 heures),
@@ -156,13 +159,15 @@ final readonly class MapScreen
                 $taskNodes[$to] ??= $this->undeclaredTaskNode($call->purpose, $to);
             }
 
+            $builtIn = null === $call->origin ? null : OwnTrigger::tryFrom($call->origin);
             $from = match (true) {
                 null !== $trigger => self::keyOf($trigger),
+                null !== $builtIn => self::keyOfOwn($builtIn),
                 null !== $call->origin => 'origin:'.$call->origin."\n".($call->originCase ?? ''),
                 null === $firstOrigin || $call->startedAt < $firstOrigin => 'before',
                 default => 'none',
             };
-            $triggers[$from] ??= $this->observedNode($call, $from);
+            $triggers[$from] ??= null === $builtIn ? $this->observedNode($call, $from) : self::ownNode($builtIn);
             $triggers[$from]['tally'] = self::add($triggers[$from]['tally'], $call);
 
             if (null !== $call->originParent) {
@@ -190,7 +195,7 @@ final readonly class MapScreen
                 ++$reads[$to]['silent'];
             }
 
-            $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => false, 'tally' => self::tally()];
+            $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => null !== $builtIn, 'tally' => self::tally()];
             $links[$from."\n".$to]['tally'] = self::add($links[$from."\n".$to]['tally'], $call);
 
             if (null !== $call->origin && null !== $call->originParent) {
@@ -277,6 +282,15 @@ final readonly class MapScreen
             : 'clock:'.($trigger->command ?? $trigger->cron ?? $trigger->every);
     }
 
+    /**
+     * La même clé que le déclencheur que l'application déclarerait sous ce nom : les deux ne font
+     * qu'un nœud.
+     */
+    private static function keyOfOwn(OwnTrigger $own): string
+    {
+        return TriggerKind::Event === $own->kind() ? 'event:'.$own->value."\n" : 'clock:'.$own->value;
+    }
+
     private function sentenceOf(Trigger $trigger): string
     {
         if (!$trigger->isClock()) {
@@ -294,7 +308,7 @@ final readonly class MapScreen
     private function triggerNode(Trigger $trigger, string $key): array
     {
         $clock = $trigger->isClock();
-        $title = $clock ? $this->timing->describe($trigger) : trim((string) preg_replace('/\s*[,(:;].*$/u', '', (string) $trigger->sentence));
+        $title = $clock ? $this->timing->describe($trigger) : self::opening((string) $trigger->sentence);
         $code = $clock ? ($trigger->command ?? RunTasksCommand::NAME) : self::shortName((string) $trigger->event).(null === $trigger->case ? '' : ' · '.$trigger->case);
 
         return [
@@ -305,10 +319,41 @@ final readonly class MapScreen
             'code' => $code,
             'full_code' => $clock ? trim(($trigger->command ?? RunTasksCommand::NAME).' '.($trigger->cron ?? $trigger->every ?? '')) : (string) $trigger->event.(null === $trigger->case ? '' : ' · '.$trigger->case),
             'declared' => true,
+            'own' => null !== OwnTrigger::tryFrom((string) ($clock ? $trigger->command : $trigger->event)),
             'sentences' => [],
             'parents' => [],
             'tally' => self::tally(),
         ];
+    }
+
+    /**
+     * Un déclencheur du paquet que l'application ne déclare pas : il paraît dès qu'il a servi.
+     *
+     * @return array<string, mixed>
+     */
+    private static function ownNode(OwnTrigger $own): array
+    {
+        return [
+            'key' => self::keyOfOwn($own),
+            'kind' => $own->kind()->value,
+            'kind_label' => $own->kind()->label(),
+            'title' => self::upperFirst(self::opening($own->sentence())),
+            'code' => self::shortName($own->value),
+            'full_code' => $own->value,
+            'declared' => true,
+            'own' => true,
+            'sentences' => [['task' => 'Synapse', 'text' => $own->sentence()]],
+            'parents' => [],
+            'tally' => self::tally(),
+        ];
+    }
+
+    /**
+     * Le début d'une phrase, jusqu'à sa première virgule, parenthèse ou deux-points.
+     */
+    private static function opening(string $sentence): string
+    {
+        return trim((string) preg_replace('/\s*[,(:;].*$/u', '', $sentence));
     }
 
     /**
@@ -333,6 +378,7 @@ final readonly class MapScreen
             'code' => $code,
             'full_code' => null === $call->origin ? $code : $call->origin.(null === $call->originCase ? '' : ' · '.$call->originCase),
             'declared' => false,
+            'own' => false,
             'sentences' => [],
             'parents' => [],
             'tally' => self::tally(),
@@ -548,6 +594,7 @@ final readonly class MapScreen
             'title' => $node['title'],
             'code' => $node['full_code'],
             'declared' => $node['declared'],
+            'own' => $node['own'],
             'sentences' => $node['sentences'],
             'count' => 0 === $tally['calls'] ? null : self::countOf($tally),
             'parents' => array_map(static fn (string $name, int $count): array => ['name' => $name, 'calls' => $count], array_keys($parents), array_values($parents)),
@@ -603,7 +650,8 @@ final readonly class MapScreen
 
     /**
      * Ce que le passage d'une tâche envoie à la suite : chaque suite déclarée, avec ce que le journal
-     * en a vu, puis celles que le journal voit et qu'aucune tâche de ce passage ne déclare.
+     * en a vu, puis celles que le journal voit et qu'aucune tâche de ce passage ne déclare ; ce que
+     * le paquet lance lui-même y compte comme déclaré.
      *
      * @param list<Task>           $tasks
      * @param array<string, Chain> $chains
@@ -621,12 +669,24 @@ final readonly class MapScreen
         }
 
         foreach ($chains as $chain) {
-            if (\in_array($key, $chain['passers'], true) && !self::declares($tasks, $chain)) {
-                $shown[] = ['name' => self::shortName($chain['origin']).(null === $chain['case'] ? '' : ' · '.$chain['case']), 'code' => $chain['origin'], 'declared' => false, 'count' => self::countOf($chain['tally'])];
+            if (\in_array($key, $chain['passers'], true) && !self::launchedByATask($tasks, $chain)) {
+                $shown[] = ['name' => self::shortName($chain['origin']).(null === $chain['case'] ? '' : ' · '.$chain['case']), 'code' => $chain['origin'], 'declared' => self::declares($tasks, $chain), 'count' => self::countOf($chain['tally'])];
             }
         }
 
         return $shown;
+    }
+
+    /**
+     * Si cette suite est déclarée : par une des tâches de ce passage, ou par le paquet, qui la lance
+     * lui-même.
+     *
+     * @param list<Task> $tasks
+     * @param Chain      $chain
+     */
+    private static function declares(array $tasks, array $chain): bool
+    {
+        return null !== OwnTrigger::tryFrom($chain['origin']) || self::launchedByATask($tasks, $chain);
     }
 
     /**
@@ -635,7 +695,7 @@ final readonly class MapScreen
      * @param list<Task> $tasks
      * @param Chain      $chain
      */
-    private static function declares(array $tasks, array $chain): bool
+    private static function launchedByATask(array $tasks, array $chain): bool
     {
         foreach ($tasks as $task) {
             if (\in_array($task->name, $chain['passers'], true) && \in_array($chain['origin'], $task->launches, true)) {
@@ -665,7 +725,7 @@ final readonly class MapScreen
 
         foreach ($chains as $chain) {
             $declared = self::declares($tasks, $chain);
-            $from = $declared
+            $from = self::launchedByATask($tasks, $chain)
                 ? array_values(array_filter($chain['passers'], static fn (string $key): bool => \in_array($chain['origin'], array_find($tasks, static fn (Task $task): bool => $task->name === $key)->launches ?? [], true)))
                 : $chain['passers'];
 
