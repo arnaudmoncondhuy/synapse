@@ -28,7 +28,7 @@
     <section class="app-card" data-controller="synapse-map">
         <div>
             <h2 class="app-card-title">Les tâches de l'application</h2>
-            <p class="app-card-meta">Une ligne par tâche, à ouvrir pour lire ce qui la lance, son modèle, ce qu'elle lit et ce qu'elle a fait.{% if gaps is not empty %} <a href="{{ path('synapse_admin_map', {periode: period}) }}#synapse-map-gaps">{{ gaps|length }} {{ gaps|length > 1 ? 'écarts' : 'écart' }} entre le code et le journal</a>{% endif %}</p>
+            <p class="app-card-meta">Une ligne par tâche, à ouvrir pour lire ce qui la lance, son modèle, ce qu'elle lit et ce qu'elle a fait.{% if declares and gaps is not empty %} <a href="{{ path('synapse_admin_map', {periode: period}) }}#synapse-map-gaps">{{ gaps|length }} {{ gaps|length > 1 ? 'écarts' : 'écart' }} entre le code et le journal</a>{% endif %}</p>
         </div>
         {% if not declares %}
             <p class="app-muted">L'application ne déclare pas encore ses tâches (un service <code>TaskList</code>) : la liste montre ses usages de l'IA, sans dire ce qui les lance.</p>
@@ -75,7 +75,7 @@
                                         </p>
                                     {% endfor %}
                                     {% for trigger in task.other_triggers %}
-                                        <p class="synapse-trigger"><a href="{{ path('synapse_admin_map', {periode: period}) }}#{{ trigger.id }}">{{ trigger.title }}</a> <code class="app-muted">{{ trigger.code }}</code>{% if trigger.kind == 'origin' %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ trigger.count }}</span></p>
+                                        <p class="synapse-trigger"><a href="{{ path('synapse_admin_map', {periode: period}) }}#{{ trigger.id }}">{{ trigger.title }}</a> <code class="app-muted">{{ trigger.code }}</code>{% if declares and not trigger.declared and trigger.kind not in ['before', 'none'] %} <span class="app-badge" data-tone="danger">non déclaré</span>{% endif %} <span class="app-muted">· {{ trigger.count }}</span></p>
                                     {% endfor %}
                                     {% if task.triggers is empty and task.other_triggers is empty %}<p class="app-muted">Rien ne la lance d'elle-même : elle part d'une autre tâche ou à la main.</p>{% endif %}
                                     {% if task.last_pass %}<p class="app-muted">Dernier passage par le paquet : {{ task.last_pass.at }}{% if task.last_pass.succeeded is same as(false) %}, <strong>échoué</strong>{% elseif task.last_pass.succeeded is same as(null) %}, en cours{% endif %}</p>{% endif %}

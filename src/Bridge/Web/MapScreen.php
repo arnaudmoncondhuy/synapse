@@ -62,6 +62,9 @@ final readonly class MapScreen
     /** Le plus d'appels que la carte relit ; au-delà, elle le dit. */
     public const int READ = 10_000;
 
+    /** Combien d'appels se relisent d'un coup : le journal ne tient jamais tout entier en mémoire. */
+    public const int BATCH = 500;
+
     /** Le début des usages du paquet lui-même, comme l'essai des modèles. */
     public const string OWN = 'synapse:';
 
@@ -114,7 +117,6 @@ final readonly class MapScreen
         $since = $start->setTime(1 === $hours ? (int) $start->format('G') : 0, 0);
         $cell = $hours * 3600;
         $cells = max(1, (int) ceil(($now->getTimestamp() - $since->getTimestamp()) / $cell));
-        $calls = $this->log->search(new CallQuery(since: $since), self::READ);
         $tasks = $this->book->all();
 
         $triggers = [];
@@ -132,18 +134,11 @@ final readonly class MapScreen
             }
         }
 
-        $firstOrigin = null;
-        $firstBrief = null;
-
-        foreach ($calls as $call) {
-            if (null !== $call->origin && (null === $firstOrigin || $call->startedAt < $firstOrigin)) {
-                $firstOrigin = $call->startedAt;
-            }
-
-            if (null !== $call->brief && (null === $firstBrief || $call->startedAt < $firstBrief)) {
-                $firstBrief = $call->startedAt;
-            }
-        }
+        // Le journal range ses heures dans le fuseau de l'horloge : les bornes s'y disent aussi.
+        $query = new CallQuery(since: $since->setTimezone($now->getTimezone()), until: $now->modify('+1 second'));
+        $count = $this->log->count($query);
+        $read = min($count, self::READ);
+        [$firstOrigin, $firstBrief] = $this->firstNoted($query, $read);
 
         $own = self::tally();
         $total = self::tally();
@@ -155,7 +150,7 @@ final readonly class MapScreen
         /** @var array<string, Reads> $reads */
         $reads = [];
 
-        foreach ($calls as $call) {
+        foreach ($this->callsOf($query, $read) as $call) {
             if (str_starts_with($call->purpose, self::OWN)) {
                 self::add($own, $call);
 
@@ -235,7 +230,7 @@ final readonly class MapScreen
             'periods' => array_map(static fn (array $entry): string => $entry[1], self::PERIODS),
             'since' => $this->timing->moment($since, $now),
             'timezone' => $this->timing->zone->getName(),
-            'cut' => \count($calls) >= self::READ,
+            'cut' => $count > self::READ,
             'read' => self::READ,
             'calls' => $total['calls'],
             'passes' => \count($total['passes']),
@@ -250,6 +245,41 @@ final readonly class MapScreen
             'own' => 0 === $own['calls'] ? null : ['calls' => $own['calls'], 'spent' => self::money($own['spent'])],
             'faults' => $this->book->faults(),
         ];
+    }
+
+    /**
+     * Les appels de la période, du plus récent au plus ancien, relus par paquets.
+     *
+     * @return \Generator<int, CallRecord>
+     */
+    private function callsOf(CallQuery $query, int $read): \Generator
+    {
+        for ($offset = 0; $offset < $read; $offset += self::BATCH) {
+            yield from $this->log->search($query, min(self::BATCH, $read - $offset), $offset);
+        }
+    }
+
+    /**
+     * Depuis quand le journal note l'origine d'un appel, et ce qu'il donne à lire : le plus ancien
+     * appel qui porte l'une, et le plus ancien qui porte l'autre, cherchés depuis la fin.
+     *
+     * @return array{?\DateTimeImmutable, ?\DateTimeImmutable}
+     */
+    private function firstNoted(CallQuery $query, int $read): array
+    {
+        $origin = null;
+        $brief = null;
+
+        for ($end = $read; $end > 0 && (null === $origin || null === $brief); $end -= self::BATCH) {
+            $start = max(0, $end - self::BATCH);
+
+            foreach (array_reverse($this->log->search($query, $end - $start, $start)) as $call) {
+                $origin ??= null === $call->origin ? null : $call->startedAt;
+                $brief ??= null === $call->brief ? null : $call->startedAt;
+            }
+        }
+
+        return [$origin, $brief];
     }
 
     /**

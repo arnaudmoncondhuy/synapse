@@ -557,9 +557,21 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    changer chez elle. Un test d'application qui lit le nom d'un onglet, le tableau des tâches sur
    l'aperçu ou une fiche de tâche sur la carte les cherche à leur nouvelle place ; un gabarit qui
    remplaçait `admin/tools.html.twig` n'a plus d'effet (la ligne d'un outil est
-   `admin/_tool_row.html.twig`). Une recherche sur internet peut désormais porter une période de
-   deux années (« calendrier scolaire 2026-2027 ») : `PublicText::allows()` ne la prend plus pour un
-   numéro, sauf quand d'autres chiffres la touchent ; une date complète reste refusée.
+   `admin/_tool_row.html.twig`). La phrase d'introduction de l'aperçu change : une application qui la
+   recopie la met à jour. Un gabarit d'application qui passe `synapse_tab` écrit `models` au lieu de
+   `settings` ou `catalog`, `tools` au lieu de `features`, et `tasks` au lieu de `map`. Qui appelle
+   ces classes à la main : `AdminScreen::overview()` ne rend plus `purposes` ni `others`,
+   `AdminScreen::placements()` n'existe plus, et le constructeur de `TasksScreen` change. La liste des
+   tâches compte au plus les 10 000 derniers appels de la durée choisie, et le dit. Les messages
+   d'erreur qui citaient l'onglet « Préréglages » citent « Modèles ».
+
+   La même version change ce qui peut partir dans une recherche sur internet
+   (`PublicText::allows()`). Une période de deux années (« calendrier scolaire 2026-2027 ») passe
+   désormais, sauf quand d'autres chiffres la touchent ou que la seconde année ne suit pas la
+   première ; une date complète reste refusée. Sont refusés en plus : un téléphone écrit avec des
+   signes inhabituels entre ses chiffres (« 06 - 12 - 34 - 56 - 78 », « 06,12,34,56,78 »), et un texte
+   que le filtre ne peut pas lire (mal encodé, ou une suite de chiffres démesurée). Un tel texte est
+   aussi écarté par `PublicText::asksToContact()` et `disguisedContact()`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1805,10 +1817,11 @@ dernier passage par la porte. Un appel qui peut chercher (`Capability::WebSearch
 recherche du fournisseur posé dans ses réglages, `server_tools`) ne garde donc sa recherche que si
 tout ce qu'il porte — consigne comprise, protections exceptées — est fait de mots publics
 (`PublicText::allows()`) : ni secret, ni adresse ou rue, ni plaque, ni date complète, ni courriel,
-ni lien, ni numéro long, ni un nom qui désigne la personne. Une période de deux années
-(« 2026-2027 ») n'est pas un numéro, sauf quand d'autres chiffres la touchent. Ce qui n'est pas du
-texte (image, document, son) n'est jamais jugé public. Sinon l'appel part sans chercher, et le
-journal de l'application le dit.
+ni lien, ni numéro long, ni téléphone quels que soient les signes entre ses chiffres, ni un nom qui
+désigne la personne. Une période de deux années (« 2026-2027 ») n'est pas un numéro, sauf quand
+d'autres chiffres la touchent. Ce qui n'est pas du texte (image, document, son), ou un texte que le
+filtre ne peut pas lire, n'est jamais jugé public. Sinon l'appel part sans chercher, et le journal de
+l'application le dit.
 
 Les noms qui désignent la personne, l'application les donne pour le compte de chaque appel :
 

@@ -55,6 +55,10 @@ final class PublicTextTest extends TestCase
         self::assertFalse(PublicText::allows('HELENE pharmacie', ['Hélène']), 'ni les accents ni la casse ne comptent');
         self::assertFalse(PublicText::allows('avis Lefevre Jerome plombier', ['Jérôme Lefèvre']), 'un nom de plusieurs mots, sans ses accents et dans le désordre');
 
+        self::assertFalse(PublicText::allows("He\u{301}le\u{300}ne Dupont pharmacie", ['Hélène']), 'des accents écrits à part de leur lettre');
+        self::assertFalse(PublicText::allows('Hélène Dupont pharmacie', ["He\u{301}le\u{300}ne"]), 'des accents à part dans le nom privé');
+        self::assertFalse(PublicText::allows("Hé\u{200B}lène Dupont pharmacie", ['Hélène']), 'un signe invisible au milieu du nom');
+
         self::assertTrue(PublicText::allows('pharmacie de garde ce soir', ['Hélène']), 'un mot sans rapport passe toujours');
     }
 
@@ -154,6 +158,8 @@ final class PublicTextTest extends TestCase
             'un indicatif' => 'qui appelle +2026-2027',
             'une espace au lieu du tiret' => 'qui appelle 2026 2027',
             'hors des années' => 'qui appelle 2026-3027',
+            'une référence qui recule' => 'facture 2026-2014',
+            'une date de naissance sans séparateur' => 'né le 2012-1985',
             'un numéro ailleurs' => 'calendrier 2026-2027 mairie 02 35 90 12 34',
             'un code postal ailleurs' => 'calendrier 2026-2027 mairie 76440',
             'un courriel' => 'avis 2026-2027@exemple.fr',
@@ -163,5 +169,49 @@ final class PublicTextTest extends TestCase
         }
 
         self::assertFalse(PublicText::allows('calendrier 2026-2027 pour Anne', ['Anne']), 'un nom privé bloque toujours');
+    }
+
+    public function testAPhoneNumberStaysOutOfAWebSearchWhateverStandsBetweenItsDigits(): void
+    {
+        foreach ([
+            'qui appelle du 06 - 12 - 34 - 56 - 78',
+            'qui appelle du 06–12–34–56–78',
+            'qui appelle du 06,12,34,56,78',
+            'qui appelle du 06, 12, 34, 56, 78',
+            'qui appelle du 06·12·34·56·78',
+            'qui appelle du 06  12  34  56  78',
+            "qui appelle du 06\n12\n34\n56\n78",
+            'qui appelle du +33 6 – 12 – 34 – 56 – 78',
+            'qui appelle du +33 (0)6 - 12 - 34 - 56 - 78',
+            'qui appelle du 0033 6 - 12 - 34 - 56 - 78',
+            'qui appelle du 0612 – 34 – 56 – 78',
+            'qui appelle du 0475/12 34 56',
+            'qui appelle du 02/123 45 67',
+        ] as $text) {
+            self::assertFalse(PublicText::allows($text), $text);
+        }
+
+        foreach ([
+            'piscine ouverte 08:30 - 12:00 / 14:00 - 18:00',
+            'voiture entre 10 000 - 15 000 euros',
+            'location du 09/2026 - 06/2027',
+            'calendrier scolaire 2026 – 2027',
+            'dalles de 30, 40, 50, 60 cm',
+            'villes de 10 000, 20 000, 50 000 habitants',
+            'salaire 2 000 / 2 500 / 3 000 euros',
+            'loyer +10 % 2026-2027',
+            'décalage UTC+1 08:30 - 12:00',
+            'lave-linge 8 kg'.str_repeat(' ', 3000).'avis',
+        ] as $text) {
+            self::assertTrue(PublicText::allows($text), $text);
+        }
+    }
+
+    public function testATextTheFilterCannotReadNeverLeavesInAWebSearch(): void
+    {
+        self::assertFalse(PublicText::allows("horaires de la piscine \xE9t\xE9"), 'un octet mal encodé');
+        self::assertFalse(PublicText::allows(str_repeat('12.5 ', 20_000).'appeler le 06 12 34 56 78'), 'une suite démesurée');
+        self::assertTrue(PublicText::asksToContact("Appelez \xE9"), 'il ne se montre pas non plus au nom de l\'assistant');
+        self::assertTrue(PublicText::disguisedContact("Appelez \xE9"));
     }
 }

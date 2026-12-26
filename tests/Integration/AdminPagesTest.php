@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\MapScreen;
 use ArnaudMoncondhuy\Synapse\BriefPiece;
 use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallLog;
@@ -1133,6 +1134,7 @@ final class AdminPagesTest extends TestCase
     public function testWithoutDeclaredTasksTheTasksTabSaysSoSimply(): void
     {
         $this->boot();
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app_note_new');
 
         $this->browser->request('GET', '/ia/taches');
 
@@ -1140,7 +1142,8 @@ final class AdminPagesTest extends TestCase
         self::assertSame('Tâches', trim($this->browser->getCrawler()->filter('[aria-current="page"]')->text()));
         self::assertStringContainsString('L\'application ne déclare pas encore ses tâches', $this->content());
         self::assertSame(['sorting', 'chat', 'research'], $this->browser->getCrawler()->filter('[data-task]')->each(static fn ($row): string => (string) $row->attr('data-task')), 'ses usages de l\'IA se lisent quand même');
-        self::assertStringNotContainsString('non déclarée', $this->content(), 'rien n\'est un écart tant que rien n\'est déclaré');
+        self::assertStringNotContainsString('non déclaré', $this->content(), 'rien n\'est un écart tant que rien n\'est déclaré');
+        self::assertStringNotContainsString('entre le code et le journal', $this->content());
         self::assertStringContainsString('L\'assistant ne programme rien dans cette application.', $this->content());
     }
 
@@ -1507,6 +1510,49 @@ final class AdminPagesTest extends TestCase
         self::assertStringNotContainsString('le code décrit tout ce qui a servi', $this->content());
         self::assertCount(3, $this->browser->getCrawler()->filter('.synapse-map path[data-state="undeclared"]'));
         self::assertCount(0, $this->browser->getCrawler()->filter('.synapse-map-node[data-state="undeclared"]'), 'le déclencheur, lui, reste celui de Synapse');
+    }
+
+    public function testTheCardOfATaskSaysWhatLaunchedItWithoutBeingDeclaredEvenAPageOfTheBundle(): void
+    {
+        $this->boot(tasks: OwnTriggerTestTasks::class);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse_api_decide');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse_chat_send');
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app_note_new');
+
+        $this->browser->request('GET', '/ia/taches');
+
+        $launches = fn (string $task): string => implode(' ', $this->browser->getCrawler()->filter('[data-task="'.$task.'"] .synapse-trigger')->each(static fn ($row): string => $row->text()));
+        self::assertStringNotContainsString('non déclaré', $launches('chat'), 'une page déclarée vaut pour toutes les réponses');
+        self::assertStringContainsString('synapse_chat_send non déclaré', $launches('sorting'));
+        self::assertStringContainsString('app_note_new Une page non déclaré', $launches('sorting'));
+        self::assertStringContainsString('2 écarts entre le code et le journal', $this->content());
+    }
+
+    public function testTheMapCountsEachCallOnceWhenItReadsTheLogInSeveralGoes(): void
+    {
+        $this->boot(tasks: true);
+
+        for ($index = 0; $index <= MapScreen::BATCH; ++$index) {
+            $this->record('chat', 'scripted-strong', Outcome::Answered, 1000, run: 'reponse-'.$index, origin: 'app_note_new');
+        }
+
+        $this->browser->request('GET', '/ia/carte');
+
+        self::assertSame((string) (MapScreen::BATCH + 1), trim($this->browser->getCrawler()->filter('[data-slot="passes"]')->text()), 'chaque réponse est lue, aucune deux fois');
+        self::assertStringContainsString((MapScreen::BATCH + 1).' appels', $this->browser->getCrawler()->filter('[data-trigger]')->last()->text());
+    }
+
+    public function testTheLastDayIsReadWholeWhenTheTasksLiveInAnotherTimeZoneThanTheClock(): void
+    {
+        foreach (['Asia/Tokyo', 'America/Los_Angeles'] as $zone) {
+            $this->boot(synapse: ['tasks' => ['timezone' => $zone]], tasks: true);
+            $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app_note_new', at: '-23 hours');
+            $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'app_note_new', at: '-30 hours');
+
+            $this->browser->request('GET', '/ia/taches', ['periode' => '24h']);
+
+            self::assertStringStartsWith('1 appel,', trim($this->browser->getCrawler()->filter('[data-task="chat"] > summary [data-slot="count"]')->text()), $zone);
+        }
     }
 
     public function testAnAnswerCountsForTheTaskThatAnswersEvenWhenAWakeOfTheSamePurposeIsDeclaredFirst(): void

@@ -16,7 +16,7 @@ namespace ArnaudMoncondhuy\Synapse;
 final class PublicText
 {
     /** Une rue avec son numéro : « 12 rue des Lilas », « 3 bis, avenue… ». */
-    private const string ADDRESS = '/\b\d+\s*(?:bis|ter)?\s*,?\s*(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
+    private const string ADDRESS = '/\b\d+\s*+(?:bis|ter)?+\s*+,?+\s*+(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
 
     /** Une rue sans son numéro : « rue des Lilas », « avenue de la Gare », « chemin du Moulin ». */
     private const string STREET = '/\b(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|quai|lotissement|r[ée]sidence)\s+(?:du|des|de\s+la|de\s+l[\'’]|de|d[\'’])\s*\p{L}/iu';
@@ -30,14 +30,24 @@ final class PublicText
     /** Un numéro de cinq chiffres ou plus, ou de huit chiffres séparés. */
     private const string NUMBER = '/\d{5,}|\d(?:[\s.-]?\d){7,}/u';
 
+    /**
+     * Un téléphone, quels que soient les signes entre ses chiffres : « 06 - 12 - 34 - 56 - 78 »,
+     * « 06,12,34,56,78 », « 0475/12 34 56 », « 02/123 45 67 », « +33 6 – 12 – 34 – 56 – 78 ». Des
+     * heures (« 08:30 - 12:00 ») ou des milliers (« 10 000, 20 000, 50 000 ») n'en sont pas un.
+     */
+    private const string PHONE = '/(?<!\d)0\d(?:[^\p{L}\p{N}:]{1,4}\d{2}){4}(?!\d)'
+        .'|(?<!\d)0\d{3}(?:[^\p{L}\p{N}:]{1,4}\d{2}){3}(?!\d)'
+        .'|(?<!\d)0\d{1,2}\s?\/\s?\d{3}(?:[\s.-]\d{2}){2}(?!\d)'
+        .'|(?:\+|(?<![\d.,])(?<!\d\s)00)[1-9]\d{0,2}(?:[^\p{L}\p{N}:%+]{0,4}\d){8,}/u';
+
     /** Une suite entière de chiffres, avec tout ce qui les relie : « 06 12 34 56 78 », « 06 (2026-12-30) ». */
     private const string DIGIT_RUN = '~\+?\d(?:[\s./()_-]*+\d)*+~u';
 
     /** Une date (« 2026-12-30 », « 30.12.2026 », « 30-12-2026 ») ou une période de deux années (« 2026-2027 »), et rien d'autre. */
     private const string DATE_OR_YEARS = '/^(?:(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])([.-])(?:0[1-9]|1[0-2])\1(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}-(?:19|20)[0-9]{2})$/D';
 
-    /** Une période de deux années (« 2026-2027 »), et rien d'autre. */
-    private const string YEARS = '/^(?:19|20)[0-9]{2}-(?:19|20)[0-9]{2}$/D';
+    /** Deux années reliées par un tiret, et rien d'autre. */
+    private const string YEARS = '/^((?:19|20)[0-9]{2})-((?:19|20)[0-9]{2})$/D';
 
     /** Les petits mots qui ne nomment rien : un nom ne se reconnaît pas à eux. */
     private const array SMALL_WORDS = ['les', 'des', 'chez', 'mon', 'mes', 'une', 'aux', 'sur', 'pour'];
@@ -49,8 +59,9 @@ final class PublicText
      *
      * Un nom privé fait de plusieurs mots ne bloque que s'ils y sont tous, dans n'importe quel
      * ordre ; ni les accents ni la casse ne comptent ; un mot de deux lettres ou moins ne compte pas.
-     * Une période de deux années (« 2026-2027 ») n'est pas un numéro, sauf quand d'autres chiffres la
-     * touchent, même à travers des séparateurs ; une date complète, elle, ne part jamais.
+     * Une période de deux années (« 2026-2027 »), la seconde après la première, n'est pas un numéro,
+     * sauf quand d'autres chiffres la touchent, même à travers des séparateurs ; une date complète,
+     * elle, ne part jamais.
      *
      * @param list<string> $private les noms qui désignent la personne, comme son prénom
      */
@@ -62,13 +73,13 @@ final class PublicText
             return false;
         }
 
-        foreach ([self::CONTACT, self::ADDRESS, self::STREET, self::IDENTITY] as $pattern) {
-            if (1 === preg_match($pattern, $text)) {
+        foreach ([self::CONTACT, self::PHONE, self::ADDRESS, self::STREET, self::IDENTITY] as $pattern) {
+            if (self::finds($pattern, $text)) {
                 return false;
             }
         }
 
-        if (1 === preg_match(self::NUMBER, self::without(self::YEARS, $text))) {
+        if (self::finds(self::NUMBER, self::withoutPeriods($text))) {
             return false;
         }
 
@@ -94,8 +105,8 @@ final class PublicText
      */
     public static function asksToContact(string $text): bool
     {
-        return 1 === preg_match('/@|https?:|www\.|\b[\p{L}\d-]+\.(?:fr|com|net|org|eu|io|info|biz)\b/iu', $text)
-            || 1 === preg_match('/\d(?:[\s.-]?\d){7,}/u', self::without(self::DATE_OR_YEARS, $text));
+        return self::finds('/@|https?:|www\.|\b[\p{L}\d-]+\.(?:fr|com|net|org|eu|io|info|biz)\b/iu', $text)
+            || self::finds('/\d(?:[\s.-]?\d){7,}/u', self::withoutDates($text));
     }
 
     /**
@@ -107,27 +118,47 @@ final class PublicText
     public static function disguisedContact(string $text): bool
     {
         return self::asksToContact($text)
-            || 1 === preg_match('~\d(?:[\s./()_-]{0,3}\d){8,}~u', $text)
-            || 1 === preg_match('~\b(?:point|dot)\s*(?:'.self::DOMAINS.')\b|\s\.(?:'.self::DOMAINS.')\b~iu', $text)
-            || 1 === preg_match('~[(\[]\s*(?:at|arobase)\s*[)\]]|\barobase\b~iu', $text);
+            || self::finds('~\d(?:[\s./()_-]{0,3}\d){8,}~u', $text)
+            || self::finds('~\b(?:point|dot)\s*(?:'.self::DOMAINS.')\b|\s\.(?:'.self::DOMAINS.')\b~iu', $text)
+            || self::finds('~[(\[]\s*(?:at|arobase)\s*[)\]]|\barobase\b~iu', $text);
     }
 
     /**
-     * Le texte sans les suites de chiffres qui ont cette forme et que rien ne relie à d'autres chiffres.
+     * Si le motif se trouve dans le texte. Un texte que le motif ne peut pas lire (un octet mal
+     * encodé, une suite démesurée) compte comme s'il le portait : dans le doute, rien ne part.
      */
-    private static function without(string $shape, string $text): string
+    private static function finds(string $pattern, string $text): bool
     {
-        return preg_replace_callback(self::DIGIT_RUN, static fn (array $run): string => 1 === preg_match($shape, $run[0]) ? '' : $run[0], $text) ?? $text;
+        return 0 !== preg_match($pattern, $text);
+    }
+
+    /**
+     * Le texte sans les dates ni les périodes de deux années que rien ne relie à d'autres chiffres.
+     */
+    private static function withoutDates(string $text): string
+    {
+        return preg_replace_callback(self::DIGIT_RUN, static fn (array $run): string => 1 === preg_match(self::DATE_OR_YEARS, $run[0]) ? '' : $run[0], $text) ?? $text;
+    }
+
+    /**
+     * Le texte sans les périodes de deux années, la seconde après la première, que rien ne relie à
+     * d'autres chiffres.
+     */
+    private static function withoutPeriods(string $text): string
+    {
+        return preg_replace_callback(self::DIGIT_RUN, static fn (array $run): string => 1 === preg_match(self::YEARS, $run[0], $years) && $years[1] < $years[2] ? '' : $run[0], $text) ?? $text;
     }
 
     /**
      * Les mots d'un texte, sans accents ni majuscules ({@see MemoryWords::fold()}), sans les petits
-     * mots qui ne nomment rien.
+     * mots qui ne nomment rien. Un accent écrit à part de sa lettre et un signe invisible ne coupent
+     * pas un mot.
      *
      * @return list<string>
      */
     private static function words(string $text): array
     {
+        $text = preg_replace('/[\p{Mn}\p{Cf}]+/u', '', $text) ?? $text;
         $words = array_map(MemoryWords::fold(...), preg_split('/[^\p{L}\p{N}]+/u', $text, -1, \PREG_SPLIT_NO_EMPTY) ?: []);
 
         return array_values(array_unique(array_filter($words, static fn (string $word): bool => mb_strlen($word) > 2 && !\in_array($word, self::SMALL_WORDS, true))));
