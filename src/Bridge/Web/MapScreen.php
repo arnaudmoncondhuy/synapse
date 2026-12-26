@@ -150,7 +150,7 @@ final readonly class MapScreen
         /** @var array<string, Reads> $reads */
         $reads = [];
 
-        foreach ($this->callsOf($query, $read) as $call) {
+        foreach ($this->callsOf($query) as $call) {
             if (str_starts_with($call->purpose, self::OWN)) {
                 self::add($own, $call);
 
@@ -251,12 +251,42 @@ final readonly class MapScreen
     /**
      * Les appels de la période, du plus récent au plus ancien, relus par paquets.
      *
+     * Chaque paquet repart de la seconde du dernier appel lu : un appel qui s'inscrit au journal
+     * pendant la lecture n'en fait ni relire ni sauter un autre.
+     *
      * @return \Generator<int, CallRecord>
      */
-    private function callsOf(CallQuery $query, int $read): \Generator
+    private function callsOf(CallQuery $query): \Generator
     {
-        for ($offset = 0; $offset < $read; $offset += self::BATCH) {
-            yield from $this->log->search($query, min(self::BATCH, $read - $offset), $offset);
+        $read = self::READ;
+        $until = $query->until;
+        $offset = 0;
+        $seen = [];
+
+        while ($read > 0) {
+            $calls = $this->log->search(new CallQuery(since: $query->since, until: $until), self::BATCH, $offset);
+
+            foreach ($calls as $call) {
+                if (isset($seen[$call->id])) {
+                    continue;
+                }
+
+                if (0 === $read--) {
+                    return;
+                }
+
+                yield $call;
+            }
+
+            if (\count($calls) < self::BATCH) {
+                return;
+            }
+
+            $last = $calls[self::BATCH - 1]->startedAt;
+            $next = $last->setTime((int) $last->format('G'), (int) $last->format('i'), (int) $last->format('s'))->modify('+1 second');
+            $offset = $next == $until ? $offset + self::BATCH : 0;
+            $seen = (0 === $offset ? [] : $seen) + array_flip(array_map(static fn (CallRecord $call): string => $call->id, $calls));
+            $until = $next;
         }
     }
 

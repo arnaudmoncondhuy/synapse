@@ -33,7 +33,7 @@ final class ApplicationServicesTest extends TestCase
     protected function tearDown(): void
     {
         $this->kernel?->shutdown();
-        new Filesystem()->remove(sys_get_temp_dir().'/synapse-test');
+        new Filesystem()->remove(SynapseTestKernel::folder());
     }
 
     public function testAQuestionLeftToAPersonIsKeptInItsTableClosedOnceAndExpired(): void

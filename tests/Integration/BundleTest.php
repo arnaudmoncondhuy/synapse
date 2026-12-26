@@ -146,7 +146,7 @@ final class BundleTest extends TestCase
     protected function tearDown(): void
     {
         $this->kernel?->shutdown();
-        new Filesystem()->remove(sys_get_temp_dir().'/synapse-test');
+        new Filesystem()->remove(SynapseTestKernel::folder());
     }
 
     public function testTheSourcesOfTheApplicationJoinWhatIsPlannedByTheirInterfaceAlone(): void
@@ -376,7 +376,7 @@ final class BundleTest extends TestCase
     public function testSettingsGoOutAndComeBackThroughTheConsole(): void
     {
         $this->boot();
-        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        $file = SynapseTestKernel::folder().'/settings.json';
         file_put_contents($file, json_encode(SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
 
         $doctor = $this->command('synapse:doctor');
@@ -403,7 +403,7 @@ final class BundleTest extends TestCase
     public function testAnImportSaysWhichFamilyAndPricesItTookFromTheCatalogue(): void
     {
         $this->boot();
-        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        $file = SynapseTestKernel::folder().'/settings.json';
         $settings = SynapseTestKernel::settings();
         file_put_contents($file, json_encode($settings, \JSON_THROW_ON_ERROR));
         $import = $this->command('synapse:settings:import');
@@ -423,7 +423,7 @@ final class BundleTest extends TestCase
     public function testAnImportIfEmptyGivesTheFirstSettingsAndNeverOverwritesLaterOnes(): void
     {
         $this->boot();
-        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        $file = SynapseTestKernel::folder().'/settings.json';
         file_put_contents($file, json_encode(SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
         $import = $this->command('synapse:settings:import');
         $store = $this->service('test.settings_store', SettingsStore::class);
@@ -444,7 +444,7 @@ final class BundleTest extends TestCase
     public function testAnImportAddMissingBringsWhatTheFileAddsKeepsWhatWasSetOnTheScreenAndSaysIt(): void
     {
         $this->boot();
-        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        $file = SynapseTestKernel::folder().'/settings.json';
         file_put_contents($file, json_encode(SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
         $import = $this->command('synapse:settings:import');
         $store = $this->service('test.settings_store', SettingsStore::class);
@@ -474,7 +474,7 @@ final class BundleTest extends TestCase
     public function testTheDeclarationCheckFailsOnAnythingThatDoesNotGoWithTheCode(): void
     {
         $this->boot();
-        $file = sys_get_temp_dir().'/synapse-test/declaration.json';
+        $file = SynapseTestKernel::folder().'/declaration.json';
         $declaration = SynapseTestKernel::settings();
         $declaration['purposes'] = ['sorting' => [], 'chat' => [], 'research' => []];
         file_put_contents($file, json_encode($declaration, \JSON_THROW_ON_ERROR));
@@ -502,7 +502,7 @@ final class BundleTest extends TestCase
         self::assertSame(['soudure', 'horlogerie'], $tools['assign_repair']['properties']['skill']['enum'] ?? null);
         self::assertArrayHasKey('look_up', $tools);
 
-        $file = sys_get_temp_dir().'/synapse-test/declaration.json';
+        $file = SynapseTestKernel::folder().'/declaration.json';
         file_put_contents($file, json_encode(['purposes' => ['sorting' => [], 'chat' => [], 'research' => []]] + SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
         $check = $this->command('synapse:declaration:check');
 
@@ -1017,7 +1017,7 @@ final class BundleTest extends TestCase
     {
         $this->kernel = new SynapseTestKernel(['common_tools' => ['read_guide'], 'guides' => \dirname(__DIR__).'/Fixture/guides', 'mcp_instructions' => 'Ce serveur ouvre les notes.']);
         $this->kernel->boot();
-        $target = sys_get_temp_dir().'/synapse-test/skill-'.bin2hex(random_bytes(4)).'.zip';
+        $target = SynapseTestKernel::folder().'/skill-'.bin2hex(random_bytes(4)).'.zip';
 
         $refused = $this->command('synapse:guides:skill');
         $refused->execute(['name' => 'Mes Notes', 'description' => 'Méthodes.']);
@@ -1038,7 +1038,7 @@ final class BundleTest extends TestCase
     {
         $this->boot();
         $this->editor()->save(['ceilings' => ['daily' => 100.0]] + SynapseTestKernel::settings(), 'compte-7');
-        $folder = sys_get_temp_dir().'/synapse-test/bench-'.bin2hex(random_bytes(4));
+        $folder = SynapseTestKernel::folder().'/bench-'.bin2hex(random_bytes(4));
         mkdir($folder, recursive: true);
         file_put_contents($folder.'/cas.yaml', <<<'YAML'
             - nom: Le salut

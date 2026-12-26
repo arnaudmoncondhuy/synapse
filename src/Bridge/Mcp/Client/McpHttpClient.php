@@ -164,7 +164,7 @@ final class McpHttpClient
         try {
             $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $until)->getStatusCode();
         } catch (ExceptionInterface $failure) {
-            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), McpClientFailure::UNREACHABLE, $failure);
+            throw self::unreachable('Le serveur MCP ne répond pas', $failure);
         }
 
         return $opened;
@@ -224,8 +224,19 @@ final class McpHttpClient
 
             return null === $server->most ? $response : new BoundedResponse($this->http, $response, $server->most);
         } catch (ExceptionInterface|\JsonException $failure) {
-            throw new McpClientFailure(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé : %s', $server->name, $failure->getMessage()), McpClientFailure::UNREACHABLE, $failure);
+            throw self::unreachable(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé', $server->name), $failure);
         }
+    }
+
+    /**
+     * La panne d'un serveur qu'on n'a pas pu joindre, sans l'erreur d'origine : une adresse peut
+     * porter une clé, et il n'en reste que le nom du serveur.
+     */
+    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure): McpClientFailure
+    {
+        $reason = preg_replace('#(https?://)(?:[^\s"\'<>/?\#]*@)?([^\s"\'<>/?\#@]*)[^\s"\'<>]*#i', '$1$2', $failure->getMessage()) ?? $failure::class;
+
+        return new McpClientFailure($what.' : '.$reason, McpClientFailure::UNREACHABLE);
     }
 
     /**
@@ -251,7 +262,7 @@ final class McpHttpClient
             $type = strtolower($response->getHeaders(false)['content-type'][0] ?? '');
             $body = $response->getContent(false);
         } catch (ExceptionInterface $failure) {
-            throw new McpClientFailure('Le serveur MCP ne répond pas : '.$failure->getMessage(), McpClientFailure::UNREACHABLE, $failure);
+            throw self::unreachable('Le serveur MCP ne répond pas', $failure);
         }
 
         $message = str_contains($type, 'text/event-stream') ? self::fromStream($body, $id) : self::decode($body);

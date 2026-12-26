@@ -150,6 +150,22 @@ final class LimitsTest extends TestCase
         self::assertSame(410_000, $this->log->spentSince($this->clock->now()->setTime(0, 0), Currency::Usd)->micros);
     }
 
+    public function testAFallbackDoesNotLeaveOnceACutCallHasReachedTheCeiling(): void
+    {
+        $sent = 0;
+        $gateway = $this->claudeGateway(static function () use (&$sent): never {
+            ++$sent;
+
+            throw new TransportException('Idle timeout reached for "https://api.anthropic.com/v1/messages".');
+        }, ['daily' => 0.4], ['secours']);
+
+        $failure = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Bonjour')), [Gateway::ESTIMATE => 0.25]));
+
+        self::assertInstanceOf(CeilingReached::class, $failure, 'le premier appel compte 0,25 : le second dépasserait 0,40');
+        self::assertSame(1, $sent);
+        self::assertSame([Outcome::Interrupted, Outcome::Refused], array_map(static fn ($call): Outcome => $call->outcome, $this->log->records()));
+    }
+
     public function testACallThatCouldNotConnectSentNothingAndCostsNothing(): void
     {
         $gateway = $this->claudeGateway(static fn () => throw new TransportException('Could not resolve host: api.anthropic.com'));
@@ -450,13 +466,20 @@ final class LimitsTest extends TestCase
         return new Gateway($this->store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $this->ceilings(), $this->log, $this->clock, acting: $acting, slots: $slots);
     }
 
-    private function claudeGateway(\Closure $http): Gateway
+    /**
+     * @param array<string, mixed> $ceilings
+     * @param list<string>         $fallbacks
+     */
+    private function claudeGateway(\Closure $http, array $ceilings = [], array $fallbacks = []): Gateway
     {
+        $model = ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]];
+        $role = ['model' => 'claude', 'fallbacks' => $fallbacks];
         $this->store->add(new SettingsVersion('v1', $this->clock->now(), 'test', null, SettingsSchema::normalize([
             'currency' => 'USD',
             'zones' => ['default' => 'any'],
-            'roles' => ['light' => ['model' => 'claude'], 'standard' => ['model' => 'claude'], 'strong' => ['model' => 'claude']],
-            'models' => ['claude' => ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+            'roles' => ['light' => $role, 'standard' => $role, 'strong' => $role],
+            'models' => ['claude' => $model, 'secours' => $model],
+            'ceilings' => $ceilings,
         ])));
         $client = new MockHttpClient($http);
 

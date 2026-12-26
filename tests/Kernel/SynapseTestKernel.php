@@ -67,6 +67,7 @@ use Symfony\Bundle\SecurityBundle\SecurityBundle;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
@@ -129,19 +130,35 @@ final class SynapseTestKernel extends Kernel
         yield new SynapseBundle();
     }
 
+    /**
+     * Le dossier de cette série de tests, à elle seule : deux séries lancées en même temps ne se
+     * gênent pas. Il s'efface à la fin.
+     */
+    public static function folder(): string
+    {
+        static $folder = null;
+
+        if (null === $folder) {
+            $folder = sys_get_temp_dir().'/synapse-test-'.getmypid();
+            register_shutdown_function(static fn () => new Filesystem()->remove($folder));
+        }
+
+        return $folder;
+    }
+
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases, $this->database, $this->routes]));
+        return self::folder().'/'.md5(serialize([$this->synapse, $this->withPlatform, $this->withBackends, $this->withClock, $this->withChat, $this->debug, $this->withOauth, $this->withTasks, $this->withMcp, $this->services, $this->aliases, $this->database, $this->routes]));
     }
 
     public function getProjectDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/project';
+        return self::folder().'/project';
     }
 
     public function getLogDir(): string
     {
-        return sys_get_temp_dir().'/synapse-test/log';
+        return self::folder().'/log';
     }
 
     /**
@@ -345,7 +362,7 @@ final class SynapseTestKernel extends Kernel
      */
     private function configureOauth(ContainerConfigurator $container): void
     {
-        $keys = sys_get_temp_dir().'/synapse-test/oauth';
+        $keys = self::folder().'/oauth';
 
         if (!is_file($keys.'/private.key')) {
             @mkdir($keys, 0o777, true);

@@ -727,6 +727,11 @@ final readonly class Gateway implements ModelProbe
                         'purpose' => $purpose->value,
                         'reason' => $reason->value,
                     ]);
+
+                // Un appel coupé après son départ est compté : les plafonds le voient avant le repli.
+                if (FailureReading::cutAfterSending($failure)) {
+                    $this->guard($purpose, $left[array_key_first($left)], $settings, $context, $estimate, $read);
+                }
             }
         }
 

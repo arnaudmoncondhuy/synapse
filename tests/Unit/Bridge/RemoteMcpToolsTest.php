@@ -42,6 +42,7 @@ use ArnaudMoncondhuy\Synapse\ToolChoices;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Capability\Registry;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
@@ -64,6 +65,7 @@ use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -208,6 +210,28 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertSame(\sprintf(RemoteMcpToolbox::UNREACHABLE, 'Budget', 'read_month'), $result);
         self::assertSame(McpCall::FAILED, $this->recorded[0]->outcome);
         self::assertNotSame([], $this->warnings);
+    }
+
+    #[TestWith(['Could not resolve host: budget.example for "https://anne:secret@budget.example/mcp/secret?key=secret".'])]
+    #[TestWith(['Idle timeout reached for "https://budget.example?key=secret".'])]
+    #[TestWith(['Failed to connect to https://budget.example/#secret'])]
+    public function testTheFailureOfAServerNamesItWithoutTheRestOfItsAddress(string $reason): void
+    {
+        $client = new McpHttpClient(new MockHttpClient(static fn () => throw new TransportException($reason)));
+        $late = new McpHttpClient(new MockHttpClient(static fn () => new MockResponse((static function () use ($reason): \Generator {
+            yield new TransportException($reason);
+        })())));
+
+        foreach ([$client, $late] as $one) {
+            try {
+                $one->listTools(new RemoteServer('budget', 'https://budget.example/mcp?key=secret', 'Budget', 'budget_'), [], 'session');
+                self::fail('Le serveur est en panne.');
+            } catch (McpClientFailure $failure) {
+                self::assertStringContainsString('https://budget.example', $failure->getMessage());
+                self::assertStringNotContainsString('secret', $failure->getMessage());
+                self::assertNull($failure->getPrevious(), 'l\'erreur d\'origine porte l\'adresse entière');
+            }
+        }
     }
 
     public function testTheListOfToolsIsKeptForAShortTimeAndForEachAccount(): void

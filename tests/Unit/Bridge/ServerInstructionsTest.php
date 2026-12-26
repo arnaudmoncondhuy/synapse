@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\ServerWording;
+use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use ArnaudMoncondhuy\Synapse\Tool\GuideBook;
 use PHPUnit\Framework\TestCase;
 
@@ -14,7 +15,7 @@ final class ServerInstructionsTest extends TestCase
 {
     public function testAnAgentReadsAtConnectionTheApplicationTextThenItsGuidesThenTheSafeguards(): void
     {
-        $directory = sys_get_temp_dir().'/synapse-test/guides-'.bin2hex(random_bytes(4));
+        $directory = SynapseTestKernel::folder().'/guides-'.bin2hex(random_bytes(4));
         mkdir($directory, 0o777, true);
         file_put_contents($directory.'/find-notes.md', "# Quand la personne cherche une note.\n\nOuvrir search.");
         file_put_contents($directory.'/ask-a-question.md', "Quand une chose reste floue.\n");
@@ -28,7 +29,7 @@ final class ServerInstructionsTest extends TestCase
 
     public function testTheApplicationNamesTheAssistantInTheInstructionsAndTheGuidesWhoseHeaderSaysWhenToOpenThem(): void
     {
-        $directory = sys_get_temp_dir().'/synapse-test/guides-'.bin2hex(random_bytes(4));
+        $directory = SynapseTestKernel::folder().'/guides-'.bin2hex(random_bytes(4));
         mkdir($directory, 0o777, true);
         file_put_contents($directory.'/keep-a-fact.md', "---\ntitle: Retenir un fait\nwhen: Quand la personne dit une chose que %assistant% doit retenir.\n---\n%assistant% retient les faits.\n");
         $wording = new class implements ServerWording {

@@ -1097,6 +1097,14 @@ La discussion s'ouvre à `/assistant/`.
    être trop basse sans que rien ne le dise. Gemini offre des recherches chaque mois : tant qu'on ne
    les dépasse pas, zéro reste juste. C'est un avis, qui ne fait échouer aucune commande.
 
+   La 0.50 ne change aucune table.
+
+   Rien à changer dans une application. Après un appel coupé par le délai, le modèle de secours ne part
+   que si les plafonds le permettent encore : l'appel lève alors `CeilingReached` au lieu de
+   `ModelUnavailable`. Le message d'un serveur MCP en panne ne montre plus que le nom du serveur, sans
+   le reste de son adresse. La carte et la liste des tâches ne comptent plus deux fois un appel quand le
+   journal s'écrit pendant leur lecture.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
