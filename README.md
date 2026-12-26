@@ -883,7 +883,8 @@ La discussion s'ouvre à `/assistant/`.
    un PDF, un son, une vidéo ou des outils ne partent plus vers un modèle qu'il dit incapable de les
    prendre. Le premier modèle des réglages qui sait répond à sa place, dans la zone de données de la
    tâche ; son prix peut différer. Sans aucun, l'appel lève
-   `NoAbleModel` avant de partir, et la discussion dit ce qui manque. Un modèle se
+   `NoAbleModel` avant de partir, et la discussion dit ce qui manque. Si les fichiers sont tous
+   joints à des messages d'avant, l'appel part quand même, une phrase à leur place. Un modèle se
    reconnaît à son nom, quelle que soit la plateforme qui le sert ; absent du catalogue, il est cru capable,
    comme avant. Si un fournisseur refuse malgré tout une demande qui porte un fichier ou des
    outils, le modèle de secours suivant est essayé, puis la demande repart une fois sans ses fichiers, ce
