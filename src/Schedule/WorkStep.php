@@ -235,7 +235,7 @@ final readonly class WorkStep
     }
 
     /**
-     * Un plafond du jour remet le pas au lendemain ; une limite de l'heure, au plus tôt.
+     * Un plafond du jour ou du mois remet le pas au lendemain ; une limite de l'heure, au plus tôt.
      */
     private function postponed(Work $work, \DateTimeImmutable $now, CeilingReached $refusal, ?string $run): WorkOutcome
     {

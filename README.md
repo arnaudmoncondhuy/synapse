@@ -196,11 +196,13 @@ final class DiagnosisController
 }
 ```
 
-Les modèles et leurs prix sont des réglages, rangés en base. Les premiers viennent d'un fichier :
+Les modèles, leurs prix et les limites de dépense (ici cinq euros par jour, pour toute l'application)
+sont des réglages, rangés en base. Les premiers viennent d'un fichier :
 
 ```json
 {
     "currency": "EUR",
+    "ceilings": {"daily": 5},
     "roles": {"light": {"model": "essai"}, "standard": {"model": "essai"}},
     "models": {
         "essai": {
@@ -250,12 +252,15 @@ synapse_admin:
 la ligne qui importe `styles/app.css`, dont le fond d'exemple couvrirait celui du design system.
 
 Les pages, à `/ia/`, s'ouvrent au droit `ROLE_ADMIN`, que donne `symfony/security-bundle`. Pour un
-essai sur sa propre machine, sans comptes, `role: null` les ouvre à tout le monde :
+essai sur sa propre machine, sans comptes, `role: null` les ouvre à tout le monde ; sous `when@dev`,
+il ne suit pas l'application en production :
 
 ```yaml
-# config/packages/synapse.yaml, à ajouter sous synapse
-    admin:
-        role: null
+# config/packages/synapse.yaml, à la fin du fichier
+when@dev:
+    synapse:
+        admin:
+            role: null
 ```
 
 **La discussion.** Elle demande `league/commonmark`, et une classe qui dit qui parle et de quoi :
@@ -848,14 +853,14 @@ La discussion s'ouvre à `/assistant/`.
 
    Le code d'une application lit aussi un outil d'un serveur de `mcp_clients` sans passer par un modèle
    (`Bridge\Mcp\RemoteTools::read()`), en lecture seule et avec les gardes de l'assistant ; et
-   `Testing\TrialSettings` joue un essai que les plafonds n'arrêtent pas, hors de la production, quand
+   `Testing\TrialSettings` joue un essai que les plafonds n'arrêtent pas, en `dev` et en `test` seulement, quand
    l'application le déclare. Rien à faire pour qui ne s'en sert pas.
 
    « Commencer », en tête de « Brancher le paquet », mène d'une application vide à une première
    question, aux pages de suivi, puis à la discussion. `synapse:doctor` dit aussi ce qui manque au
    branchement : une table absente, une route importée sans ce qu'elle demande, un droit sans la sécurité
-   de Symfony. Il échoue alors : un déploiement qui le lance peut s'arrêter là où il passait. Un
-   rangement que l'application remplace ne demande pas sa table. Les pages de suivi disent quel paquet
+   de Symfony. Il échoue alors : un déploiement qui le lance peut s'arrêter là où il passait. Une
+   table que rien de branché ne lit se dit « à savoir », sans échec. Les pages de suivi disent quel paquet
    ou quelle ligne leur manque ; `AdminController::UNWIRED` n'existe plus.
 
 4. Enregistrer les premiers réglages, puis vérifier :
@@ -2957,7 +2962,9 @@ le droit du serveur (pour un compte, celui que l'application prête par `LendsRi
 celui de la personne connectée), l'outil coupé dans les réglages. Personne n'étant là pour accepter,
 seul un outil annoncé en lecture seule est appelé, et pas quand la personne l'a réglé sur « Bloqué »
 ou « Toujours demander ». Ce qui ne donne rien lève `RemoteToolFailed`, dont `reason` dit pourquoi
-(`absent`, `refused`, `unreachable`, `error`). Le résultat est un texte venu du dehors, secrets et
+(`absent`, `refused`, `unreachable`, `error`) ; un nom de serveur que l'application ne déclare pas
+lève `InvalidArgumentException`. Les limites d'actions (`ceilings.gestures`) et les accords
+qu'exige l'application (`Approvals`) ne valent que pour l'assistant. Le résultat est un texte venu du dehors, secrets et
 contacts compris : s'il part ensuite à un modèle, il se met dans un `Agent\OutsideText`.
 
 ### Les serveurs qu'une personne ajoute
@@ -3333,7 +3340,7 @@ Le temps de cette fonction, et dans ce seul processus, la porte ne voit plus ni 
 mois, d'un usage ou d'une personne, ni réserve, ni frein d'une heure. Le reste ne change pas :
 modèles, réflexion, prix, plafond d'une réponse (`ceilings.answer`), gestes comptés. Chaque appel
 s'écrit au journal avec son coût, qui compte donc dans les plafonds une fois l'essai fini. Aucun
-réglage ne s'enregistre pendant l'essai, et en environnement `prod` les plafonds restent.
+réglage ne s'enregistre pendant l'essai, et hors des environnements `dev` et `test` les plafonds restent.
 `synapse:bench`, lui, garde les plafonds.
 
 ## Les règles

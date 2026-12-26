@@ -187,6 +187,15 @@ final class WorkStepTest extends TestCase
         self::assertSame('2026-12-21 00:00', $outcome->nextAt?->format('Y-m-d H:i'));
     }
 
+    public function testTheCeilingOfTheMonthPostponesTheStepToTheNextDay(): void
+    {
+        $outcome = $this->step([self::conclude('done', 'Fait.')], ['ceilings' => ['accounts' => ['monthly' => 0.0]]])->take(self::work());
+
+        self::assertSame([], $this->seen, 'rien n\'est parti');
+        self::assertTrue($outcome->postponed);
+        self::assertSame('2026-12-21 00:00', $outcome->nextAt?->format('Y-m-d H:i'), 'le pas réessaie chaque jour, pas au mois suivant');
+    }
+
     public function testACeilingReachedDuringTheStepPostponesItToo(): void
     {
         $outcome = $this->step([

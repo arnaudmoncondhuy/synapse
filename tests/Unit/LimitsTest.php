@@ -28,6 +28,7 @@ use ArnaudMoncondhuy\Synapse\Testing\TrialSettings;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\Anthropic\Factory as AnthropicFactory;
@@ -358,9 +359,11 @@ final class LimitsTest extends TestCase
         self::assertInstanceOf(CeilingReached::class, self::failureOf($ask), 'l\'essai fini, même cassé, les plafonds reviennent');
     }
 
-    public function testInProductionATrialKeepsEveryCeiling(): void
+    #[TestWith(['prod'])]
+    #[TestWith(['staging'])]
+    public function testOutsideDevelopmentATrialKeepsEveryCeiling(string $environment): void
     {
-        $gateway = $this->trialGateway($trial = new TrialSettings($this->store, 'prod'));
+        $gateway = $this->trialGateway($trial = new TrialSettings($this->store, $environment));
 
         self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $trial->withoutCeilings(static fn () => $gateway->ask(TestPurpose::Sorting, 'Un'))));
     }

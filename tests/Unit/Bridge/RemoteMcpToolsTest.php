@@ -523,6 +523,7 @@ final class RemoteMcpToolsTest extends TestCase
 
         self::assertSame(RemoteToolFailed::UNREACHABLE, $failure?->reason);
         self::assertSame('Le serveur MCP « budget » n\'a pas répondu à « read_month ».', $failure->getMessage());
+        self::assertNull($failure->getPrevious(), 'la panne, qui tient les en-têtes de l\'appel, ne sort pas');
         self::assertSame([McpCall::FAILED, McpCall::FAILED], array_map(static fn (McpCall $c): string => $c->outcome, $this->recorded));
 
         $this->expectException(\InvalidArgumentException::class);

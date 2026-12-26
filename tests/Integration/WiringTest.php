@@ -85,10 +85,43 @@ final class WiringTest extends TestCase
         self::assertStringContainsString('À savoir : des tables du paquet, utiles seulement à une application qui s\'en sert, sont absentes de la base : synapse_burst, synapse_question.', $said);
     }
 
+    public function testAnApplicationThatOnlyAsksQuestionsMayDoWithoutTheTablesOfTheRest(): void
+    {
+        $unread = ['synapse_call_trace', 'synapse_gesture', 'synapse_feature_choice', 'synapse_tool_choice', 'synapse_conversation', 'synapse_conversation_message', 'synapse_conversation_attachment', 'synapse_fact', 'synapse_initiative', 'synapse_scheduled_task', 'synapse_task_pass', 'synapse_missing_report', 'synapse_mcp_call'];
+        $this->start(new SynapseTestKernel(['traces' => ['enabled' => false]]), without: $unread);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+
+        foreach ($unread as $table) {
+            self::assertMatchesRegularExpression('/À savoir : des tables[^\n]*\b'.$table.'\b/', $said);
+        }
+    }
+
+    #[TestWith(['synapse_scheduled_task'])]
+    #[TestWith(['synapse_missing_report'])]
+    #[TestWith(['synapse_mcp_call'])]
+    #[TestWith(['synapse_conversation'])]
+    #[TestWith(['synapse_initiative'])]
+    public function testTheDoctorAsksForTheTablesThatThePagesAndTheChatRead(string $table): void
+    {
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], withChat: true), without: [$table]);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('absentes de la base : '.$table.'.', $said);
+    }
+
     /**
      * @param array<string, mixed> $synapse
      */
     #[TestWith([['common_tools' => ['leave_question']], 'synapse_question'])]
+    #[TestWith([['common_tools' => ['remember']], 'synapse_fact'])]
+    #[TestWith([['common_tools' => ['schedule_task']], 'synapse_scheduled_task'])]
+    #[TestWith([['common_tools' => ['report_missing']], 'synapse_missing_report'])]
+    #[TestWith([['traces' => ['enabled' => true]], 'synapse_call_trace'])]
     #[TestWith([['mcp_server' => true], 'synapse_mcp_agent_address'])]
     public function testTheDoctorAsksForATableOnceTheConfigurationUsesIt(array $synapse, string $table): void
     {

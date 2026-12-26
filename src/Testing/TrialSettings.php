@@ -13,8 +13,8 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
  * Pendant {@see withoutCeilings()}, et dans ce seul processus, les réglages lus n'ont plus les
  * plafonds que la porte vérifie avant un appel : le jour, la réserve, les usages, les personnes et
  * les appels d'une heure. Le reste ne change pas (modèles, réflexion, prix, plafond d'une réponse,
- * gestes comptés), et chaque appel s'écrit au journal avec son coût. En production, l'essai se joue
- * avec tous les plafonds.
+ * gestes comptés), et chaque appel s'écrit au journal avec son coût. Hors des environnements `dev` et
+ * `test`, l'essai se joue avec tous les plafonds.
  *
  * Le paquet n'en déclare aucun service : l'application qui fait des essais en décore son
  * {@see SettingsStore}.
@@ -22,6 +22,8 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 final class TrialSettings implements SettingsStore
 {
     private const array LIFTED = ['daily' => null, 'reserve' => null, 'accounts' => null, 'person_hourly' => null];
+
+    private const array ENVIRONMENTS = ['dev', 'test'];
 
     private bool $lifted = false;
 
@@ -44,7 +46,7 @@ final class TrialSettings implements SettingsStore
     public function withoutCeilings(\Closure $trial): mixed
     {
         $before = $this->lifted;
-        $this->lifted = 'prod' !== $this->environment;
+        $this->lifted = \in_array($this->environment, self::ENVIRONMENTS, true);
 
         try {
             return $trial();

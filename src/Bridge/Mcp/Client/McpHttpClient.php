@@ -56,7 +56,7 @@ final class McpHttpClient
      *
      * @return list<array<string, mixed>>
      */
-    public function listTools(RemoteServer $server, array $headers, string $session): array
+    public function listTools(RemoteServer $server, #[\SensitiveParameter] array $headers, string $session): array
     {
         $tools = [];
         $cursor = null;
@@ -88,7 +88,7 @@ final class McpHttpClient
      *
      * @return array<string, mixed>
      */
-    public function callTool(RemoteServer $server, array $headers, string $session, string $tool, array $arguments): array
+    public function callTool(RemoteServer $server, #[\SensitiveParameter] array $headers, string $session, string $tool, array $arguments): array
     {
         return $this->request($server, $headers, $session, 'tools/call', ['name' => $tool, 'arguments' => [] === $arguments ? new \stdClass() : $arguments]);
     }
@@ -109,7 +109,7 @@ final class McpHttpClient
      *
      * @return array<string, mixed>
      */
-    private function request(RemoteServer $server, array $headers, string $session, string $method, array $params, ?float $until = null, bool &$reopened = false): array
+    private function request(RemoteServer $server, #[\SensitiveParameter] array $headers, string $session, string $method, array $params, ?float $until = null, bool &$reopened = false): array
     {
         $opened = $this->sessions[$session] ??= $this->initialize($server, $headers, $until);
 
@@ -140,7 +140,7 @@ final class McpHttpClient
      *
      * @return array{id: ?string, protocol: string}
      */
-    private function initialize(RemoteServer $server, array $headers, ?float $until): array
+    private function initialize(RemoteServer $server, #[\SensitiveParameter] array $headers, ?float $until): array
     {
         $id = ++$this->requests;
         $response = $this->post($server, $headers, null, self::PROTOCOL, [
@@ -177,7 +177,7 @@ final class McpHttpClient
      *
      * @return array<string, mixed>
      */
-    private function send(RemoteServer $server, array $headers, array $session, string $method, array $params, ?float $until): array
+    private function send(RemoteServer $server, #[\SensitiveParameter] array $headers, array $session, string $method, array $params, ?float $until): array
     {
         $id = ++$this->requests;
         $response = $this->post($server, $headers, $session['id'], $session['protocol'], [
@@ -194,7 +194,7 @@ final class McpHttpClient
      * @param array<string, string> $headers
      * @param array<string, mixed>  $message
      */
-    private function post(RemoteServer $server, array $headers, ?string $session, string $protocol, array $message, ?float $until): ResponseInterface
+    private function post(RemoteServer $server, #[\SensitiveParameter] array $headers, ?string $session, string $protocol, array $message, ?float $until): ResponseInterface
     {
         if (!self::reachable($server->url)) {
             throw new McpClientFailure(\sprintf('L\'adresse du serveur MCP « %s » ne commence ni par https:// ni par http:// : il n\'est pas appelé.', $server->name));

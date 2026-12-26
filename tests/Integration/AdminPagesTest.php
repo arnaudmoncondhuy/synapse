@@ -487,6 +487,7 @@ final class AdminPagesTest extends TestCase
         }
         self::assertSame('Vide : pas de limite. 0 : aucun appel ne part.', $crawler->filter('#synapse-limit-daily-hint')->text(), 'zéro bloque, il ne lève pas la limite');
         self::assertSame('Vide : pas de limite.', $crawler->filter('#synapse-limit-person-hourly-hint')->text());
+        self::assertSame('Vide : pas de limite.', $crawler->filter('#synapse-limit-answer-hint')->text(), 'la limite d\'une réponse laisse partir son premier appel');
         self::assertStringContainsString('allers-retours', $crawler->filter('dialog#synapse-limit-answer')->text(), 'l\'explication passe dans la fenêtre de sa limite');
         self::assertStringContainsString('En vigueur : la version du', $this->content());
         self::assertCount(1, $crawler->filter('a[href="/ia/reglages/versions?depuis=limits"]'));

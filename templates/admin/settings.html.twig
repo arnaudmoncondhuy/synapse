@@ -39,7 +39,7 @@
                 <div class="app-field">
                     <label class="app-field-label" for="{{ id }}-field">La limite</label>
                     <span class="synapse-unit" style="--synapse-unit-chars: {{ field.unit|length }}"><input id="{{ id }}-field" name="{{ card.field }}" inputmode="{{ field.money ? 'decimal' : 'numeric' }}" value="{{ refused ? posted[card.field] : field.value }}" placeholder="pas de limite" aria-describedby="{{ id }}-hint"><span class="synapse-unit-label">{{ field.unit }}</span></span>
-                    <span class="app-field-hint" id="{{ id }}-hint">Vide : pas de limite.{% if field.money %} 0 : aucun appel ne part.{% endif %}</span>
+                    <span class="app-field-hint" id="{{ id }}-hint">Vide : pas de limite.{% if field.money and card.key != 'answer' %} 0 : aucun appel ne part.{% endif %}</span>
                 </div>
                 <div class="app-field">
                     <label class="app-field-label" for="{{ id }}-note">Pourquoi ce changement <span class="app-muted">(facultatif)</span></label>

@@ -1016,7 +1016,7 @@ final class SynapseBundle extends AbstractBundle
         $this->loadTasks($config, $services, $clock);
         $this->loadApplicationServices($config, $services, $clock);
 
-        $builder->setParameter(ListTablesInUsePass::PARAMETER, self::storedTables($config));
+        $builder->setParameter(ListTablesInUsePass::PARAMETER, self::storedTables($config, $tracing));
         $watched = [AdminController::class, ChatController::class, ApiController::class, MemoryController::class, FeaturesController::class, InitiativesController::class, UsageController::class, MetadataController::class, RegistrationController::class];
         $services->set('synapse.wiring', Wiring::class)
             ->args([
@@ -1065,36 +1065,41 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * Les tables de chaque rangement du paquet, et si une application peut s'en passer.
+     * Les tables de chaque rangement du paquet, et ce qui les lit : la configuration de l'application,
+     * les pages de suivi, ou seulement son propre code.
      *
-     * @param array{common_tools: list<string>, mcp_server: bool, memory: array{table: string, purpose: ?string, embeddings: ?string}} $config
+     * @param array{common_tools: list<string>, mcp_server: bool, mcp_clients: array<string, mixed>, added_servers: array{enabled: bool}, answer_queue: ?string, chat: array{setup: ?string}, memory: array{table: string, purpose: ?string, embeddings: ?string}} $config
      *
      * @return array<string, array{store: string, kind: string, tables: list<string>}>
      */
-    private static function storedTables(array $config): array
+    private static function storedTables(array $config, bool $tracing): array
     {
-        $when = static fn (bool $used): string => $used ? Wiring::NEEDED : Wiring::OPTIONAL;
-        $searched = null !== $config['memory']['purpose'] || null !== $config['memory']['embeddings'] || \in_array(SearchMemoryTool::NAME, $config['common_tools'], true);
+        $when = static fn (bool $used, string $otherwise = Wiring::OPTIONAL): string => $used ? Wiring::NEEDED : $otherwise;
+        $offered = static fn (string $tool): bool => \in_array($tool, $config['common_tools'], true);
+        $searched = null !== $config['memory']['purpose'] || null !== $config['memory']['embeddings'] || $offered(SearchMemoryTool::NAME);
+        $scheduling = $offered(ScheduleTaskTool::NAME);
+        $chat = null !== $config['chat']['setup'] || null !== $config['answer_queue'];
+        $remote = [] !== $config['mcp_clients'] || $config['added_servers']['enabled'];
         $stored = [
             SettingsStore::class => ['synapse.settings_store.doctrine', Wiring::NEEDED, DoctrineSettingsStore::TABLE],
             CallLog::class => ['synapse.call_log.doctrine', Wiring::NEEDED, DoctrineCallLog::TABLE],
-            CallTraces::class => ['synapse.call_traces.doctrine', Wiring::NEEDED, DoctrineCallTraces::TABLE],
             ModelRests::class => ['synapse.model_rests.doctrine', Wiring::NEEDED, DoctrineModelRests::TABLE],
-            Gestures::class => ['synapse.gestures.doctrine', Wiring::NEEDED, DoctrineGestures::TABLE],
-            FeatureChoices::class => ['synapse.feature_choices.doctrine', Wiring::NEEDED, DoctrineFeatureChoices::TABLE],
-            ToolChoices::class => ['synapse.tool_choices.doctrine', Wiring::NEEDED, DoctrineToolChoices::TABLE],
-            Conversations::class => ['synapse.conversations.doctrine', Wiring::NEEDED, DoctrineConversations::TABLE, DoctrineConversations::MESSAGES, DoctrineConversations::ATTACHMENTS],
-            Facts::class => ['synapse.facts.doctrine', Wiring::NEEDED, DoctrineFacts::TABLE],
-            Initiatives::class => ['synapse.initiatives.doctrine', Wiring::NEEDED, DoctrineInitiatives::TABLE],
-            ScheduledTasks::class => ['synapse.scheduled_tasks.doctrine', Wiring::NEEDED, DoctrineScheduledTasks::TABLE],
-            TaskPasses::class => ['synapse.task_passes.doctrine', Wiring::NEEDED, DoctrineTaskPasses::TABLE],
-            MissingReports::class => ['synapse.missing_reports.doctrine', Wiring::NEEDED, DoctrineMissingReports::TABLE],
-            McpCalls::class => ['synapse.mcp_calls.doctrine', Wiring::NEEDED, DoctrineMcpCalls::TABLE],
+            CallTraces::class => ['synapse.call_traces.doctrine', $when($tracing, Wiring::PAGES), DoctrineCallTraces::TABLE],
+            Gestures::class => ['synapse.gestures.doctrine', $when($chat), DoctrineGestures::TABLE],
+            FeatureChoices::class => ['synapse.feature_choices.doctrine', $when($chat), DoctrineFeatureChoices::TABLE],
+            ToolChoices::class => ['synapse.tool_choices.doctrine', $when($chat || $remote), DoctrineToolChoices::TABLE],
+            Conversations::class => ['synapse.conversations.doctrine', $when($chat || $scheduling || $offered('read_attachment')), DoctrineConversations::TABLE, DoctrineConversations::MESSAGES, DoctrineConversations::ATTACHMENTS],
+            Facts::class => ['synapse.facts.doctrine', $when($searched || $offered(RememberTool::NAME)), DoctrineFacts::TABLE],
+            Initiatives::class => ['synapse.initiatives.doctrine', $when($chat || $scheduling), DoctrineInitiatives::TABLE],
+            ScheduledTasks::class => ['synapse.scheduled_tasks.doctrine', $when($scheduling, Wiring::PAGES), DoctrineScheduledTasks::TABLE],
+            TaskPasses::class => ['synapse.task_passes.doctrine', $when($scheduling, Wiring::PAGES), DoctrineTaskPasses::TABLE],
+            MissingReports::class => ['synapse.missing_reports.doctrine', $when($offered('report_missing'), Wiring::PAGES), DoctrineMissingReports::TABLE],
+            McpCalls::class => ['synapse.mcp_calls.doctrine', $when($remote || $config['mcp_server'], Wiring::PAGES), DoctrineMcpCalls::TABLE],
             AddedServers::class => ['synapse.added_servers.doctrine', Wiring::NEEDED, DoctrineAddedServers::TABLE],
             HeldAnswerStore::class => ['synapse.held_answers.doctrine', Wiring::OPTIONAL, DoctrineHeldAnswerStore::TABLE],
             KeptWords::class => ['synapse.kept_words.doctrine', Wiring::OPTIONAL, DoctrineKeptWords::TABLE],
             Bursts::class => ['synapse.bursts.doctrine', Wiring::OPTIONAL, DoctrineBursts::TABLE],
-            Questions::class => ['synapse.questions.doctrine', $when(\in_array(QuestionQueue::GESTURE, $config['common_tools'], true)), DoctrineQuestions::TABLE],
+            Questions::class => ['synapse.questions.doctrine', $when($offered(QuestionQueue::GESTURE)), DoctrineQuestions::TABLE],
             McpAgents::class => ['synapse.mcp_agents.doctrine', $when($config['mcp_server']), DoctrineMcpAgents::TABLE],
         ];
 

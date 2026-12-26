@@ -25,7 +25,9 @@ use Symfony\AI\Platform\Tool\Tool;
  * L'appel suit le chemin de ceux de l'assistant : les en-têtes de l'application, le délai du serveur,
  * le relevé des appels MCP, le droit du serveur, l'outil coupé dans les réglages. Personne n'est là
  * pour donner un accord : seul un outil que son serveur annonce en lecture seule est appelé, et pas
- * quand la personne l'a bloqué ou veut qu'on lui demande.
+ * quand la personne l'a bloqué ou veut qu'on lui demande. Les limites d'actions (`ceilings.gestures`)
+ * et les accords que l'application exige ({@see \ArnaudMoncondhuy\Synapse\Approvals}) ne valent que
+ * pour l'assistant.
  */
 final readonly class RemoteTools
 {
@@ -52,7 +54,8 @@ final readonly class RemoteTools
      *
      * @return array<mixed>|string
      *
-     * @throws RemoteToolFailed
+     * @throws RemoteToolFailed          quand le serveur n'a rien rendu
+     * @throws \InvalidArgumentException quand aucun serveur déclaré ne porte ce nom
      */
     public function read(string $server, string $tool, array $arguments = [], ?string $account = null): array|string
     {
@@ -66,8 +69,8 @@ final readonly class RemoteTools
 
         try {
             $result = $this->toolbox->resultOf($server, $tool, $arguments, $account);
-        } catch (McpClientFailure $failure) {
-            throw new RemoteToolFailed(RemoteToolFailed::UNREACHABLE, \sprintf('Le serveur MCP « %s » n\'a pas répondu à « %s ».', $server, $tool), $failure);
+        } catch (McpClientFailure) {
+            throw new RemoteToolFailed(RemoteToolFailed::UNREACHABLE, \sprintf('Le serveur MCP « %s » n\'a pas répondu à « %s ».', $server, $tool));
         }
 
         if (null === $result) {

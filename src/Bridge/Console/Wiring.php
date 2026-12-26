@@ -30,6 +30,9 @@ final readonly class Wiring
     /** Les tables sans lesquelles ce que l'application a branché ne marche pas. */
     public const string NEEDED = 'needed';
 
+    /** Les tables que lisent les pages de suivi : elles manquent dès que leurs routes sont importées. */
+    public const string PAGES = 'pages';
+
     /** Les tables que lit seulement une application qui appelle elle-même leur service. */
     public const string OPTIONAL = 'optional';
 
@@ -69,7 +72,7 @@ final readonly class Wiring
         $notes = [];
 
         try {
-            $missing = $this->missing(self::OPTIONAL);
+            $missing = [...$this->pagesRouted() ? [] : $this->missing(self::PAGES), ...$this->missing(self::OPTIONAL)];
         } catch (Exception) {
             $missing = [];
         }
@@ -91,7 +94,7 @@ final readonly class Wiring
     private function tableFaults(): array
     {
         try {
-            $missing = $this->missing(self::NEEDED);
+            $missing = [...$this->missing(self::NEEDED), ...$this->pagesRouted() ? $this->missing(self::PAGES) : []];
             $chunks = $this->missing(self::CHUNKS);
         } catch (Exception $failure) {
             return [\sprintf('La base de données ne se lit pas ; vérifier DATABASE_URL et que la base existe : %s', SecretMask::hideInFailure($failure->getMessage()))];
@@ -117,7 +120,7 @@ final readonly class Wiring
     {
         $faults = [];
 
-        if ($this->routed([AdminController::class])) {
+        if ($this->pagesRouted()) {
             if (!$this->services->has('twig') || !$this->services->has('csrf')) {
                 $faults[] = AdminController::missing($this->services->has('twig'), $this->services->has('csrf'));
             }
@@ -161,6 +164,11 @@ final readonly class Wiring
         }
 
         return $missing;
+    }
+
+    private function pagesRouted(): bool
+    {
+        return $this->routed([AdminController::class]);
     }
 
     /**
