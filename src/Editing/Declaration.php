@@ -31,7 +31,7 @@ final class Declaration
     public static function check(array $file, string $purposes, array $platforms, array $regional, \DateTimeImmutable $today, ?array $tools = null): array
     {
         try {
-            $document = SettingsSchema::normalize($file);
+            $document = SettingsSchema::normalize(CatalogDefaults::complete($file));
         } catch (InvalidConfigurationException $malformed) {
             return ['faults' => [$malformed->getMessage()], 'warnings' => []];
         }

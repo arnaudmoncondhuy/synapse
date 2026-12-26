@@ -8,7 +8,8 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
  * La liste des modèles que le paquet sait décrire : leur nom chez le fournisseur, ce qu'ils savent
  * faire, et leurs prix publics par million de tokens, dans la monnaie où le fournisseur facture (en
  * EUR chez OVH, en USD ailleurs). Elle ne remplace pas les réglages :
- * elle propose des modèles à y ajouter, prix déjà remplis et datés. Un modèle absent de la liste
+ * elle propose des modèles à y ajouter, prix déjà remplis et datés, et complète ceux que le document
+ * nomme sans dire leur famille ou leurs prix ({@see CatalogDefaults}). Un modèle absent de la liste
  * s'ajoute à la main, dans le document entier.
  *
  * Les compétences ne sont écrites que quand on les connaît : une liste vide veut dire « on ne
@@ -27,6 +28,12 @@ final class KnownModels
 
     /** Ce que coûte, par rapport à l'entrée, un token que Claude écrit au cache pour cinq minutes. */
     private const float CLAUDE_CACHE_WRITE = 1.25;
+
+    /** Ce que coûtent mille recherches sur internet faites par Claude. */
+    private const float CLAUDE_SEARCH = 10.0;
+
+    /** Ce que coûtent mille recherches Google faites par Gemini, au-delà des recherches offertes chaque mois. */
+    private const float GEMINI_SEARCH = 14.0;
 
     private const array GEMINI_TEXT = ['image', 'pdf', 'audio', 'video', 'tools', 'thinking', 'structured'];
 
@@ -118,7 +125,7 @@ final class KnownModels
             self::claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', 2.0, 10.0, 0.10, self::CLAUDE, KnownModel::THINKING_BETWEEN_TOOLS),
             self::claude('claude-sonnet-5', 'Claude Sonnet 5', 2.0, 10.0, 0.20, self::CLAUDE, KnownModel::THINKING_DISABLED),
             self::claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', 3.0, 15.0, 0.30, self::CLAUDE, KnownModel::THINKING_DISABLED),
-            self::claude('claude-haiku-5-5', 'Claude Haiku 5.5', 0.10, 0.50, 0.01, self::CLAUDE, KnownModel::THINKING_DISABLED, 'Ce prix vaut pour les demandes jusqu\'à 100 000 tokens ; au-delà, 0,50 USD en lecture et 2,50 USD en écriture.'),
+            self::claude('claude-haiku-5-5', 'Claude Haiku 5.5', 0.10, 0.50, 0.01, self::CLAUDE, KnownModel::THINKING_DISABLED, 'Ce prix vaut pour les demandes jusqu\'à 100 000 tokens ; au-delà, 0,50 USD en lecture et 2,50 USD en écriture.', settled: false),
             self::claude('claude-haiku-4-5', 'Claude Haiku 4.5', 1.0, 5.0, 0.10, self::CLAUDE, KnownModel::THINKING_BUDGET),
 
             self::gemini('gemini-4-carbon', 'Gemini 4 Carbon', KnownModel::TEXT, 4.0, 20.0, 0.20, self::GEMINI_TEXT, 'Prix depuis le 1er décembre 2026 (2 et 10 USD avant). Réservé aux clients professionnels vérifiés de certaines régions.'),
@@ -130,9 +137,9 @@ final class KnownModels
             self::gemini('gemini-3.6-flash', 'Gemini 3.6 Flash', KnownModel::TEXT, 1.50, 7.50, 0.15, self::GEMINI_TEXT, self::FULL_PRICE),
             self::gemini('gemini-3.5-flash', 'Gemini 3.5 Flash', KnownModel::TEXT, 1.50, 9.0, 0.15, self::GEMINI_TEXT),
             self::gemini('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', KnownModel::TEXT, 0.30, 2.50, 0.03, self::GEMINI_TEXT),
-            self::gemini('gemini-3.1-flash-lite', 'Gemini 3.1 Flash-Lite', KnownModel::TEXT, 0.25, 1.50, 0.025, self::GEMINI_TEXT),
-            self::gemini('gemini-3.1-pro-preview', 'Gemini 3.1 Pro (préversion)', KnownModel::TEXT, 2.0, 12.0, 0.20, self::GEMINI_TEXT, 'Ce prix vaut jusqu\'à 200 000 tokens ; au-delà, 4 USD en lecture et 18 USD en écriture.'),
-            self::gemini('gemini-3-flash-preview', 'Gemini 3 Flash (préversion)', KnownModel::TEXT, 0.50, 3.0, 0.05, self::GEMINI_TEXT, 'Le prix de réponse vient de la page de l\'API Gemini : Vertex AI ne l\'écrit pas.'),
+            self::gemini('gemini-3.1-flash-lite', 'Gemini 3.1 Flash-Lite', KnownModel::TEXT, 0.25, 1.50, 0.025, self::GEMINI_TEXT, 'Ce prix vaut pour le texte, les images et la vidéo ; l\'audio envoyé se paie 0,50 USD.', settled: false),
+            self::gemini('gemini-3.1-pro-preview', 'Gemini 3.1 Pro (préversion)', KnownModel::TEXT, 2.0, 12.0, 0.20, self::GEMINI_TEXT, 'Ce prix vaut jusqu\'à 200 000 tokens ; au-delà, 4 USD en lecture et 18 USD en écriture.', settled: false),
+            self::gemini('gemini-3-flash-preview', 'Gemini 3 Flash (préversion)', KnownModel::TEXT, 0.50, 3.0, 0.05, self::GEMINI_TEXT, 'Ce prix vaut pour le texte, les images et la vidéo ; l\'audio envoyé se paie 1 USD. Le prix de réponse vient de la page de l\'API Gemini : Vertex AI ne l\'écrit pas.', settled: false),
             self::gemini('gemini-3.1-flash-image', 'Gemini 3.1 Flash Image', KnownModel::IMAGE, 0.50, 60.0, 0.05, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
             self::gemini('gemini-3.1-flash-lite-image', 'Gemini 3.1 Flash-Lite Image', KnownModel::IMAGE, 0.25, 30.0, 0.025, ['image', 'pdf', 'video', 'thinking'], self::IMAGE_OUTPUT),
             self::gemini('gemini-3-pro-image', 'Gemini 3 Pro Image', KnownModel::IMAGE, 2.0, 120.0, 0.20, ['image', 'pdf', 'thinking'], self::IMAGE_OUTPUT),
@@ -207,9 +214,9 @@ final class KnownModels
      * @param list<string>           $abilities
      * @param KnownModel::THINKING_* $thinking
      */
-    private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, string $thinking, ?string $note = null): KnownModel
+    private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, string $thinking, ?string $note = null, bool $settled = true): KnownModel
     {
-        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead, 'cache_write' => $input * self::CLAUDE_CACHE_WRITE]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, thinking: $thinking);
+        return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead, 'cache_write' => $input * self::CLAUDE_CACHE_WRITE, 'search' => self::CLAUDE_SEARCH]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, thinking: $thinking, settled: $settled);
     }
 
     /**
@@ -239,10 +246,18 @@ final class KnownModels
      * @param KnownModel::TEXT|KnownModel::IMAGE|KnownModel::VOICE|KnownModel::EMBEDDING $kind
      * @param list<string>                                                               $abilities
      */
-    private static function gemini(string $id, string $label, string $kind, float $input, float $output, ?float $cacheRead, array $abilities, ?string $note = null): KnownModel
+    private static function gemini(string $id, string $label, string $kind, float $input, float $output, ?float $cacheRead, array $abilities, ?string $note = null, bool $settled = true): KnownModel
     {
         $price = ['since' => '2026-01-01', 'input' => $input, 'output' => $output];
 
-        return new KnownModel($id, $label, 'google', 'gemini', $kind, [null === $cacheRead ? $price : $price + ['cache_read' => $cacheRead]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null);
+        if (null !== $cacheRead) {
+            $price['cache_read'] = $cacheRead;
+        }
+
+        if (KnownModel::VOICE !== $kind) {
+            $price['search'] = self::GEMINI_SEARCH;
+        }
+
+        return new KnownModel($id, $label, 'google', 'gemini', $kind, [$price], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, settled: $settled);
     }
 }

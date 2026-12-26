@@ -903,6 +903,32 @@ final class AdminPagesTest extends TestCase
         self::assertCount($before, $this->store()->history());
     }
 
+    public function testAModelOfTheCatalogueWrittenInTheDocumentWithoutItsPricesShowsThemOnceSaved(): void
+    {
+        $this->boot();
+        $document = SynapseTestKernel::settings();
+        $document['models']['claude-opus-5'] = ['platform' => 'test.platform', 'region' => 'global'];
+        $document['models']['gemini-4-hydrogen'] = ['platform' => 'test.platform', 'region' => 'eu'];
+        $post = fn (array $document) => $this->browser->request('POST', '/ia/reglages/document', ['_token' => $this->token(), 'document' => json_encode($document, \JSON_THROW_ON_ERROR)]);
+
+        $post($document);
+        self::assertSame(422, $this->statusCode());
+        self::assertStringContainsString('depuis la région « global » seulement', $this->content());
+
+        unset($document['models']['gemini-4-hydrogen']);
+        $post($document);
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages?enregistre=1'));
+
+        $this->browser->request('GET', '/ia/reglages/document');
+        self::assertStringContainsString('peuvent s\'omettre', $this->browser->getCrawler()->text());
+        $shown = json_decode($this->browser->getCrawler()->filter('#synapse-document')->text(null, false), true, 64, \JSON_THROW_ON_ERROR);
+        self::assertSame(['claude', 25], [$shown['models']['claude-opus-5']['family'], (int) $shown['models']['claude-opus-5']['prices'][0]['output']]);
+
+        $this->browser->request('GET', '/ia/reglages/catalogue?q=claude-opus-5');
+        self::assertSame(200, $this->statusCode());
+        self::assertStringContainsString('Claude Opus 5', $this->content());
+    }
+
     public function testGoingBackToAPastVersionSavesItAgainWithoutErasingAnything(): void
     {
         $this->boot();

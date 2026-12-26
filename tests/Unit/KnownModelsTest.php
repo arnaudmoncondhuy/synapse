@@ -88,6 +88,19 @@ final class KnownModelsTest extends TestCase
         self::assertSame('google', $model->maker);
     }
 
+    public function testAWebSearchOfAModelTakenFromTheCatalogueIsCountedAtItsProviderPrice(): void
+    {
+        foreach (KnownModels::all() as $model) {
+            $expected = match (true) {
+                'claude' === $model->family => 10.0,
+                'gemini' === $model->family && \in_array($model->kind, [KnownModel::TEXT, KnownModel::IMAGE], true) => 14.0,
+                default => null,
+            };
+
+            self::assertSame($expected, $model->entry('p')['prices'][0]['search'] ?? null, $model->id);
+        }
+    }
+
     public function testTheEntryForTheSettingsCarriesTheModelNameThePlatformTheFamilyAndTheUsdPrices(): void
     {
         $entry = KnownModels::find('claude-haiku-5-5')?->entry('app.anthropic');

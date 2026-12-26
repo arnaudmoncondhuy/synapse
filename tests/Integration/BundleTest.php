@@ -388,6 +388,26 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('demande le préréglage', $import->getDisplay());
     }
 
+    public function testAnImportSaysWhichFamilyAndPricesItTookFromTheCatalogue(): void
+    {
+        $this->boot();
+        $file = sys_get_temp_dir().'/synapse-test/settings.json';
+        $settings = SynapseTestKernel::settings();
+        file_put_contents($file, json_encode($settings, \JSON_THROW_ON_ERROR));
+        $import = $this->command('synapse:settings:import');
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file]));
+        self::assertStringNotContainsString('pris au catalogue', $import->getDisplay());
+
+        $settings['models']['claude-opus-5'] = ['platform' => 'test.platform', 'region' => 'global'];
+        file_put_contents($file, json_encode($settings, \JSON_THROW_ON_ERROR));
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]));
+        self::assertStringContainsString('« claude-opus-5 », pris au catalogue : famille claude, 5 USD l\'envoi', $import->getDisplay());
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]));
+        self::assertStringContainsString('Rien ne manque', $import->getDisplay());
+        self::assertSame(Command::SUCCESS, $this->command('synapse:doctor')->execute([]));
+    }
+
     public function testAnImportIfEmptyGivesTheFirstSettingsAndNeverOverwritesLaterOnes(): void
     {
         $this->boot();

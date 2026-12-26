@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
+use ArnaudMoncondhuy\Synapse\Editing\CatalogDefaults;
 use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
@@ -117,6 +118,10 @@ final class ImportSettingsCommand extends Command
         }
 
         $output->writeln(\sprintf('Réglages enregistrés : version %s, par %s.', $version->id, $version->author));
+
+        foreach (CatalogDefaults::told($document) as $taken) {
+            $output->writeln('  '.$taken);
+        }
 
         foreach ($this->editor->warningsOfCurrent() as $warning) {
             $output->writeln('<comment>Attention : '.$warning.'</comment>');

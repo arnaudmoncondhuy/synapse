@@ -14,7 +14,8 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * Le seul chemin pour enregistrer des réglages : il les juge en entier, et n'écrit qu'une version
- * qui permet à chaque usage de l'application de partir et d'être compté.
+ * qui permet à chaque usage de l'application de partir et d'être compté. La famille et les prix
+ * qu'un modèle du catalogue ne dit pas s'écrivent dans la version ({@see CatalogDefaults}).
  */
 final readonly class SettingsEditor
 {
@@ -97,7 +98,7 @@ final readonly class SettingsEditor
     private function judge(array $document): array
     {
         try {
-            $normalized = SettingsSchema::normalize($document);
+            $normalized = SettingsSchema::normalize(CatalogDefaults::complete($document));
         } catch (InvalidConfigurationException $malformed) {
             throw SettingsRejected::of([self::told($malformed->getMessage())]);
         }

@@ -59,20 +59,21 @@ final readonly class KnownModel
     ];
 
     /**
-     * @param non-empty-string                                                                                           $id         le nom du modèle, tel que le fournisseur le connaît
-     * @param non-empty-string                                                                                           $maker      qui l'a fait
-     * @param 'claude'|'gemini'|'openai'                                                                                 $family     la famille de ses réglages
-     * @param self::TEXT|self::IMAGE|self::VOICE|self::EMBEDDING                                                         $kind       ce qu'il produit
-     * @param non-empty-list<array{since: string, input: float, output: float, cache_read?: float, cache_write?: float}> $prices     par million de tokens, dans la monnaie $currency
-     * @param ?string                                                                                                    $note       ce qu'un prix ne dit pas
-     * @param list<string>                                                                                               $abilities  les clés de ABILITIES que le modèle sait faire ; vide : on ne sait pas
-     * @param ?int                                                                                                       $context    le nombre de tokens qu'on peut lui envoyer d'un coup, quand on le sait
-     * @param ?string                                                                                                    $retires    le jour (AAAA-MM-JJ) où le fournisseur le retire, quand il l'a annoncé
-     * @param ?positive-int                                                                                              $dimensions la longueur des empreintes d'un modèle d'empreintes, quand on la sait
-     * @param ?self::THINKING_*                                                                                          $thinking   la façon dont un modèle de Claude règle et éteint sa réflexion
-     * @param 'USD'|'EUR'                                                                                                $currency   la monnaie dans laquelle le fournisseur le facture
-     * @param non-empty-string                                                                                           $region     la région que ses réglages prennent au départ
-     * @param ?non-empty-string                                                                                          $platform   la seule plateforme qui le sert, quand il n'y en a qu'une ; nulle, celle des modèles de sa famille
+     * @param non-empty-string                                                                                                           $id         le nom du modèle, tel que le fournisseur le connaît
+     * @param non-empty-string                                                                                                           $maker      qui l'a fait
+     * @param 'claude'|'gemini'|'openai'                                                                                                 $family     la famille de ses réglages
+     * @param self::TEXT|self::IMAGE|self::VOICE|self::EMBEDDING                                                                         $kind       ce qu'il produit
+     * @param non-empty-list<array{since: string, input: float, output: float, cache_read?: float, cache_write?: float, search?: float}> $prices     par million de tokens (search : pour mille recherches sur internet), dans la monnaie $currency
+     * @param ?string                                                                                                                    $note       ce qu'un prix ne dit pas
+     * @param list<string>                                                                                                               $abilities  les clés de ABILITIES que le modèle sait faire ; vide : on ne sait pas
+     * @param ?int                                                                                                                       $context    le nombre de tokens qu'on peut lui envoyer d'un coup, quand on le sait
+     * @param ?string                                                                                                                    $retires    le jour (AAAA-MM-JJ) où le fournisseur le retire, quand il l'a annoncé
+     * @param ?positive-int                                                                                                              $dimensions la longueur des empreintes d'un modèle d'empreintes, quand on la sait
+     * @param ?self::THINKING_*                                                                                                          $thinking   la façon dont un modèle de Claude règle et éteint sa réflexion
+     * @param 'USD'|'EUR'                                                                                                                $currency   la monnaie dans laquelle le fournisseur le facture
+     * @param non-empty-string                                                                                                           $region     la région que ses réglages prennent au départ
+     * @param ?non-empty-string                                                                                                          $platform   la seule plateforme qui le sert, quand il n'y en a qu'une ; nulle, celle des modèles de sa famille
+     * @param bool                                                                                                                       $settled    si ses prix valent pour tout appel servi depuis $region ; faux, $note dit ce qui les fait varier
      */
     public function __construct(
         public string $id,
@@ -90,6 +91,7 @@ final readonly class KnownModel
         public string $currency = 'USD',
         public string $region = 'global',
         public ?string $platform = null,
+        public bool $settled = true,
     ) {
     }
 
@@ -137,8 +139,18 @@ final readonly class KnownModel
             $entry['retires'] = $this->retires;
         }
 
-        $entry['prices'] = array_map(fn (array $price): array => ['currency' => $this->currency] + $price, $this->prices);
+        $entry['prices'] = $this->datedPrices();
 
         return $entry;
+    }
+
+    /**
+     * Ses prix, dans la forme des réglages : chacun avec sa monnaie.
+     *
+     * @return non-empty-list<array{currency: string, since: string, input: float, output: float, cache_read?: float, cache_write?: float, search?: float}>
+     */
+    public function datedPrices(): array
+    {
+        return array_map(fn (array $price): array => ['currency' => $this->currency] + $price, $this->prices);
     }
 }

@@ -146,7 +146,7 @@ final class SettingsFaults
             }
 
             if ([] === $model['prices']) {
-                $faults[] = \sprintf('Le modèle « %s » n\'a aucun prix : chacun de ses appels serait compté à zéro.', $name);
+                $faults[] = \sprintf('Le modèle « %s » n\'a aucun prix : chacun de ses appels serait compté à zéro.%s', $name, CatalogDefaults::adviceOnPrices((string) $name, $model));
             }
 
             $since = [];

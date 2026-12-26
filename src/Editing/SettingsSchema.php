@@ -117,7 +117,7 @@ final class SettingsSchema
                         ->scalarNode('voice')->info('La voix d\'un modèle qui parle, sous le nom que lui donne son fournisseur : « Sulafat »… Nul : celle du fournisseur.')->defaultNull()->end()
                         ->scalarNode('retires')->info('Le jour où le fournisseur retire ce modèle, en AAAA-MM-JJ, s\'il est annoncé. Dès ce jour, ses replis le remplacent.')->defaultNull()->end()
                         ->arrayNode('prices')
-                            ->info('Ses prix successifs, au plein tarif, par million de tokens.')
+                            ->info('Ses prix successifs, au plein tarif, par million de tokens. Pour un modèle du catalogue, ils peuvent s\'omettre quand son prix y est sûr.')
                             ->arrayPrototype()
                                 ->children()
                                     ->scalarNode('since')->info('Le premier jour de ce prix, en AAAA-MM-JJ.')->isRequired()->end()

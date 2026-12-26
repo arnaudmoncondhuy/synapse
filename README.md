@@ -227,7 +227,18 @@ bin/console synapse:doctor --live
 ```
 
 La page `/diagnostic` répond. Un vrai modèle se branche ensuite par `vertex`, `ovh` ou `platforms`
-(étape 2 ci-dessous) et par les réglages (étape 4) ; le code ne change pas.
+(étape 2 ci-dessous) et par les réglages (étape 4) ; le code ne change pas. Avec une clé d'OVH
+(`synapse.ovh.api_key`), les réglages tiennent en ceci, puisque le catalogue du paquet connaît la
+famille et les prix du modèle :
+
+```json
+{
+    "currency": "EUR",
+    "ceilings": {"daily": 5},
+    "roles": {"light": {"model": "gpt-oss-120b"}, "standard": {"model": "gpt-oss-120b"}},
+    "models": {"gpt-oss-120b": {"platform": "synapse.platform.ovh", "region": "eu"}}
+}
+```
 
 **Les pages de suivi.** AssetMapper s'installe avant StimulusBundle, qui s'appuie sur lui :
 
@@ -897,6 +908,17 @@ La discussion s'ouvre à `/assistant/`.
    pas sortir, convertir la photo avant. `UncleanableImage` et `LiveAnswer::UNREADABLE_IMAGE` n'existent plus : retirer le code qui les
    nommait.
 
+   La 0.45 ne change aucune table. Dans les réglages, `family` et `prices` peuvent s'omettre pour un
+   modèle du catalogue : ils s'écrivent dans la version au moment de l'enregistrement. Rien à faire :
+   ce qui est déjà écrit reste tel quel et l'emporte toujours. Quand le prix du catalogue n'est pas
+   sûr (une autre région, par exemple), l'enregistrement est refusé comme avant, et dit quoi écrire
+   (voir « Les prix », étape 4).
+
+   Un modèle Claude ou Gemini pris au catalogue, d'un interrupteur ou ainsi, porte désormais le prix des
+   recherches sur internet (10 et 14 USD les mille), qui s'y comptaient à zéro. Ceux qui sont
+   déjà dans les réglages gardent le leur : si leurs réponses cherchent sur internet, vérifier que
+   `search` y est écrit.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -906,7 +928,8 @@ La discussion s'ouvre à `/assistant/`.
 
    Un fichier de réglages ressemble à ceci (les prix sont par million de tokens, au plein tarif,
    dans la monnaie de la facture du fournisseur ; les chiffres ci-dessous sont des exemples, les
-   vrais se prennent sur la page de prix de chaque fournisseur) :
+   vrais se prennent sur la page de prix de chaque fournisseur ; `claude`, servi depuis `global`,
+   prend les siens au catalogue) :
 
    ```json
    {
@@ -919,13 +942,12 @@ La discussion s'ouvre à `/assistant/`.
            "strong": {"model": "claude", "thinking": "high"}
        },
        "models": {
-           "flash-eu": {"model": "gemini-4-hydrogen", "platform": "synapse.platform.vertexai", "family": "gemini", "region": "eu",
+           "flash-eu": {"model": "gemini-4-hydrogen", "platform": "synapse.platform.vertexai", "region": "eu",
                "prices": [{"since": "2026-12-01", "currency": "USD", "input": 1.65, "cache_read": 0.0825, "output": 8.25}]},
-           "flash-eu-ancien": {"model": "gemini-3.5-flash", "platform": "synapse.platform.vertexai", "family": "gemini", "region": "eu",
+           "flash-eu-ancien": {"model": "gemini-3.5-flash", "platform": "synapse.platform.vertexai", "region": "eu",
                "retires": "2027-05-19",
                "prices": [{"since": "2026-12-01", "currency": "USD", "input": 1.65, "cache_read": 0.165, "output": 9.90}]},
-           "claude": {"platform": "ai.platform.anthropic", "family": "claude", "region": "global",
-               "prices": [{"since": "2026-12-01", "currency": "USD", "input": 3, "cache_read": 0.3, "cache_write": 3.75, "output": 15}]}
+           "claude": {"model": "claude-opus-5-6", "platform": "ai.platform.anthropic", "region": "global"}
        },
        "ceilings": {"daily": 5, "purposes": {"chat": 2}}
    }
@@ -933,6 +955,16 @@ La discussion s'ouvre à `/assistant/`.
 
    Ce qu'il faut savoir en l'écrivant :
 
+   - **Les prix.** Pour un modèle du catalogue, `family` et `prices` peuvent s'omettre : ils sont pris au
+     catalogue à l'enregistrement et écrits dans la version, que l'importation annonce et que l'export
+     montre. Une version suivante du paquet ne les change donc pas ; pour les reprendre, retirer `prices`
+     du document et l'enregistrer. Ce que les réglages écrivent l'emporte toujours, en entier : une liste
+     de prix ne se complète pas. Le prix reste à écrire quand le catalogue n'en est pas sûr, et le refus dit
+     pourquoi : une autre région que la sienne (`global` pour Claude et Gemini, `eu` pour OVH) ou une
+     région non dite, une autre famille, un modèle d'OVH servi par une autre plateforme, ou un prix qui varie
+     d'un appel à l'autre (`claude-haiku-5-5` et `gemini-3.1-pro-preview` selon la longueur,
+     `gemini-3.1-flash-lite` et `gemini-3-flash-preview` selon ce qui est envoyé). Le catalogue donne les prix
+     publics, lus chez le fournisseur : un revendeur qui en pratique d'autres demande les siens.
    - **La région.** Une région isolée (`europe-west4`) ne sert pas tous les modèles ; `eu` et
      `global` en regroupent plusieurs, et servent les plus récents. `synapse:doctor --live` le
      vérifie, par une question d'un mot à chaque modèle. Google facture `global` et les autres
@@ -983,7 +1015,7 @@ La discussion s'ouvre à `/assistant/`.
      ne tient ou un modèle non déclaré empêchent d'enregistrer.
    - **Les empreintes.** Le niveau « empreintes » se règle sous `roles.embedding`, avec un modèle
      d'empreintes du catalogue :
-     `"roles": {"embedding": {"model": "empreintes"}}`, `"models": {"empreintes": {"model": "gemini-embedding-2", "platform": "synapse.platform.vertexai", "family": "gemini", "region": "global", "prices": [{"since": "2026-01-01", "currency": "USD", "input": 0.20, "output": 0}]}}`.
+     `"roles": {"embedding": {"model": "empreintes"}}`, `"models": {"empreintes": {"model": "gemini-embedding-2", "platform": "synapse.platform.vertexai", "region": "global"}}`.
      La page de prix de Google ne donne Gemini Embedding que depuis `global` (`synapse:doctor --live`
      dit si une autre région le sert) : une tâche qui garde ses données en Europe doit alors se
      nommer sous `zones.purposes` avec `any` pour s'en servir.
@@ -992,9 +1024,9 @@ La discussion s'ouvre à `/assistant/`.
      famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
    - **OVH.** Avec `synapse.ovh`, les modèles s'activent dans la vue « catalogue » des réglages, ou
      s'écrivent :
-     `"gpt-oss-120b": {"platform": "synapse.platform.ovh", "family": "openai", "region": "eu", "prices": [{"since": "2026-01-01", "currency": "EUR", "input": 0.08, "cache_read": 0.08, "output": 0.40}]}`,
+     `"gpt-oss-120b": {"platform": "synapse.platform.ovh", "region": "eu"}`,
      et pour les empreintes
-     `"bge-m3": {"platform": "synapse.platform.ovh", "family": "openai", "region": "eu", "prices": [{"since": "2026-01-01", "currency": "EUR", "input": 0.01, "output": 0}]}`.
+     `"bge-m3": {"platform": "synapse.platform.ovh", "region": "eu"}`.
      Des réglages tenus en USD (`currency`) demandent aussi le taux de l'euro
      (`"exchange_rates": {"EUR": 1.09}`), sans quoi ces modèles ne s'enregistrent pas.
      Leur réflexion ne se règle pas : laisser `thinking` nul. OVH héberge ces modèles en France : la
@@ -3306,7 +3338,7 @@ services:
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants ; avec `--add-missing`, n'ajoute que ce qui manque à la version en cours (voir « La déclaration de l'application »). Imprime les avertissements des réglages enregistrés. |
+| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants ; avec `--add-missing`, n'ajoute que ce qui manque à la version en cours (voir « La déclaration de l'application »). Imprime ce qui a été pris au catalogue, et les avertissements des réglages enregistrés. |
 | `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
