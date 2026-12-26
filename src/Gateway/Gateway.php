@@ -170,6 +170,25 @@ final readonly class Gateway implements ModelProbe
      */
     public const string CACHED = 'synapse_cached';
 
+    /**
+     * L'option d'un appel qui dit combien la réponse peut varier : un nombre, de 0 (le moins) à 2.
+     * Chaque modèle essayé la reçoit dans les mots de son fournisseur, ramenée à 1 au plus pour
+     * Claude ; un modèle qui la refuse répond sans elle.
+     */
+    public const string TEMPERATURE = 'synapse_temperature';
+
+    /**
+     * L'option d'un appel qui dit les proportions de l'image demandée, largeur puis hauteur :
+     * « 16:9 », « 1:1 »… Un appel qui ne demande pas d'image part sans elle.
+     */
+    public const string IMAGE_RATIO = 'synapse_image_ratio';
+
+    /**
+     * L'option d'un appel qui dit la taille de l'image demandée : « 512 », « 1K », « 2K », « 4K » ou
+     * « 8K ». Un modèle qui ne sert pas cette taille dessine à sa taille habituelle.
+     */
+    public const string IMAGE_SIZE = 'synapse_image_size';
+
     /** Ce que lit le modèle à la place d'un fichier que son fournisseur a refusé, ou qu'il ne sait pas lire. */
     private const string REFUSED_FILE = '[Le fichier « %s » était joint ici, mais il n\'a pas pu être lu. S\'il compte pour la réponse, le dire à la personne.]';
 
@@ -1152,7 +1171,7 @@ final readonly class Gateway implements ModelProbe
 
             $platform = $this->platformOf($route);
             $prepared = $this->prepared($input instanceof MessageBag ? self::withoutFiles($input, $call->bare ? null : $route->model) : $input, $route->family, \in_array(Capability::SpeechOutput, $capabilities, true));
-            $final = FamilyDialect::withThinkingBudgetUnderCeiling(self::withCache($route->family, self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options))))));
+            $final = FamilyDialect::withCommonOptions($route->family, $route->model, FamilyDialect::withThinkingBudgetUnderCeiling(self::withCache($route->family, self::withoutMoreTools($route->family, self::withSearchBound($route->family, $this->withoutPrivateSearch($call, $input, array_replace_recursive($settings, $options)))))));
             $print = null;
 
             if (Family::Claude === $route->family) {

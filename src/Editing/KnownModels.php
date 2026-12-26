@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Editing;
 
+use ArnaudMoncondhuy\Synapse\Family;
+
 /**
  * La liste des modèles que le paquet sait décrire : leur nom chez le fournisseur, ce qu'ils savent
  * faire, et leurs prix publics par million de tokens, dans la monnaie où le fournisseur facture (en
@@ -102,6 +104,21 @@ final class KnownModels
         'Meta-Llama-3_3-70B-Instruct' => '2027-02-10',
     ];
 
+    /** Les modèles de Claude qui prennent encore une température ; les autres refusent la demande. */
+    private const array CLAUDE_WITH_TEMPERATURE = ['claude-opus-4-6', 'claude-opus-4-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'];
+
+    /** Les modèles de Gemini qui refusent une demande portant une température. */
+    private const array GEMINI_WITHOUT_TEMPERATURE = ['gemini-nano-banana-3', 'gemini-nano-banana-2.1'];
+
+    /** Les tailles d'image que sert chaque modèle qui dessine. */
+    private const array IMAGE_SIZES = [
+        'gemini-3.1-flash-image' => ['512', '1K', '2K', '4K'],
+        'gemini-3.1-flash-lite-image' => ['1K'],
+        'gemini-3-pro-image' => ['1K', '2K', '4K'],
+        'gemini-nano-banana-3' => ['1K', '2K', '4K', '8K'],
+        'gemini-nano-banana-2.1' => ['1K', '2K', '4K'],
+    ];
+
     /** @var ?list<KnownModel> */
     private static ?array $all = null;
 
@@ -176,6 +193,28 @@ final class KnownModels
     public static function alwaysThinks(string $id): bool
     {
         return KnownModel::THINKING_ALWAYS === self::find($id)?->thinking;
+    }
+
+    /**
+     * Si ce modèle prend une température. Un modèle de Claude absent de la liste est cru la
+     * refuser, comme tous les récents ; un autre est cru la prendre.
+     */
+    public static function takesTemperature(Family $family, string $id): bool
+    {
+        return match ($family) {
+            Family::Claude => \in_array($id, self::CLAUDE_WITH_TEMPERATURE, true),
+            Family::Gemini => !\in_array($id, self::GEMINI_WITHOUT_TEMPERATURE, true),
+            Family::OpenAi => true,
+        };
+    }
+
+    /**
+     * Si ce modèle dessine à cette taille ; un modèle dont les tailles ne sont pas écrites est cru
+     * capable.
+     */
+    public static function drawsAt(string $id, string $size): bool
+    {
+        return \in_array($size, self::IMAGE_SIZES[$id] ?? [$size], true);
     }
 
     public static function find(string $id): ?KnownModel

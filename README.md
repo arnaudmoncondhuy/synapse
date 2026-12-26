@@ -990,6 +990,14 @@ La discussion s'ouvre à `/assistant/`.
    échouer. Une application dont le gabarit n'étend pas celui du design system vérifie qu'il charge
    ses trois feuilles (voir « Les feuilles du design system »).
 
+   La 0.47 ne change aucune table.
+
+   La température, les proportions et la taille d'une image s'écrivent sous un nom commun à toutes
+   les familles (`Gateway::TEMPERATURE`, `Gateway::IMAGE_RATIO`, `Gateway::IMAGE_SIZE`, voir la fin
+   de l'étape 5). Une application qui écrivait `generationConfig` peut le remplacer : un secours
+   d'une autre famille reçoit alors le même réglage. Les options écrites à la façon d'un fournisseur
+   partent comme avant.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1179,8 +1187,36 @@ La discussion s'ouvre à `/assistant/`.
    d'office : une empreinte se protège comme le texte dont elle vient.
 
    Le client HTTP de Vertex se choisit sous `synapse.vertex.http_client`, pour régler ses délais
-   ou garder copie des échanges. La limite d'écriture d'une réponse se donne, pour toutes les
-   familles, par `PlatformOptions::MAX_OUTPUT_TOKENS`.
+   ou garder copie des échanges.
+
+   Ce qui se règle à l'appel s'écrit une fois, sous un nom commun, et chaque modèle essayé, secours
+   compris, le reçoit dans les mots de son fournisseur :
+
+   ```php
+   $gateway->ask(AiPurpose::Poster, $messages, [
+       Gateway::TEMPERATURE => 0.8,
+       Gateway::IMAGE_RATIO => '16:9',
+       Gateway::IMAGE_SIZE => '2K',
+   ], capabilities: [Capability::ImageOutput]);
+   ```
+
+   | Option | Ce qu'elle prend | Les modèles qui répondent sans elle |
+   |---|---|---|
+   | `PlatformOptions::MAX_OUTPUT_TOKENS` | la limite d'écriture, en tokens | aucun |
+   | `response_format`, avec un schéma (`json_schema`) | la forme imposée | aucun |
+   | `Gateway::TEMPERATURE` | un nombre de 0 à 2, ramené à 1 au plus pour Claude | Claude à partir de 4.7, et tout modèle de Claude absent du catalogue ; Claude Opus 4.5 et 4.6, Sonnet 4.6 et Haiku 4.5 quand ils réfléchissent ou que l'appel règle `top_p` ; `gemini-nano-banana-3` et `gemini-nano-banana-2.1` |
+   | `Gateway::IMAGE_RATIO` | `1:1`, `3:2`, `2:3`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9`, `1:4`, `4:1`, `1:8`, `8:1` | tout appel qui ne demande pas d'image |
+   | `Gateway::IMAGE_SIZE` | `512`, `1K`, `2K`, `4K`, `8K` | tout appel qui ne demande pas d'image, et un modèle qui ne sert pas cette taille : `512` n'existe que chez `gemini-3.1-flash-image`, `8K` que chez `gemini-nano-banana-3`, et `gemini-3.1-flash-lite-image` ne sert que `1K` |
+
+   Une option qu'un modèle refuse se retire, sans faire échouer l'appel ; une valeur hors de ce
+   tableau lève `\InvalidArgumentException` sans partir. Les modèles Gemini 3.6 Flash et suivants,
+   3.5 Flash-Lite et Gemini 4 reçoivent la température, mais Google dit qu'ils n'en tiennent pas
+   compte. Une option écrite à la façon d'un fournisseur (`temperature`, `generationConfig`) part
+   telle quelle à tous les modèles, comprise ou non, et l'emporte sur le nom commun.
+
+   `response_format` avec un schéma remplace le `responseMimeType` et le `responseSchema` de Gemini.
+   Demander « du JSON » sans schéma (`json_object`) n'est compris que de la famille `openai` : pour
+   les autres, donner un schéma, ou garder `generationConfig.responseMimeType` pour Gemini seul.
 
 6. Dans les tests de l'application, remplacer la plateforme par `Bridge\Testing\ScriptedPlatform`,
    qui répond sans appeler personne et retient chaque appel, avec les outils proposés :

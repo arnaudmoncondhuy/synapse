@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
+use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\UnsupportedCapability;
@@ -76,6 +77,102 @@ final class FamilyDialect
         unset($options['max_tokens']);
 
         return $options;
+    }
+
+    /** Les proportions d'image que servent les modèles de Gemini qui dessinent. */
+    private const array IMAGE_RATIOS = ['1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'];
+
+    /** Les tailles d'image qu'un modèle au moins sert. */
+    private const array IMAGE_SIZES = ['512', '1K', '2K', '4K', '8K'];
+
+    /**
+     * Les réglages entiers de l'appel, ses options communes ({@see Gateway::TEMPERATURE},
+     * {@see Gateway::IMAGE_RATIO}, {@see Gateway::IMAGE_SIZE}) dites dans les mots de la famille.
+     * Une option que le modèle refuse est retirée, et ce que l'appel a écrit à la façon du
+     * fournisseur l'emporte sur le nom commun.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @return array<string, mixed>
+     *
+     * @throws \InvalidArgumentException quand une option commune porte une valeur qui n'existe pas
+     */
+    public static function withCommonOptions(Family $family, string $model, array $options): array
+    {
+        $temperature = self::temperatureOf($options[Gateway::TEMPERATURE] ?? null);
+        $ratio = self::imageWord('Les proportions d\'une image', $options[Gateway::IMAGE_RATIO] ?? null, self::IMAGE_RATIOS);
+        $size = self::imageWord('La taille d\'une image', $options[Gateway::IMAGE_SIZE] ?? null, self::IMAGE_SIZES);
+        unset($options[Gateway::TEMPERATURE], $options[Gateway::IMAGE_RATIO], $options[Gateway::IMAGE_SIZE]);
+
+        $said = [];
+
+        if (null !== $temperature && KnownModels::takesTemperature($family, $model)) {
+            $said = match ($family) {
+                Family::Gemini => ['generationConfig' => ['temperature' => $temperature]],
+                Family::Claude => self::claudeTemperature($temperature, $options),
+                Family::OpenAi => ['temperature' => $temperature],
+            };
+        }
+
+        if (Family::Gemini === $family && self::asksForAnImage($options)) {
+            $image = array_filter(['aspectRatio' => $ratio, 'imageSize' => null !== $size && KnownModels::drawsAt($model, $size) ? $size : null], is_string(...));
+
+            if ([] !== $image) {
+                $said['generationConfig']['imageConfig'] = $image;
+            }
+        }
+
+        return [] === $said ? $options : array_replace_recursive($said, $options);
+    }
+
+    /**
+     * Claude s'arrête à 1, et refuse une température quand il réfléchit ou quand l'appel règle
+     * aussi `top_p`.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @return array<string, mixed>
+     */
+    private static function claudeTemperature(float $temperature, array $options): array
+    {
+        $thinking = \is_array($options['thinking'] ?? null) ? ($options['thinking']['type'] ?? 'disabled') : 'disabled';
+
+        return 'disabled' !== $thinking || isset($options['top_p']) ? [] : ['temperature' => min(1.0, $temperature)];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private static function asksForAnImage(array $options): bool
+    {
+        $modalities = \is_array($options['generationConfig'] ?? null) ? ($options['generationConfig']['responseModalities'] ?? null) : null;
+
+        return \is_array($modalities) && \in_array('IMAGE', $modalities, true);
+    }
+
+    private static function temperatureOf(mixed $value): ?float
+    {
+        if (null === $value) {
+            return null;
+        }
+
+        if ((!\is_int($value) && !\is_float($value)) || !($value >= 0 && $value <= 2)) {
+            throw new \InvalidArgumentException('La température d\'un appel est un nombre de 0 à 2.');
+        }
+
+        return (float) $value;
+    }
+
+    /**
+     * @param list<string> $words
+     */
+    private static function imageWord(string $what, mixed $value, array $words): ?string
+    {
+        if (null === $value || (\is_string($value) && \in_array($value, $words, true))) {
+            return $value;
+        }
+
+        throw new \InvalidArgumentException(\sprintf('%s se dit par un de ces mots : %s.', $what, implode(', ', $words)));
     }
 
     /** Le plus petit budget de réflexion que Claude accepte, pour un modèle qui en prend un. */
