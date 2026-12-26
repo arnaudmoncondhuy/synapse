@@ -22,8 +22,8 @@ enum ScheduledTaskState: string
     {
         return match ($this) {
             self::Active => 'En cours',
-            self::Done => 'Faite',
-            self::Stopped => 'Arrêtée',
+            self::Done => 'Fait',
+            self::Stopped => 'Arrêté',
         };
     }
 }

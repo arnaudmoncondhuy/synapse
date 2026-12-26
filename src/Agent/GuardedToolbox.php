@@ -24,14 +24,14 @@ use Symfony\AI\Platform\Tool\Tool;
 /**
  * Les outils d'une réponse, tels que la personne a le droit de s'en servir.
  *
- * Un outil interdit, que la réponse ne permet pas, ou dont la fonction est coupée pour la personne,
+ * Un outil interdit, que la réponse ne permet pas, ou dont l'option est coupée pour la personne,
  * n'est pas montré au modèle, et il est refusé
  * s'il est demandé quand même, comme un outil qui n'existe pas : la réponse continue. Un geste ne
  * s'exécute pas : il attend l'accord de la personne, et une réponse n'en propose qu'un nombre borné.
  * Chaque appel fait est relevé, pour qu'une réponse arrêtée dise exactement ce qui a été fait.
  * Les fichiers qu'un outil remet au modèle se mettent de côté : la boucle ne sait en transmettre
  * que le texte, et c'est l'assistant qui les rend au modèle. Un texte venu du dehors part dans son
- * cadre. Une action que les réglages bornent (`ceilings.gestures`) ne se fait plus, la limite
+ * cadre. Un outil que les réglages bornent (`ceilings.gestures`) ne sert plus, la limite
  * atteinte pour la personne : le modèle l'apprend, et la réponse continue. Quand l'application
  * décide des accords ({@see Approvals}), sa réponse remplace celle du paquet, sauf pendant une
  * répétition. Une réponse faite hors de la requête de la personne (`CallContext::$away`) prend
@@ -84,7 +84,7 @@ final class GuardedToolbox implements ToolboxInterface
 
     /**
      * @param list<string>|null $only    les seuls outils permis à cette réponse ; nul, tous
-     * @param CallContext|null  $context la réponse : sa personne, pour les fonctions qu'elle a coupées, et ce que les outils tirent du contexte
+     * @param CallContext|null  $context la réponse : sa personne, pour les options qu'elle a coupées, et ce que les outils tirent du contexte
      */
     public function __construct(
         private readonly ToolboxInterface $inner,

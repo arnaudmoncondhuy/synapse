@@ -6,7 +6,7 @@ namespace ArnaudMoncondhuy\Synapse;
 
 /**
  * Un usage qui dit ce que son modèle doit savoir faire : lire un PDF, regarder une image, utiliser
- * les actions.
+ * les outils.
  *
  * Facultatif : une énumération d'usages qui l'implémente (seul, ou avec `LabelledPurpose`) voit la
  * porte garantir ces besoins. Quand le modèle d'un appel ne sait pas, d'après le catalogue du
@@ -32,7 +32,7 @@ interface NeedsAbilities extends Purpose
     /** Regarder la vidéo qu'on lui envoie. */
     public const string VIDEO = 'video';
 
-    /** Utiliser les actions (outils) de l'application. */
+    /** Utiliser les outils de l'application. */
     public const string TOOLS = 'tools';
 
     /** Réfléchir avant de répondre. */

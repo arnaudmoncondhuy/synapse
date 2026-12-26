@@ -40,7 +40,7 @@ final readonly class ScheduleTaskTool implements Labeled
 
     public static function label(): string
     {
-        return 'Poser une tâche';
+        return 'Programmer pour plus tard';
     }
 
     /**

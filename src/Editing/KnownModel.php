@@ -40,7 +40,7 @@ final readonly class KnownModel
         'pdf' => 'lit les PDF',
         'audio' => 'écoute l\'audio',
         'video' => 'regarde la vidéo',
-        'tools' => 'utilise les actions',
+        'tools' => 'utilise les outils',
         'thinking' => 'réfléchit',
         'structured' => 'répond en forme imposée',
     ];

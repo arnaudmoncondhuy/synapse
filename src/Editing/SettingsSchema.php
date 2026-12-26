@@ -198,7 +198,7 @@ final class SettingsSchema
                         ->min(0)
                     ->end()
                     ->arrayNode('gestures')
-                        ->info('Combien de fois un geste se fait au plus, par personne, par son nom : le nom d\'une action de l\'assistant, ou celui qu\'une application donne à un geste qu\'elle compte elle-même.')
+                        ->info('Combien de fois un geste se fait au plus, par personne, par son nom : le nom d\'un outil de l\'assistant, ou celui qu\'une application donne à un geste qu\'elle compte elle-même.')
                         ->useAttributeAsKey('gesture')
                         ->normalizeKeys(false)
                         ->arrayPrototype()
@@ -279,7 +279,7 @@ final class SettingsSchema
             ->end();
 
         $features = $root->arrayNode('features')
-            ->info('Les fonctions qui peuvent se couper : « off », désactivée ; « on », toujours activée ; « choice », au choix de chaque personne, qui la garde tant qu\'elle ne l\'a pas coupée.')
+            ->info('Les options qui peuvent se couper : « off », désactivée ; « on », toujours activée ; « choice », au choix de chaque personne, qui la garde tant qu\'elle ne l\'a pas coupée.')
             ->addDefaultsIfNotSet()
             ->children();
 
@@ -291,7 +291,7 @@ final class SettingsSchema
 
         $root
             ->arrayNode('tools')
-                ->info('Les actions que l\'assistant peut employer, par nom : « off », coupée pour tout le monde ; « on », proposée. Une action que ce réglage ne nomme pas est proposée.')
+                ->info('Les outils que l\'assistant peut employer, par nom : « off », coupé pour tout le monde ; « on », proposé. Un outil que ce réglage ne nomme pas est proposé.')
                 ->useAttributeAsKey('name')
                 ->normalizeKeys(false)
                 ->enumPrototype()->values([FeatureMode::Off->value, FeatureMode::On->value])->end()

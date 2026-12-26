@@ -15,7 +15,7 @@ use Symfony\Component\Uid\Uuid;
  * Combien de fois un geste se fait encore, par personne, d'après les réglages
  * (`ceilings.gestures.<nom>`) : au plus `max` fois sur le jour, ou sur `hours` heures glissantes.
  *
- * Les actions de l'assistant y passent d'elles-mêmes ; une application y fait passer les gestes
+ * Les outils de l'assistant y passent d'eux-mêmes ; une application y fait passer les gestes
  * qu'elle fait sans l'assistant : `allows()` avant, `record()` après, ou `take()` pour les deux.
  * Un geste que les réglages ne bornent pas se fait toujours, et ne se compte pas. Un compte nul
  * prend celui pour lequel l'application agit ({@see ActingAccount}), sinon compte les gestes faits

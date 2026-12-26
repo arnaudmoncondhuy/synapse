@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Le réglage d'une fonction, pour toute l'application.
+ * Le réglage d'une option, pour toute l'application.
  */
 enum FeatureMode: string
 {

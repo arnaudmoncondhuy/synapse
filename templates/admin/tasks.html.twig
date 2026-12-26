@@ -16,7 +16,7 @@
 {% block synapse_intro %}<p class="app-muted">Ce que fait l'IA, tâche par tâche : ce qui la lance, quand elle passe, combien d'appels elle fait, le modèle qui la sert et ce qu'elle a coûté ces sept jours. Les heures sont celles de {{ timezone }}.</p>{% endblock %}
 
 {% block synapse_admin %}
-    {% if stopped %}<p class="app-alert" data-tone="success" role="status">La tâche est arrêtée : elle ne passera plus.</p>{% endif %}
+    {% if stopped %}<p class="app-alert" data-tone="success" role="status">C'est arrêté : l'assistant ne le fera plus.</p>{% endif %}
 
     {% if faults is not empty %}
         <div class="app-alert" data-tone="danger" role="alert">
@@ -118,18 +118,18 @@
 
     <section class="app-card">
         <div>
-            <h2 class="app-card-title">Les tâches posées par l'assistant</h2>
-            <p class="app-card-meta">Ce que l'assistant s'est donné à faire plus tard, à la demande d'une personne : il le fait seul, avec ses droits et sans rien changer, et écrit dans sa conversation.</p>
+            <h2 class="app-card-title">Programmé pour plus tard</h2>
+            <p class="app-card-meta">Ce qu'une personne a demandé à l'assistant de faire plus tard, ou à intervalles réguliers : il le fait seul, avec ses droits et sans rien changer, et écrit dans sa conversation.</p>
         </div>
         {% if posed is empty %}
-            <p class="app-muted">{{ offered ? 'Aucune tâche n\'a encore été posée.' : 'L\'assistant ne pose pas de tâches dans cette application.' }}</p>
+            <p class="app-muted">{{ offered ? 'Rien n\'est programmé.' : 'L\'assistant ne programme rien dans cette application.' }}</p>
         {% else %}
             <div class="app-table-wrap">
                 <table class="app-table" data-stack>
                     <thead>
                         <tr>
-                            <th scope="col">Tâche</th>
-                            <th scope="col">Posée par</th>
+                            <th scope="col">À faire</th>
+                            <th scope="col">Demandé par</th>
                             <th scope="col">Quand</th>
                             <th scope="col">État</th>
                         </tr>
@@ -141,7 +141,7 @@
                                 <td data-slot="detail">
                                     {{ task.account }}
                                     <br><span class="app-muted">{{ task.created }}{% if task.conversation %} · conversation <code>{{ task.conversation|slice(0, 8) }}</code>{% endif %}{% if task.subject %} · sur <code>{{ task.subject }}</code>{% endif %}</span>
-                                    {% if task.run %}<br><a href="{{ path('synapse_admin_calls', {reponse: task.run}) }}">la réponse qui l'a posée</a>{% endif %}
+                                    {% if task.run %}<br><a href="{{ path('synapse_admin_calls', {reponse: task.run}) }}">la réponse qui l'a programmé</a>{% endif %}
                                 </td>
                                 <td data-slot="detail">
                                     {{ task.repeat|first|upper ~ task.repeat|slice(1) }}

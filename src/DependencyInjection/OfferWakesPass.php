@@ -10,7 +10,7 @@ use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
- * La fonction « Les réveils » ne se règle à l'écran que dans une application qui déclare au moins
+ * L'option « Les réveils » ne se règle à l'écran que dans une application qui déclare au moins
  * un réveil, simple ou à deux étages.
  */
 final class OfferWakesPass implements CompilerPassInterface

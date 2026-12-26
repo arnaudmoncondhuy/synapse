@@ -7,7 +7,7 @@ namespace ArnaudMoncondhuy\Synapse;
 /**
  * Combien d'appels au modèle une tâche fait d'un passage : un seul, plusieurs avec leur maximum
  * (un réveil à deux étages), ou autant d'allers-retours que les réglages en permettent (une
- * discussion qui enchaîne les actions).
+ * discussion qui enchaîne les outils).
  */
 final readonly class Turns
 {

@@ -47,7 +47,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
 {
     public const string REFUSED = 'Vous n\'avez pas le droit d\'utiliser cet outil.';
 
-    public const string SWITCHED_OFF = 'Cette fonction est coupée : l\'outil ne s\'emploie pas.';
+    public const string SWITCHED_OFF = 'Cette option est coupée : l\'outil ne s\'emploie pas.';
 
     public const string TOO_FAST = 'Trop d\'appels en une minute pour cette personne : attendez un peu avant de recommencer.';
 

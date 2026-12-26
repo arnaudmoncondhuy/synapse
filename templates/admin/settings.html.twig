@@ -257,8 +257,8 @@
         {% else %}
         <section class="app-card">
             <div>
-                <h2 class="app-card-title">Les fonctions</h2>
-                <p class="app-card-meta">Pour chaque fonction : coupée pour tout le monde, toujours active, ou au choix de chacun. « Au choix » : la personne la garde tant qu'elle ne l'a pas coupée, depuis sa page « Mes fonctions ».</p>
+                <h2 class="app-card-title">Les options</h2>
+                <p class="app-card-meta">Ce qui s'active ou se coupe. Pour chaque option : coupée pour tout le monde, toujours active, ou au choix de chacun. « Au choix » : la personne la garde tant qu'elle ne l'a pas coupée, depuis sa page « Mes options ».</p>
             </div>
             <div class="app-grid" data-cols="2">
                 {% for feature in features %}
@@ -268,7 +268,7 @@
                         <select id="synapse-feature-{{ feature.value }}" name="features[{{ feature.value }}]" aria-describedby="synapse-feature-{{ feature.value }}-hint">
                             {% for value, label in modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
                         </select>
-                        <span class="app-field-hint" id="synapse-feature-{{ feature.value }}-hint">{{ feature.description }}{% if feature.tools is not empty %} Coupée, elle retire aussi à l'assistant {{ feature.tools|length > 1 ? 'les actions' : 'l\'action' }} {% for name in feature.tools %}« {{ name }} »{{ not loop.last ? ', ' : '' }}{% endfor %}.{% endif %}</span>
+                        <span class="app-field-hint" id="synapse-feature-{{ feature.value }}-hint">{{ feature.description }}{% if feature.tools is not empty %} Coupée, elle retire aussi à l'assistant {{ feature.tools|length > 1 ? 'les outils' : 'l\'outil' }} {% for name in feature.tools %}« {{ name }} »{{ not loop.last ? ', ' : '' }}{% endfor %}.{% endif %}</span>
                     </div>
                 {% endfor %}
             </div>
@@ -277,8 +277,8 @@
         {% if own_tools is not empty %}
         <section class="app-card">
             <div>
-                <h2 class="app-card-title">Les actions</h2>
-                <p class="app-card-meta">Celles qu'aucune fonction ci-dessus ne commande. Une action désactivée n'est plus proposée à l'assistant, ni par le serveur MCP, pour tout le monde ; les droits de chacun restent ce qu'ils sont.</p>
+                <h2 class="app-card-title">Les outils</h2>
+                <p class="app-card-meta">Ceux qu'aucune option ci-dessus ne commande. Un outil désactivé n'est plus proposé à l'assistant, ni par le serveur MCP, pour tout le monde ; les droits de chacun restent ce qu'ils sont.</p>
             </div>
             <div class="app-stack">
                 {% for tool in own_tools %}

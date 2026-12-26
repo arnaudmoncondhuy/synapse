@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Si une fonction sert, pour une personne : le réglage de l'admin, puis, quand il laisse le choix,
+ * Si une option sert, pour une personne : le réglage de l'admin, puis, quand il laisse le choix,
  * l'interrupteur de la personne.
  *
- * Une fonction que les réglages ne nomment pas est toujours activée ; une personne qui n'a pas
+ * Une option que les réglages ne nomment pas est toujours activée ; une personne qui n'a pas
  * encore choisi la garde, et un appel fait au nom de personne aussi.
  */
 final readonly class Features
 {
     /**
-     * @param list<Feature>|null $offered les fonctions que l'application offre ; nul, toutes
+     * @param list<Feature>|null $offered les options que l'application offre ; nul, toutes
      */
     public function __construct(
         private SettingsStore $settings,
@@ -24,7 +24,7 @@ final readonly class Features
     }
 
     /**
-     * Les fonctions que l'application offre : seules elles se règlent à l'écran.
+     * Les options que l'application offre : seules elles se règlent à l'écran.
      *
      * @return list<Feature>
      */
@@ -48,7 +48,7 @@ final readonly class Features
     }
 
     /**
-     * Si l'action n'est pas coupée par l'admin ; une action que les réglages ne nomment pas est proposée.
+     * Si l'outil n'est pas coupé par l'admin ; un outil que les réglages ne nomment pas est proposé.
      */
     public function toolOn(string $name): bool
     {
@@ -56,7 +56,7 @@ final readonly class Features
     }
 
     /**
-     * Les fonctions laissées au choix des personnes, avec ce que celle-ci a choisi.
+     * Les options laissées au choix des personnes, avec ce que celle-ci a choisi.
      *
      * @return list<array{feature: Feature, enabled: bool}>
      */
@@ -74,7 +74,7 @@ final readonly class Features
     }
 
     /**
-     * Ce qu'un appel peut demander au modèle, une fois retirées les fonctions coupées pour la
+     * Ce qu'un appel peut demander au modèle, une fois retirées les options coupées pour la
      * personne au nom de qui il part.
      *
      * @param list<Capability> $capabilities

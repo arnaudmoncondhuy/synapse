@@ -20,7 +20,7 @@
     {% if offers.memory %}
         <a class="app-nav-item" href="{{ path('synapse_chat_memory') }}"{% if route starts with 'synapse_chat_memory' %} aria-current="page"{% endif %}><span class="app-nav-label">Mémoire</span></a>
     {% endif %}
-    <a class="app-nav-item" href="{{ path('synapse_chat_features') }}"{% if route == 'synapse_chat_features' %} aria-current="page"{% endif %}><span class="app-nav-label">Mes fonctions</span></a>
+    <a class="app-nav-item" href="{{ path('synapse_chat_features') }}"{% if route == 'synapse_chat_features' %} aria-current="page"{% endif %}><span class="app-nav-label">Mes options</span></a>
     {% if offers.initiatives %}
         <a class="app-nav-item" href="{{ path('synapse_chat_initiatives') }}"{% if route == 'synapse_chat_initiatives' %} aria-current="page"{% endif %}><span class="app-nav-label">Initiatives</span></a>
     {% endif %}

@@ -59,7 +59,7 @@
                 {% for message in trace.messages %}
                     <div class="app-stack synapse-tight">
                         <p class="app-row">
-                            <span class="app-badge"{% if message.role == 'assistant' %} data-tone="accent"{% elseif message.role == 'tool' %} data-tone="info"{% endif %}>{{ {user: 'personne', assistant: 'modèle', tool: 'résultat d\'une action'}[message.role] ?? message.role }}</span>
+                            <span class="app-badge"{% if message.role == 'assistant' %} data-tone="accent"{% elseif message.role == 'tool' %} data-tone="info"{% endif %}>{{ {user: 'personne', assistant: 'modèle', tool: 'résultat d\'un outil'}[message.role] ?? message.role }}</span>
                             {% if message.tool %}<code>{{ message.tool }}</code>{% endif %}
                             {% if message.files %}<span class="app-muted">{{ message.files }} fichier{{ message.files > 1 ? 's' : '' }} joint{{ message.files > 1 ? 's' : '' }}</span>{% endif %}
                         </p>
@@ -78,10 +78,10 @@
                         <pre class="synapse-code">{{ tool_results[loop.index0] ?? 'Rien de relevé : l\'appel suivant de la réponse n\'a pas de trace.' }}</pre>
                     </div>
                 {% else %}
-                    <p class="app-muted">La réponse ne demande aucune action.</p>
+                    <p class="app-muted">La réponse ne demande aucun outil.</p>
                 {% endfor %}
 
-                <h3>Les actions proposées au modèle ({{ trace.tools|length }})</h3>
+                <h3>Les outils proposés au modèle ({{ trace.tools|length }})</h3>
                 {% for tool in trace.tools %}
                     <details class="app-accordion">
                         <summary><code>{{ tool.name }}</code></summary>
@@ -91,14 +91,14 @@
                         </div>
                     </details>
                 {% else %}
-                    <p class="app-muted">Aucune action n'était proposée.</p>
+                    <p class="app-muted">Aucun outil n'était proposé.</p>
                 {% endfor %}
             {% elseif view == 'reponse' %}
                 {% if trace.finish %}
-                    {% set finish = {end_turn: 'le modèle a fini sa réponse', stop: 'le modèle a fini sa réponse', tool_use: 'le modèle attend le résultat des actions qu\'il demande', tool_calls: 'le modèle attend le résultat des actions qu\'il demande', max_tokens: 'la réponse a atteint la longueur permise, et s\'est coupée', length: 'la réponse a atteint la longueur permise, et s\'est coupée', refusal: 'le modèle a refusé de répondre', safety: 'le fournisseur a bloqué la réponse'}[trace.finish|lower] ?? null %}
+                    {% set finish = {end_turn: 'le modèle a fini sa réponse', stop: 'le modèle a fini sa réponse', tool_use: 'le modèle attend le résultat des outils qu\'il demande', tool_calls: 'le modèle attend le résultat des outils qu\'il demande', max_tokens: 'la réponse a atteint la longueur permise, et s\'est coupée', length: 'la réponse a atteint la longueur permise, et s\'est coupée', refusal: 'le modèle a refusé de répondre', safety: 'le fournisseur a bloqué la réponse'}[trace.finish|lower] ?? null %}
                     <p class="app-muted">{{ finish ? finish|capitalize ~ '.' : 'Arrêt du modèle :' }} <code>{{ trace.finish }}</code></p>
                 {% endif %}
-                {% if trace.answer %}<pre class="synapse-code">{{ trace.answer }}</pre>{% else %}<p class="app-muted">Pas de texte dans la réponse{{ trace.toolCalls is not empty ? ' : elle demande des actions' : '' }}.</p>{% endif %}
+                {% if trace.answer %}<pre class="synapse-code">{{ trace.answer }}</pre>{% else %}<p class="app-muted">Pas de texte dans la réponse{{ trace.toolCalls is not empty ? ' : elle demande des outils' : '' }}.</p>{% endif %}
             {% else %}
                 <h3>La demande</h3>
                 {% if trace.request %}<pre class="synapse-code">{{ trace.request }}</pre>{% else %}<p class="app-muted">Le client HTTP de cette plateforme n'est pas tracé (synapse.traces.http_clients).</p>{% endif %}

@@ -20,7 +20,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   pouvoir coûter (`Gateway::ESTIMATE`, `Gateway::estimate()`), et une **réserve** du plafond du jour
   gardée pour certains usages ou étages (`ceilings.reserve`). Voir « Les limites » plus bas.
 - **Les gestes comptés** : au plus tant de fois un geste par personne, sur le jour ou sur des heures
-  glissantes (`ceilings.gestures`), pour les actions de l'assistant comme pour les gestes qu'une
+  glissantes (`ceilings.gestures`), pour les outils de l'assistant comme pour les gestes qu'une
   application fait sans lui (`GestureQuota`), dans la table `synapse_gesture`.
 - **Les limites d'utilisation** : au plus tant de demandes à l'assistant par personne et par heure
   (`ceilings.person_hourly`), au plus tant d'appels d'outils par minute pour un agent MCP au nom
@@ -155,7 +155,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    l'application ne déclare plus garde toujours sa valeur.
 
    Les écrans appellent un usage une **tâche**. Une tâche qui demande au modèle de savoir faire
-   quelque chose — lire un PDF, écouter un vocal, utiliser les actions — le dit en implémentant
+   quelque chose — lire un PDF, écouter un vocal, utiliser les outils — le dit en implémentant
    aussi `\ArnaudMoncondhuy\Synapse\NeedsAbilities`, et en donnant `needs()` à chacune, dans les
    mots du catalogue (`image`, `pdf`, `audio`, `video`, `tools`, `thinking`, `structured`, que
    l'interface donne aussi en constantes) :
@@ -513,6 +513,14 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    commandes, sa recherche dans la mémoire) et n'en fait plus des écarts ; une application qui les
    déclarait n'a rien à retirer, sa phrase l'emporte (voir « La carte »).
 
+   La 0.40 ne change pas les tables, ni aucun nom du code, réglage ou adresse. Trois mots se
+   partagent les écrans : l'IA fait une **tâche** (un travail, avec son modèle et son coût), se sert
+   d'**outils** (ce que l'assistant peut prendre en main), dans les limites des **options** (ce qui
+   s'active ou se coupe). « Outils » remplace « Actions » et « Options » remplace « Fonctions » ; ce
+   que l'assistant fera plus tard se lit sous « Programmé pour plus tard », et son outil s'appelle
+   « Programmer pour plus tard ». Une application qui a son propre lien « Mes fonctions » vers
+   `synapse_chat_features`, ou un test qui lit ces mots, les change chez elle.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -752,7 +760,7 @@ modèle absent du catalogue ne se juge pas.
 
 Ce qu'une application déclare à Synapse tient en un fichier JSON de réglages, livré avec son code
 et nommé sous `synapse.declaration` : ses préréglages, le préréglage de chaque usage et de chaque
-étage, ses limites (`ceilings`, `rounds`, `purposes.<usage>.searches`), le réglage de ses actions
+étage, ses limites (`ceilings`, `rounds`, `purposes.<usage>.searches`), le réglage de ses outils
 (`tools`), ses modèles et leurs prix. Le fichier YAML du paquet ne garde que le branchement : les
 plateformes, les outils communs (`common_tools`), les services. Chaque usage du code s'y écrit sous
 `purposes`, même vide (`"chat": {}`).
@@ -766,7 +774,7 @@ synapse:
 - `synapse:declaration:check` juge le fichier contre le code et sort en erreur sur la moindre
   faute : un usage du code absent de la déclaration, ou l'inverse ; un préréglage que le code ou
   les réglages nomment sans qu'il soit déclaré ; un préréglage dont un modèle n'est pas déclaré ;
-  une action réglée que l'application ne propose pas ; et tout ce qui empêcherait le fichier de
+  un outil réglé que l'application ne propose pas ; et tout ce qui empêcherait le fichier de
   s'enregistrer. Les secours qui savent moins s'impriment en avertissement. À mettre dans les
   contrôles d'avant l'envoi.
 - `synapse:settings:import --add-missing` est la mise en ligne : il applique la déclaration à la
@@ -816,11 +824,11 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
   écrire (son plafond d'écriture), et les plafonds le voient. Une connexion qui n'a pas abouti ne
   coûte rien.
 - **Les gestes comptés.** `ceilings.gestures.<nom>` borne un geste à `max` fois par personne, sur
-  le jour (minuit dans le fuseau de l'application) ou sur `hours` heures glissantes. Une action de
+  le jour (minuit dans le fuseau de l'application) ou sur `hours` heures glissantes. Un outil de
   l'assistant de ce nom se refuse au-delà, et le modèle l'apprend. Un geste que l'application fait
   sans l'assistant passe par le service `GestureQuota` : `allows($nom, $compte)` avant,
   `record($nom, $compte)` après, ou `take($nom, $compte)` pour les deux ; `count()` et `left()`
-  disent où il en est. La page « Limites » montre l'action qui porte ce nom, sinon le nom lui-même ;
+  disent où il en est. La page « Limites » montre l'outil qui porte ce nom, sinon le nom lui-même ;
   `synapse.gesture_names` (`facts_person_changes: Ce que je sais de toi, corrigé`) passe avant, y
   compris pour les gestes que le paquet compte seul (`facts_person_changes`, `leave_question`).
 - **Lire la dépense.** `Ceilings::spentToday(?$purpose, ?$account)` rend ce qui est dépensé
@@ -1161,7 +1169,7 @@ utilisation. », `Forbidden` « … ne peut pas utiliser cet outil. » (« L'ass
 Sans choix, rien ne change : un geste, ou un outil distant que son serveur n'annonce pas en lecture
 seule, attend l'accord ; les autres se font. `Approvals` reçoit le choix (`ApprovalQuestion::$consent`)
 et la réponse habituelle qui en tient compte (`usual`) : l'application peut être plus prudente que
-la personne, jamais moins. Les droits (`ToolAccess`, `LendsRights`), les fonctions coupées et les
+la personne, jamais moins. Les droits (`ToolAccess`, `LendsRights`), les options coupées et les
 gestes comptés jouent avant, comme avant.
 
 Le service `Agent\ToolConsents` lit et écrit ces choix, sans écran pour l'instant :
@@ -1499,7 +1507,7 @@ message dicté s'ouvre par une phrase courte, `<voix>…</voix>`, que la fenêtr
 haute ; elle ne reste pas dans le fil. Avant d'être lue, la phrase perd ce qui ne se prononce pas
 (emphase, puce, titre, code, adresse) et se coupe à 400 caractères. La lecture passe par la
 porte des modèles : elle se compte sous son usage et tombe sous ses plafonds. La voix est une
-fonction qui se coupe (`features.voice`).
+option qui se coupe (`features.voice`).
 
 La voix se demande aussi depuis le code : `Speaker::say($texte, $contexte)` rend les octets d'un
 fichier WAV, `Speaker::speak($texte, $contexte)` un `Speech` qui porte en plus le modèle qui a parlé
@@ -1508,7 +1516,7 @@ rendent nul quand il n'y a rien à dire. Chaque essai attend au plus vingt secon
 (`Speaker::PATIENCE`, sur Vertex AI, dont le client lit `CallPatience`), et un appel qu'aucun
 modèle n'a pu servir se refait une fois.
 
-Un seul micro : un clic écoute et écrit le message, qui part à la fin de la phrase. La fonction
+Un seul micro : un clic écoute et écrit le message, qui part à la fin de la phrase. La option
 « conversation vocale » (`Feature::VoiceConversation`, réglable comme les autres) rouvre le micro
 après chaque réponse lue, jusqu'à un silence ou un nouveau clic.
 L'écoute reste celle du navigateur.
@@ -1554,7 +1562,7 @@ compte 2 000 caractères au plus, et se range sans ses secrets.
 La personne voit ses notes sur `/assistant/memoire` (lien depuis sa page de consommation) : celles
 qui valent pour elle, et celles qu'elle a retenues pour un sujet. Elle en écrit à la main, et en
 oublie ; une note ne se modifie pas, elle se réécrit. Personne ne voit ni n'oublie les notes d'un
-autre. La mémoire est une fonction qui se coupe (`features.memory`) : coupée, l'assistant ne
+autre. La mémoire est une option qui se coupe (`features.memory`) : coupée, l'assistant ne
 relit rien et ne propose rien.
 
 Une note est un fait de la mémoire à faits (`FactMemories`, rangé dans `synapse_fact`) : écrite,
@@ -1732,7 +1740,7 @@ part`), la nomme et garde ses empreintes : l'empreinte de contenu d'un morceau e
 de Jarvis, rien ne se recalcule. Pour Jarvis : `table: memory_chunk`, `text_search: jarvis_fr`,
 `dimensions: 3072`, `chunks: synapse.memory_chunks.postgres`.
 
-### Les fonctions qui se coupent
+### Les options qui se coupent
 
 La recherche sur internet, les pistes pour commencer, la voix et la mémoire peuvent se couper. Pour chacune, l'admin
 choisit, dans l'onglet « Réglages » des pages de suivi : **désactivée**, **toujours activée** ou
@@ -1742,10 +1750,10 @@ choisit, dans l'onglet « Réglages » des pages de suivi : **désactivée**, **
 "features": { "web_search": "choice", "openings": "on" }
 ```
 
-Une fonction que le document ne nomme pas est toujours activée. Au choix, chaque personne a son
+Une option que le document ne nomme pas est toujours activée. Au choix, chaque personne a son
 interrupteur sur `/assistant/fonctions` (lien depuis sa page de consommation), et garde la
-fonction tant qu'elle ne l'a pas coupée. Une application peut aussi poser ces interrupteurs dans
-ses propres réglages : `{{ include('@Synapse/features/_switches.html.twig', {…}) }}`. Une fonction
+option tant qu'elle ne l'a pas coupée. Une application peut aussi poser ces interrupteurs dans
+ses propres réglages : `{{ include('@Synapse/features/_switches.html.twig', {…}) }}`. Une option
 coupée ne part jamais au modèle, même quand l'application la demande : la porte des modèles la
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
@@ -1895,7 +1903,7 @@ L'assistant ne parle que si quelque chose le mérite : sinon il répond « [rien
 Chaque passage s'inscrit au journal des initiatives (table `synapse_initiative`, à créer par une
 migration), qu'il ait écrit, se soit tu, n'ait rien eu à regarder, ou ait été arrêté par un
 plafond. La personne relit les siens sur `/assistant/reveils`, et peut couper les réveils pour
-elle seule (fonction « Les réveils », offerte dès qu'un réveil existe).
+elle seule (option « Les réveils », offerte dès qu'un réveil existe).
 
 ### Les réveils à deux étages
 
@@ -2540,7 +2548,7 @@ final readonly class McpKeys implements McpServerCredentials
 ```
 
 Ses outils deviennent des outils de l'assistant (`budget_read_month`), avec le schéma que le
-serveur leur donne, et passent par les mêmes gardes : le droit de leur serveur, les fonctions
+serveur leur donne, et passent par les mêmes gardes : le droit de leur serveur, les options
 coupées par leur nom, les limites de gestes. `ToolPlaces::in('discussion')` rend `server:budget`
 pour un serveur placé là, ce que l'assistant comprend comme tous ses outils. Ce qu'ils rendent est
 un texte venu du dehors : après lui, un geste attend l'accord. Un outil que son serveur n'annonce
@@ -2694,7 +2702,7 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en dix o
   l'application, de chaque tâche et des personnes qui dépensent le plus — une répartition d'une seule
   ligne se dit en une phrase — et les raisons des appels qui n'ont pas abouti. Deux dates illisibles ou à
   l'envers ne passent pas en silence : la page dit quelle période elle montre à la place ;
-- **les actions** : chaque outil de l'assistant tel que le modèle le lit — sa description, ses paramètres,
+- **les outils** : chaque outil de l'assistant tel que le modèle le lit — sa description, ses paramètres,
   l'autorisation qu'il demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
   (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
 - **les préréglages** : les modèles qui échouent et ceux mis de côté, avec « Réessayer
@@ -2728,7 +2736,7 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en dix o
   passée, et l'essai des modèles utilisés, qui se paie et demande donc confirmation ;
 - **les limites** : les limites de dépense (par jour, par réponse) et les limites d'utilisation
   (demandes par personne et par heure, appels d'un outil externe par minute) ;
-- **les fonctions** : pour chaque fonction, désactivée, toujours activée ou au choix de chacun.
+- **les options** : pour chaque option, désactivée, toujours activée ou au choix de chacun.
 
 Les montants se lisent partout de la même façon : deux décimales à partir d'une unité, et sous
 l'unité assez de décimales pour garder deux chiffres parlants — « 0,25 USD », « 0,0021 USD ».
@@ -2781,8 +2789,8 @@ Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body
 posent leur titre, leur petite feuille de style et leur contenu.
 
 **Les outils réservés au serveur MCP.** Une application qui sert à son serveur MCP une boîte
-d'outils à part la montre dans l'onglet « Actions » en l'étiquetant ; ses outils y sont marqués
-« réservée aux services reliés », et rien n'est offert de plus à l'assistant. Un outil que
+d'outils à part la montre dans l'onglet « Outils » en l'étiquetant ; ses outils y sont marqués
+« réservé aux services reliés », et rien n'est offert de plus à l'assistant. Un outil que
 l'assistant a déjà sous le même nom n'y paraît qu'une fois.
 
 ```yaml

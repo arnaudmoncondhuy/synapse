@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Une fonction de l'IA qui peut se couper. L'admin lui donne l'un des trois réglages de
+ * Une option de l'IA qui peut se couper. L'admin lui donne l'un des trois réglages de
  * {@see FeatureMode} ; au choix de la personne, chacune a son propre interrupteur.
  */
 enum Feature: string
@@ -53,7 +53,7 @@ enum Feature: string
     }
 
     /**
-     * Ce que la fonction demande au modèle, quand elle passe par lui.
+     * Ce que l'option demande au modèle, quand elle passe par lui.
      */
     public function capability(): ?Capability
     {

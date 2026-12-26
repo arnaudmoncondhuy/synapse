@@ -469,7 +469,7 @@ final class ChatPagesTest extends TestCase
         $traces = $this->browser->getCrawler()->filter('.app-chat-trace');
 
         self::assertCount(1, $traces, 'une réponse faite sans outil n\'a pas de bilan');
-        self::assertSame('2 actions utilisées · 1 a échoué', trim($traces->filter('summary')->text()));
+        self::assertSame('2 outils utilisés · 1 a échoué', trim($traces->filter('summary')->text()));
         self::assertSame(['Je regarde la fiche', 'Je regarde la fiche a échoué'], $traces->filter('li')->each(static fn ($line): string => trim(preg_replace('/\s+/', ' ', $line->text()) ?? '')));
         self::assertStringNotContainsString('SQLSTATE', $this->content());
     }
@@ -595,7 +595,7 @@ final class ChatPagesTest extends TestCase
 
         $this->browser->request('GET', '/assistant/fonctions');
         $switches = $this->browser->getCrawler()->filter('.app-check[data-variant="switch"]');
-        self::assertSame(['Pistes pour commencer'], $switches->each(static fn ($switch): string => trim($switch->text())), 'une fonction toujours activée n\'a pas d\'interrupteur');
+        self::assertSame(['Pistes pour commencer'], $switches->each(static fn ($switch): string => trim($switch->text())), 'une option toujours activée n\'a pas d\'interrupteur');
         self::assertNotNull($switches->filter('input')->attr('checked'), 'gardée tant qu\'elle ne l\'a pas coupée');
 
         $this->browser->request('POST', '/assistant/fonctions', ['_token' => 'faux']);
@@ -638,7 +638,7 @@ final class ChatPagesTest extends TestCase
             return $found[1];
         };
 
-        foreach (['synapse_chat' => 'Conversation', 'synapse_chat_memory' => 'Mémoire', 'synapse_chat_features' => 'Mes fonctions', 'synapse_chat_initiatives' => 'Initiatives', 'synapse_chat_usage' => 'Ma consommation', 'synapse_admin_calls' => 'Suivi de l\'IA'] as $route => $label) {
+        foreach (['synapse_chat' => 'Conversation', 'synapse_chat_memory' => 'Mémoire', 'synapse_chat_features' => 'Mes options', 'synapse_chat_initiatives' => 'Initiatives', 'synapse_chat_usage' => 'Ma consommation', 'synapse_admin_calls' => 'Suivi de l\'IA'] as $route => $label) {
             $stack->push(new Request(attributes: ['_route' => $route]));
             $html = $render();
             $stack->pop();
@@ -774,7 +774,7 @@ final class ChatPagesTest extends TestCase
 
         $this->browser->request('GET', '/assistant/reveils');
         self::assertSame(200, $this->statusCode());
-        self::assertStringContainsString('Les tâches posées pour vous', $this->content());
+        self::assertStringContainsString('Programmé pour vous', $this->content());
         self::assertStringContainsString('Le colis', $this->content());
         $form = $this->browser->getCrawler()->filter('form[action$="/arret"]');
         $action = (string) $form->attr('action');
@@ -793,7 +793,7 @@ final class ChatPagesTest extends TestCase
         $this->browser->request('POST', $action, ['_token' => $token]);
         $this->browser->followRedirect();
         self::assertSame(ScheduledTaskState::Stopped, $tasks->find($id)->state);
-        self::assertStringContainsString('La tâche est arrêtée', $this->content());
+        self::assertStringContainsString('C\'est arrêté', $this->content());
     }
 
     public function testOneMicrophoneListensAndWritesAndOffersTheVoiceConversationOnlyWhenItIsOn(): void

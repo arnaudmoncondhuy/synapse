@@ -12,7 +12,7 @@ use Doctrine\DBAL\Types\Types;
 
 /**
  * Les interrupteurs des personnes, en base, dans la table que décrit la correspondance Doctrine
- * du paquet : une ligne par personne et par fonction, la dernière qu'elle a choisie.
+ * du paquet : une ligne par personne et par option, la dernière qu'elle a choisie.
  */
 final readonly class DoctrineFeatureChoices implements FeatureChoices
 {

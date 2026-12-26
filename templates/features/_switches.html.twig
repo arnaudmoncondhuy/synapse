@@ -1,15 +1,15 @@
 {#
-    Un interrupteur par fonction laissée au choix de la personne ; chaque changement s'enregistre.
+    Un interrupteur par option laissée au choix de la personne ; chaque changement s'enregistre.
     Une application peut poser cet élément dans ses propres réglages.
 
     Attendus :
-      choosable  les fonctions laissées à son choix : value, label, description, enabled
+      choosable  les options laissées à son choix : value, label, description, enabled
       token      le jeton du formulaire
 #}
 {% if choosable is empty %}
     <div class="app-empty">
         <p class="app-empty-title">Rien à régler ici</p>
-        <p>Toutes les fonctions de l'assistant sont réglées pour tout le monde.</p>
+        <p>Toutes les options de l'assistant sont réglées pour tout le monde.</p>
     </div>
 {% else %}
     <form class="app-card app-stack" method="post" action="{{ path('synapse_chat_features') }}" data-controller="autosubmit">

@@ -345,8 +345,8 @@ final class ToolAccessTest extends TestCase
         $toolbox = new Toolbox([new LookUpTool(), new DeleteNoteTool()]);
         $shown = static fn (?Features $features): array => array_map(static fn ($tool): string => $tool->getName(), new GuardedToolbox($toolbox, new PermissionToolAccess(), null, $features, new CallContext('anne'))->getTools());
 
-        self::assertNotContains('look_up', $shown($features), 'l\'assistant ne voit pas une action coupée');
-        self::assertContains('delete_note', $shown($features), 'les autres restent proposées');
+        self::assertNotContains('look_up', $shown($features), 'l\'assistant ne voit pas un outil coupé');
+        self::assertContains('delete_note', $shown($features), 'les autres restent proposés');
         self::assertContains('look_up', $shown(new Features(new InMemorySettingsStore(), new InMemoryFeatureChoices())), 'sans réglage, rien n\'est coupé');
 
         $registry = new Registry();

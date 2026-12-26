@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Ce qu'une personne a choisi pour une fonction laissée à son choix.
+ * Ce qu'une personne a choisi pour une option laissée à son choix.
  */
 final readonly class FeatureChoice
 {

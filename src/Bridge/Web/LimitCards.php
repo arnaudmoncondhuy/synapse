@@ -36,7 +36,7 @@ final readonly class LimitCards
 
     public const int DANGER = 90;
 
-    /** Le nom des gestes que le paquet compte lui-même, sans qu'une action de l'assistant le porte. */
+    /** Le nom des gestes que le paquet compte lui-même, sans qu'un outil de l'assistant le porte. */
     public const array GESTURES = [
         RevisionBounds::PERSON_CHANGES => 'Informations corrigées par l\'assistant',
         QuestionQueue::GESTURE => 'Questions laissées par l\'assistant',
@@ -109,7 +109,7 @@ final readonly class LimitCards
 
         $spending[] = self::card('answer', 'Chaque réponse', null, 'Vaut pour chaque réponse', [
             \is_int($answer) || \is_float($answer) ? 'Au plus '.self::money((float) $answer, $currency).' par réponse, tous ses appels compris.' : 'Pas de limite par réponse.',
-            'Une réponse fait au plus '.$rounds.' allers-retours avec les actions de l\'assistant. Un appel qui dépasserait la limite ne part pas.',
+            'Une réponse fait au plus '.$rounds.' allers-retours avec les outils de l\'assistant. Un appel qui dépasserait la limite ne part pas.',
         ], 'answer', 'Dépense d\'une réponse, tous ses appels compris', \is_int($answer) || \is_float($answer) ? 'au plus '.self::money((float) $answer, $currency) : null);
 
         $hourly = $settings->personHourlyCalls();
@@ -317,7 +317,7 @@ final readonly class LimitCards
     }
 
     /**
-     * Le nom lisible d'un geste compté : celui que l'application lui donne, sinon celui de l'action
+     * Le nom lisible d'un geste compté : celui que l'application lui donne, sinon celui de l'outil
      * qui le porte, sinon celui du paquet. Un nom qui est déjà une phrase se montre tel quel.
      */
     private function gestureName(string $gesture): string

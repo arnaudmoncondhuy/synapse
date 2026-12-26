@@ -29,7 +29,7 @@ final class FeaturesTest extends TestCase
 
         self::assertFalse($features->enabled(Feature::Openings, 'anne'), 'son interrupteur ne vaut que pour elle');
         self::assertTrue($features->enabled(Feature::Openings, 'paul'));
-        self::assertSame([['feature' => Feature::Openings, 'enabled' => false]], $features->choosable('anne'), 'seules les fonctions laissées au choix ont un interrupteur');
+        self::assertSame([['feature' => Feature::Openings, 'enabled' => false]], $features->choosable('anne'), 'seules les options laissées au choix ont un interrupteur');
 
         $alwaysOn = new Features($this->store(['openings' => 'on']), $choices);
         self::assertTrue($alwaysOn->enabled(Feature::Openings, 'anne'), 'toujours activée : son ancien choix ne compte plus');
@@ -75,7 +75,7 @@ final class FeaturesTest extends TestCase
 
         self::assertFalse($features->toolOn('generate_image'));
         self::assertTrue($features->toolOn('remember'));
-        self::assertTrue($features->toolOn('find_free_slots'), 'une action que les réglages ne nomment pas est proposée');
+        self::assertTrue($features->toolOn('find_free_slots'), 'un outil que les réglages ne nomment pas est proposé');
         self::assertTrue(new Features(new InMemorySettingsStore(), new InMemoryFeatureChoices())->toolOn('generate_image'), 'sans réglages, rien n\'est coupé');
     }
 

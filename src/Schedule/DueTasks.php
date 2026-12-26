@@ -192,7 +192,7 @@ final readonly class DueTasks
         $initiative = new Initiative($id, $name, $task->account, $now, InitiativeOutcome::Spoke, said: $text, run: $run);
 
         try {
-            $thread = $usable ?? $this->chat->openTitled($purpose, $task->account, $task->subject, 'Tâche : '.$task->title);
+            $thread = $usable ?? $this->chat->openTitled($purpose, $task->account, $task->subject, 'Programmé : '.$task->title);
             $thread = $this->chat->post($thread, \sprintf("**Tâche « %s »**\n\n%s", $task->title, $text));
         } catch (\Throwable $failure) {
             return $this->failed($id, $name, $task, $now, $run, 'ce qu\'elle avait à dire n\'a pas pu être remis', $failure);

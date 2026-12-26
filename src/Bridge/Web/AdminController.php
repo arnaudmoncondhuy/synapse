@@ -55,7 +55,7 @@ final readonly class AdminController
     public const string SAVED = 'Les réglages sont enregistrés : ils servent dès le prochain appel.';
 
     /** Ce que la trace d'un appel donne à lire, une rubrique à la fois. */
-    public const array TRACE_VIEWS = ['consigne' => 'Instructions', 'messages' => 'Messages', 'outils' => 'Actions', 'reponse' => 'Réponse', 'brut' => 'Échange brut'];
+    public const array TRACE_VIEWS = ['consigne' => 'Instructions', 'messages' => 'Messages', 'outils' => 'Outils', 'reponse' => 'Réponse', 'brut' => 'Échange brut'];
 
     /** L'auteur d'une version enregistrée sans compte connecté. */
     public const string ANONYMOUS = 'écran';

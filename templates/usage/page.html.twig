@@ -28,7 +28,7 @@
         <div>
             <h1>Ma consommation</h1>
             <p class="app-muted">Ce que vos demandes à l'assistant ont coûté, du {{ since }} au {{ until }}. Vous ne voyez que vos propres appels ; ceux des autres ne comptent que dans le total.</p>
-            <p><a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a> : ce que vous pouvez couper pour vous seul.</p>
+            <p><a href="{{ path('synapse_chat_features') }}">Vos options de l'assistant</a> : ce que vous pouvez couper pour vous seul.</p>
             {% if memory %}<p><a href="{{ path('synapse_chat_memory') }}">Mémoire</a> : les notes que l'assistant relit à chaque réponse.</p>{% endif %}
             {% if wakes %}<p><a href="{{ path('synapse_chat_initiatives') }}">Ce que l'assistant a fait de lui-même</a> : chaque passage de ses initiatives.</p>{% endif %}
         </div>

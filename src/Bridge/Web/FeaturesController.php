@@ -20,8 +20,8 @@ use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Twig\Environment;
 
 /**
- * Les interrupteurs de la personne, pour les fonctions que l'admin laisse à son choix. Elle ne
- * règle que les siennes ; une fonction désactivée ou toujours activée ne s'y montre pas.
+ * Les interrupteurs de la personne, pour les options que l'admin laisse à son choix. Elle ne
+ * règle que les siennes ; une option désactivée ou toujours activée ne s'y montre pas.
  *
  * Une application sans comptes n'a pas cette page.
  */

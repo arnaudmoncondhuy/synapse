@@ -407,7 +407,7 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/reglages/fonctions');
         self::assertGreaterThan(0, $this->browser->getCrawler()->filter('select[name^="features"]')->count());
         self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="roles"]'));
-        self::assertSame('Fonctions', trim($this->browser->getCrawler()->filter('.synapse-tabs [aria-current="page"]')->text()));
+        self::assertSame('Options', trim($this->browser->getCrawler()->filter('.synapse-tabs [aria-current="page"]')->text()));
     }
 
     public function testTextLevelsAndOutputTypesAreShownApartAndTheCatalogueSaysWhatEachModelCanDo(): void
@@ -688,20 +688,20 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/reglages/fonctions');
         $select = $this->browser->getCrawler()->filter('select[name="tools[look_up]"]');
 
-        self::assertCount(1, $select, 'une action qu\'aucune fonction ne commande a son propre réglage');
-        self::assertSame(['Proposée', 'Désactivée'], $select->filter('option')->each(static fn ($option): string => trim($option->text())));
-        self::assertSame('on', $select->filter('option[selected]')->attr('value'), 'sans réglage, proposée');
-        self::assertStringContainsString('Cherche une fiche par son nom.', implode(' ', $this->browser->getCrawler()->filter('dialog')->each(static fn ($dialog): string => $dialog->text())), 'chaque action a son détail en fenêtre, comme la page des actions');
+        self::assertCount(1, $select, 'un outil qu\'aucune option ne commande a son propre réglage');
+        self::assertSame(['Proposé', 'Désactivé'], $select->filter('option')->each(static fn ($option): string => trim($option->text())));
+        self::assertSame('on', $select->filter('option[selected]')->attr('value'), 'sans réglage, proposé');
+        self::assertStringContainsString('Cherche une fiche par son nom.', implode(' ', $this->browser->getCrawler()->filter('dialog')->each(static fn ($dialog): string => $dialog->text())), 'chaque outil a son détail en fenêtre, comme la page des actions');
 
         $this->browser->request('POST', '/ia/reglages/fonctions', ['_token' => $this->token(), 'tools' => ['look_up' => 'off', 'inconnue' => 'off']]);
 
         self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
         $settings = $this->store()->current()?->settings();
         self::assertFalse($settings?->toolOn('look_up'));
-        self::assertTrue($settings->toolOn('inconnue'), 'un nom qui n\'est celui d\'aucune action est ignoré');
+        self::assertTrue($settings->toolOn('inconnue'), 'un nom qui n\'est celui d\'aucun outil est ignoré');
 
         $this->browser->request('GET', '/ia/outils');
-        self::assertStringContainsString('désactivée', $this->content());
+        self::assertStringContainsString('désactivé</', $this->content());
     }
 
     public function testSettingsThatWouldLeaveACallWithoutAModelAreRefusedOnScreenAndNothingIsSaved(): void
@@ -970,10 +970,10 @@ final class AdminPagesTest extends TestCase
         $rows = $this->browser->getCrawler()->filter('details.app-accordion');
         $row = static fn (string $name) => $rows->reduce(static fn ($row): bool => $name === $row->filter('summary code')->text());
         self::assertCount(1, $row('undeclared'));
-        self::assertStringContainsString('réservée aux services reliés', $row('undeclared')->filter('summary')->text());
+        self::assertStringContainsString('réservé aux services reliés', $row('undeclared')->filter('summary')->text());
         self::assertStringContainsString('décidée par le serveur MCP de l\'application', $row('undeclared')->text(), 'ses droits ne sont pas ceux de l\'assistant');
         self::assertCount(1, $row('look_up'), 'un outil que l\'assistant a déjà ne se montre qu\'une fois');
-        self::assertStringNotContainsString('réservée aux services reliés', $row('look_up')->filter('summary')->text());
+        self::assertStringNotContainsString('réservé aux services reliés', $row('look_up')->filter('summary')->text());
 
         $offered = array_map(static fn ($tool): string => $tool->getName(), $this->service('test.toolbox', ToolboxInterface::class)->getTools());
         self::assertNotContains('undeclared', $offered, 'se montrer n\'offre rien à l\'assistant');
@@ -991,7 +991,7 @@ final class AdminPagesTest extends TestCase
 
         $table = $this->browser->getCrawler()->filter('table')->reduce(static fn ($table): bool => str_contains($table->text(), 'serveur MCP'));
         self::assertCount(1, $table);
-        self::assertSame(['Action', 'assistant', 'serveur MCP'], $table->filter('thead th')->each(static fn ($cell): string => trim($cell->text())));
+        self::assertSame(['Outil', 'assistant', 'serveur MCP'], $table->filter('thead th')->each(static fn ($cell): string => trim($cell->text())));
         self::assertSame([['Delete note delete_note', 'proposé', '—'], ['Look up look_up', 'proposé', 'proposé']], $table->filter('tbody tr')->each(static fn ($row): array => $row->filter('td')->each(static fn ($cell): string => trim($cell->text()))));
     }
 
@@ -1033,7 +1033,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame(200, $this->statusCode());
         self::assertSame('Tâches', trim($this->browser->getCrawler()->filter('[aria-current="page"]')->text()));
         self::assertStringContainsString('L\'application ne déclare pas encore ses tâches', $this->content());
-        self::assertStringContainsString('L\'assistant ne pose pas de tâches dans cette application.', $this->content());
+        self::assertStringContainsString('L\'assistant ne programme rien dans cette application.', $this->content());
     }
 
     public function testTheTasksTabShowsWhatLaunchesEachTaskItsNextPassItsTurnsItsModelAndItsWeek(): void
@@ -1266,8 +1266,8 @@ final class AdminPagesTest extends TestCase
 
         self::assertSame(ScheduledTaskState::Stopped, $tasks->find($id)->state);
         self::assertSame(AdminController::ANONYMOUS, $tasks->find($id)->stoppedBy);
-        self::assertStringContainsString('La tâche est arrêtée', $this->content());
-        self::assertStringContainsString('Arrêtée', $this->browser->getCrawler()->filter('[data-posed-task]')->text());
+        self::assertStringContainsString('C\'est arrêté', $this->content());
+        self::assertStringContainsString('Arrêté', $this->browser->getCrawler()->filter('[data-posed-task]')->text());
     }
 
     public function testTheMapDrawsWhatLaunchesEachTaskFromTheCodeAndCountsWhatTheLogSaw(): void

@@ -524,7 +524,7 @@ final readonly class AdminScreen
 
     /**
      * Les outils des boîtes réservées au serveur MCP, sans ceux que l'assistant a déjà sous le même
-     * nom : la même action ne se montre qu'une fois.
+     * nom : le même outil ne se montre qu'une fois.
      *
      * @param list<string> $known
      *
@@ -619,7 +619,7 @@ final readonly class AdminScreen
     }
 
     /**
-     * Les noms des outils qu'une fonction commande : coupée, elle les retire à l'assistant.
+     * Les noms des outils qu'une option commande : coupée, elle les retire à l'assistant.
      *
      * @return list<string>
      */
@@ -641,7 +641,7 @@ final readonly class AdminScreen
     }
 
     /**
-     * Les noms des outils qu'aucune fonction ne commande : ils ont leur propre réglage.
+     * Les noms des outils qu'aucune option ne commande : ils ont leur propre réglage.
      *
      * @return list<string>
      */
@@ -853,7 +853,7 @@ final readonly class AdminScreen
                 'mode' => 'off' === ($document['tools'][$name] ?? null) ? FeatureMode::Off->value : FeatureMode::On->value,
             ], $this->toolsWithoutFeature()),
             'tool_details' => array_column($this->tools(), null, 'name'),
-            'tool_modes' => [FeatureMode::On->value => 'Proposée', FeatureMode::Off->value => 'Désactivée'],
+            'tool_modes' => [FeatureMode::On->value => 'Proposé', FeatureMode::Off->value => 'Désactivé'],
             'modes' => array_combine(
                 array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases()),
                 array_map(static fn (FeatureMode $mode): string => $mode->label(), FeatureMode::cases()),
@@ -866,7 +866,7 @@ final readonly class AdminScreen
 
     /**
      * Le document en vigueur, complété par le formulaire rapide : le modèle et la réflexion de
-     * chaque rôle et de chaque usage, les deux plafonds, et le réglage de chaque fonction.
+     * chaque rôle et de chaque usage, les deux plafonds, et le réglage de chaque option.
      *
      * @param array<string, mixed> $form
      *

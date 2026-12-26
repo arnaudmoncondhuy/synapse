@@ -23,7 +23,7 @@
         {% if done == 'retenu' %}<p class="app-alert" data-tone="success" role="status">La note est retenue.</p>{% endif %}
         {% if done == 'oublie' %}<p class="app-alert" data-tone="success" role="status">La note est oubliée.</p>{% endif %}
         {% if done == 'vide' %}<p class="app-alert" data-tone="warning" role="status">Rien n'a été retenu : la note était vide.</p>{% endif %}
-        {% if not enabled %}<p class="app-alert" data-tone="info">La mémoire est coupée : l'assistant ne relit pas ces notes, et n'en propose pas. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
+        {% if not enabled %}<p class="app-alert" data-tone="info">La mémoire est coupée : l'assistant ne relit pas ces notes, et n'en propose pas. <a href="{{ path('synapse_chat_features') }}">Vos options de l'assistant</a></p>{% endif %}
 
         <form class="app-card app-stack" method="post" action="{{ path('synapse_chat_memory_write') }}">
             <input type="hidden" name="_token" value="{{ token }}">

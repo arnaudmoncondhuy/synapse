@@ -21,15 +21,15 @@
             <p class="app-muted">Aux moments prévus, l'assistant regarde pour vous, avec vos droits et sans rien changer. Chaque passage est ici : ce qu'il vous a écrit, ou pourquoi il s'est tu.</p>
         </div>
 
-        {% if stopped %}<p class="app-alert" data-tone="success">La tâche est arrêtée : elle ne passera plus.</p>{% endif %}
+        {% if stopped %}<p class="app-alert" data-tone="success">C'est arrêté : l'assistant ne le fera plus.</p>{% endif %}
 
-        {% if wakes and not enabled %}<p class="app-alert" data-tone="info">Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos fonctions de l'assistant</a></p>{% endif %}
+        {% if wakes and not enabled %}<p class="app-alert" data-tone="info">Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos options de l'assistant</a></p>{% endif %}
 
         {% if tasks is not null %}
             <div class="app-card">
-                <h2 class="app-card-title">Les tâches posées pour vous</h2>
+                <h2 class="app-card-title">Programmé pour vous</h2>
                 {% if tasks is empty %}
-                    <p class="app-muted">Aucune pour l'instant. Demandez à l'assistant de faire une chose plus tard ou à intervalles réguliers : la tâche s'inscrira ici, et vous l'arrêterez d'un geste.</p>
+                    <p class="app-muted">Rien pour l'instant. Demandez à l'assistant de faire une chose plus tard ou à intervalles réguliers : elle s'inscrira ici, et vous l'arrêterez d'un geste.</p>
                 {% else %}
                     <ul class="app-list">
                         {% for task in tasks %}

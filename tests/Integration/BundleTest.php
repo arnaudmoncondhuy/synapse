@@ -457,7 +457,7 @@ final class BundleTest extends TestCase
         self::assertStringContainsString('L\'usage « research » du code manque à la déclaration', $display);
         self::assertStringContainsString('l\'usage « inconnu », que l\'application ne déclare pas', $display);
         self::assertStringContainsString('le préréglage « absent », que les réglages ne déclarent pas', $display);
-        self::assertStringContainsString('l\'action « action_inconnue », que l\'application ne propose pas', $display);
+        self::assertStringContainsString('l\'outil « action_inconnue », que l\'application ne propose pas', $display);
     }
 
     public function testTheDoctorTriesEveryModelForRealOnlyWhenAskedLive(): void

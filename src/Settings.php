@@ -27,7 +27,7 @@ final readonly class Settings
      * @param array<string, Thinking>                                  $ownThinking   par valeur d'usage, quand il garde les modèles de son rôle avec sa propre réflexion
      * @param array<string, int>                                       $ownRounds     par valeur d'usage, quand il a ses propres allers-retours
      * @param array<string, Money>                                     $ownAnswers    par valeur d'usage, quand il a son propre plafond par réponse
-     * @param array<string, FeatureMode>                               $features      par valeur de fonction, quand elle n'est pas toujours activée
+     * @param array<string, FeatureMode>                               $features      par valeur d'option, quand elle n'est pas toujours activée
      * @param array<string, true>                                      $offTools      par nom d'outil, ceux que l'admin a coupés
      * @param array<string, Pace>                                      $paces         par clé, dans l'ordre déclaré : la première est celle d'un fil neuf
      * @param array<string, Role>                                      $quick         par valeur d'usage, le rôle de son passage rapide
@@ -527,7 +527,7 @@ final readonly class Settings
     }
 
     /**
-     * Le réglage de cette fonction pour toute l'application.
+     * Le réglage de cette option pour toute l'application.
      */
     public function featureMode(Feature $feature): FeatureMode
     {
@@ -535,7 +535,7 @@ final readonly class Settings
     }
 
     /**
-     * Si l'admin laisse cette action à l'assistant.
+     * Si l'admin laisse cet outil à l'assistant.
      */
     public function toolOn(string $name): bool
     {
