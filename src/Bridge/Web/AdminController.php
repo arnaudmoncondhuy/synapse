@@ -137,7 +137,8 @@ final readonly class AdminController
         $unsuccessful = AdminScreen::UNSUCCESSFUL === $issue;
         $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $request->query->getString('jour')) ?: null;
         $run = $text($request->query->getString('reponse'));
-        $query = new CallQuery($purpose, $outcome, $day, $day?->modify('+1 day'), $run, $model, $account, unsuccessful: $unsuccessful);
+        $period = null === $day ? AdminScreen::readPeriod($request->query->getString('periode')) : null;
+        $query = new CallQuery($purpose, $outcome, $day ?? $period['since'] ?? null, $day?->modify('+1 day') ?? $period['until'] ?? null, $run, $model, $account, unsuccessful: $unsuccessful);
 
         $view = $request->query->getString('vue');
         $mcpCalls = $this->screen->mcpCalls();
@@ -153,9 +154,10 @@ final readonly class AdminController
         return $this->render('calls', 'calls', ($byRun ? $this->screen->runs($query, $page) + $listed : $listed) + [
             'by_run' => $byRun,
             'answer' => $run,
+            'period_text' => $period['text'] ?? '',
             'mcp' => [] !== $mcpCalls,
             'erased' => $request->query->has('effacees') ? $request->query->getInt('effacees') : null,
-            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $unsuccessful ? $issue : ($outcome->value ?? ''), 'jour' => $day?->format('Y-m-d') ?? '', 'vue' => $byRun ? 'reponses' : ''],
+            'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $unsuccessful ? $issue : ($outcome->value ?? ''), 'jour' => $day?->format('Y-m-d') ?? '', 'periode' => null === $period ? '' : AdminScreen::period($period['since'], $period['until']), 'vue' => $byRun ? 'reponses' : ''],
         ]);
     }
 
@@ -470,7 +472,7 @@ final readonly class AdminController
     {
         $filters = [];
 
-        foreach (\is_array($input) ? ['usage', 'modele', 'compte', 'issue', 'jour', 'reponse', 'vue', 'page'] : [] as $key) {
+        foreach (\is_array($input) ? ['usage', 'modele', 'compte', 'issue', 'jour', 'periode', 'reponse', 'vue', 'page'] : [] as $key) {
             if (\is_string($input[$key] ?? null) && '' !== trim($input[$key])) {
                 $filters[$key] = mb_substr(trim($input[$key]), 0, 190);
             }

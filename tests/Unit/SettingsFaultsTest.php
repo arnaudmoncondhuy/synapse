@@ -204,6 +204,27 @@ final class SettingsFaultsTest extends TestCase
         self::assertStringNotContainsString('gemini-eu', $warnings);
     }
 
+    public function testAModelWhoseSearchesAreCountedAtZeroIsNamedWithThePriceTheCatalogKnows(): void
+    {
+        $today = new \DateTimeImmutable('2026-12-26');
+        $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 0.3, 'output' => 2.5, 'search' => 0.0];
+        $config = self::config();
+        $config['models']['gemini'] = ['model' => 'gemini-3.5-flash-lite', 'prices' => [$price]] + $config['models']['gemini'];
+        $warnings = static fn (array $config): string => implode("\n", SettingsFaults::warnings($config, $today));
+
+        self::assertStringContainsString('Les recherches sur internet de « gemini » (14 USD) se comptent à zéro', $warnings($config));
+
+        $config['models']['gemini']['prices'][] = ['since' => '2026-06-01', 'search' => 14.0] + $price;
+        self::assertStringNotContainsString('se comptent à zéro', $warnings($config), 'le prix en vigueur les compte');
+
+        $config['models']['gemini']['prices'][] = ['since' => '2027-06-01'] + $price;
+        self::assertStringNotContainsString('se comptent à zéro', $warnings($config), 'un prix à venir ne compte pas encore');
+
+        $config['models']['gemini']['prices'] = [$price];
+        $config['models']['gemini']['model'] = 'un-modele-inconnu';
+        self::assertStringNotContainsString('se comptent à zéro', $warnings($config), 'le catalogue ne connaît pas ce modèle');
+    }
+
     /**
      * @param array<string, mixed> $config
      *

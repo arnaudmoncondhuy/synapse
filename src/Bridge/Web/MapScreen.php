@@ -229,6 +229,7 @@ final readonly class MapScreen
             'period' => $period,
             'periods' => array_map(static fn (array $entry): string => $entry[1], self::PERIODS),
             'since' => $this->timing->moment($since, $now),
+            'calls_period' => AdminScreen::period($since->setTimezone($now->getTimezone())),
             'timezone' => $this->timing->zone->getName(),
             'cut' => $count > self::READ,
             'read' => self::READ,

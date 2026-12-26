@@ -162,10 +162,10 @@ final readonly class AdminScreen
 
         foreach (DailyReport::byDay($this->log->tally($week)) as $rows) {
             foreach ($rows as $row) {
-                $known = $failing[$row['purpose']] ?? ['value' => $row['purpose'], 'calls' => 0, 'failed' => 0];
+                $known = $failing[$row['purpose']] ?? ['value' => $row['purpose'], 'calls' => 0, 'failed' => 0, 'retried' => 0];
                 // Un essai redemandé après l'attente d'un quota n'est pas une demande qui échoue.
                 $retried = $row['reasons'][QuotaRetry::RETRIED] ?? 0;
-                $failing[$row['purpose']] = ['value' => $row['purpose'], 'calls' => $known['calls'] + $row['calls'] - $retried, 'failed' => $known['failed'] + $row['failed'] - $retried];
+                $failing[$row['purpose']] = ['value' => $row['purpose'], 'calls' => $known['calls'] + $row['calls'] - $retried, 'failed' => $known['failed'] + $row['failed'] - $retried, 'retried' => $known['retried'] + $retried];
             }
         }
 
@@ -184,6 +184,7 @@ final readonly class AdminScreen
             ],
             'week' => DailyReport::money([$this->log->spentSince($week, $reference)]),
             'failing' => array_values($failing),
+            'failing_period' => self::period($week, $today->modify('+1 day')),
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
             'missing' => array_map(self::missingRow(...), $this->missing->latest(10)),
@@ -254,6 +255,37 @@ final readonly class AdminScreen
     }
 
     /**
+     * Une période telle que l'adresse de la liste des appels la porte : le premier moment compris,
+     * une barre, puis le premier moment laissé de côté, ou rien quand elle court encore.
+     */
+    public static function period(\DateTimeImmutable $since, ?\DateTimeImmutable $until = null): string
+    {
+        return $since->format('Y-m-d\TH:i').'/'.($until?->format('Y-m-d\TH:i') ?? '');
+    }
+
+    /**
+     * La période qu'une adresse porte, et la façon de la dire ; rien quand elle ne se lit pas.
+     *
+     * @return array{since: \DateTimeImmutable, until: ?\DateTimeImmutable, text: string}|null
+     */
+    public static function readPeriod(string $period): ?array
+    {
+        $bounds = explode('/', $period);
+        $since = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $bounds[0]) ?: null;
+        $until = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $bounds[1] ?? '') ?: null;
+
+        if (2 !== \count($bounds) || null === $since || (null === $until && '' !== $bounds[1])) {
+            return null;
+        }
+
+        $whole = '00:00' === $since->format('H:i') && (null === $until || '00:00' === $until->format('H:i'));
+        $format = $whole ? 'd/m/Y' : 'd/m/Y H:i';
+        $last = $whole ? $until?->modify('-1 day') : $until;
+
+        return ['since' => $since, 'until' => $until, 'text' => null === $last ? 'depuis le '.$since->format($format) : \sprintf('du %s au %s', $since->format($format), $last->format($format))];
+    }
+
+    /**
      * Une page du journal, du plus récent au plus ancien.
      *
      * @return array<string, mixed>
@@ -281,7 +313,8 @@ final readonly class AdminScreen
 
     /**
      * Les réponses que la recherche retient, la plus récente d'abord : chacune avec ses appels
-     * comptés, leur durée et leur coût additionnés. Seuls les appels d'une réponse (ceux qui
+     * comptés, leur durée et leur coût additionnés. Une recherche par résultat choisit les réponses,
+     * et chacune se montre quand même avec tous ses appels. Seuls les appels d'une réponse (ceux qui
      * portent un identifiant de réponse) comptent, parmi les {@see self::RUN_WINDOW} plus récents.
      *
      * @return array{runs: list<array<string, mixed>>, total: int, page: int, pages: int}
@@ -300,6 +333,11 @@ final readonly class AdminScreen
         $total = \count($runs);
         $pages = max(1, (int) ceil($total / self::PAGE));
         $page = min(max(1, $page), $pages);
+        $shown = \array_slice($runs, ($page - 1) * self::PAGE, self::PAGE, true);
+
+        if (null !== $query->outcome || $query->unsuccessful) {
+            $shown = array_map(fn (array $calls): array => $this->log->search(new CallQuery(run: $calls[0]->run), self::RUN_WINDOW), $shown);
+        }
 
         return [
             'runs' => array_values(array_map(static function (array $calls): array {
@@ -322,7 +360,7 @@ final readonly class AdminScreen
                     'duration' => DailyReport::seconds(array_sum(array_map(static fn (CallRecord $call): int => $call->durationMs, $calls))),
                     'spent' => DailyReport::money(DailyReport::total(array_map(static fn (CallRecord $call): Money => $call->referenceCost(), $calls))),
                 ];
-            }, \array_slice($runs, ($page - 1) * self::PAGE, self::PAGE, true))),
+            }, $shown)),
             'total' => $total,
             'page' => $page,
             'pages' => $pages,
@@ -450,7 +488,8 @@ final readonly class AdminScreen
             'priciest' => $hourly || null === $priciest ? null : ['label' => $priciest['label'], 'shown' => $priciest['shown']],
             'calls' => $calls,
             'cached' => $sent > 0 && $cached > 0 ? max(1, (int) round($cached * 100 / $sent)) : null,
-            'failed' => array_sum(array_map(static fn (array $row): int => $row['calls'], $failures)),
+            'failed' => $this->log->count(new CallQuery($filter->purpose, null, $since, $until, null, $filter->model, $filter->account, unsuccessful: true)),
+            'period' => self::period($since, $until),
             'ceiling' => null === $daily ? null : DailyReport::money([$daily]),
             'line' => null === $lineValue ? null : round($lineValue * 100 / $highest, 1),
             'hourly' => $hourly,

@@ -88,6 +88,33 @@ final class CatalogDefaults
     }
 
     /**
+     * Ce que coûtent mille recherches sur internet faites par ce modèle de texte, d'après le
+     * catalogue, quand son prix en vigueur les compte à zéro ; nul s'il les compte, ou si le
+     * catalogue ne sait pas.
+     *
+     * @param array<array-key, mixed> $model
+     */
+    public static function searchLeftOut(string $name, array $model, \DateTimeImmutable $today): ?string
+    {
+        $day = $today->format('Y-m-d');
+        $inForce = static function (array $prices) use ($day): ?array {
+            $begun = array_filter($prices, static fn (mixed $price): bool => \is_array($price) && \is_string($price['since'] ?? null) && $price['since'] <= $day);
+            usort($begun, static fn (array $one, array $other): int => $other['since'] <=> $one['since']);
+
+            return $begun[0] ?? null;
+        };
+        $own = $inForce(\is_array($model['prices'] ?? null) ? $model['prices'] : []);
+        $known = self::known($name, $model);
+        $listed = KnownModel::TEXT === $known?->kind ? $inForce($known->datedPrices()) : null;
+
+        if (null === $own || ($own['search'] ?? 0.0) > 0 || ($listed['search'] ?? 0.0) <= 0) {
+            return null;
+        }
+
+        return \sprintf('%s %s', $listed['search'], $listed['currency']);
+    }
+
+    /**
      * @param array<array-key, mixed> $model
      *
      * @return array{family?: string, prices?: non-empty-list<array{currency: string, since: string, input: float, output: float, cache_read?: float, cache_write?: float, search?: float}>}

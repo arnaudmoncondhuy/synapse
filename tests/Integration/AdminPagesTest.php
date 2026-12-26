@@ -285,23 +285,113 @@ final class AdminPagesTest extends TestCase
     {
         $this->boot();
 
-        foreach ([Outcome::Answered, Outcome::Failed, Outcome::Refused, Outcome::Interrupted, Outcome::Unreadable] as $outcome) {
-            $this->record('chat', 'scripted-light', $outcome, 0, error: Outcome::Answered === $outcome ? null : 'raison');
-        }
-
-        foreach (['/ia/', '/ia/taches', '/ia/depenses'] as $page) {
-            $this->browser->request('GET', $page);
-            $links = $this->browser->getCrawler()->filter('a[href*="issue="]');
-            self::assertGreaterThan(0, $links->count(), $page);
-
-            foreach ($links->each(static fn ($link): string => (string) $link->attr('href')) as $href) {
-                $this->browser->request('GET', html_entity_decode($href));
-                $list = $this->browser->getCrawler();
-                self::assertStringContainsString('4 appels', $list->filter('body')->text(), $page.' : '.$href);
-                self::assertStringContainsString('Résultat : non abouti (tous)', implode(' | ', $list->filter('.synapse-chip')->each(static fn ($chip): string => $chip->text())));
-                self::assertSame('unsuccessful', $list->filter('#synapse-calls-outcome option[selected]')->attr('value'));
+        foreach (['now', '-3 days', '-20 days', '-60 days'] as $at) {
+            foreach ([Outcome::Answered, Outcome::Failed, Outcome::Refused, Outcome::Interrupted, Outcome::Unreadable] as $outcome) {
+                $this->record('chat', 'scripted-light', $outcome, 0, error: Outcome::Answered === $outcome ? null : 'raison', at: $at);
             }
         }
+
+        $this->record('chat', 'scripted-strong', Outcome::Failed, 0, error: 'raison');
+        $this->record('sorting', 'scripted-light', Outcome::Failed, 0, error: 'raison');
+
+        for ($reason = 0; $reason < 25; ++$reason) {
+            $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'raison-'.$reason, at: '-20 days');
+        }
+
+        $expected = [
+            '/ia/' => ['usage=chat' => 9, 'jour=' => 6],
+            '/ia/taches?periode=7j' => ['usage=chat' => 9, 'usage=sorting' => 1],
+            '/ia/taches?periode=24h' => ['usage=chat' => 5, 'usage=sorting' => 1],
+            '/ia/depenses?periode=24h' => ['issue=' => 6],
+            '/ia/depenses?periode=7' => ['issue=' => 10],
+            '/ia/depenses?periode=30' => ['issue=' => 39],
+            '/ia/depenses?periode=90' => ['issue=' => 43],
+            '/ia/depenses?periode=7&modele=scripted-strong' => ['modele=scripted-strong' => 1],
+            '/ia/depenses?periode=7&usage=sorting&compte=anne' => ['usage=sorting' => 1, 'compte=anne' => 1],
+        ];
+
+        foreach ($expected as $page => $links) {
+            foreach ($links as $part => $count) {
+                $this->browser->request('GET', $page);
+                $found = $this->browser->getCrawler()->filter('a[href*="issue="][href*="'.$part.'"]');
+                self::assertGreaterThan(0, $found->count(), $page.' : '.$part);
+                self::assertMatchesRegularExpression('/(?<!\d)'.$count.'(?!\d)/', $found->first()->ancestors()->first()->ancestors()->first()->text(), $page.' annonce le nombre');
+
+                foreach ($found->each(static fn ($link): string => (string) $link->attr('href')) as $href) {
+                    $this->browser->request('GET', $href);
+                    $list = $this->browser->getCrawler();
+                    self::assertMatchesRegularExpression('/(?<!\d)'.$count.' appels?(?!\w)/', $list->filter('.synapse-toolbar')->text(), $page.' : '.$href);
+                    self::assertStringContainsString('Résultat : non abouti (tous)', implode(' | ', $list->filter('.synapse-chip')->each(static fn ($chip): string => $chip->text())));
+                    self::assertSame('unsuccessful', $list->filter('#synapse-calls-outcome option[selected]')->attr('value'));
+                }
+            }
+        }
+    }
+
+    public function testATaskSaidBrokenSaysHowManyTrialsAskedAgainAfterAQuotaItLeavesOut(): void
+    {
+        $this->boot();
+
+        foreach (['raison', 'raison', 'raison', QuotaRetry::RETRIED, QuotaRetry::RETRIED] as $error) {
+            $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: $error);
+        }
+
+        $this->browser->request('GET', '/ia/');
+        $alert = $this->browser->getCrawler()->filter('.app-alert[role="alert"]');
+        self::assertStringContainsString('3 appels sur 3 n\'ont pas abouti ces sept jours, sans compter 2 essais redemandés après un quota atteint.', $alert->text());
+
+        $this->browser->click($alert->filter('a')->link());
+        self::assertStringContainsString('5 appels', $this->browser->getCrawler()->filter('.synapse-toolbar')->text());
+    }
+
+    public function testThePeriodOfTheListOfCallsIsAFilterLikeTheOthersAndAnUnreadableOneIsLeftOut(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'raison', at: '2026-12-10 23:59:59');
+        $kept = $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'raison', at: '2026-12-11 00:00:00');
+        $this->record('sorting', 'scripted-light', Outcome::Failed, 0, error: 'raison', at: '2026-12-13 00:00:00');
+        $chips = fn (): string => implode(' | ', $this->browser->getCrawler()->filter('.synapse-chip')->each(static fn ($chip): string => $chip->text()));
+        $total = fn (): string => $this->browser->getCrawler()->filter('.synapse-toolbar')->text();
+
+        $this->browser->request('GET', '/ia/appels', ['periode' => '2026-12-11T00:00/2026-12-13T00:00']);
+        self::assertStringContainsString('1 appel', $total());
+        self::assertStringContainsString('Période : du 11/12/2026 au 12/12/2026', $chips());
+        self::assertSame('2026-12-11T00:00/2026-12-13T00:00', $this->browser->getCrawler()->filter('form input[name="periode"]')->attr('value'), 'filtrer davantage garde la période');
+
+        $this->browser->click($this->browser->getCrawler()->filter('tbody a')->first()->link());
+        self::assertStringContainsString($kept->id, (string) $this->browser->getRequest()->getUri());
+        $this->browser->click($this->browser->getCrawler()->filter('.synapse-toolbar a')->first()->link());
+        self::assertStringContainsString('Période : du 11/12/2026 au 12/12/2026', $chips(), 'le retour garde la période');
+
+        $this->browser->request('GET', '/ia/appels', ['periode' => '2026-12-11T00:00/']);
+        self::assertStringContainsString('2 appels', $total());
+        self::assertStringContainsString('Période : depuis le 11/12/2026', $chips());
+
+        $this->browser->request('GET', '/ia/appels', ['periode' => '2026-12-11T00:00/', 'jour' => '2026-12-10']);
+        self::assertStringContainsString('1 appel', $total());
+        self::assertStringNotContainsString('Période', $chips(), 'un jour choisi prend la place de la période');
+
+        foreach (['hier', '2026-12-11', '2026-12-11T00:00/demain', '/', '2026-12-11T00:00/2026-12-12T00:00/x'] as $unreadable) {
+            $this->browser->request('GET', '/ia/appels', ['periode' => $unreadable]);
+            self::assertSame(200, $this->statusCode());
+            self::assertStringContainsString('3 appels', $total(), $unreadable);
+            self::assertStringNotContainsString('Période', $chips(), $unreadable);
+        }
+    }
+
+    public function testAnAnswerFoundByItsFailuresStillShowsAllItsCalls(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'raison', run: 'reponse-1', at: '-1 minute');
+        $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-1');
+        $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-2');
+
+        $this->browser->request('GET', '/ia/appels', ['vue' => 'reponses', 'issue' => 'unsuccessful']);
+
+        $rows = $this->browser->getCrawler()->filter('tbody tr');
+        self::assertCount(1, $rows);
+        self::assertStringContainsString('1 échec en route', $rows->text());
+        self::assertStringNotContainsString('n\'a pas abouti', $rows->text());
     }
 
     public function testTheCallLogFiltersByPurposeAndOutcomeAndShowsEveryCallOfTheSameAnswer(): void

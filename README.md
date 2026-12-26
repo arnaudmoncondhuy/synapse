@@ -1086,10 +1086,15 @@ La discussion s'ouvre à `/assistant/`.
 
    La 0.49 ne change aucune table.
 
-   Dans les pages de suivi, « N n'ont pas abouti » ouvre ces N appels, et plus les seuls échoués ; la
-   liste des appels a ce filtre. Une application qui implémente elle-même `CallLog` lit le nouveau
-   critère `CallQuery::$unsuccessful` ; celle qui passe la recherche au journal du paquet, ou qui
-   s'en remet à `CallQuery::matches()`, n'a rien à faire.
+   Dans les pages de suivi, « N n'ont pas abouti » ouvre ces N appels, et plus les seuls échoués, sur
+   la période, la tâche, le modèle et la personne que la page montrait. La liste des appels a donc deux
+   filtres de plus : « non abouti (tous) » et la période. Une application qui implémente elle-même
+   `CallLog` lit le nouveau critère `CallQuery::$unsuccessful` ; celle qui passe la recherche au journal
+   du paquet, ou qui s'en remet à `CallQuery::matches()`, n'a rien à faire.
+
+   `synapse:doctor` et l'aperçu nomment les modèles dont les recherches sur internet se comptent à zéro
+   alors que le catalogue en connaît le prix : la dépense annoncée était trop basse sans que rien ne le
+   dise. C'est un avis, qui ne fait échouer aucune commande.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1386,6 +1391,10 @@ dépasserait cette borne n'est pas commencée : le secours sert aussitôt, ou l'
 attendre à chacun. Dans une page, au-delà d'une dizaine de secondes, un serveur intermédiaire peut
 couper la connexion. Seul un quota atteint se redemande ainsi, jamais une panne ni un accès refusé, et
 le passage rapide n'attend jamais.
+
+En mode debug, une réponse en flux d'une plateforme déclarée dans `ai.yaml` ne se redemande pas : la
+barre de débogage de Symfony AI lit la réponse avant la porte. L'essai se fait donc avec
+`APP_DEBUG=0`, comme en production.
 
 Après la pause, les plafonds se vérifient de nouveau, estimation comprise : ce que d'autres appels ont
 dépensé entre-temps peut arrêter celui-ci (`CeilingReached`). La demande garde pendant ce temps sa

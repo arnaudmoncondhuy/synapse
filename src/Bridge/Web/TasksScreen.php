@@ -105,7 +105,7 @@ final readonly class TasksScreen
             'offered' => $this->offered,
             'ability_labels' => KnownModel::ABILITIES,
             'ability_icons' => KnownModel::ABILITY_ICONS,
-        ] + array_intersect_key($map, array_flip(['period', 'periods', 'since', 'timezone', 'cut', 'read', 'faults', 'gaps']));
+        ] + array_intersect_key($map, array_flip(['period', 'periods', 'since', 'calls_period', 'timezone', 'cut', 'read', 'faults', 'gaps']));
     }
 
     /**

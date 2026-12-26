@@ -5,7 +5,7 @@
 {% block synapse_admin %}
     {% set kept = filter|filter(value => value != '') %}
     {% set here = kept|merge(answer ? {reponse: answer} : {})|merge(page > 1 ? {page: page} : {}) %}
-    {% set narrowing = {usage: 'Tâche', modele: 'Modèle', compte: 'Personne', issue: 'Résultat', jour: 'Jour'}|filter((label, key) => filter[key] != '') %}
+    {% set narrowing = {usage: 'Tâche', modele: 'Modèle', compte: 'Personne', issue: 'Résultat', jour: 'Jour', periode: 'Période'}|filter((label, key) => filter[key] != '') %}
 
     <div class="synapse-toolbar">
         {{ include('@Synapse/admin/_call_views.html.twig', {view: by_run ? 'runs' : 'calls', mcp: mcp, kept: kept|filter((value, key) => key != 'vue')}, with_context = false) }}
@@ -14,6 +14,7 @@
             <div class="app-menu-panel">
                 <form class="app-stack synapse-menu-form" method="get" action="{{ path('synapse_admin_calls') }}">
                     {% if by_run %}<input type="hidden" name="vue" value="reponses">{% endif %}
+                    {% if filter.periode %}<input type="hidden" name="periode" value="{{ filter.periode }}">{% endif %}
                     <div class="app-field">
                         <label class="app-field-label" for="synapse-calls-purpose">Tâche</label>
                         <select id="synapse-calls-purpose" name="usage">
@@ -48,7 +49,7 @@
             </div>
         </details>
         {% for key, label in narrowing %}
-            {% set shown = key == 'usage' ? filter[key]|synapse_purpose : (key == 'issue' ? outcomes[filter[key]] : (key == 'jour' ? filter[key]|date('d/m/Y') : filter[key])) %}
+            {% set shown = key == 'usage' ? filter[key]|synapse_purpose : (key == 'issue' ? outcomes[filter[key]] : (key == 'jour' ? filter[key]|date('d/m/Y') : (key == 'periode' ? period_text : filter[key]))) %}
             <a class="app-badge synapse-chip" data-tone="accent" href="{{ path('synapse_admin_calls', kept|filter((value, name) => name != key)) }}" title="Ôter ce filtre">{{ label }} : {{ shown }} <span aria-hidden="true">×</span><span class="app-sr-only">, ôter ce filtre</span></a>
         {% endfor %}
         {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls', by_run ? {vue: 'reponses'} : {}) }}">Tout ôter</a>{% endif %}

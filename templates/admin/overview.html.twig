@@ -12,7 +12,7 @@
     {% if failing is not empty %}
         <div class="app-alert" data-tone="danger" role="alert">
             <div>{% for purpose in failing %}
-                <p><strong>{{ purpose.value|synapse_purpose }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'unsuccessful'}) }}">Voir pourquoi</a></p>
+                <p><strong>{{ purpose.value|synapse_purpose }} ne marche plus</strong> : {{ purpose.failed }} appels sur {{ purpose.calls }} n'ont pas abouti ces sept jours{% if purpose.retried %}, sans compter {{ purpose.retried == 1 ? 'un essai redemandé' : purpose.retried ~ ' essais redemandés' }} après un quota atteint{% endif %}. <a href="{{ path('synapse_admin_calls', {usage: purpose.value, issue: 'unsuccessful', periode: failing_period}) }}">Voir pourquoi</a></p>
             {% endfor %}</div>
         </div>
     {% endif %}
