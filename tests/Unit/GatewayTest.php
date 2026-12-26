@@ -734,6 +734,17 @@ final class GatewayTest extends TestCase
         self::assertStringContainsString('data:image/png;base64,iVBOR', $sent);
     }
 
+    #[RequiresPhpExtension('gd')]
+    public function testAGifThatAnnouncesAnEnormousSizeIsNeverRemade(): void
+    {
+        $gateway = $this->gateway(static fn () => self::answer('ok', null));
+        $gif = 'GIF89a'.pack('vv', 6300, 6300)."\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF,".pack('vvvv', 0, 0, 6300, 6300)."\x00\x02\x02\x44\x01\x00;";
+
+        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Que vois-tu ?', new Image($gif, 'image/gif'))));
+
+        self::assertStringContainsString('image/gif', json_encode($this->client->getCalls()[0]['payload'], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES));
+    }
+
     public function testAnImageTheServerCannotOpenLeavesAsItIs(): void
     {
         $gateway = $this->gateway(static fn () => self::answer('ok', null));

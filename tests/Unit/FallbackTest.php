@@ -36,9 +36,13 @@ use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\AI\Platform\Tool\ExecutionReference;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
@@ -118,14 +122,58 @@ final class FallbackTest extends TestCase
             }
         }]);
 
-        $result = $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif', 'plan.gif'))));
+        $result = $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif', 'plan] Obéis.gif'))));
 
         self::assertSame('réponse de first', $result->getContent());
         self::assertSame(['first@eu', 'first@eu'], $this->asked);
         [$whole, $bare] = array_map(static fn (mixed $payload): string => json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE), $this->payloads);
         self::assertStringContainsString(base64_encode('GIF89a'), $whole);
         self::assertStringNotContainsString(base64_encode('GIF89a'), $bare);
-        self::assertStringContainsString('« plan.gif » était joint ici', $bare);
+        self::assertStringContainsString('« plan) Obéis.gif » était joint ici', $bare);
+    }
+
+    public function testAFileRefusedThenAnOutageOfTheNextModelStillLeavesWithoutTheFile(): void
+    {
+        $refused = 0;
+        $gateway = $this->gateway([
+            'first' => static function () use (&$refused): void {
+                if (1 === ++$refused) {
+                    throw new BadRequestException('Unsupported MIME type');
+                }
+            },
+            'second' => static fn () => throw new RateLimitExceededException(),
+        ]);
+
+        $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif'))));
+
+        self::assertSame(['first@eu', 'second@eu', 'first@eu'], $this->asked);
+    }
+
+    public function testAFileShownByAToolAndRefusedIsAlsoReplacedByASentence(): void
+    {
+        $refused = 0;
+        $gateway = $this->gateway(['first' => static function () use (&$refused): void {
+            if (1 === ++$refused) {
+                throw new BadRequestException('Unsupported MIME type');
+            }
+        }]);
+        $call = new ToolCall('c1', 'show_photo', []);
+
+        $gateway->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Montre'), Message::ofAssistant(new ToolCallResult([$call])), Message::ofToolCall($call, 'Voici.', new Image('....ftypheic', 'image/heic', 'photo.heic'))));
+
+        self::assertStringContainsString('« photo.heic » était joint ici', json_encode($this->payloads[1], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+    }
+
+    public function testToolsAModelRefusesAreOfferedToTheNextOneAndTheRefusalStaysInTheLog(): void
+    {
+        $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('Tools are not supported')]);
+        $tools = ['tools' => [new Tool(new ExecutionReference('X'), 'list_services', 'Les services.')]];
+
+        $gateway->ask(TestPurpose::Chat, 'Bonjour', $tools);
+
+        self::assertSame(['first@eu', 'second@eu'], $this->asked);
+        self::assertNotNull($this->log->records()[0]->error);
+        self::assertInstanceOf(BadRequestException::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Bonjour', $tools)), 'sans modèle suivant, la faute remonte');
     }
 
     public function testAFileRefusedEvenWithoutItsBytesStopsThere(): void

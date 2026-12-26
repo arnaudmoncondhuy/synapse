@@ -50,16 +50,12 @@ use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\AssistantMessage;
-use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
-use Symfony\AI\Platform\Message\Content\DocumentUrl;
 use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Image;
-use Symfony\AI\Platform\Message\Content\ImageUrl;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
-use Symfony\AI\Platform\Message\Content\Video;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\MessageInterface;
@@ -220,7 +216,7 @@ final readonly class Gateway implements ModelProbe
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
         $read = $this->readingOf($input, $options);
-        $carried = self::carriedNeeds($input, $options);
+        $carried = Carried::by($input, $options);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): ResultInterface {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -284,7 +280,7 @@ final readonly class Gateway implements ModelProbe
         $estimate = self::estimateOf($options);
         $capabilities = $this->features?->allowed($capabilities, $context->account) ?? $capabilities;
         $read = $this->readingOf($input, $options);
-        $carried = self::carriedNeeds($input, $options);
+        $carried = Carried::by($input, $options);
 
         return $this->attempt($purpose, $context, function (OpenCall $call) use ($input, $options, $capabilities, $estimate): StreamResult {
             [$deferred, $print] = $this->send($call, $input, $options, $capabilities);
@@ -493,7 +489,6 @@ final readonly class Gateway implements ModelProbe
      * @template T
      *
      * @param \Closure(OpenCall): T $call
-     * @param list<string>          $carried ce que l'envoi demande au modèle de savoir faire
      *
      * @return T
      *
@@ -502,7 +497,7 @@ final readonly class Gateway implements ModelProbe
      * @throws ModelUnavailable
      * @throws NoAbleModel
      */
-    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null, ?BriefReading $read = null, array $carried = []): mixed
+    private function attempt(Purpose $purpose, CallContext $context, \Closure $call, float|Money|null $estimate = null, ?BriefReading $read = null, Carried $carried = new Carried()): mixed
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
         $first = $settings->routeFor($purpose, $context->stage) ?? throw NoSettings::forRole($settings->startingPresetOf($purpose, $context->stage) ?? $purpose->role(), $purpose);
@@ -514,7 +509,20 @@ final readonly class Gateway implements ModelProbe
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
-        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context, $carried), $context, $settings, $call, $read, $carried);
+        $bare = false;
+
+        try {
+            $able = $this->ableRoutes($purpose, $routes, $settings, $context, $carried->needs);
+        } catch (NoAbleModel $none) {
+            if (!$carried->onlyEarlierFiles) {
+                throw $none;
+            }
+
+            $able = $this->ableRoutes($purpose, $routes, $settings, $context, $carried->withoutFiles());
+            $bare = true;
+        }
+
+        return $this->across($purpose, $able, $context, $settings, $call, $read, $carried, $bare);
     }
 
     /**
@@ -539,25 +547,25 @@ final readonly class Gateway implements ModelProbe
      * @template T
      *
      * Un fournisseur peut refuser ce que le catalogue disait son modèle capable de prendre. Le modèle
-     * suivant est alors essayé ; après le dernier, la demande repart une fois sans ses fichiers, et le
-     * modèle lit à leur place qu'ils manquent.
+     * suivant est alors essayé ; après le dernier, la demande repart une fois, sans ses fichiers, vers
+     * le premier qui l'a refusée, et le modèle lit à leur place qu'ils manquent.
      *
      * @param non-empty-list<ModelRoute> $routes
      * @param \Closure(OpenCall): T      $call
-     * @param list<string>               $carried ce que l'envoi demande au modèle de savoir faire
+     * @param bool                       $bare   la demande part déjà sans ses fichiers
      *
      * @return T
      *
      * @throws ModelUnavailable
      */
-    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, array $carried = []): mixed
+    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, Carried $carried = new Carried(), bool $bare = false): mixed
     {
         $attempts = [];
         $routes = $this->awake($purpose, $routes);
 
         $refused = [];
         $retried = false;
-        $bare = false;
+        $bareFrom = $bare ? 0 : null;
 
         for ($index = 0; $index < \count($routes); ++$index) {
             $route = $routes[$index];
@@ -567,7 +575,7 @@ final readonly class Gateway implements ModelProbe
             }
 
             try {
-                $result = $this->inSlot($this->callOn($purpose, $route, $settings, $context, $read, $bare), $settings, $call);
+                $result = $this->inSlot($this->callOn($purpose, $route, $settings, $context, $read, null !== $bareFrom && $index >= $bareFrom), $settings, $call);
                 $this->recovered($route);
 
                 return $result;
@@ -594,22 +602,17 @@ final readonly class Gateway implements ModelProbe
             } catch (\Throwable $failure) {
                 $reason = FailureReading::of($failure);
 
-                if (null === $reason && !$bare && [] !== $carried && FailureReading::refusesRequest($failure)) {
-                    $last = [] === array_filter(\array_slice($routes, $index + 1), static fn (ModelRoute $next): bool => !isset($refused[$next->platform]));
+                if (null === $reason && $carried->isSomething() && (null === $bareFrom || $index < $bareFrom) && FailureReading::refusesRequest($failure)) {
+                    if (null === $bareFrom && $carried->files) {
+                        $bareFrom = \count($routes);
+                        $routes[] = $route;
+                    }
 
-                    if (!$last || [] !== array_diff($carried, [NeedsAbilities::TOOLS])) {
-                        $this->logger->warning($last
-                            ? 'Le modèle {model} a refusé la demande de l\'usage {purpose}, qui porte : {carried}. Elle repart sans ses fichiers.'
-                            : 'Le modèle {model} a refusé la demande de l\'usage {purpose}, qui porte : {carried}. Le repli suivant est essayé.', [
-                                'model' => $route->model,
-                                'purpose' => $purpose->value,
-                                'carried' => implode(', ', $carried),
-                            ]);
-
-                        if ($last) {
-                            $bare = true;
-                            --$index;
-                        }
+                    if ([] !== array_filter(\array_slice($routes, $index + 1), static fn (ModelRoute $next): bool => !isset($refused[$next->platform]))) {
+                        $this->logger->warning('Le modèle {model} a refusé la demande de l\'usage {purpose}, qui porte des fichiers ou des outils : elle essaie le modèle suivant, puis repart sans ses fichiers.', [
+                            'model' => $route->model,
+                            'purpose' => $purpose->value,
+                        ]);
 
                         continue;
                     }
@@ -937,34 +940,6 @@ final readonly class Gateway implements ModelProbe
         }
 
         return $able;
-    }
-
-    /**
-     * Ce que l'envoi demande au modèle de savoir faire, dans les mots du catalogue : lire les fichiers
-     * joints aux messages de la personne, se servir des outils offerts.
-     *
-     * @param array<mixed>|string|object $input
-     * @param array<string, mixed>       $options
-     *
-     * @return list<string>
-     */
-    private static function carriedNeeds(array|string|object $input, array $options): array
-    {
-        $needs = [] === ($options['tools'] ?? []) ? [] : [NeedsAbilities::TOOLS];
-
-        foreach ($input instanceof MessageBag ? $input->getMessages() : [] as $message) {
-            foreach ($message instanceof UserMessage ? $message->getContent() : [] as $part) {
-                $needs[] = match (true) {
-                    $part instanceof Image, $part instanceof ImageUrl => NeedsAbilities::IMAGE,
-                    $part instanceof Document && 'application/pdf' === $part->getFormat(), $part instanceof DocumentUrl => NeedsAbilities::PDF,
-                    $part instanceof Audio => NeedsAbilities::AUDIO,
-                    $part instanceof Video => NeedsAbilities::VIDEO,
-                    default => null,
-                };
-            }
-        }
-
-        return array_values(array_unique(array_filter($needs)));
     }
 
     /**
@@ -1374,15 +1349,19 @@ final readonly class Gateway implements ModelProbe
     }
 
     /**
-     * La conversation, une phrase à la place de chaque fichier joint par la personne.
+     * La conversation, une phrase à la place de chaque fichier, joint par la personne ou montré par un outil.
      */
     private static function withoutFiles(MessageBag $messages): MessageBag
     {
-        return new MessageBag(...array_map(static fn (MessageInterface $message): MessageInterface => $message instanceof UserMessage
-            ? new UserMessage(...array_map(static fn (ContentInterface $part): ContentInterface => $part instanceof File || $part instanceof ImageUrl || $part instanceof DocumentUrl
-                ? new Text(\sprintf(self::REFUSED_FILE, Fence::name($part instanceof File ? $part->getFilename() ?? '' : '')))
-                : $part, $message->getContent()))
-            : $message, $messages->getMessages()))->withId($messages->getId());
+        $told = static fn (ContentInterface $part): ContentInterface => Carried::isFile($part)
+            ? new Text(\sprintf(self::REFUSED_FILE, strtr(Fence::name($part instanceof File ? $part->getFilename() ?? '' : ''), '[]', '()')))
+            : $part;
+
+        return new MessageBag(...array_map(static fn (MessageInterface $message): MessageInterface => match (true) {
+            $message instanceof UserMessage => new UserMessage(...array_map($told, $message->getContent())),
+            $message instanceof ToolCallMessage => Message::ofToolCall($message->getToolCall(), ...array_map($told, $message->getContent())),
+            default => $message,
+        }, $messages->getMessages()))->withId($messages->getId());
     }
 
     private static function withCarriedFiles(MessageInterface $message, Family $family): MessageInterface

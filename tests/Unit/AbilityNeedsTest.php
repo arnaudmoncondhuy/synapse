@@ -161,6 +161,15 @@ final class AbilityNeedsTest extends TestCase
         self::assertSame('Aucun modèle réglé ici ne peut traiter ce message : il en faudrait un qui lit les images.', LiveAnswer::sentence($failure));
     }
 
+    public function testAnEarlierPhotoNoModelCanReadDoesNotStopTheRestOfTheThread(): void
+    {
+        $gateway = $this->gateway(['standard' => ['model' => 'gpt-oss-120b']]);
+
+        $result = $gateway->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Regarde', new Image('GIF89a', 'image/gif')), Message::ofUser('Bonjour')));
+
+        self::assertSame('réponse de gpt-oss-120b', $result->getContent());
+    }
+
     public function testAForcedModelThatCannotDoWhatTheTaskNeedsIsRefusedNotReplaced(): void
     {
         $gateway = $this->gateway(['standard' => ['model' => 'gemini-3.5-flash-lite']], [

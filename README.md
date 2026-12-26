@@ -413,7 +413,8 @@ La discussion s'ouvre à `/assistant/`.
    besoin (`KnownModels::mayDo`). Un modèle forcé par
    `CallContext(model: …)` n'est jamais remplacé : s'il ne sait pas, l'appel lève `NoAbleModel`.
    Un besoin qui n'est pas un mot du catalogue empêche l'application de démarrer. C'est
-   facultatif : sans `NeedsAbilities`, une tâche n'a aucun besoin et rien ne change.
+   facultatif : sans `NeedsAbilities`, une tâche ne déclare aucun besoin. Ce que l'appel porte
+   (image, PDF, son, vidéo, outils) compte quand même.
 
    Une tâche qui appelle le modèle en plusieurs **étages** — trier vite puis réfléchir, répondre
    vite puis passer la main au modèle qui a les outils, monter de niveau avec le retard — les
@@ -880,16 +881,19 @@ La discussion s'ouvre à `/assistant/`.
 
    Le catalogue fait foi sur ce que sait faire un modèle, même quand la tâche n'a rien déclaré : une image,
    un PDF, un son, une vidéo ou des outils ne partent plus vers un modèle qu'il dit incapable de les
-   prendre. Le premier modèle des réglages qui sait répond à sa place ; sans aucun, l'appel lève
-   `NoAbleModel` avant de partir, et la discussion dit ce qui manque. Un modèle absent du catalogue est
-   cru capable, comme avant. Si un fournisseur refuse malgré tout une demande qui porte un fichier ou des
+   prendre. Le premier modèle des réglages qui sait répond à sa place, dans la zone de données de la
+   tâche ; son prix peut différer. Sans aucun, l'appel lève
+   `NoAbleModel` avant de partir, et la discussion dit ce qui manque. Un modèle se
+   reconnaît à son nom, quelle que soit la plateforme qui le sert ; absent du catalogue, il est cru capable,
+   comme avant. Si un fournisseur refuse malgré tout une demande qui porte un fichier ou des
    outils, le modèle de secours suivant est essayé, puis la demande repart une fois sans ses fichiers, ce
    que le modèle lit.
 
    Une image qui ne se nettoie pas de ses informations cachées n'arrête plus l'appel. Un GIF est refait en
-   PNG avant de partir (sa première vue seulement, avec l'extension GD) ; une image que le serveur ne sait
-   pas ouvrir, comme un HEIC, part telle quelle : si la position d'une photo ne doit pas sortir, la convertir
-   avant. `UncleanableImage` et `LiveAnswer::UNREADABLE_IMAGE` n'existent plus : retirer le code qui les
+   PNG avant de partir (sa première vue seulement). Sans l'extension GD, au-delà de quatre millions de points,
+   ou quand le serveur ne sait pas l'ouvrir (HEIC, JPEG abîmé), l'image part et se garde telle quelle, avec la
+   position qu'elle porte peut-être ; cela vaut aussi pour l'image que rend un outil. Si cette position ne doit
+   pas sortir, convertir la photo avant. `UncleanableImage` et `LiveAnswer::UNREADABLE_IMAGE` n'existent plus : retirer le code qui les
    nommait.
 
 4. Enregistrer les premiers réglages, puis vérifier :

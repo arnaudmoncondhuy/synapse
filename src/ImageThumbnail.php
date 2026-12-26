@@ -21,13 +21,13 @@ final class ImageThumbnail
     private const int MAX_PIXELS = 40_000_000;
 
     /**
-     * Si l'image annonce une taille, et qu'elle tient dans ce que la copie peut décoder.
+     * Si l'image annonce une taille, et qu'elle ne dépasse pas ce nombre de points.
      */
-    public static function decodable(string $bytes): bool
+    public static function decodable(string $bytes, int $maxPixels = self::MAX_PIXELS): bool
     {
         $size = @getimagesizefromstring($bytes);
 
-        return false !== $size && $size[0] > 0 && $size[1] > 0 && $size[0] * $size[1] <= self::MAX_PIXELS;
+        return false !== $size && $size[0] > 0 && $size[1] > 0 && $size[0] * $size[1] <= $maxPixels;
     }
 
     /**

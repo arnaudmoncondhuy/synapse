@@ -14,12 +14,16 @@ use Symfony\AI\Platform\Message\Content\Image;
  *
  * Un JPEG, un PNG ou un WebP se nettoie sans toucher à ses pixels. Une image d'un autre format que
  * le serveur sait ouvrir (un GIF, par l'extension GD) est refaite en PNG ; d'une image animée, il
- * reste la première vue. Une image que le serveur ne sait pas ouvrir (HEIC) part telle quelle.
+ * reste la première vue. Une image que le serveur ne sait pas ouvrir (HEIC, fichier abîmé)
+ * ou trop grande pour être refaite part telle quelle.
  *
  * @internal
  */
 final class SendableImage
 {
+    /** Le plus de points d'une image refaite : la conversion se rejoue à chaque appel, et ne doit prendre ni la mémoire ni le temps d'une réponse. */
+    private const int MAX_PIXELS = 4_000_000;
+
     public static function of(Image $image): Image
     {
         $bytes = $image->asBinary();
@@ -36,7 +40,7 @@ final class SendableImage
 
     private static function png(string $bytes): ?string
     {
-        if (!\function_exists('imagecreatefromstring') || !\function_exists('imagepng') || !ImageThumbnail::decodable($bytes)) {
+        if (!\function_exists('imagecreatefromstring') || !\function_exists('imagepng') || !ImageThumbnail::decodable($bytes, self::MAX_PIXELS)) {
             return null;
         }
 
