@@ -4,28 +4,33 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Gateway\CallSlots;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\HourlyCalls;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryModelRests;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\BusyClock;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
-use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Bridge\Generic\Factory;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ServiceLocator;
@@ -45,6 +50,13 @@ final class QuotaRetryTest extends TestCase
     private InMemoryCallLog $log;
 
     private InMemoryModelRests $rests;
+
+    /** @var (\Closure(): void)|null ce qui arrive pendant une pause */
+    private ?\Closure $meanwhile = null;
+
+    private int $tokens = 0;
+
+    private ?CallSlots $slots = null;
 
     /** @var list<string> chaque appel parti : « modèle à tant de secondes » */
     private array $asked = [];
@@ -150,15 +162,31 @@ final class QuotaRetryTest extends TestCase
         self::assertSame(['first à 0 s', 'first à 1.5 s', 'first à 4.5 s', 'second à 4.5 s'], $this->asked, 'la borne vaut pour tous les modèles ensemble');
     }
 
-    #[TestWith([new CallContext(background: true)])]
-    #[TestWith([new CallContext(away: true)])]
-    public function testWorkThatNobodyWatchesWaitsUpToAMinute(CallContext $context): void
+    public function testWorkThatNobodyWatchesWaitsUpToAMinute(): void
     {
         $gateway = $this->gateway(['times' => 1], ['first' => [self::quota(['retry-after: 30'])]]);
 
-        $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), context: $context);
+        $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), context: new CallContext(background: true));
 
         self::assertSame(['first à 0 s', 'first à 30 s'], $this->asked);
+    }
+
+    public function testAnAnswerMadeByAWorkerIsStillAwaitedByThePerson(): void
+    {
+        $gateway = $this->gateway(['times' => 1], ['first' => [self::quota(['retry-after: 30'])]]);
+
+        $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), context: new CallContext(away: true));
+
+        self::assertSame(['first à 0 s', 'second à 0 s'], $this->asked);
+    }
+
+    public function testAPauseTooLongForAPersonWhoWaitsIsMentioned(): void
+    {
+        $told = static fn (array $retry): string => implode("\n", SettingsFaults::warnings(self::document($retry), new \DateTimeImmutable(self::START)));
+
+        self::assertStringContainsString('L\'usage « chat » attend 10 s avant un nouvel essai quand le quota est atteint, mais 5 s au plus quand une personne attend la réponse', $told(['times' => 1, 'seconds' => 10]));
+        self::assertSame('', $told(['times' => 1, 'seconds' => 10, 'longest' => 20]));
+        self::assertSame('', $told(['times' => 1]));
     }
 
     public function testThePurposeMaySayHowLongItWaitsAtMost(): void
@@ -191,6 +219,83 @@ final class QuotaRetryTest extends TestCase
         $settings = Settings::fromDocument(self::document(['times' => 2]));
         self::assertSame([2, 2], [new HourlyCalls($this->log)->of('12', $settings, $this->clock->now()), new HourlyCalls($this->log)->most($settings, $this->clock->now())], 'l\'écran des limites compte comme la limite');
         self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), context: $context)));
+    }
+
+    public function testDemandsThatWaitForAQuotaNeverSpendPastACeiling(): void
+    {
+        $this->tokens = 1_000_000;
+        $gateway = $this->gateway(['times' => 1], ['first' => array_map(static fn (): MockResponse => self::quota(), range(1, 30))], ceilings: ['daily' => 1.0]);
+
+        $ends = $this->overlapping($gateway, 30);
+
+        self::assertCount(30, $ends);
+        self::assertCount(1, array_filter($ends, is_null(...)), 'une seule est servie, le plafond atteint arrête les autres à leur réveil');
+        self::assertSame(1_000_000, array_sum(array_map(static fn (CallRecord $record): int => $record->costMicros, $this->log->records())));
+    }
+
+    public function testDemandsThatWaitForAQuotaNeverPassTheCallsPerHourOfThePerson(): void
+    {
+        $gateway = $this->gateway(['times' => 1], ['first' => array_map(static fn (): MockResponse => self::quota(), range(1, 30))], ceilings: ['person_hourly' => 2]);
+
+        self::assertCount(2, array_filter($this->overlapping($gateway, 30), is_null(...)));
+    }
+
+    public function testTheEstimateOfACallIsCheckedAgainAfterItsWait(): void
+    {
+        $this->tokens = 1_000_000;
+        $gateway = $this->gateway(['times' => 1], ['first' => [self::quota()]], ceilings: ['daily' => 2.0]);
+        $this->meanwhile = function () use ($gateway): void {
+            $this->meanwhile = null;
+            $gateway->ask(TestPurpose::Sorting, self::said('Trie'));
+        };
+
+        self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), [Gateway::ESTIMATE => 1.5])));
+        self::assertCount(2, $this->asked);
+        self::assertSame(1, $this->rests->all()['first']->failures ?? null, 'le quota atteint reste compté au modèle');
+    }
+
+    public function testADemandThatFailsOnAQuotaCountsOnceForThePerson(): void
+    {
+        $gateway = $this->gateway(['times' => 1], ['first' => array_map(static fn (): MockResponse => self::quota(), range(1, 100)), 'second' => []], 'sorting', ceilings: ['person_hourly' => 2]);
+        $ends = [];
+
+        foreach (range(1, 50) as $demand) {
+            $ends[] = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, self::said('Trie'), context: new CallContext(account: '12')));
+        }
+
+        self::assertCount(2, array_filter($ends, static fn (?\Throwable $end): bool => $end instanceof ModelUnavailable));
+        self::assertCount(48, array_filter($ends, static fn (?\Throwable $end): bool => $end instanceof CeilingReached));
+        self::assertCount(4, $this->asked);
+        self::assertSame(['rate_limited_retried', 'rate_limited'], array_map(static fn (CallRecord $record): ?string => $record->error, \array_slice($this->log->records(), 0, 2)));
+        self::assertSame('Le quota du fournisseur était atteint : le même modèle a été redemandé après une pause', AdminScreen::reason('rate_limited_retried')['reason']);
+    }
+
+    public function testADemandThatWaitsKeepsItsPlaceAmongThoseOfThePerson(): void
+    {
+        $this->slots = new CallSlots(new ArrayAdapter());
+        $gateway = $this->gateway(['times' => 1], ['first' => array_map(static fn (): MockResponse => self::quota(), range(1, 30))], ceilings: ['daily' => 1000.0]);
+
+        $ends = $this->overlapping($gateway, 30);
+
+        self::assertCount(CallSlots::PER_PERSON, array_filter($ends, is_null(...)));
+        self::assertCount(30 - CallSlots::PER_PERSON, array_filter($ends, static fn (?\Throwable $end): bool => $end instanceof CeilingReached));
+
+        foreach (range(0, CallSlots::PER_PERSON) as $demand) {
+            self::assertNotInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), context: new CallContext(account: '12'))), 'chaque place est rendue');
+        }
+    }
+
+    public function testTheLongestWaitEndsWellBeforeAnAnswerIsTakenForGone(): void
+    {
+        $longest = new \ReflectionClassConstant(QuotaRetry::class, 'LONGEST')->getValue();
+        $trial = new \ReflectionClassConstant(Gateway::class, 'TRIAL_HOLD')->getValue();
+        self::assertIsString($trial);
+        self::assertLessThanOrEqual(Chat::GONE_AFTER / 2, $longest, 'sinon la personne refait une réponse qui se réveille ensuite');
+        self::assertLessThanOrEqual(new \DateTimeImmutable('@0')->add(new \DateInterval($trial))->getTimestamp(), $longest, 'sinon un autre appel réessaie aussi le modèle mis de côté');
+        self::assertEquals(QuotaRetry::LONGEST, self::document(['times' => 1, 'longest' => QuotaRetry::LONGEST])['purposes']['chat']['quota_retry']['longest']);
+
+        $this->expectException(InvalidConfigurationException::class);
+        self::document(['times' => 1, 'longest' => QuotaRetry::LONGEST + 1]);
     }
 
     public function testWithoutTheSettingAFailedCallStillCountsForThePerson(): void
@@ -282,11 +387,39 @@ final class QuotaRetryTest extends TestCase
                 return new MockResponse('data: {"choices":[{"index":0,"delta":{"content":"réponse de '.$model.'"},"finish_reason":"stop"}]}'."\n\ndata: [DONE]\n\n", ['response_headers' => ['content-type' => 'text/event-stream']]);
             }
 
-            return new MockResponse(json_encode(['choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => 'réponse de '.$model], 'finish_reason' => 'stop']]], \JSON_THROW_ON_ERROR), ['response_headers' => ['content-type' => 'application/json']]);
+            return new MockResponse(json_encode(['usage' => ['prompt_tokens' => $this->tokens, 'completion_tokens' => 0, 'total_tokens' => $this->tokens], 'choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => 'réponse de '.$model], 'finish_reason' => 'stop']]], \JSON_THROW_ON_ERROR), ['response_headers' => ['content-type' => 'application/json']]);
         });
         $platform = Factory::createPlatform('https://ia.test', 'cle', $client);
 
-        return new Gateway($store, new ServiceLocator(['ovh' => static fn () => $platform]), new Ceilings($this->log, $this->clock), $this->log, $this->clock, rests: $this->rests);
+        return new Gateway($store, new ServiceLocator(['ovh' => static fn () => $platform]), new Ceilings($this->log, $this->clock), $this->log, new BusyClock($this->clock, fn (): mixed => null === $this->meanwhile ? null : ($this->meanwhile)()), rests: $this->rests, slots: $this->slots);
+    }
+
+    /**
+     * Lance ces demandes de la même personne l'une pendant la pause de l'autre, et rend ce que chacune devient.
+     *
+     * @return list<?\Throwable>
+     */
+    private function overlapping(Gateway $gateway, int $asked): array
+    {
+        $started = 0;
+        $ends = [];
+        $ask = static function () use (&$started, &$ends, $gateway): void {
+            ++$started;
+            $ends[] = self::failureOf(static fn () => $gateway->ask(TestPurpose::Chat, self::said('Bonjour'), context: new CallContext(account: '12')));
+        };
+        $this->meanwhile = static function () use (&$started, $asked, $ask): void {
+            while ($started < $asked) {
+                $ask();
+            }
+        };
+
+        while ($started < $asked) {
+            $ask();
+        }
+
+        $this->meanwhile = null;
+
+        return $ends;
     }
 
     private static function failureOf(\Closure $call): ?\Throwable

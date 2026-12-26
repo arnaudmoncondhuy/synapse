@@ -27,8 +27,10 @@
 
 {% if faults is not empty %}
     <div class="app-alert" data-tone="danger" role="alert">
-        <p><strong>Les déclarations des tâches ont des fautes :</strong></p>
-        <ul>{% for fault in faults %}<li>{{ fault }}</li>{% endfor %}</ul>
+        <div>
+            <p><strong>Les déclarations des tâches ont des fautes :</strong></p>
+            <ul>{% for fault in faults %}<li>{{ fault }}</li>{% endfor %}</ul>
+        </div>
     </div>
 {% endif %}
 

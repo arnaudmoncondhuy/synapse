@@ -36,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\PrivateNames;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\ResearchFinding;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Safeguards;
@@ -102,8 +103,9 @@ use Symfony\Component\Uid\Uuid;
  * forcé par le contexte n'est jamais remplacé.
  *
  * Un usage peut demander qu'un quota atteint fasse d'abord attendre, puis redemander le même modèle
- * ({@see \ArnaudMoncondhuy\Synapse\QuotaRetry}) : chaque essai s'écrit au journal, et le modèle n'est
- * compté en échec qu'après le dernier.
+ * ({@see QuotaRetry}) : chaque essai s'écrit au journal, et le modèle n'est compté en échec qu'une
+ * fois. La demande garde sa place parmi celles de la personne pendant la pause, et repasse les
+ * plafonds avant chaque nouvel essai.
  *
  * Un modèle qui échoue de suite par la faute de son fournisseur est mis de côté, d'après les
  * réglages : il est sauté au profit de ses secours pendant une pause qui s'allonge à chaque nouvel
@@ -174,6 +176,9 @@ final readonly class Gateway implements ModelProbe
     /** Combien de temps l'appel qui réessaie un modèle mis de côté le garde pour lui seul. */
     private const string TRIAL_HOLD = 'PT2M';
 
+    /** Le temps, en secondes, entre deux regards sur une demande d'arrêt pendant une pause. */
+    private const float STOP_LOOK = 1.0;
+
     /** Les outils du fournisseur qui cherchent sur internet, sous leur nom chez Gemini et chez Claude. */
     private const array SEARCH_TOOLS = ['google_search', 'web_search'];
 
@@ -195,6 +200,7 @@ final readonly class Gateway implements ModelProbe
         private ?Origins $origins = null,
         private ?Brief $brief = null,
         private ?CallSlots $slots = null,
+        private ?StopRequests $stops = null,
     ) {
     }
 
@@ -516,7 +522,7 @@ final readonly class Gateway implements ModelProbe
             throw NoSettings::noRouteLeft((null === $context->stage ? null : $settings->startingPresetOf($purpose, $context->stage)) ?? (null === $context->pace ? null : $settings->pace($context->pace)?->role) ?? $purpose->role(), $purpose, $settings->zoneFor($purpose));
         }
 
-        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context, $this->neededFor($purpose, $routes, $settings, $context, $carried)), $context, $settings, $call, $read, $carried);
+        return $this->across($purpose, $this->ableRoutes($purpose, $routes, $settings, $context, $this->neededFor($purpose, $routes, $settings, $context, $carried)), $context, $settings, $call, $read, $carried, $estimate);
     }
 
     /**
@@ -575,7 +581,7 @@ final readonly class Gateway implements ModelProbe
      *
      * @throws ModelUnavailable
      */
-    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, Carried $carried = new Carried()): mixed
+    private function across(Purpose $purpose, array $routes, CallContext $context, Settings $settings, \Closure $call, ?BriefReading $read = null, Carried $carried = new Carried(), float|Money|null $estimate = null): mixed
     {
         $attempts = [];
         $routes = $this->awake($purpose, $routes);
@@ -584,8 +590,8 @@ final readonly class Gateway implements ModelProbe
         $retried = false;
         $bareFrom = null;
         $quota = $context->quick ? null : $settings->quotaRetryFor($purpose);
-        $quotaTries = [];
-        $waited = 0.0;
+        $waits = null === $quota ? null : new QuotaWaits($quota, !$context->background);
+        $waiting = null;
 
         for ($index = 0; $index < \count($routes); ++$index) {
             $route = $routes[$index];
@@ -594,7 +600,13 @@ final readonly class Gateway implements ModelProbe
                 continue;
             }
 
-            $open = $this->callOn($purpose, $route, $settings, $context, $read, null !== $bareFrom && $index >= $bareFrom);
+            $waits?->on($index);
+            $open = $this->callOn($purpose, $route, $settings, $context, $read, null !== $bareFrom && $index >= $bareFrom, $waits);
+
+            if (null !== $waiting) {
+                $this->slots?->pass($waiting, $open);
+                $waiting = null;
+            }
 
             try {
                 $result = $this->inSlot($open, $settings, $call);
@@ -644,12 +656,7 @@ final readonly class Gateway implements ModelProbe
                     throw $failure;
                 }
 
-                $pause = ProviderFailure::RateLimited !== $reason ? null : $quota?->nextPause(
-                    $quotaTries[$index] ?? 0,
-                    $waited,
-                    $open->draft->askedWait ?? AskedWait::of($failure, null, $this->clock->now()),
-                    !$context->background && !$context->away,
-                );
+                $pause = $waits?->next;
 
                 if (null !== $pause) {
                     $this->logger->info('Le quota du modèle {model} est atteint pour l\'usage {purpose} : il est redemandé dans {seconds} s.', [
@@ -657,9 +664,19 @@ final readonly class Gateway implements ModelProbe
                         'purpose' => $purpose->value,
                         'seconds' => $pause,
                     ]);
-                    $this->pause($pause);
-                    $quotaTries[$index] = ($quotaTries[$index] ?? 0) + 1;
-                    $waited += $pause;
+
+                    try {
+                        $this->waitBefore($pause, $open, $settings);
+                        // D'autres appels ont pu dépenser pendant la pause.
+                        $this->guard($purpose, $route, $settings, $context, $estimate, $read);
+                    } catch (\Throwable $given) {
+                        $this->slots?->release($open);
+                        $this->failedOn($route, $reason, $settings);
+
+                        throw $given;
+                    }
+
+                    $waiting = $open;
                     --$index;
 
                     continue;
@@ -689,6 +706,31 @@ final readonly class Gateway implements ModelProbe
         }
 
         throw new \LogicException('Aucun modèle n\'a été essayé.');
+    }
+
+    /**
+     * Attend avant de redemander le même modèle, tant que la personne n'arrête pas sa réponse.
+     *
+     * @throws StopAsked
+     */
+    private function waitBefore(float $seconds, OpenCall $open, Settings $settings): void
+    {
+        $conversation = $open->context->conversation;
+        $watched = true === $this->stops?->watches($conversation);
+
+        while (true !== $this->stops?->asked($conversation)) {
+            if ($seconds <= 0.0) {
+                return;
+            }
+
+            $slice = $watched ? min(self::STOP_LOOK, $seconds) : $seconds;
+            $this->pause($slice);
+            $seconds -= $slice;
+        }
+
+        $this->close($this->callOn($open->purpose, $open->route, $settings, $open->context, $open->brief), Outcome::Interrupted, null, null);
+
+        throw new StopAsked();
     }
 
     private function pause(float $seconds): void
@@ -728,7 +770,9 @@ final readonly class Gateway implements ModelProbe
         try {
             return $call($open);
         } catch (\Throwable $failure) {
-            $this->slots?->release($open);
+            if (null === $open->waits?->next) {
+                $this->slots?->release($open);
+            }
 
             throw $failure;
         }
@@ -1030,7 +1074,7 @@ final readonly class Gateway implements ModelProbe
         return null;
     }
 
-    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, ?BriefReading $read = null, bool $bare = false): OpenCall
+    private function callOn(Purpose $purpose, ModelRoute $route, Settings $settings, CallContext $context, ?BriefReading $read = null, bool $bare = false, ?QuotaWaits $waits = null): OpenCall
     {
         $role = match (true) {
             $context->quick => $settings->quickFor($purpose, $context->pace),
@@ -1038,7 +1082,7 @@ final readonly class Gateway implements ModelProbe
             default => null === $context->pace ? null : $settings->pace($context->pace)?->role,
         };
 
-        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current(), brief: $read, bare: $bare);
+        return new OpenCall($purpose, $route, $settings->exchange, $context, $this->clock->now(), hrtime(true), role: $role, searches: $settings->searchesFor($purpose), origin: $this->origins?->current(), brief: $read, bare: $bare, waits: $waits);
     }
 
     /**
@@ -1569,7 +1613,14 @@ final readonly class Gateway implements ModelProbe
      */
     private function close(OpenCall $call, Outcome $outcome, ?TokenUsageInterface $reported, ?\Throwable $error, ?array $raw = null, ?Money $charged = null): array
     {
-        $this->slots?->release($call);
+        $again = Outcome::Failed === $outcome && null !== $error && null !== $call->waits
+            && ProviderFailure::RateLimited === FailureReading::of($error)
+            && $call->waits->reached($call->draft->askedWait ?? AskedWait::of($error, null, $this->clock->now()));
+
+        // La place reste prise pendant la pause qui précède un nouvel essai.
+        if (!$again) {
+            $this->slots?->release($call);
+        }
 
         $route = $call->route;
         $usage = null === $reported || !$outcome->isBilled()
@@ -1595,7 +1646,7 @@ final readonly class Gateway implements ModelProbe
         $id = Uuid::v7()->toRfc4122();
 
         try {
-            $this->log->record($this->recordOf($id, $call, $outcome, $usage, $cost, $reference, $error));
+            $this->log->record($this->recordOf($id, $call, $outcome, $usage, $cost, $reference, $again ? QuotaRetry::RETRIED : self::errorOf($error)));
         } catch (\Throwable $failure) {
             $this->logger->critical('Un appel au modèle {model} n\'a pas pu s\'écrire au journal : sa dépense manquera aux plafonds.', [
                 'model' => $route->model,
@@ -1611,7 +1662,12 @@ final readonly class Gateway implements ModelProbe
         return [$cost, $reference];
     }
 
-    private function recordOf(string $id, OpenCall $call, Outcome $outcome, Usage $usage, Money $cost, Money $reference, ?\Throwable $error): CallRecord
+    private static function errorOf(?\Throwable $error): ?string
+    {
+        return null === $error ? null : FailureReading::of($error)->value ?? new \ReflectionClass($error)->getShortName();
+    }
+
+    private function recordOf(string $id, OpenCall $call, Outcome $outcome, Usage $usage, Money $cost, Money $reference, ?string $error): CallRecord
     {
         $route = $call->route;
 
@@ -1634,7 +1690,7 @@ final readonly class Gateway implements ModelProbe
             currency: $cost->currency,
             referenceCostMicros: $reference->micros,
             referenceCurrency: $reference->currency,
-            error: null === $error ? null : FailureReading::of($error)->value ?? new \ReflectionClass($error)->getShortName(),
+            error: $error,
             account: $call->context->account,
             subject: $call->context->subject,
             run: $call->context->run,

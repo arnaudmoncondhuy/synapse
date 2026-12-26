@@ -128,6 +128,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
+use ArnaudMoncondhuy\Synapse\Gateway\StopRequests;
 use ArnaudMoncondhuy\Synapse\Gateway\StreamedSearches;
 use ArnaudMoncondhuy\Synapse\Gateway\Tracer;
 use ArnaudMoncondhuy\Synapse\Memory\FactChunks;
@@ -908,7 +909,9 @@ final class SynapseBundle extends AbstractBundle
             ->arg('$origins', service(Origins::class))
             ->arg('$brief', service(Brief::class))
             ->arg('$slots', service(CallSlots::class))
+            ->arg('$stops', service(StopRequests::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
+        $services->set(StopRequests::class);
         $services->set(CallSlots::class)->args([service('cache.app')->nullOnInvalid()]);
 
         // Ce qui a lancé chaque appel : la commande, le message ({@see OriginMiddleware}) ou la page.
@@ -1714,7 +1717,8 @@ final class SynapseBundle extends AbstractBundle
                 service('event_dispatcher')->nullOnInvalid(),
                 $config['chat']['while_answering'],
             ])
-            ->arg('$brief', service(Brief::class));
+            ->arg('$brief', service(Brief::class))
+            ->arg('$stops', service(StopRequests::class));
 
         $services->set(ChatFiles::class)
             ->args([service(FileReading::class)->nullOnInvalid(), $config['chat']['files']['max_bytes'], $config['chat']['files']['types']]);

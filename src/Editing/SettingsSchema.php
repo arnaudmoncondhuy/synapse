@@ -240,7 +240,7 @@ final class SettingsSchema
                             ->children()
                                 ->integerNode('times')->info('Combien de nouveaux essais d\'un même modèle, au plus.')->isRequired()->min(1)->max(5)->end()
                                 ->floatNode('seconds')->info('La pause avant le premier nouvel essai, en secondes ; elle double à chaque essai, et s\'allonge si le fournisseur demande d\'attendre davantage.')->min(0.1)->max(60)->defaultValue(QuotaRetry::FIRST_PAUSE)->end()
-                                ->floatNode('longest')->info('Combien de secondes l\'appel attend au plus, tous essais et tous modèles ensemble ; une pause qui dépasserait n\'est pas commencée. Nul : 5 quand une personne attend la réponse, 60 pour un travail de fond.')->min(0.1)->max(600)->defaultNull()->end()
+                                ->floatNode('longest')->info('Combien de secondes l\'appel attend au plus, tous essais et tous modèles ensemble ; une pause qui dépasserait n\'est pas commencée. Nul : 5 quand une personne attend la réponse, 60 pour un travail de fond.')->min(0.1)->max(QuotaRetry::LONGEST)->defaultNull()->end()
                             ->end()
                         ->end()
                         ->arrayNode('stages')

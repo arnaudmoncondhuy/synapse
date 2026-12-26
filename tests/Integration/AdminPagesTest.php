@@ -58,6 +58,7 @@ use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\Uid\Uuid;
 
 final class AdminPagesTest extends TestCase
@@ -762,7 +763,7 @@ final class AdminPagesTest extends TestCase
     public function testAModelWithAnAnnouncedRetirementColoursItsRowAndMoreSoWhenActive(): void
     {
         $this->boot();
-        $row = fn (): \Symfony\Component\DomCrawler\Crawler => (function (): \Symfony\Component\DomCrawler\Crawler {
+        $row = fn (): Crawler => (function (): Crawler {
             $this->browser->request('GET', '/ia/reglages/catalogue');
 
             return $this->browser->getCrawler()->filter('tbody tr:contains("claude-opus-4-5")');
@@ -1435,6 +1436,19 @@ final class AdminPagesTest extends TestCase
 
     public function testNoAlertOfTheAdminPagesPutsItsSentencesSideBySide(): void
     {
+        $alerts = 0;
+
+        foreach (glob(\dirname(__DIR__, 2).'/templates/admin/*.html.twig') ?: [] as $template) {
+            $markup = (string) preg_replace(['/\{#.*?#\}/s', '/\{%.*?%\}/s', '/\{\{.*?\}\}/s'], ['', '', 'mot'], (string) file_get_contents($template));
+
+            foreach (new Crawler($markup)->filter('.app-alert') as $alert) {
+                ++$alerts;
+                $parts = array_filter(iterator_to_array($alert->childNodes), static fn (\DOMNode $node): bool => '' !== trim((string) $node->textContent));
+                self::assertCount(1, $parts, basename($template).' : un encadré range ses enfants côte à côte, il n\'en a qu\'un');
+            }
+        }
+
+        self::assertGreaterThan(10, $alerts);
         $this->boot();
 
         foreach (['chat', 'sorting'] as $purpose) {

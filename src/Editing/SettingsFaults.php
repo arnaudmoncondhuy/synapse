@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\PresetPurpose;
 use ArnaudMoncondhuy\Synapse\Purpose;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Stage;
 
@@ -256,7 +257,8 @@ final class SettingsFaults
 
     /**
      * Ce qui mérite d'être su sans empêcher les réglages de servir : un modèle bientôt retiré, ou
-     * déjà retiré alors que ses replis tiennent encore le rôle.
+     * déjà retiré alors que ses replis tiennent encore le rôle ; un quota atteint qui ne se
+     * redemande jamais tant qu'une personne attend.
      *
      * @param array<string, mixed> $document
      *
@@ -268,7 +270,7 @@ final class SettingsFaults
         $roles = $document['roles'];
         /** @var array<string, array{retires?: ?string}> $models */
         $models = $document['models'];
-        /** @var array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{model: ?string, fallbacks: list<string>}>}> $own */
+        /** @var array<string, array{model: ?string, fallbacks: list<string>, quota_retry?: ?array{times: int, seconds: float, longest: ?float}, stages?: array<string, array{model: ?string, fallbacks: list<string>}>}> $own */
         $own = $document['purposes'] ?? [];
         $chains = [...array_values(array_map(self::chain(...), $roles)), ...array_values(array_map(self::chain(...), array_filter($own, static fn (array $purpose): bool => null !== $purpose['model'])))];
 
@@ -294,6 +296,14 @@ final class SettingsFaults
                 $warnings[] = \sprintf('Le modèle « %s » est retiré depuis le %s : ses replis le remplacent. Le retirer des réglages.', $name, $retires->format('Y-m-d'));
             } elseif ($notice >= $retires) {
                 $warnings[] = \sprintf('Le modèle « %s » sera retiré le %s : prévoir son remplaçant.', $name, $retires->format('Y-m-d'));
+            }
+        }
+
+        foreach ($own as $value => $purpose) {
+            $retry = $purpose['quota_retry'] ?? null;
+
+            if (null !== $retry && null === $retry['longest'] && $retry['seconds'] > QuotaRetry::WATCHED) {
+                $warnings[] = \sprintf('L\'usage « %s » attend %s s avant un nouvel essai quand le quota est atteint, mais %s s au plus quand une personne attend la réponse : il ne réessaie alors jamais, seulement pour un travail de fond. Écrire longest, ou une pause plus courte.', $value, $retry['seconds'], QuotaRetry::WATCHED);
             }
         }
 

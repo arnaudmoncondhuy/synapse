@@ -480,6 +480,7 @@ final readonly class AdminScreen
             Outcome::Interrupted->value => 'la réponse s\'est arrêtée en route',
             Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
             Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
+            QuotaRetry::RETRIED => 'le quota du fournisseur était atteint : le même modèle a été redemandé après une pause',
             'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce préréglage, dans l\'onglet « Modèles »',
             'NotNormalizableValueException' => 'la réponse du fournisseur n\'avait pas la forme attendue et n\'a pas pu être lue',
             default => 'une erreur imprévue',

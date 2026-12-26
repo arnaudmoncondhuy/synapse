@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\AnswerQueue;
 use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
+use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
@@ -34,13 +35,16 @@ use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\StopRequests;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\BusyClock;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
@@ -50,6 +54,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -93,6 +98,9 @@ final class ChatTest extends TestCase
     private array $script = [];
 
     private MockClock $clock;
+
+    /** @var (\Closure(): void)|null ce qui arrive pendant une pause de la porte */
+    private ?\Closure $meanwhile = null;
 
     /** @var (\Closure(string): void)|null ce qui se passe juste avant chaque mot d'une réponse en flux */
     private ?\Closure $beforeWord = null;
@@ -469,6 +477,32 @@ final class ChatTest extends TestCase
         self::assertSame(Ending::Stopped, $live->getReturn()->ending);
         self::assertSame([], $this->lookUp->asked, 'aucun outil ne part après la demande d\'arrêt');
         self::assertSame('_'.Chat::STOPPED.'_', $live->getReturn()->text());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAStopAskedWhileTheAnswerWaitsForAQuotaStopsItBeforeAnyOtherCall(bool $worker): void
+    {
+        $queue = $worker ? new InMemoryAnswerQueue() : null;
+        $chat = $this->chat([new RateLimitExceededException(), new TextResult('Voici Paul.')], queue: $queue, settings: ['purposes' => ['chat' => ['quota_retry' => ['times' => 1]]], 'ceilings' => ['person_hourly' => 5]]);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $this->meanwhile = function () use ($chat, $thread): void {
+            $this->meanwhile = null;
+            self::assertTrue($chat->stop($thread), 'la réponse qui attend se dit en cours');
+        };
+
+        if (null === $queue) {
+            self::assertSame(Ending::Stopped, self::drain($chat->say($thread, 'Montre-moi Paul'))->ending);
+        } else {
+            $chat->sayLater($thread, 'Montre-moi Paul');
+            $chat->answerQueued($queue->take() ?? throw new \LogicException());
+        }
+
+        $messages = $chat->messages($thread);
+        self::assertSame('_'.Chat::STOPPED.'_', MessageCodec::readable($messages[1]->role, $messages[1]->content));
+        self::assertCount(1, $this->client->getCalls(), 'aucun appel ne repart');
+        self::assertNull($this->conversations->find($thread->id)?->doing);
+        self::assertSame([Outcome::Failed, Outcome::Interrupted], array_map(static fn (CallRecord $record): Outcome => $record->outcome, $this->log->records()), 'la demande arrêtée compte une fois pour la personne');
     }
 
     public function testAThreadWhoseAnswerHasNotMovedForTenMinutesIsNoLongerAnswering(): void
@@ -1483,8 +1517,9 @@ final class ChatTest extends TestCase
 
     /**
      * @param list<ResultInterface|\Throwable> $script
+     * @param array<string, mixed>             $settings ce que les réglages ont en plus
      */
-    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null, bool $whileAnswering = false, ?Conversations $conversations = null): Chat
+    private function chat(array $script, bool $summarize = false, ?AnswerQueue $queue = null, ?ChatPreparation $preparation = null, ?EventDispatcherInterface $events = null, bool $whileAnswering = false, ?Conversations $conversations = null, array $settings = []): Chat
     {
         $this->script = $script;
         $this->client = new MockModelClient(function ($model, $payload, array $options): ResultInterface {
@@ -1499,18 +1534,18 @@ final class ChatTest extends TestCase
         $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
 
         $store = new InMemorySettingsStore();
-        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize($settings + [
             'zones' => ['default' => 'any'],
             'roles' => ['light' => ['model' => 'm'], 'standard' => ['model' => 'm'], 'strong' => ['model' => 'm']],
             'models' => ['m' => ['platform' => 'mock', 'family' => 'gemini', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
         ])));
 
         $clock = $this->clock = new MockClock('2026-12-17 10:00:00');
-        $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
+        $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, new BusyClock($clock, fn (): mixed => null === $this->meanwhile ? null : ($this->meanwhile)()), stops: $stops = new StopRequests());
         $scope = new RunScope();
         $assistant = new Assistant($gateway, new Toolbox([$this->lookUp, $this->deleteNote, new ReadAttachmentTool($this->conversations, $scope)]), new PermissionToolAccess(), $store, $this->log, $scope);
 
-        return new Chat($assistant, $conversations ?? $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events, whileAnswering: $whileAnswering);
+        return new Chat($assistant, $conversations ?? $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events, whileAnswering: $whileAnswering, stops: $stops);
     }
 
     private function streamed(ResultInterface $result): StreamResult

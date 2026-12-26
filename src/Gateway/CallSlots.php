@@ -40,7 +40,7 @@ final class CallSlots
     {
         $account = $call->context->account;
 
-        if (null === $this->cache || null === $account) {
+        if (null === $this->cache || null === $account || isset($this->held[$call])) {
             return true;
         }
 
@@ -87,6 +87,17 @@ final class CallSlots
         }
 
         return false;
+    }
+
+    /**
+     * La place d'un appel passe au suivant de la même demande, sans se libérer entre les deux.
+     */
+    public function pass(OpenCall $from, OpenCall $to): void
+    {
+        if (isset($this->held[$from])) {
+            $this->held[$to] = $this->held[$from];
+            unset($this->held[$from]);
+        }
     }
 
     /**

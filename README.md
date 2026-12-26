@@ -964,6 +964,8 @@ La discussion s'ouvre à `/assistant/`.
    (`ai.tool_factory`) : un champ dont les choix viennent d'un service
    (`#[Schema(provider: …)]`) marche sans rien brancher. Celle qui redéfinissait `synapse.toolbox` et
    `synapse.toolbox.local` pour cela peut retirer ces deux définitions ; les garder ne casse rien.
+   La fabrique garde ces choix tant que le processus vit : le service rend les mêmes à toutes les
+   personnes, jamais ceux d'une seule, sinon l'une verrait ceux d'une autre.
    Sans `symfony/ai-bundle`, rien ne change.
 
    Un modèle de secours peut venir d'une autre famille même quand la réflexion est réglée : chaque
@@ -975,7 +977,8 @@ La discussion s'ouvre à `/assistant/`.
    Un usage peut attendre et redemander le même modèle quand le quota du fournisseur est atteint :
    `purposes.<usage>.quota_retry` (voir « Les préréglages »). Éteint au départ : sans lui, rien ne
    change. Une application qui bouclait elle-même sur ce refus peut retirer sa boucle et écrire ce
-   réglage. L'enregistrement de l'onglet « Modèles » garde aussi les réglages d'une tâche qui ne
+   réglage. Avec lui, l'erreur d'un essai qu'un autre a suivi s'écrit `rate_limited_retried` au
+   journal (`QuotaRetry::RETRIED`) ; `rate_limited` reste celle du dernier. L'enregistrement de l'onglet « Modèles » garde aussi les réglages d'une tâche qui ne
    portait que `searches`, `quick` ou `quick_tools`, qu'il effaçait.
 
    Les encadrés des pages de suivi se lisent de haut en bas, le titre au-dessus de la liste.
@@ -1238,19 +1241,29 @@ purposes:
         quota_retry:
             times: 2        # nouveaux essais d'un même modèle, de 1 à 5
             seconds: 1.5    # la première pause ; elle double à chaque essai (1,5 par défaut)
-            longest: 30     # l'attente de l'appel, au plus, tous modèles ensemble
+            longest: 30     # l'attente de l'appel, au plus, tous modèles ensemble (120 au plus)
 ```
 
 Une attente demandée par le fournisseur (l'en-tête `retry-after`, le `retryDelay` de Google) allonge
-la pause. Sans `longest`, un appel attend au plus 5 secondes, et 60 quand personne ne regarde
-(`CallContext::$background` ou `$away`) ; une commande qui ne pose aucun des deux écrit `longest`. Une
-pause qui dépasserait cette borne n'est pas commencée : le secours sert aussitôt, ou l'appel lève
+la pause. Sans `longest`, un appel attend au plus 5 secondes, et 60 pour un travail de fond, que
+personne n'attend (`CallContext::$background`) ; une réponse confiée à un worker (`$away`) a quelqu'un
+devant l'écran, et une commande qui ne pose pas `$background` écrit `longest`. Une pause qui
+dépasserait cette borne n'est pas commencée : le secours sert aussitôt, ou l'appel lève
 `ModelUnavailable`. La borne vaut pour un appel au modèle ; une réponse qui en fait plusieurs peut
 attendre à chacun. Dans une page, au-delà d'une dizaine de secondes, un serveur intermédiaire peut
 couper la connexion. Seul un quota atteint se redemande ainsi, jamais une panne ni un accès refusé, et
-le passage rapide n'attend jamais. Chaque essai s'écrit au journal, sans coût ; le modèle ne compte
-qu'un échec, après le dernier, pour la mise de côté, et ces essais n'entament pas la limite d'appels
-par heure de la personne. L'onglet « Modèles » montre le réglage dans « Les tâches ».
+le passage rapide n'attend jamais.
+
+Après la pause, les plafonds se vérifient de nouveau, estimation comprise : ce que d'autres appels ont
+dépensé entre-temps peut arrêter celui-ci (`CeilingReached`). La demande garde pendant ce temps sa
+place parmi les dix de la personne. Chaque essai s'écrit au journal, sans coût ; le modèle ne compte
+qu'un échec pour la mise de côté, et la limite d'appels par heure de la personne ne compte que le
+dernier essai de chaque modèle, qu'il ait répondu ou échoué. L'onglet « Modèles » montre le réglage
+dans « Les tâches ».
+
+Quand `Chat` fait la réponse, dans la page ou par un worker, un arrêt demandé pendant la pause est vu
+en une seconde environ : aucun appel ne repart, et le fil dit la réponse arrêtée. Une application qui
+fait la réponse elle-même (`Chat::working()`) ne voit la demande qu'à la fin de l'appel.
 
 **Plus d'outil.** L'option `Gateway::NO_MORE_TOOLS => true` d'un appel interdit au modèle d'appeler
 un outil pour cette réponse, ses outils restant déclarés : `tool_choice: {type: none}` chez Claude,
@@ -3505,8 +3518,9 @@ synapse_admin:
 
 Le gabarit de l'application doit avoir les blocs `title`, `stylesheets` et `body` : les pages y
 posent leur titre, leur petite feuille de style et leur contenu. `synapse:doctor` échoue quand
-`synapse.admin.layout` nomme un gabarit absent, et parle seulement d'un `synapse.chat.layout` absent :
-la fenêtre posée dans une page de l'application s'en passe.
+`synapse.admin.layout` nomme un gabarit absent. Un `synapse.chat.layout` absent est seulement
+signalé, la fenêtre posée dans une page de l'application s'en passant, sauf si les connecteurs sont
+branchés : leur page d'accord l'étend, et le doctor échoue alors.
 
 **Les feuilles du design system.** Les pages de suivi et la fenêtre de discussion se servent de
 trois feuilles, dans cet ordre : `tokens.css` (couleurs, tailles, espaces), `base.css`

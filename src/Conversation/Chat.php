@@ -25,6 +25,8 @@ use ArnaudMoncondhuy\Synapse\FactCertainty;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
+use ArnaudMoncondhuy\Synapse\Gateway\StopAsked;
+use ArnaudMoncondhuy\Synapse\Gateway\StopRequests;
 use ArnaudMoncondhuy\Synapse\Memories;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
@@ -143,6 +145,7 @@ final readonly class Chat
         private ?EventDispatcherInterface $events = null,
         private bool $whileAnswering = false,
         private Brief $brief = new Brief(),
+        private ?StopRequests $stops = null,
     ) {
         if ($whileAnswering && null === $queue) {
             throw new \LogicException('Écrire pendant qu\'une réponse se fait demande une file : réglez synapse.answer_queue.');
@@ -1806,6 +1809,15 @@ final readonly class Chat
         $watched = null;
         $draft = new LiveDraft($this->conversations, $this->clock, $conversation->id, $away ? ($asked ?? $this->lastAsked($conversation, $from))?->id : null);
 
+        $stop = fn (string $written): Answer => $this->conversations->locked($conversation->id, function () use ($conversation, $from, $written, $messages, $context, $asked, $draft): Answer {
+            $answer = $this->stopped($conversation, $from + $this->shiftOf($asked), $written, new MessageBag(...$messages), $context);
+            $draft->erase();
+            $this->change($conversation, fn (Conversation $current): Conversation => $this->settled($current, $asked));
+
+            return $answer;
+        });
+        $this->stops?->watch($conversation->id, fn (): bool => $this->stopAskedWhileWaiting($conversation));
+
         try {
             if (self::unanswerable($rows, $from)) {
                 throw new AnswerFailed(AnswerFailed::UNREADABLE);
@@ -1823,13 +1835,7 @@ final readonly class Chat
                 }
 
                 if ($this->stopAsked($conversation, $event instanceof Step, $watched)) {
-                    $answer = $this->conversations->locked($conversation->id, function () use ($conversation, $from, $written, $messages, $context, $asked, $draft): Answer {
-                        $answer = $this->stopped($conversation, $from + $this->shiftOf($asked), $written, new MessageBag(...$messages), $context);
-                        $draft->erase();
-                        $this->change($conversation, fn (Conversation $current): Conversation => $this->settled($current, $asked));
-
-                        return $answer;
-                    });
+                    $answer = $stop($written);
                     $ended = true;
 
                     return $answer;
@@ -1855,11 +1861,16 @@ final readonly class Chat
                 $this->change($conversation, fn (Conversation $current): Conversation => $this->settled($current->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $place) : null)->unread($this->clock->now()), $asked));
             });
             $ended = true;
+        } catch (StopAsked) {
+            $answer = $stop($written);
+            $ended = true;
         } catch (\Throwable $failure) {
             $broken = true;
 
             throw $failure;
         } finally {
+            $this->stops?->forget($conversation->id);
+
             if (!$ended && !($away && $broken)) {
                 $this->change($conversation, fn (Conversation $current): Conversation => $this->resting($broken && !$decided ? $current->paused($paused) : $current));
             } elseif (!$ended && !$decided) {
@@ -1984,6 +1995,15 @@ final readonly class Chat
         $watched = $now;
 
         return self::STOPPING === $this->conversations->find($conversation->id)?->doing;
+    }
+
+    /**
+     * La même question pendant que la porte attend avant de redemander un modèle : le fil dit alors
+     * que la réponse se fait encore, pour que la personne puisse l'arrêter et n'en lance pas une autre.
+     */
+    private function stopAskedWhileWaiting(Conversation $conversation): bool
+    {
+        return self::STOPPING === $this->change($conversation, fn (Conversation $current): Conversation => self::STOPPING === $current->doing ? $current : $current->doing($current->doing ?? Step::THINKING, $this->clock->now()))->doing;
     }
 
     /**

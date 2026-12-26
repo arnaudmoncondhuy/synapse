@@ -17,11 +17,17 @@ final readonly class QuotaRetry
     /** La borne d'un appel dont une personne attend la réponse, en secondes, quand l'usage n'en dit pas. */
     public const float WATCHED = 5.0;
 
-    /** La borne d'un appel que personne ne regarde (un réveil, une réponse faite par un worker). */
+    /** La borne d'un travail de fond, que personne n'attend ({@see CallContext::$background}). */
     public const float UNWATCHED = 60.0;
 
     /** La première pause, en secondes, quand l'usage n'en dit pas. */
     public const float FIRST_PAUSE = 1.5;
+
+    /** Ce qu'un usage peut demander d'attendre en tout, au plus, en secondes. */
+    public const float LONGEST = 120.0;
+
+    /** L'erreur qu'écrit au journal un essai qui a trouvé le quota atteint, et qu'un autre a suivi. */
+    public const string RETRIED = 'rate_limited_retried';
 
     /**
      * @param int    $times   les nouveaux essais d'un même modèle, au plus

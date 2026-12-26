@@ -8,15 +8,14 @@ use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\Outcome;
-use ArnaudMoncondhuy\Synapse\ProviderFailure;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Settings;
 
 /**
  * Les appels au modèle qu'une personne a faits sur la dernière heure, tels que les compte sa limite.
  *
- * Un appel refusé par une limite ne compte pas. Un quota atteint ne compte pas non plus pour un
- * usage qui redemande le même modèle ({@see \ArnaudMoncondhuy\Synapse\QuotaRetry}) : la personne n'a
- * demandé qu'une fois.
+ * Un appel refusé par une limite ne compte pas. Un essai qu'un autre a suivi parce que le quota était
+ * atteint ({@see QuotaRetry}) ne compte pas non plus : du même modèle, seul le dernier essai compte.
  *
  * @internal
  */
@@ -76,7 +75,7 @@ final readonly class HourlyCalls
                 $records = $this->log->search(new CallQuery(purpose: $purpose, outcome: Outcome::Failed, since: $since, account: $account), self::PAGE, $offset);
 
                 foreach ($records as $record) {
-                    if (ProviderFailure::RateLimited->value === $record->error) {
+                    if (QuotaRetry::RETRIED === $record->error) {
                         $tries[$record->account ?? ''] = ($tries[$record->account ?? ''] ?? 0) + 1;
                     }
                 }
