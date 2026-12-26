@@ -29,6 +29,9 @@ final class McpHttpClient
     /** Combien de secondes dure, au plus, la lecture de la liste entière. */
     private const float LISTING = 20.0;
 
+    /** À partir de combien de caractères la valeur d'un paramètre peut être une clé. */
+    private const int KEY_LENGTH = 8;
+
     /** @var array<string, array{id: ?string, protocol: string}> */
     private array $sessions = [];
 
@@ -154,7 +157,7 @@ final class McpHttpClient
             ],
         ], $until);
 
-        $result = $this->resultOf($response, $id, null);
+        $result = $this->resultOf($response, $id, null, $server->url);
         $session = $response->getHeaders(false)['mcp-session-id'][0] ?? null;
         $opened = [
             'id' => \is_string($session) && '' !== $session ? $session : null,
@@ -164,7 +167,7 @@ final class McpHttpClient
         try {
             $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $until)->getStatusCode();
         } catch (ExceptionInterface $failure) {
-            throw self::unreachable('Le serveur MCP ne répond pas', $failure);
+            throw self::unreachable('Le serveur MCP ne répond pas', $failure, $server->url);
         }
 
         return $opened;
@@ -187,7 +190,7 @@ final class McpHttpClient
             'params' => [] === $params ? new \stdClass() : $params,
         ], $until);
 
-        return $this->resultOf($response, $id, $session['id']);
+        return $this->resultOf($response, $id, $session['id'], $server->url);
     }
 
     /**
@@ -232,25 +235,59 @@ final class McpHttpClient
      * La panne d'un serveur qu'on n'a pas pu joindre, sans l'erreur d'origine : une adresse peut
      * porter une clé, et il n'en reste que le nom du serveur.
      */
-    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure, #[\SensitiveParameter] string $url = ''): McpClientFailure
+    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure, #[\SensitiveParameter] string $url): McpClientFailure
     {
-        $said = '' === $url ? $failure->getMessage() : str_replace($url, preg_replace('/\s.*$/s', '', $url) ?? '', $failure->getMessage());
-
-        return new McpClientFailure($what.' : '.self::withoutAddresses($said), McpClientFailure::UNREACHABLE);
+        return new McpClientFailure($what.' : '.self::withoutAddresses($failure->getMessage(), $url), McpClientFailure::UNREACHABLE);
     }
 
     /**
-     * Un texte dont chaque adresse ne garde que le nom de son serveur.
+     * Un texte dont chaque adresse ne garde que le nom de son serveur, et où rien ne reste du chemin
+     * ni des paramètres de l'adresse appelée, même cités seuls.
      */
-    private static function withoutAddresses(#[\SensitiveParameter] string $text): string
+    private static function withoutAddresses(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $url): string
     {
-        return preg_replace('#(https?://)(?:[^\s<>/?\#]*@)?([^\s"<>/?\#@]*)[^\s<>]*?("?[.,;:)]{0,3})(?=[\s<>]|$)#i', '$1$2$3', $text) ?? '…';
+        $escaped = static fn (string $part): string => str_replace('/', '\/', $part);
+        $server = preg_replace('/\s.*$/s', '', $url) ?? '';
+        $text = str_replace([$url, $escaped($url)], $server, $text);
+        $text = preg_replace('#(https?://)(?:[^\s<>/?\#]*@)?([^\s"<>/?\#@]*)[^\s<>]*?("?[.,;:)]{0,3})(?=[\s<>]|$)#i', '$1$2$3', $text) ?? '…';
+
+        foreach (self::privateParts($url) as $part) {
+            $text = str_replace([$part, $escaped($part)], '…', $text);
+        }
+
+        return $text;
+    }
+
+    /**
+     * Ce qu'une adresse porte après le nom de son serveur : son chemin et ses paramètres, ensemble,
+     * puis à part, et chaque valeur assez longue pour être une clé.
+     *
+     * @return list<string>
+     */
+    private static function privateParts(#[\SensitiveParameter] string $url): array
+    {
+        $after = preg_replace('#^https?://[^/?\#]*#i', '', $url) ?? '';
+        [$path, $query] = explode('?', $after, 2) + [1 => ''];
+        $parts = [$after, $path, $query];
+
+        foreach (explode('&', $query) as $parameter) {
+            $value = explode('=', $parameter, 2)[1] ?? '';
+
+            if (\strlen($value) >= self::KEY_LENGTH) {
+                $parts = [...$parts, $value, rawurldecode($value)];
+            }
+        }
+
+        $parts = array_values(array_unique(array_filter($parts, static fn (string $part): bool => \strlen($part) > 1)));
+        usort($parts, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
+
+        return $parts;
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function resultOf(ResponseInterface $response, int $id, ?string $session): array
+    private function resultOf(ResponseInterface $response, int $id, ?string $session, #[\SensitiveParameter] string $url): array
     {
         try {
             $status = $response->getStatusCode();
@@ -270,7 +307,7 @@ final class McpHttpClient
             $type = strtolower($response->getHeaders(false)['content-type'][0] ?? '');
             $body = $response->getContent(false);
         } catch (ExceptionInterface $failure) {
-            throw self::unreachable('Le serveur MCP ne répond pas', $failure);
+            throw self::unreachable('Le serveur MCP ne répond pas', $failure, $url);
         }
 
         $message = str_contains($type, 'text/event-stream') ? self::fromStream($body, $id) : self::decode($body);
@@ -282,7 +319,7 @@ final class McpHttpClient
         if (\is_array($message['error'] ?? null)) {
             $error = $message['error'];
 
-            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_scalar($error['code'] ?? null) ? (string) $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutAddresses($error['message']) : '…'));
+            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_scalar($error['code'] ?? null) ? (string) $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutAddresses($error['message'], $url) : '…'));
         }
 
         if (!\is_array($message['result'] ?? null)) {

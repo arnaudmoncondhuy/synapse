@@ -213,20 +213,27 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertNotSame([], $this->warnings);
     }
 
-    public function testTheErrorAServerAnswersGivesNoAddressWithItsKey(): void
+    #[TestWith(['Clé refusée sur "https://budget.example/mcp?key=a\'secret-key", réessayez.', 'Clé refusée sur "https://budget.example", réessayez.'])]
+    #[TestWith(['Not found: /mcp?key=a\'secret-key', 'Not found: …'])]
+    #[TestWith(['Bad query key=a\'secret-key.', 'Bad query ….'])]
+    #[TestWith(['Unknown key a\'secret-key.', 'Unknown key ….'])]
+    #[TestWith(['{"url":"https:\/\/budget.example\/mcp?key=a\'secret-key"}', '{"url":"https://budget.example'])]
+    #[TestWith(['No access to https://budget.example/mcp?key=a secret-key now', 'No access to https://budget.example now', 'a secret-key'])]
+    #[TestWith(['Unknown month 2026-13', 'Unknown month 2026-13'])]
+    public function testTheErrorAServerAnswersGivesNothingOfItsAddressButItsName(string $said, string $kept, string $key = 'a\'secret-key'): void
     {
-        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options): JsonMockResponse {
+        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($said): JsonMockResponse {
             $body = $options['body'] ?? '';
             $asked = json_decode(\is_string($body) ? $body : '', true);
 
-            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => -32001, 'message' => 'Clé refusée sur "https://budget.example/mcp?key=a\'secret", réessayez.']]);
+            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => -32001, 'message' => $said]]);
         }));
 
         try {
-            $client->listTools(new RemoteServer('budget', 'https://budget.example/mcp?key=a\'secret', 'Budget', 'budget_'), [], 'session');
+            $client->listTools(new RemoteServer('budget', 'https://budget.example/mcp?key='.$key, 'Budget', 'budget_'), [], 'session');
             self::fail('Le serveur refuse.');
         } catch (McpClientFailure $failure) {
-            self::assertStringEndsWith('l\'erreur -32001 : Clé refusée sur "https://budget.example", réessayez.', $failure->getMessage());
+            self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $failure->getMessage());
         }
     }
 
