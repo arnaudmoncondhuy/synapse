@@ -934,6 +934,17 @@ Points ouverts :
 | 26/12/2026 | **La recherche par les mots se ferme et le dit, au lieu de ne rien trouver** : pas de champ sur la page, un refus de l'API, une exception dans le code. Les autres critères marchent. | `EncryptedConversationsTest::testEncryptedConversationsRefuseASearchByWordsInsteadOfFindingNothing`, `ChatPagesTest::testThePageOfEncryptedThreadsHasNoSearchFieldAndAnOldSearchLinkSaysWhy`, `ApiTest::testTheApiSaysThatEncryptedThreadsAreNotSearchedByWordsInsteadOfFindingNone` |
 | 26/12/2026 | Le chiffrement s'arrête aux conversations, et ce qui reste en clair se nomme : traces, notes et faits, mémoire, tâches programmées, questions, manques signalés, réveils. `synapse:doctor` dit ceux des traces et des outils offerts, les traces gardées d'avant, les fils et les réponses gardées encore en clair, et un chiffreur qui ne marche pas ou ne sert pas. | `WiringTest::testTheDoctorSaysThatTheCipherOfTheConversationsDoesNotWorkAndWhatStaysInClear`, `WiringTest::testTheDoctorNamesTheTracesAndTheHeldAnswersKeptInClearBeforeTheCipher`, `WiringTest::testACipherThatTheConversationsDoNotUseIsRefusedOrNamedByTheDoctor` |
 
+## Un compte qui disparaît (0.51)
+
+| Date | Règle | Test |
+|---|---|---|
+| 26/12/2026 | **Un compte qui disparaît s'oublie d'un seul appel de l'application** (`Bridge\Doctrine\AccountEraser`), qui se rejoue sans dommage : ce qui n'est qu'à lui s'efface, ses tâches programmées d'abord, pour qu'aucune ne passe plus ; rien d'un autre compte n'est touché. | `AccountEraserTest::testAnErasedAccountIsLeftInNoTableAndNothingOfAnotherOneIsTouched`, `AccountEraserTest::testAnErasedAccountIsLeftInNoTableOfPostgres` |
+| 26/12/2026 | Les relevés gardent leurs lignes et leurs coûts, sans le compte. Les gestes limités, eux, s'effacent : sans compte, ils compteraient dans la limite de ce qui se fait au nom de personne. | `AccountEraserTest::testAnErasedAccountIsLeftInNoTableAndNothingOfAnotherOneIsTouched` |
+| 26/12/2026 | Chaque fil effacé avec son compte l'annonce à l'application (`ConversationRemoved`), comme un fil effacé seul, corbeille comprise. | `AccountEraserTest::testEachThreadOfAnErasedAccountLeavesWithItsMessagesItsFilesAndItsEvent` |
+| 26/12/2026 | **Une note ou un fait partagé par un sujet reste aux autres comptes, sans son auteur.** Fermé, il n'était plus lu que par lui, et s'efface. Exception à « un fait ne s'efface pas, il se ferme » (21/12/2026) : les faits d'un compte partent avec lui. | `AccountEraserTest::testANoteSharedBySubjectStaysForTheOthersWithoutTheErasedAccountUnlessItWasForgotten` |
+| 26/12/2026 | Une table absente, celle d'une fonction éteinte, n'arrête pas l'effacement et ne casse pas la transaction de l'application. | `AccountEraserTest::testATableThatIsAbsentStopsNothingAndStartingAgainChangesNothingMore`, `AccountEraserTest::testATableThatIsAbsentDoesNotBreakTheTransactionOfTheApplicationInPostgres` |
+| 26/12/2026 | **Toute table du paquet dit ce qu'y devient un compte effacé** : une table ou une colonne de compte ajoutée sans être traitée fait échouer un test. | `AccountEraserTest::testEveryTableOfThePackageSaysWhichOfItsColumnsHoldAnAccount` |
+
 ## Le contrôle du branchement
 
 | Date | Règle | Test |

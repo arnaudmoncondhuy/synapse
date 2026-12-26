@@ -7,7 +7,7 @@ namespace ArnaudMoncondhuy\Synapse;
 /**
  * Une version des réglages : le document entier, qui l'a enregistré, quand, et pourquoi.
  *
- * Une version ne change plus une fois écrite. Revenir en arrière, c'est enregistrer à nouveau le
+ * Ses réglages ne changent plus une fois écrits. Revenir en arrière, c'est enregistrer à nouveau le
  * document d'une version passée : l'historique garde les deux.
  */
 final class SettingsVersion

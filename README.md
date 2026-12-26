@@ -2407,7 +2407,8 @@ Un fait (`Fact`) dit une chose sur la personne (ou sur un sujet), avec :
   fait n'est sûr que sur la parole de la personne ;
 - **d'où il vient** (`FactOrigin` : la personne ou l'assistant), **son état** (`FactStatus` :
   actif, confirmé, écarté par la personne) et, s'il ne vaut plus, **sa fermeture** (date, raison,
-  fait dans lequel il est fondu). Un fait ne s'efface jamais : retiré, oublié ou réuni, il se ferme.
+  fait dans lequel il est fondu). Un fait ne s'efface pas : retiré, oublié ou réuni, il se ferme ;
+  seul un compte qui disparaît emporte les siens.
 
 L'application déclare ses sortes de preuves ; le paquet déclare déjà `said` (les mots de la
 personne), `accepted` (ce qu'elle a accepté) et `web` (une page, par son adresse) :
@@ -3484,7 +3485,7 @@ $check = $connections->complete($account, $state, $code, $iss);
 $connections->of($account);                   // ses serveurs, sans aucun secret : de l'adresse, « https://hôte »
 $connections->test($account, $server->id);    // l'essaie ; suffit pour un serveur ouvert à tous
 $connections->remove($account, $server->id);  // oublie ses clés et les choix faits pour ses outils
-$connections->removeAll($account);            // à appeler quand un compte disparaît
+$connections->removeAll($account);            // tous à la fois ; un compte qui disparaît : AccountEraser, ci-dessous
 ```
 
 `ServerCheck` dit si le serveur sert (`works()`), ses outils, sinon pourquoi, en une phrase. Ce qui
@@ -3511,6 +3512,38 @@ le quart d'heure. Le nom d'un serveur et de ses outils est un texte venu du deho
 
 Le retrait efface le jeton sans le révoquer chez le service. Pour les tests de l'application :
 `Testing\InMemoryAddedServers`, sous `synapse.added_servers.store`.
+
+## Un compte qui disparaît
+
+Quand l'application supprime un compte, elle le fait oublier au paquet d'un seul appel :
+
+```php
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\AccountEraser;
+
+$eraser->erase($account);   // le compte tel que l'application le donne au paquet
+```
+
+- **S'effacent** : ses tâches programmées, qui ne passent donc plus ; ses fils, corbeille comprise,
+  avec leurs messages et leurs fichiers (`ConversationRemoved` part pour chacun) ; ses faits, ses
+  notes et ses morceaux de mémoire ; ses questions, réponses gardées, réveils et mots gardés ; ses
+  choix d'outils et d'options ; ses serveurs ajoutés (`removeAll` compris) ; les traces de ses
+  appels ; le compte de ses gestes limités.
+- **Restent, sans le compte** : le journal des appels et ses coûts, le relevé MCP, les manques
+  signalés, les adresses des agents MCP, les tâches d'un autre qu'il avait arrêtées, et les versions
+  des réglages, dont l'auteur devient « un compte effacé ».
+- **Une note ou un fait partagé par un sujet** reste à ceux qui le lisent, sans son auteur : plus
+  personne ne l'oublie depuis la page des notes. Fermé, il n'était plus lu que par lui, et s'efface.
+
+Rien d'un autre compte ne change. L'appel se rejoue sans dommage, et finit un effacement interrompu ;
+une table absente ne l'arrête pas. Une réponse en train de se faire peut encore écrire une ligne après
+lui : fermer d'abord le compte, et rejouer l'appel plus tard. Quand l'identifiant de connexion n'est
+pas le compte, l'appeler aussi avec lui : les versions des réglages, les tâches arrêtées depuis les
+pages de suivi et, sans `McpCallAccount`, les appels au serveur MCP le portent.
+
+Restent à l'application : ce qu'elle range elle-même (ses images, ses propres rangements à la place de
+ceux du paquet, sauf les fils, les morceaux de mémoire et les serveurs ajoutés, effacés par leur
+contrat), les jetons de ses connecteurs, dans les tables de `league/oauth2-server-bundle`, et les clés
+de rafales (`Bursts`) où elle aurait écrit un compte.
 
 ## L'assistant pour une application de téléphone
 

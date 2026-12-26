@@ -35,6 +35,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\Wiring;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\AccountEraser;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\ConversationVault;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineAddedServers;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineBursts;
@@ -1707,6 +1708,15 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.conversations.doctrine', DoctrineConversations::class)
             ->args([service('doctrine.dbal.default_connection'), service('synapse.conversation_vault')]);
         $services->alias(Conversations::class, $config['conversations']);
+        $services->set(AccountEraser::class)
+            ->public()
+            ->args([
+                service('doctrine.dbal.default_connection'),
+                service(Conversations::class),
+                service(MemoryChunks::class),
+                service(ServerConnections::class)->nullOnInvalid(),
+                service('event_dispatcher')->nullOnInvalid(),
+            ]);
 
         if (null !== $config['conversation_cipher']) {
             $services->set('synapse.command.conversations_encrypt', EncryptConversationsCommand::class)
