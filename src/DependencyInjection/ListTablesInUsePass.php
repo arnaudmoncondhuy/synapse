@@ -18,10 +18,14 @@ final class ListTablesInUsePass implements CompilerPassInterface
     public const string PARAMETER = 'synapse.stored_tables';
 
     /**
-     * @param string $wiring le service qui contrôle le branchement
+     * @param string                      $wiring le service qui contrôle le branchement
+     * @param string                      $needed la sorte des tables sans lesquelles l'application ne marche pas
+     * @param array<string, list<string>> $readBy les contrats dont le rangement est lu dès qu'un service porte cette étiquette
      */
     public function __construct(
         private readonly string $wiring,
+        private readonly string $needed,
+        private readonly array $readBy,
     ) {
     }
 
@@ -33,7 +37,14 @@ final class ListTablesInUsePass implements CompilerPassInterface
 
         /** @var array<string, array{store: string, kind: string, tables: list<string>}> $stored */
         $stored = $container->getParameter(self::PARAMETER);
+        $read = [];
         $tables = [];
+
+        foreach ($this->readBy as $tag => $contracts) {
+            if ([] !== $container->findTaggedServiceIds($tag)) {
+                $read = [...$read, ...$contracts];
+            }
+        }
 
         foreach ($stored as $contract => ['store' => $store, 'kind' => $kind, 'tables' => $names]) {
             $id = $contract;
@@ -43,6 +54,7 @@ final class ListTablesInUsePass implements CompilerPassInterface
             }
 
             if ($id === $store) {
+                $kind = \in_array($contract, $read, true) ? $this->needed : $kind;
                 $tables[$kind] = [...$tables[$kind] ?? [], ...$names];
             }
         }

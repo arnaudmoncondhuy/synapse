@@ -8,7 +8,11 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemories;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTaskRunner;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTwoStageWake;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -103,6 +107,7 @@ final class WiringTest extends TestCase
     #[TestWith(['synapse_missing_report'])]
     #[TestWith(['synapse_mcp_call'])]
     #[TestWith(['synapse_conversation'])]
+    #[TestWith(['synapse_gesture'])]
     #[TestWith(['synapse_initiative'])]
     public function testTheDoctorAsksForTheTablesThatThePagesAndTheChatRead(string $table): void
     {
@@ -120,6 +125,8 @@ final class WiringTest extends TestCase
     #[TestWith([['common_tools' => ['leave_question']], 'synapse_question'])]
     #[TestWith([['common_tools' => ['remember']], 'synapse_fact'])]
     #[TestWith([['common_tools' => ['schedule_task']], 'synapse_scheduled_task'])]
+    #[TestWith([['common_tools' => ['schedule_task']], 'synapse_tool_choice'])]
+    #[TestWith([['mcp_server' => true], 'synapse_gesture'])]
     #[TestWith([['common_tools' => ['report_missing']], 'synapse_missing_report'])]
     #[TestWith([['traces' => ['enabled' => true]], 'synapse_call_trace'])]
     #[TestWith([['mcp_server' => true], 'synapse_mcp_agent_address'])]
@@ -131,6 +138,31 @@ final class WiringTest extends TestCase
 
         self::assertSame(Command::FAILURE, $code);
         self::assertStringContainsString('absentes de la base : '.$table.'.', $said);
+    }
+
+    /**
+     * @param class-string $service
+     */
+    #[TestWith([TestWake::class, 'synapse_initiative'])]
+    #[TestWith([TestWake::class, 'synapse_tool_choice'])]
+    #[TestWith([TestTwoStageWake::class, 'synapse_kept_word'])]
+    #[TestWith([TestTaskRunner::class, 'synapse_scheduled_task'])]
+    #[TestWith([TestTaskRunner::class, 'synapse_task_pass'])]
+    public function testTheDoctorAsksForTheTablesOfTheWakesAndOfTheTasksTheApplicationDeclares(string $service, string $table): void
+    {
+        $this->start(new SynapseTestKernel(withTasks: true, services: [$service => $service]), without: [$table]);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('absentes de la base : '.$table.'.', $said);
+    }
+
+    public function testNotesTheApplicationKeepsItselfDoNotAskForTheTableOfTheFacts(): void
+    {
+        $this->start(new SynapseTestKernel(['common_tools' => ['remember'], 'memories' => 'app.memories'], services: ['app.memories' => InMemoryMemories::class]), without: ['synapse_fact']);
+
+        self::assertSame(Command::SUCCESS, $this->doctor()[0]);
     }
 
     /**

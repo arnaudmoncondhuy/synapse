@@ -530,6 +530,32 @@ final class RemoteMcpToolsTest extends TestCase
         $tools->read('budgets', 'read_month', account: 'anne');
     }
 
+    public function testTheTraceOfAFailedCallNeverShowsTheHeadersOfTheApplication(): void
+    {
+        $before = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $toolbox = $this->remote(new RunScope());
+            $toolbox->getTools();
+            $this->down = true;
+            $toolbox->resultOf('budget', 'read_month', [], 'anne');
+            self::fail('Le serveur est en panne.');
+        } catch (McpClientFailure $failure) {
+            $shown = [];
+
+            foreach ($failure->getTrace() as $frame) {
+                if (str_contains($frame['class'] ?? '', 'Bridge\\Mcp\\Client')) {
+                    $shown[] = array_filter($frame['args'] ?? [], is_array(...));
+                }
+            }
+
+            self::assertNotSame([], $shown);
+            self::assertStringNotContainsString('jeton-de-anne', (string) json_encode($shown));
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $before);
+        }
+    }
+
     public function testAReadByTheCodeIsMadeForTheAccountOfTheAnswerElseForTheOneTheApplicationActsFor(): void
     {
         $acting = new class implements ActingAccount {

@@ -200,7 +200,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
                 return null;
             }
 
-            $result = $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->callTool($server, $headers, $server->key($account), $tool, $arguments));
+            $result = $this->opening($server, $account, $headers, fn (#[\SensitiveParameter] array $headers): array => $this->client->callTool($server, $headers, $server->key($account), $tool, $arguments));
             $outcome = true === ($result['isError'] ?? false) ? McpCall::FAILED : McpCall::DONE;
 
             return $result;
@@ -263,7 +263,7 @@ final class RemoteMcpToolbox implements ToolboxInterface
 
         $fetch = function () use ($server, $account, $headers, $key): array {
             try {
-                $tools = $this->opening($server, $account, $headers, fn (array $headers): array => $this->client->listTools($server, $headers, $key));
+                $tools = $this->opening($server, $account, $headers, fn (#[\SensitiveParameter] array $headers): array => $this->client->listTools($server, $headers, $key));
 
                 return ['ok' => true, 'tools' => $server->added() ? AddedToolText::kept($tools) : $tools];
             } catch (McpClientFailure $failure) {

@@ -450,6 +450,14 @@ final class AssistantTest extends TestCase
         self::assertSame(['Paul'], $this->lookUp->asked);
     }
 
+    public function testALimitOfAnAnswerAtZeroStillLetsItsFirstCallLeave(): void
+    {
+        $assistant = $this->assistant([new TextResult('Bonjour.')], answerCeiling: 0.0);
+
+        self::assertSame('Bonjour.', $assistant->answer(TestPurpose::Chat, self::question('Salut'))->text());
+        self::assertCount(1, $this->client->getCalls());
+    }
+
     public function testAToolThatFailsTellsTheModelWhatHappenedInFrenchWithoutItsTechnicalMessage(): void
     {
         $assistant = $this->assistant([self::calls('broken', ['name' => 'panne']), self::calls('broken', ['name' => 'Zoé']), new TextResult('Je n\'ai pas pu.')], extraTools: [new BrokenTool()]);

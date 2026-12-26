@@ -1040,7 +1040,11 @@ final class SynapseBundle extends AbstractBundle
     {
         $container->addCompilerPass(new RefuseUnknownPlatformPass());
         $container->addCompilerPass(new UseApplicationClockPass());
-        $container->addCompilerPass(new ListTablesInUsePass('synapse.wiring'));
+        $container->addCompilerPass(new ListTablesInUsePass('synapse.wiring', Wiring::NEEDED, [
+            self::WAKE_TAG => [Initiatives::class, ToolChoices::class],
+            self::TWO_STAGE_WAKE_TAG => [Initiatives::class, ToolChoices::class, KeptWords::class],
+            self::TASK_RUNNER_TAG => [ScheduledTasks::class, TaskPasses::class],
+        ]));
         $container->addCompilerPass(new OpenClaudeCatalogPass());
         $container->addCompilerPass(new RefuseUnplacedToolsPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new RefuseToolsWithoutPermissionPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
@@ -1068,7 +1072,7 @@ final class SynapseBundle extends AbstractBundle
      * Les tables de chaque rangement du paquet, et ce qui les lit : la configuration de l'application,
      * les pages de suivi, ou seulement son propre code.
      *
-     * @param array{common_tools: list<string>, mcp_server: bool, mcp_clients: array<string, mixed>, added_servers: array{enabled: bool}, answer_queue: ?string, chat: array{setup: ?string}, memory: array{table: string, purpose: ?string, embeddings: ?string}} $config
+     * @param array{common_tools: list<string>, mcp_server: bool, mcp_clients: array<string, mixed>, added_servers: array{enabled: bool}, answer_queue: ?string, chat: array{setup: ?string}, memories: string, memory: array{table: string, purpose: ?string, embeddings: ?string}} $config
      *
      * @return array<string, array{store: string, kind: string, tables: list<string>}>
      */
@@ -1085,12 +1089,12 @@ final class SynapseBundle extends AbstractBundle
             CallLog::class => ['synapse.call_log.doctrine', Wiring::NEEDED, DoctrineCallLog::TABLE],
             ModelRests::class => ['synapse.model_rests.doctrine', Wiring::NEEDED, DoctrineModelRests::TABLE],
             CallTraces::class => ['synapse.call_traces.doctrine', $when($tracing, Wiring::PAGES), DoctrineCallTraces::TABLE],
-            Gestures::class => ['synapse.gestures.doctrine', $when($chat), DoctrineGestures::TABLE],
+            Gestures::class => ['synapse.gestures.doctrine', $when($chat || $config['mcp_server'], Wiring::PAGES), DoctrineGestures::TABLE],
             FeatureChoices::class => ['synapse.feature_choices.doctrine', $when($chat), DoctrineFeatureChoices::TABLE],
-            ToolChoices::class => ['synapse.tool_choices.doctrine', $when($chat || $remote), DoctrineToolChoices::TABLE],
+            ToolChoices::class => ['synapse.tool_choices.doctrine', $when($chat || $remote || $scheduling), DoctrineToolChoices::TABLE],
             Conversations::class => ['synapse.conversations.doctrine', $when($chat || $scheduling || $offered('read_attachment')), DoctrineConversations::TABLE, DoctrineConversations::MESSAGES, DoctrineConversations::ATTACHMENTS],
-            Facts::class => ['synapse.facts.doctrine', $when($searched || $offered(RememberTool::NAME)), DoctrineFacts::TABLE],
-            Initiatives::class => ['synapse.initiatives.doctrine', $when($chat || $scheduling), DoctrineInitiatives::TABLE],
+            Facts::class => ['synapse.facts.doctrine', $when($searched || ($offered(RememberTool::NAME) && \in_array($config['memories'], ['synapse.memories.facts', 'synapse.memories.doctrine'], true))), DoctrineFacts::TABLE],
+            Initiatives::class => ['synapse.initiatives.doctrine', $when($scheduling), DoctrineInitiatives::TABLE],
             ScheduledTasks::class => ['synapse.scheduled_tasks.doctrine', $when($scheduling, Wiring::PAGES), DoctrineScheduledTasks::TABLE],
             TaskPasses::class => ['synapse.task_passes.doctrine', $when($scheduling, Wiring::PAGES), DoctrineTaskPasses::TABLE],
             MissingReports::class => ['synapse.missing_reports.doctrine', $when($offered('report_missing'), Wiring::PAGES), DoctrineMissingReports::TABLE],
