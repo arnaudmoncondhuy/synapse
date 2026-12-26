@@ -29,7 +29,7 @@ final class McpHttpClient
     /** Combien de secondes dure, au plus, la lecture de la liste entière. */
     private const float LISTING = 20.0;
 
-    /** À partir de combien de caractères la valeur d'un paramètre peut être une clé. */
+    /** À partir de combien de caractères un morceau d'adresse peut être une clé. */
     private const int KEY_LENGTH = 8;
 
     /** @var array<string, array{id: ?string, protocol: string}> */
@@ -251,28 +251,44 @@ final class McpHttpClient
         $text = str_replace([$url, $escaped($url)], $server, $text);
         $text = preg_replace('#(https?://)(?:[^\s<>/?\#]*@)?([^\s"<>/?\#@]*)[^\s<>]*?("?[.,;:)]{0,3})(?=[\s<>]|$)#i', '$1$2$3', $text) ?? '…';
 
-        foreach (self::privateParts($url) as $part) {
-            $text = str_replace([$part, $escaped($part)], '…', $text);
+        $parts = self::privateParts($url);
+
+        if ([] === $parts) {
+            return $text;
         }
 
-        return $text;
+        // Un chemin ne se cherche pas après une barre, ni rien dans le nom du serveur : « //mcp.exemple » n'est pas « /mcp ».
+        $escape = static fn (string $part): string => (str_starts_with($part, '/') ? '(?<!/)(?<!/\\\\)' : '').str_replace('/', '\\\\?/', preg_quote($part, '~'));
+        $host = preg_replace('#^https?://(?:[^/?\#]*@)?([^/?\#]*).*$#is', '$1', $url) ?? '';
+        $kept = '' === $host ? '' : '(?<![\w.-])'.preg_quote($host, '~').'(?![\w-]|\.\w)(*SKIP)(*FAIL)|';
+
+        return preg_replace('~'.$kept.implode('|', array_map($escape, $parts)).'~', '…', $text) ?? '…';
     }
 
     /**
-     * Ce qu'une adresse porte après le nom de son serveur : son chemin et ses paramètres, ensemble,
-     * puis à part, et chaque valeur assez longue pour être une clé.
+     * Ce qu'une adresse porte en plus du nom de son serveur : son chemin et ses paramètres, ensemble,
+     * puis à part, son mot de passe, et chaque morceau assez long pour être une clé.
      *
-     * @return list<string>
+     * @return list<string> les plus longs d'abord
      */
     private static function privateParts(#[\SensitiveParameter] string $url): array
     {
-        $after = preg_replace('#^https?://[^/?\#]*#i', '', $url) ?? '';
-        [$path, $query] = explode('?', $after, 2) + [1 => ''];
-        $parts = [$after, $path, $query];
+        if (1 !== preg_match('~^https?://(?:([^/?#]*)@)?[^/?#]*(([^?#]*)(?:\?([^#]*))?(?:#(.*))?)$~is', $url, $address)) {
+            return [];
+        }
+
+        [, $account, $after, $path, $query, $fragment] = $address + array_fill(0, 6, '');
+        [$user, $password] = explode(':', $account, 2) + [1 => ''];
+        $values = [$user, $fragment, ...explode('/', $path)];
 
         foreach (explode('&', $query) as $parameter) {
-            $value = explode('=', $parameter, 2)[1] ?? '';
+            $pair = explode('=', $parameter, 2);
+            $values[] = $pair[1] ?? $pair[0];
+        }
 
+        $parts = [$after, $path.('' === $query ? '' : '?'.$query), $path, $query, $password, rawurldecode($password)];
+
+        foreach ($values as $value) {
             if (\strlen($value) >= self::KEY_LENGTH) {
                 $parts = [...$parts, $value, rawurldecode($value)];
             }

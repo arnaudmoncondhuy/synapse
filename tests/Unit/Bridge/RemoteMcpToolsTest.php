@@ -222,19 +222,24 @@ final class RemoteMcpToolsTest extends TestCase
     #[TestWith(['Unknown month 2026-13', 'Unknown month 2026-13'])]
     public function testTheErrorAServerAnswersGivesNothingOfItsAddressButItsName(string $said, string $kept, string $key = 'a\'secret-key'): void
     {
-        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($said): JsonMockResponse {
-            $body = $options['body'] ?? '';
-            $asked = json_decode(\is_string($body) ? $body : '', true);
+        self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $this->errorOf($said, 'https://budget.example/mcp?key='.$key));
+    }
 
-            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => -32001, 'message' => $said]]);
-        }));
-
-        try {
-            $client->listTools(new RemoteServer('budget', 'https://budget.example/mcp?key='.$key, 'Budget', 'budget_'), [], 'session');
-            self::fail('Le serveur refuse.');
-        } catch (McpClientFailure $failure) {
-            self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $failure->getMessage());
-        }
+    #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/a-secret-key/mcp', 'Unknown key ….'])]
+    #[TestWith(['Unknown key a secret/key.', 'https://budget.example/v1/a%20secret%2Fkey', 'Unknown key ….'])]
+    #[TestWith(['Bad login anne / hunter.', 'https://anne:hunter@budget.example/mcp', 'Bad login anne / ….'])]
+    #[TestWith(['Bad login a-secret-key.', 'https://a-secret-key@budget.example/mcp', 'Bad login ….'])]
+    #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp?key=a-secret-key#top', 'Unknown key ….'])]
+    #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp?a-secret-key', 'Unknown key ….'])]
+    #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp#a-secret-key', 'Unknown key ….'])]
+    #[TestWith(['Unknown key budget.example.secret.', 'https://budget.example/mcp?key=budget.example.secret', 'Unknown key ….'])]
+    #[TestWith(['Not found: /mcp, \/mcp', 'https://budget.example/mcp', 'Not found: …, …'])]
+    #[TestWith(['See https://mcp.example.org/mcp or mcp.example.org/mcp', 'https://mcp.example.org/mcp', 'See https://mcp.example.org or mcp.example.org…'])]
+    #[TestWith(['{"see":"https:\/\/mcp.other.example"}', 'https://budget.example/mcp', '{"see":"https:\/\/mcp.other.example"}'])]
+    #[TestWith(['Ask connectors.example for help', 'https://connectors.example/connectors', 'Ask connectors.example for help'])]
+    public function testAKeyOfTheAddressCitedAloneByTheServerIsErasedAndTheNamesOfServersStayWhole(string $said, string $url, string $kept): void
+    {
+        self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $this->errorOf($said, $url));
     }
 
     #[TestWith(['Could not resolve host: budget.example for "https://budget.example/mcp?key=a\'secret".', 'https://budget.example/mcp?key=a\'secret'])]
@@ -691,6 +696,24 @@ final class RemoteMcpToolsTest extends TestCase
         }
 
         return $choices;
+    }
+
+    private function errorOf(string $said, string $url): string
+    {
+        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($said): JsonMockResponse {
+            $body = $options['body'] ?? '';
+            $asked = json_decode(\is_string($body) ? $body : '', true);
+
+            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => -32001, 'message' => $said]]);
+        }));
+
+        try {
+            $client->listTools(new RemoteServer('budget', $url, 'Budget', 'budget_'), [], 'session');
+        } catch (McpClientFailure $failure) {
+            return $failure->getMessage();
+        }
+
+        self::fail('Le serveur refuse.');
     }
 
     /**
