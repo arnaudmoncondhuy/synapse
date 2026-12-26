@@ -134,5 +134,34 @@ final class PublicTextTest extends TestCase
     {
         self::assertFalse(PublicText::allows('horoscope né le 1984-03-12'));
         self::assertFalse(PublicText::allows('horoscope né le 12.03.1984'));
+        self::assertFalse(PublicText::allows('calendrier scolaire 2026-2027 né le 1984-03-12'));
+    }
+
+    public function testAPeriodOfTwoYearsMayLeaveInAWebSearchUnlessOtherDigitsTouchIt(): void
+    {
+        foreach ([
+            'calendrier scolaire 2026-2027',
+            'calendrier scolaire (2026-2027) zone B',
+            'barème 2025-2026, puis 2026-2027',
+        ] as $text) {
+            self::assertTrue(PublicText::allows($text), $text);
+        }
+
+        foreach ([
+            'des chiffres avant' => 'qui appelle 06 2026-2027',
+            'des chiffres après' => 'qui appelle 2026-2027-06',
+            'des chiffres après une parenthèse' => 'qui appelle (2026-2027) 06',
+            'un indicatif' => 'qui appelle +2026-2027',
+            'une espace au lieu du tiret' => 'qui appelle 2026 2027',
+            'hors des années' => 'qui appelle 2026-3027',
+            'un numéro ailleurs' => 'calendrier 2026-2027 mairie 02 35 90 12 34',
+            'un code postal ailleurs' => 'calendrier 2026-2027 mairie 76440',
+            'un courriel' => 'avis 2026-2027@exemple.fr',
+            'un lien' => 'avis https://exemple.fr/2026-2027',
+        ] as $case => $text) {
+            self::assertFalse(PublicText::allows($text), $case);
+        }
+
+        self::assertFalse(PublicText::allows('calendrier 2026-2027 pour Anne', ['Anne']), 'un nom privé bloque toujours');
     }
 }

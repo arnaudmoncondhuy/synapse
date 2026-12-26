@@ -117,6 +117,7 @@ final readonly class AdminController
 
         return $this->render('calls', 'calls', ($byRun ? $this->screen->runs($query, $page) + $listed : $listed) + [
             'by_run' => $byRun,
+            'answer' => $run,
             'mcp' => [] !== $mcpCalls,
             'erased' => $request->query->has('effacees') ? $request->query->getInt('effacees') : null,
             'filter' => ['usage' => $purpose ?? '', 'modele' => $model ?? '', 'compte' => $account ?? '', 'issue' => $outcome->value ?? '', 'jour' => $day?->format('Y-m-d') ?? '', 'vue' => $byRun ? 'reponses' : ''],
@@ -142,6 +143,7 @@ final readonly class AdminController
         return $this->render('call', 'calls', ($this->screen->call($id) ?? throw new NotFoundHttpException()) + [
             'view' => \array_key_exists($view, self::TRACE_VIEWS) ? $view : array_key_first(self::TRACE_VIEWS),
             'views' => self::TRACE_VIEWS,
+            'list' => self::listFilters($request->query->all()['liste'] ?? null),
         ]);
     }
 
@@ -422,6 +424,24 @@ final readonly class AdminController
             'changes' => $changes,
             'rejected' => $faults,
         ], $tab, $route);
+    }
+
+    /**
+     * La liste d'où l'on a ouvert un appel : ses filtres, sa vue et sa page, pour y revenir.
+     *
+     * @return array<string, string>
+     */
+    private static function listFilters(mixed $input): array
+    {
+        $filters = [];
+
+        foreach (\is_array($input) ? ['usage', 'modele', 'compte', 'issue', 'jour', 'reponse', 'vue', 'page'] : [] as $key) {
+            if (\is_string($input[$key] ?? null) && '' !== trim($input[$key])) {
+                $filters[$key] = mb_substr(trim($input[$key]), 0, 190);
+            }
+        }
+
+        return $filters;
     }
 
     /**

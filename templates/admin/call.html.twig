@@ -5,7 +5,7 @@
 
 {% block synapse_admin %}
     <div class="synapse-toolbar">
-        <a href="{{ path('synapse_admin_calls') }}">← Tous les appels</a>
+        <a href="{{ path('synapse_admin_calls', list) }}">← {{ (list.vue ?? '') == 'reponses' ? 'Les réponses' : 'Les appels' }}</a>
         <span class="app-muted">·</span>
         <code class="app-muted">{{ call.id }}</code>
         <button type="button" class="app-btn" data-variant="ghost" data-size="sm" hidden
@@ -49,7 +49,7 @@
         {% else %}
             <nav class="synapse-toolbar" aria-label="Rubriques de la trace">
                 {% for key, label in views %}
-                    <a class="app-btn" data-variant="{{ key == view ? 'subtle' : 'ghost' }}" data-size="sm" href="{{ path('synapse_admin_call', {id: call.id, vue: key}) }}#trace"{% if key == view %} aria-current="page"{% endif %}>{{ label }}</a>
+                    <a class="app-btn" data-variant="{{ key == view ? 'subtle' : 'ghost' }}" data-size="sm" href="{{ path('synapse_admin_call', {id: call.id, vue: key, liste: list}) }}#trace"{% if key == view %} aria-current="page"{% endif %}>{{ label }}</a>
                 {% endfor %}
             </nav>
 
@@ -128,7 +128,7 @@
                     <tbody>
                         {% for step in run %}
                             <tr{% if step.id == call.id %} aria-selected="true"{% endif %}>
-                                <td data-slot="title" class="synapse-nowrap">{% if step.id == call.id %}<span class="app-tabular-nums">{{ step.time }}</span> <span class="app-muted">· cet appel</span>{% else %}<a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: step.id}) }}">{{ step.time }}</a>{% endif %}</td>
+                                <td data-slot="title" class="synapse-nowrap">{% if step.id == call.id %}<span class="app-tabular-nums">{{ step.time }}</span> <span class="app-muted">· cet appel</span>{% else %}<a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: step.id, liste: list}) }}">{{ step.time }}</a>{% endif %}</td>
                                 <td data-slot="detail" class="synapse-nowrap">{{ step.model }}</td>
                                 <td class="app-tabular-nums" data-numeric>{{ step.duration }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ step.spent }}</td>

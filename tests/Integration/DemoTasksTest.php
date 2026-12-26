@@ -4,15 +4,21 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Brief;
+use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Demo\DemoKernel;
+use ArnaudMoncondhuy\Synapse\Demo\DemoSetup;
 use ArnaudMoncondhuy\Synapse\Demo\DemoTasks;
+use ArnaudMoncondhuy\Synapse\Demo\DemoWake;
+use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use ArnaudMoncondhuy\Synapse\Trigger;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Routing\RouterInterface;
 
 /**
- * Les déclencheurs de la démonstration, qui servent d'exemple aux applications.
+ * Les tâches de la démonstration, qui servent d'exemple aux applications : leurs déclencheurs, et ce
+ * qu'elles donnent à lire.
  */
 final class DemoTasksTest extends TestCase
 {
@@ -43,6 +49,24 @@ final class DemoTasksTest extends TestCase
             }
         } finally {
             $kernel->shutdown();
+        }
+    }
+
+    public function testTheDemoNamesEverythingItGivesToRead(): void
+    {
+        $brief = new Brief();
+        $setup = new DemoSetup(new ToolPlaces(), $brief);
+        $wake = new DemoWake($brief);
+        $now = new \DateTimeImmutable('2026-12-26 07:00');
+        $about = static fn (?string $subject): Conversation => new Conversation('fil', 'demo', $subject, 'assistant.chat', 'Un fil', $now, $now);
+
+        foreach ([
+            'la discussion' => $setup->instructions($about(null)),
+            'la discussion sur une réparation' => $setup->instructions($about('dossier:R-2026-033')),
+            'la consigne du réveil' => $wake->instructions(),
+            'ce que voit le réveil' => $wake->brief('demo', $now),
+        ] as $what => $text) {
+            self::assertSame(0, $brief->readIn([$text])->undescribed, $what.' : la carte montrerait un écart');
         }
     }
 

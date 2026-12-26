@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminScreen;
 use ArnaudMoncondhuy\Synapse\BriefPiece;
 use ArnaudMoncondhuy\Synapse\BriefReading;
 use ArnaudMoncondhuy\Synapse\CallLog;
@@ -280,6 +281,57 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/appels/'.Uuid::v7()->toRfc4122());
         self::assertSame(404, $this->statusCode());
+    }
+
+    public function testACallLeadsBackToTheListItWasOpenedFromWithItsFiltersItsViewAndItsPage(): void
+    {
+        $this->boot();
+        $this->record('sorting', 'scripted-light', Outcome::Answered, 1000);
+
+        for ($index = 0; $index <= AdminScreen::PAGE; ++$index) {
+            $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-1');
+        }
+
+        $back = fn (): string => $this->browser->getCrawler()->filter('.synapse-toolbar a')->first()->attr('href') ?? '';
+        $open = function (): void {
+            $this->browser->click($this->browser->getCrawler()->filter('tbody a')->first()->link());
+            self::assertSame(200, $this->statusCode());
+        };
+
+        $this->browser->request('GET', '/ia/appels', ['usage' => 'chat', 'modele' => 'scripted-light', 'page' => '2']);
+        $open();
+        self::assertSame('/ia/appels?usage=chat&modele=scripted-light&page=2', $back());
+
+        $this->browser->click($this->browser->getCrawler()->filter('nav[aria-label="Rubriques de la trace"] a, section .app-table a')->last()->link());
+        self::assertSame('/ia/appels?usage=chat&modele=scripted-light&page=2', $back(), 'un autre appel de la même réponse garde la liste');
+
+        $this->browser->request('GET', '/ia/appels', ['vue' => 'reponses', 'reponse' => 'reponse-1']);
+        $open();
+        self::assertSame('/ia/appels?reponse=reponse-1&vue=reponses', $back());
+        self::assertStringContainsString('← Les réponses', $this->content());
+
+        $this->browser->request('GET', '/ia/appels');
+        $open();
+        self::assertSame('/ia/appels', $back(), 'sans filtre, l\'adresse reste nue');
+
+        $call = $this->log()->search(new CallQuery(), 1, 0)[0];
+        $this->browser->request('GET', '/ia/appels/'.$call->id, ['liste' => ['usage' => ['chat'], 'inconnu' => 'x', 'jour' => '2026-12-26']]);
+        self::assertSame('/ia/appels?jour=2026-12-26', $back(), 'seuls les filtres de la liste reviennent');
+        $this->browser->request('GET', '/ia/appels/'.$call->id, ['liste' => 'chat']);
+        self::assertSame('/ia/appels', $back());
+    }
+
+    public function testATraceKeepsTheListItsCallWasOpenedFromWhenChangingSection(): void
+    {
+        $this->boot();
+        $this->gateway()->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Où est la fiche 12 ?')));
+        $call = $this->log()->search(new CallQuery(), 1, 0)[0];
+
+        $this->browser->request('GET', '/ia/appels/'.$call->id, ['liste' => ['usage' => 'chat']]);
+        $this->browser->click($this->browser->getCrawler()->filter('nav[aria-label="Rubriques de la trace"] a')->eq(1)->link());
+
+        self::assertStringContainsString('Où est la fiche 12 ?', $this->content());
+        self::assertSame('/ia/appels?usage=chat', $this->browser->getCrawler()->filter('.synapse-toolbar a')->first()->attr('href'));
     }
 
     public function testSettingsChangedOnScreenServeFromTheNextCallAsANewVersionThatSaysWhoSavedIt(): void

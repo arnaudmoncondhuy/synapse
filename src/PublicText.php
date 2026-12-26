@@ -24,14 +24,20 @@ final class PublicText
     /** Une plaque d'immatriculation, une date complète (comme une date de naissance). */
     private const string IDENTITY = '/\b\p{Lu}{2}-?\d{3}-?\p{Lu}{2}\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/u';
 
-    /** Un courriel, un lien, un numéro de cinq chiffres ou plus, ou de huit chiffres séparés. */
-    private const string CONTACT_OR_NUMBER = '/@|https?:|www\.|\d{5,}|\d(?:[\s.-]?\d){7,}/u';
+    /** Un courriel ou un lien. */
+    private const string CONTACT = '/@|https?:|www\./u';
+
+    /** Un numéro de cinq chiffres ou plus, ou de huit chiffres séparés. */
+    private const string NUMBER = '/\d{5,}|\d(?:[\s.-]?\d){7,}/u';
 
     /** Une suite entière de chiffres, avec tout ce qui les relie : « 06 12 34 56 78 », « 06 (2026-12-30) ». */
     private const string DIGIT_RUN = '~\+?\d(?:[\s./()_-]*+\d)*+~u';
 
     /** Une date (« 2026-12-30 », « 30.12.2026 », « 30-12-2026 ») ou une période de deux années (« 2026-2027 »), et rien d'autre. */
     private const string DATE_OR_YEARS = '/^(?:(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])([.-])(?:0[1-9]|1[0-2])\1(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}-(?:19|20)[0-9]{2})$/D';
+
+    /** Une période de deux années (« 2026-2027 »), et rien d'autre. */
+    private const string YEARS = '/^(?:19|20)[0-9]{2}-(?:19|20)[0-9]{2}$/D';
 
     /** Les petits mots qui ne nomment rien : un nom ne se reconnaît pas à eux. */
     private const array SMALL_WORDS = ['les', 'des', 'chez', 'mon', 'mes', 'une', 'aux', 'sur', 'pour'];
@@ -43,6 +49,8 @@ final class PublicText
      *
      * Un nom privé fait de plusieurs mots ne bloque que s'ils y sont tous, dans n'importe quel
      * ordre ; ni les accents ni la casse ne comptent ; un mot de deux lettres ou moins ne compte pas.
+     * Une période de deux années (« 2026-2027 ») n'est pas un numéro, sauf quand d'autres chiffres la
+     * touchent, même à travers des séparateurs ; une date complète, elle, ne part jamais.
      *
      * @param list<string> $private les noms qui désignent la personne, comme son prénom
      */
@@ -54,10 +62,14 @@ final class PublicText
             return false;
         }
 
-        foreach ([self::CONTACT_OR_NUMBER, self::ADDRESS, self::STREET, self::IDENTITY] as $pattern) {
+        foreach ([self::CONTACT, self::ADDRESS, self::STREET, self::IDENTITY] as $pattern) {
             if (1 === preg_match($pattern, $text)) {
                 return false;
             }
+        }
+
+        if (1 === preg_match(self::NUMBER, self::without(self::YEARS, $text))) {
+            return false;
         }
 
         $words = self::words($text);
@@ -83,7 +95,7 @@ final class PublicText
     public static function asksToContact(string $text): bool
     {
         return 1 === preg_match('/@|https?:|www\.|\b[\p{L}\d-]+\.(?:fr|com|net|org|eu|io|info|biz)\b/iu', $text)
-            || 1 === preg_match('/\d(?:[\s.-]?\d){7,}/u', self::withoutDates($text));
+            || 1 === preg_match('/\d(?:[\s.-]?\d){7,}/u', self::without(self::DATE_OR_YEARS, $text));
     }
 
     /**
@@ -101,11 +113,11 @@ final class PublicText
     }
 
     /**
-     * Le texte sans les dates ni les périodes de deux années que rien ne relie à d'autres chiffres.
+     * Le texte sans les suites de chiffres qui ont cette forme et que rien ne relie à d'autres chiffres.
      */
-    private static function withoutDates(string $text): string
+    private static function without(string $shape, string $text): string
     {
-        return preg_replace_callback(self::DIGIT_RUN, static fn (array $run): string => 1 === preg_match(self::DATE_OR_YEARS, $run[0]) ? '' : $run[0], $text) ?? $text;
+        return preg_replace_callback(self::DIGIT_RUN, static fn (array $run): string => 1 === preg_match($shape, $run[0]) ? '' : $run[0], $text) ?? $text;
     }
 
     /**
