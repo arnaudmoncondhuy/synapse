@@ -1116,6 +1116,26 @@ La discussion s'ouvre à `/assistant/`.
    et `purpose.ceiling` portent déjà leur monnaie ; la page d'une version reçoit pour chaque changement
    un nom (`name`) et des valeurs en mots.
 
+   La 0.51 ne change aucune table.
+
+   Une application qui supprime des comptes appelle `AccountEraser::erase($account)` à ce moment-là
+   (« Un compte qui disparaît », plus bas) : tout ce que le paquet garde de ce compte s'efface, ou
+   perd son nom quand la ligne sert à d'autres. Elle retire alors ses propres requêtes dans les tables
+   du paquet. Pour les comptes déjà supprimés, l'appeler une fois pour chacun : leurs tâches
+   programmées passent encore, et se paient.
+
+   L'adresse d'un serveur ajouté par une personne ne se montre plus que par son origine,
+   « https://hôte » (`ServerConnection::$address`) : un écran distingue deux services du même hôte par
+   leur nom (`$title`). Une ligne d'avant perd son chemin en base quand elle se réécrit, à son prochain
+   essai ou à sa prochaine connexion.
+
+   La recherche dans la mémoire ne rend plus une note que la personne a oubliée, et `FactChunks` n'en
+   fait plus de morceau : le rangement suivant retire ceux qui restent. Un fait fermé pour une autre
+   raison se trouve toujours, et se lit comme fermé même avant ce rangement.
+
+   Le message d'erreur d'un serveur MCP perd aussi une clé de son adresse que le serveur citerait
+   seule, et garde entiers les noms de serveurs.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
