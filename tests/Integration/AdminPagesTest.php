@@ -1450,17 +1450,17 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('À savoir', $alert->text());
     }
 
-    public function testNoAlertOfTheAdminPagesPutsItsSentencesSideBySide(): void
+    public function testNoAlertPutsItsSentencesSideBySide(): void
     {
         $alerts = 0;
 
-        foreach (glob(\dirname(__DIR__, 2).'/templates/admin/*.html.twig') ?: [] as $template) {
+        foreach (glob(\dirname(__DIR__, 2).'/templates/*/*.html.twig') ?: [] as $template) {
             $markup = (string) preg_replace(['/\{#.*?#\}/s', '/\{%.*?%\}/s', '/\{\{.*?\}\}/s'], ['', '', 'mot'], (string) file_get_contents($template));
 
             foreach (new Crawler($markup)->filter('.app-alert') as $alert) {
                 ++$alerts;
                 $parts = array_filter(iterator_to_array($alert->childNodes), static fn (\DOMNode $node): bool => '' !== trim((string) $node->textContent));
-                self::assertCount(1, $parts, basename($template).' : un encadré range ses enfants côte à côte, il n\'en a qu\'un');
+                self::assertCount(1, $parts, basename(\dirname($template)).'/'.basename($template).' : un encadré range ses enfants côte à côte, il n\'en a qu\'un');
             }
         }
 

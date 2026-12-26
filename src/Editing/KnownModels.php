@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Editing;
 
 use ArnaudMoncondhuy\Synapse\Family;
+use ArnaudMoncondhuy\Synapse\Thinking;
 
 /**
  * La liste des modèles que le paquet sait décrire : leur nom chez le fournisseur, ce qu'ils savent
@@ -125,6 +126,21 @@ final class KnownModels
         'gemini-nano-banana-2.1' => ['1K', '2K', '4K'],
     ];
 
+    /** Les niveaux de réflexion que prend chaque modèle de Gemini qui ne les prend pas tous. */
+    private const array THINKING_LEVELS = [
+        'gemini-4-carbon' => [Thinking::Low, Thinking::Medium, Thinking::High],
+        'gemini-4-neon' => [Thinking::Low, Thinking::Medium, Thinking::High],
+        'gemini-4-hydrogen' => [Thinking::Low, Thinking::Medium, Thinking::High],
+        'gemini-3.8-flash' => [Thinking::Low, Thinking::Medium, Thinking::High],
+        'gemini-3.7-flash' => [Thinking::Low, Thinking::Medium, Thinking::High],
+        'gemini-3.1-pro-preview' => [Thinking::Low, Thinking::Medium, Thinking::High],
+        'gemini-3.1-flash-image' => [Thinking::Minimal, Thinking::High],
+        'gemini-3.1-flash-lite-image' => [Thinking::Minimal, Thinking::High],
+        'gemini-3-pro-image' => [Thinking::High],
+        'gemini-nano-banana-3' => [Thinking::Minimal, Thinking::Medium, Thinking::High],
+        'gemini-nano-banana-2.1' => [Thinking::Minimal, Thinking::Medium, Thinking::High],
+    ];
+
     /** @var ?list<KnownModel> */
     private static ?array $all = null;
 
@@ -212,6 +228,29 @@ final class KnownModels
             Family::Gemini => !\in_array($id, self::GEMINI_WITHOUT_TEMPERATURE, true),
             Family::OpenAi => true,
         };
+    }
+
+    /**
+     * Le niveau de réflexion que ce modèle reçoit quand on lui demande celui-là : le même s'il le
+     * prend, sinon le plus proche en dessous, sinon le plus bas qu'il prenne. Un modèle dont les
+     * niveaux ne sont pas écrits est cru les prendre tous.
+     */
+    public static function closestThinking(string $id, Thinking $asked): Thinking
+    {
+        $taken = self::THINKING_LEVELS[$id] ?? Thinking::cases();
+        $closest = $taken[0];
+
+        foreach (Thinking::cases() as $level) {
+            if (\in_array($level, $taken, true)) {
+                $closest = $level;
+            }
+
+            if ($level === $asked) {
+                break;
+            }
+        }
+
+        return $closest;
     }
 
     /**

@@ -23,7 +23,7 @@
 
         {% if stopped %}<p class="app-alert" data-tone="success">C'est arrêté : l'assistant ne le fera plus.</p>{% endif %}
 
-        {% if wakes and not enabled %}<p class="app-alert" data-tone="info">Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos options de l'assistant</a></p>{% endif %}
+        {% if wakes and not enabled %}<p class="app-alert" data-tone="info"><span>Les initiatives de l'assistant sont coupées : il ne regarde plus rien de lui-même. <a href="{{ path('synapse_chat_features') }}">Vos options de l'assistant</a></span></p>{% endif %}
 
         {% if tasks is not null %}
             <div class="app-card">

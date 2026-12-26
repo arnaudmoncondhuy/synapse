@@ -1171,7 +1171,7 @@ final readonly class Gateway implements ModelProbe
         try {
             $settings = array_replace_recursive(
                 FamilyDialect::defaultOptions($route->family),
-                null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, $route->thinking, KnownModels::find($route->model)?->thinking),
+                null === $route->thinking ? [] : FamilyDialect::thinkingOptions($route->family, KnownModels::closestThinking($route->model, $route->thinking), KnownModels::find($route->model)?->thinking),
                 FamilyDialect::capabilityOptions($route->family, $route->model, $capabilities, $route->voice),
             );
 

@@ -1064,6 +1064,15 @@ La discussion s'ouvre à `/assistant/`.
    application qui attrapait cette erreur attrape désormais celle-là. `synapse.ovh.http_client` nomme
    le client HTTP qui appelle OVH, comme `synapse.vertex.http_client`.
 
+   La 0.48 ne change aucune table, et ne demande rien à une application.
+
+   Un modèle de Gemini ne reçoit plus un niveau de réflexion qu'il ne prend pas : `minimal` part
+   comme `low` vers 3.7 Flash, 3.8 Flash, 3.1 Pro et les Gemini 4 du catalogue, qui réfléchissent
+   donc un peu plus, et coûtent un peu plus, que ce que le réglage laissait croire ; 3.5 Flash-Lite
+   garde `minimal`. Les modèles d'images reçoivent de même le niveau le plus proche qu'ils prennent.
+   Une recherche sur internet qui porte une rue comme « 12 Grande Rue » ou une date de naissance en
+   toutes lettres ne part plus.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1131,7 +1140,8 @@ La discussion s'ouvre à `/assistant/`.
      Sonnet 5.5 par `between_tools`, Opus 5.5, Opus 5.6, Sonnet 5.6 et Fable ne s'éteignent pas
      et descendent à l'effort faible, Haiku 4.5 et Opus 4.5 réfléchissent dans un budget de tokens (2 048, 4 096
      ou 8 192, ramené sous la moitié du plafond d'écriture) et pas du tout en `minimal`. Un modèle
-     absent du catalogue reçoit `disabled`. Les notes qu'un modèle écrit entre deux outils
+     absent du catalogue reçoit `disabled`. Un modèle de Gemini reçoit le niveau
+     demandé, ou le plus proche qu'il prenne. Les notes qu'un modèle écrit entre deux outils
      reviennent en réflexions : elles repartent avec leur signature au tour suivant et ne
      comptent jamais dans la réponse. Une réflexion ne repart que derrière exactement ce qu'elle
      suivait : une consigne, un outil ou un message d'avant changés, ou une réponse reprise par un

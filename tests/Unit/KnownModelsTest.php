@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
+use ArnaudMoncondhuy\Synapse\Thinking;
 use PHPUnit\Framework\TestCase;
 
 final class KnownModelsTest extends TestCase
@@ -59,6 +60,20 @@ final class KnownModelsTest extends TestCase
         self::assertSame(KnownModel::THINKING_BETWEEN_TOOLS, KnownModels::find('claude-sonnet-5-5')?->thinking);
         self::assertSame(KnownModel::THINKING_ALWAYS, KnownModels::find('claude-opus-5-5')?->thinking);
         self::assertSame(KnownModel::THINKING_BUDGET, KnownModels::find('claude-haiku-4-5')?->thinking);
+    }
+
+    public function testAGeminiModelReceivesTheClosestThinkingLevelItTakes(): void
+    {
+        foreach (['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.1-pro-preview'] as $model) {
+            self::assertSame(Thinking::Low, KnownModels::closestThinking($model, Thinking::Minimal), $model);
+            self::assertSame(Thinking::Medium, KnownModels::closestThinking($model, Thinking::Medium), $model);
+        }
+
+        self::assertSame(Thinking::Minimal, KnownModels::closestThinking('gemini-3.5-flash-lite', Thinking::Minimal));
+        self::assertSame(Thinking::Minimal, KnownModels::closestThinking('gemini-3.1-flash-image', Thinking::Medium));
+        self::assertSame(Thinking::Minimal, KnownModels::closestThinking('gemini-nano-banana-3', Thinking::Low));
+        self::assertSame(Thinking::High, KnownModels::closestThinking('gemini-3-pro-image', Thinking::Minimal));
+        self::assertSame(Thinking::Minimal, KnownModels::closestThinking('gemini-inconnu', Thinking::Minimal), 'un modèle absent du catalogue est cru les prendre tous');
     }
 
     public function testOpusAndSonnetFivePointSixAlwaysThinkAndCostWhatTheProviderSays(): void

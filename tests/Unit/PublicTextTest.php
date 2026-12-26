@@ -48,6 +48,17 @@ final class PublicTextTest extends TestCase
         self::assertFalse(PublicText::allows('cadeau anniversaire pour Jean', ['Jean']), 'un nom donné par l\'application le désigne');
     }
 
+    public function testAStreetNamedByItsLooksAndABirthDateInWordsStayOutOfAWebSearch(): void
+    {
+        foreach (['plombier 12 Grande Rue', 'plombier 3 bis, vieille route', 'livraison 7 petite rue Neuve', 'livraison 4 Grand-Rue', 'horoscope né le 12 mars 1985', 'personne né(e) le 12 mars', 'horoscope née le 1er août 1990', 'NÉ LE 12 MARS 1985', 'âge si né en mars 1985', 'date de naissance : 12 mars 1985', 'naissance le 3 décembre'] as $text) {
+            self::assertFalse(PublicText::allows($text), $text);
+        }
+
+        foreach (['météo du 26 décembre 2026', 'marché de Noël 12 grandes villes', 'route du Rhum classement', 'feuille de route', 'quel chanteur est né en Normandie', '3 petites routes à vélo', 'cadeau de naissance', 'prime de naissance 2027'] as $text) {
+            self::assertTrue(PublicText::allows($text), $text);
+        }
+    }
+
     public function testAPrivateNameIsRecognisedWithOrWithoutItsAccents(): void
     {
         self::assertFalse(PublicText::allows('Helene Dupont pharmacie', ['Hélène']), 'nom privé accentué, texte sans accent');

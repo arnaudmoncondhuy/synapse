@@ -274,6 +274,23 @@ final class GatewayTest extends TestCase
         self::assertSame($expected, array_intersect_key($bodies[0], ['thinking' => true, 'output_config' => true]));
     }
 
+    public function testAGeminiModelIsNeverAskedAThinkingLevelItDoesNotTake(): void
+    {
+        $levels = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$levels): JsonMockResponse {
+            $body = json_decode((string) ($options['body'] ?? '{}'), true);
+            $levels[] = \is_array($body) ? ($body['generation_config']['thinkingConfig']['thinkingLevel'] ?? null) : null;
+
+            return new JsonMockResponse(['candidates' => [['content' => ['parts' => [['text' => 'ok']]], 'finishReason' => 'STOP']]]);
+        });
+
+        foreach (['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as $model) {
+            $this->gatewayToTheProviders($http, gemini: $model, lightThinking: 'minimal')->ask(TestPurpose::Sorting, new MessageBag(Message::ofUser('Bonjour')));
+        }
+
+        self::assertSame(['low', 'low', 'minimal'], $levels);
+    }
+
     public function testAThinkingBudgetStaysUnderTheWritingLimitOrIsLeftOutWhenTheLimitIsTooSmall(): void
     {
         $bodies = [];
@@ -950,7 +967,7 @@ final class GatewayTest extends TestCase
      *
      * @param array<string, mixed> $purposes
      */
-    private function gatewayToTheProviders(MockHttpClient $http, array $purposes = [], string $claude = 'claude-haiku-4-5', string $strongThinking = 'high'): Gateway
+    private function gatewayToTheProviders(MockHttpClient $http, array $purposes = [], string $claude = 'claude-haiku-4-5', string $strongThinking = 'high', string $gemini = 'gemini-test', string $lightThinking = 'low'): Gateway
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0]];
         $store = new InMemorySettingsStore();
@@ -958,12 +975,12 @@ final class GatewayTest extends TestCase
             'currency' => 'USD',
             'zones' => ['default' => 'any'],
             'roles' => [
-                'light' => ['model' => 'gemini', 'thinking' => 'low'],
+                'light' => ['model' => 'gemini', 'thinking' => $lightThinking],
                 'standard' => ['model' => 'gemini'],
                 'strong' => ['model' => 'claude', 'thinking' => $strongThinking],
             ],
             'models' => [
-                'gemini' => ['model' => 'gemini-test', 'platform' => 'vertex', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price],
+                'gemini' => ['model' => $gemini, 'platform' => 'vertex', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price],
                 'claude' => ['model' => $claude, 'platform' => 'anthropic', 'family' => 'claude', 'prices' => $price],
                 'open' => ['model' => 'open-test', 'platform' => 'open', 'family' => 'openai', 'prices' => $price],
             ],

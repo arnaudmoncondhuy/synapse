@@ -7,7 +7,7 @@ namespace ArnaudMoncondhuy\Synapse;
 /**
  * Des mots qui peuvent partir vers un moteur de recherche : rien qui désigne la personne ni où elle
  * vit. Un secret ({@see SecretMask}), une adresse ou une rue, un courriel, un lien, un numéro long,
- * une plaque, une date complète ou un nom qui la désigne les en empêchent.
+ * une plaque, une date complète, une date de naissance ou un nom qui la désigne les en empêchent.
  *
  * Le repérage se fait sans IA, sur le serveur. Les noms qui désignent la personne (son prénom, ses
  * proches, sa ville) ne se devinent pas : l'application les donne, par {@see PrivateNames} pour les
@@ -15,14 +15,18 @@ namespace ArnaudMoncondhuy\Synapse;
  */
 final class PublicText
 {
-    /** Une rue avec son numéro : « 12 rue des Lilas », « 3 bis, avenue… ». */
-    private const string ADDRESS = '/\b\d+\s*+(?:bis|ter)?+\s*+,?+\s*+(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
+    /** Une rue avec son numéro : « 12 rue des Lilas », « 3 bis, avenue… », « 12 Grande Rue ». */
+    private const string ADDRESS = '/\b\d+\s*+(?:bis|ter)?+\s*+,?+\s*+(?:(?:grande?|petite?|vieille|vieux|haute?|basse?|nouvelle|nouveau|ancienne?)[\s\'’-]+)?+(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
 
     /** Une rue sans son numéro : « rue des Lilas », « avenue de la Gare », « chemin du Moulin ». */
     private const string STREET = '/\b(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|quai|lotissement|r[ée]sidence)\s+(?:du|des|de\s+la|de\s+l[\'’]|de|d[\'’])\s*\p{L}/iu';
 
     /** Une plaque d'immatriculation, une date complète (comme une date de naissance). */
     private const string IDENTITY = '/\b\p{Lu}{2}-?\d{3}-?\p{Lu}{2}\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/u';
+
+    /** Une naissance datée en toutes lettres : « né le 12 mars 1985 », « date de naissance : 1er août ». */
+    private const string BIRTH = '/\b(?:n[ée](?:\(e\)s?|e?s?\b)|naissance\b)[\s:,]*(?:(?:le|en)\s+)?(?:\d{1,2}(?:er)?\s+)?'
+        .'(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\b/iu';
 
     /** Un courriel ou un lien. */
     private const string CONTACT = '/@|https?:|www\./u';
@@ -73,7 +77,7 @@ final class PublicText
             return false;
         }
 
-        foreach ([self::CONTACT, self::PHONE, self::ADDRESS, self::STREET, self::IDENTITY] as $pattern) {
+        foreach ([self::CONTACT, self::PHONE, self::ADDRESS, self::STREET, self::IDENTITY, self::BIRTH] as $pattern) {
             if (self::finds($pattern, $text)) {
                 return false;
             }
