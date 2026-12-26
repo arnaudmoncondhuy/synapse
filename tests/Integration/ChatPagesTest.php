@@ -28,6 +28,8 @@ use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\ScheduledTask;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\ScheduledTaskState;
+use ArnaudMoncondhuy\Synapse\SearchClosed;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -60,11 +62,12 @@ final class ChatPagesTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed> $synapse
+     * @param array<string, mixed>        $synapse
+     * @param array<string, class-string> $services
      */
-    private function boot(array $synapse = []): void
+    private function boot(array $synapse = [], array $services = []): void
     {
-        $this->kernel = new SynapseTestKernel($synapse, withChat: true);
+        $this->kernel = new SynapseTestKernel($synapse, withChat: true, services: $services);
         $this->kernel->boot();
 
         $manager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);
@@ -216,6 +219,48 @@ final class ChatPagesTest extends TestCase
 
         $this->browser->request('GET', '/assistant/conversations', ['q' => '100%']);
         self::assertSame([], $this->titlesListed(), 'un joker tapé se cherche tel quel');
+    }
+
+    public function testThePageOfEncryptedThreadsHasNoSearchFieldAndAnOldSearchLinkSaysWhy(): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['conversation_cipher' => 'app.cipher'], ['app.cipher' => AccountCipher::class]);
+        $this->thread('anne', 'Devis Martin');
+        $this->thread('anne', 'Autre chose');
+
+        $page = $this->browser->request('GET', '/assistant/conversations');
+        self::assertCount(0, $page->filter('form[role=search]'));
+        self::assertStringNotContainsString('Cherchez dans', $page->text());
+        self::assertStringNotContainsString(SearchClosed::MESSAGE, $page->text());
+        self::assertCount(2, $this->titlesListed(), 'les fils se listent sous leur nom');
+
+        $page = $this->browser->request('GET', '/assistant/conversations', ['q' => 'devis']);
+        self::assertStringContainsString(SearchClosed::MESSAGE, $page->text());
+        self::assertCount(2, $this->titlesListed(), 'aucune liste vide qui ferait croire que rien ne correspond');
+    }
+
+    public function testAThreadThatNoLongerOpensIsShownWithASentenceInsteadOfItsClosedText(): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['conversation_cipher' => 'app.cipher'], ['app.cipher' => AccountCipher::class]);
+        $said = $this->thread('anne', 'Devis Martin');
+        $this->service('test.conversations', Conversations::class)->replaceFrom($said->id, 0, [
+            new ConversationMessage('m1', $said->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Le câble est débranché']]], new \DateTimeImmutable()),
+        ]);
+        AccountCipher::$root = 'une autre clé';
+
+        try {
+            $this->browser->request('GET', '/assistant/conversations');
+            self::assertSame(['Conversation illisible'], $this->titlesListed());
+
+            $page = $this->browser->request('GET', '/assistant/', ['conversation' => $said->id]);
+            self::assertSame(200, $this->statusCode());
+            self::assertStringContainsString(ConversationMessage::UNREADABLE, $page->text());
+            self::assertStringNotContainsString('v1:', $page->html());
+            self::assertCount(0, $page->filter('[data-synapse-chat-target="error"]:not([hidden]) [data-synapse-chat-target="retry"]:not([hidden])'), 'une question illisible ne se rejoue pas');
+        } finally {
+            AccountCipher::$root = AccountCipher::ROOT;
+        }
     }
 
     public function testSeveralThreadsGoToTheTrashAtOnceButOnlyThePersonsOwnAndWithTheFormToken(): void

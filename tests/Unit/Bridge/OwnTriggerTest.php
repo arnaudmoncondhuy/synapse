@@ -24,7 +24,7 @@ final class OwnTriggerTest extends TestCase
         'synapse_api_stop', 'synapse_api_rename', 'synapse_api_trash', 'synapse_api_restore', 'synapse_api_forget',
         'synapse_api_file',
         'synapse:settings:import', 'synapse:settings:export', 'synapse:memories:to-facts', 'synapse:report',
-        'synapse:conversations:reindex', 'synapse:guides:skill', 'synapse:doctor', 'synapse:declaration:check',
+        'synapse:conversations:reindex', 'synapse:conversations:encrypt', 'synapse:guides:skill', 'synapse:doctor', 'synapse:declaration:check',
         'synapse:traces:purge',
     ];
 

@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\OpenClaudeCatalogPass;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\CheckDeclarationCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\DoctorCommand;
+use ArnaudMoncondhuy\Synapse\Bridge\Console\EncryptConversationsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ExportSettingsCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\GuideSkillCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\ImportSettingsCommand;
@@ -34,6 +35,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Console\ReportCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\RunTasksCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\WakeCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\Wiring;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\ConversationVault;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineAddedServers;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineBursts;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallLog;
@@ -437,6 +439,10 @@ final class SynapseBundle extends AbstractBundle
                     ->info('Le service où se rangent les fils de discussion et leurs messages. Par défaut, les tables du paquet.')
                     ->defaultValue('synapse.conversations.doctrine')
                 ->end()
+                ->scalarNode('conversation_cipher')
+                    ->info('Le service de l\'application qui chiffre ce que disent les conversations avant qu\'elles se rangent dans les tables du paquet (ConversationCipher) : messages, noms, résumés, pièces jointes, réponses en attente d\'un accord. La recherche par les mots dans les fils se ferme alors. Nul : elles se rangent en clair.')
+                    ->defaultNull()
+                ->end()
                 ->scalarNode('answer_queue')
                     ->info('La file à qui la discussion confie ses réponses, pour qu\'elles se fassent hors de la requête (un worker qui a les clés) : « messenger » pour Symfony Messenger (le message AnswerInBackground, à router vers un transport asynchrone), ou le service d\'une AnswerQueue de l\'application. Nul : la réponse se fait pendant la requête.')
                     ->defaultNull()
@@ -772,7 +778,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, ovh?: array{api_key: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, ovh?: array{api_key: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -859,7 +865,7 @@ final class SynapseBundle extends AbstractBundle
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(ToolChoices::class, $config['tool_choices']);
         $services->set('synapse.held_answers.doctrine', DoctrineHeldAnswerStore::class)
-            ->args([service('doctrine.dbal.default_connection')]);
+            ->args([service('doctrine.dbal.default_connection'), service('synapse.conversation_vault')]);
         $services->alias(HeldAnswerStore::class, $config['held_answers']['store']);
         $services->set(HeldAnswers::class)
             ->args([service(HeldAnswerStore::class), $clock, $config['purposes'], $config['held_answers']['hours']]);
@@ -1046,7 +1052,16 @@ final class SynapseBundle extends AbstractBundle
                 ]),
                 service('doctrine.dbal.default_connection')->nullOnInvalid(),
                 $config['admin']['role'],
-            ]);
+            ])
+            ->arg('$encrypted', null === $config['conversation_cipher'] ? null : service(Conversations::class))
+            ->arg('$clear', array_keys(array_filter([
+                'les traces des appels (synapse.traces.enabled: false les coupe)' => $tracing,
+                'les notes et les faits retenus' => \in_array(RememberTool::NAME, $config['common_tools'], true),
+                'les morceaux où cherche la mémoire' => \in_array(SearchMemoryTool::NAME, $config['common_tools'], true),
+                'ce que l\'assistant programme' => \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true),
+                'les questions laissées à la personne' => \in_array(QuestionQueue::GESTURE, $config['common_tools'], true),
+                'ce que l\'assistant signale lui manquer' => \in_array('report_missing', $config['common_tools'], true),
+            ])));
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring')])
             ->tag('console.command');
@@ -1445,7 +1460,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock, ContainerBuilder $builder): void
     {
@@ -1631,9 +1646,22 @@ final class SynapseBundle extends AbstractBundle
                 ->tag('monolog.logger', ['channel' => 'synapse']);
         }
 
+        if (null !== $config['conversation_cipher'] && 'synapse.conversations.doctrine' !== $config['conversations']) {
+            throw new InvalidConfigurationException('synapse.conversation_cipher ne chiffre que les tables du paquet : le service nommé sous synapse.conversations range les fils ailleurs, et les chiffre lui-même.');
+        }
+
+        $services->set('synapse.conversation_vault', ConversationVault::class)
+            ->args([null === $config['conversation_cipher'] ? null : service($config['conversation_cipher']), service('logger')->nullOnInvalid()])
+            ->tag('monolog.logger', ['channel' => 'synapse']);
         $services->set('synapse.conversations.doctrine', DoctrineConversations::class)
-            ->args([service('doctrine.dbal.default_connection')]);
+            ->args([service('doctrine.dbal.default_connection'), service('synapse.conversation_vault')]);
         $services->alias(Conversations::class, $config['conversations']);
+
+        if (null !== $config['conversation_cipher']) {
+            $services->set('synapse.command.conversations_encrypt', EncryptConversationsCommand::class)
+                ->args([service('synapse.conversations.doctrine')])
+                ->tag('console.command');
+        }
 
         if ('synapse.conversations.doctrine' === $config['conversations']) {
             $services->set('synapse.command.conversations_reindex', ReindexConversationsCommand::class)

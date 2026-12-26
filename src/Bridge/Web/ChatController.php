@@ -23,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\ImageThumbnail;
+use ArnaudMoncondhuy\Synapse\SearchClosed;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -331,12 +332,14 @@ final readonly class ChatController
         $words = trim($request->query->getString('q'));
         $page = max(1, $request->query->getInt('page', 1));
         $inTrash = $request->query->getBoolean('corbeille');
-        $found = $this->screen->threads($subject, $words, $page, $inTrash) ?? throw new NotFoundHttpException();
+        $searchable = $this->chat->searchable();
+        $found = $this->screen->threads($subject, $searchable ? $words : '', $page, $inTrash) ?? throw new NotFoundHttpException();
 
         return new Response($this->twig->render('@Synapse/threads/page.html.twig', [
             'synapse_layout' => $this->layout,
             'subject' => $subject,
-            'words' => $words,
+            'words' => $searchable ? $words : '',
+            'closed' => $searchable ? null : ['asked' => '' !== $words, 'reason' => SearchClosed::MESSAGE],
             'page' => $page,
             'conversations' => $found['conversations'],
             'more' => $found['more'],

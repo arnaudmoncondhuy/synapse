@@ -284,7 +284,7 @@ final readonly class ChatScreen
 
         $last = $this->chat->lastMessages($conversation, 1)[0] ?? null;
 
-        return null !== $last && MessageRole::User === $last->role;
+        return null !== $last && MessageRole::User === $last->role && !$last->unreadable();
     }
 
     /**
@@ -362,6 +362,10 @@ final readonly class ChatScreen
         $drawn = [];
 
         foreach ($messages ?? $this->chat->messages($conversation, false) as $message) {
+            if (MessageRole::Tool === $message->role && $message->unreadable()) {
+                continue;
+            }
+
             if (MessageRole::Tool === $message->role) {
                 $call = \is_array($message->content['call'] ?? null) ? $message->content['call'] : [];
 

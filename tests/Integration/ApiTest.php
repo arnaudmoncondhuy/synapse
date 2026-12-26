@@ -20,7 +20,9 @@ use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\SearchClosed;
 use ArnaudMoncondhuy\Synapse\ShownData;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ReportOnlyData;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestChatSetup;
@@ -101,6 +103,27 @@ final class ApiTest extends TestCase
         $thread = $this->json();
         self::assertSame(['projet:1', false], [$thread['subject'], $thread['answering']]);
         self::assertSame([['user', 'Salut'], ['assistant', 'Bonjour']], array_map(static fn (array $message): array => [$message['role'], $message['text']], $thread['messages']));
+    }
+
+    public function testTheApiSaysThatEncryptedThreadsAreNotSearchedByWordsInsteadOfFindingNone(): void
+    {
+        $this->get('/api/assistant/reglages');
+        self::assertTrue($this->json()['searchable'], 'sans chiffreur, les fils se cherchent');
+
+        $this->kernel->shutdown();
+        $this->start(['conversation_cipher' => 'app.cipher'], ['app.cipher' => AccountCipher::class]);
+        $this->post('/api/assistant/fils', ['message' => 'Mon vélo grince']);
+
+        $this->get('/api/assistant/reglages');
+        self::assertFalse($this->json()['searchable']);
+
+        foreach (['', '&all=1', '&trash=1'] as $where) {
+            $this->get('/api/assistant/fils?q=grince'.$where);
+            self::assertSame([422, SearchClosed::MESSAGE], [$this->code(), $this->json()['message'] ?? null]);
+        }
+
+        $this->get('/api/assistant/fils?q=');
+        self::assertSame(['Mon vélo grince'], array_column($this->json()['conversations'], 'title'), 'la liste, elle, se lit');
     }
 
     public function testAThreadIsRenamedAndTrashedOnlyByThePersonItBelongsTo(): void

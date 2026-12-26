@@ -21,6 +21,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\SearchClosed;
 use ArnaudMoncondhuy\Synapse\ShownData;
 use ArnaudMoncondhuy\Synapse\VoiceLine;
 use ArnaudMoncondhuy\Synapse\WebSource;
@@ -108,6 +109,7 @@ final readonly class ApiController
                 'abilities' => $view->abilities,
                 'files' => ['maxFiles' => ChatController::MAX_FILES, 'maxBytes' => $this->files->maxBytes, 'types' => $this->files->accepted(sounds: true)],
                 'whileAnswering' => $view->whileAnswering,
+                'searchable' => $this->chat->searchable(),
                 'references' => array_map(static fn (array $file): array => ['reference' => $file['reference'], 'name' => $file['name'], 'format' => $file['format']], $view->references),
             ]);
         });
@@ -123,6 +125,11 @@ final readonly class ApiController
             $words = trim($request->query->getString('q'));
             $page = max(1, $request->query->getInt('page', 1));
             $trashed = $request->query->getBoolean('trash');
+
+            if ('' !== $words && !$this->chat->searchable()) {
+                throw new Refused(Response::HTTP_UNPROCESSABLE_ENTITY, SearchClosed::MESSAGE);
+            }
+
             $found = $request->query->getBoolean('all')
                 ? $this->screen->allThreads($words, $page, $trashed)
                 : $this->screen->threads(self::subjectOf($request->query->getString('subject')), $words, $page, $trashed) ?? throw new Refused(Response::HTTP_NOT_FOUND);

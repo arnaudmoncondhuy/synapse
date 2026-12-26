@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
@@ -13,6 +14,8 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
+use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\EncryptsText;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception;
@@ -47,12 +50,16 @@ final readonly class Wiring
      * @param ContainerInterface          $services  les services branchés : les contrôleurs du paquet sous leur classe, `router`, `twig`, `csrf`, `security` et `asset_mapper`
      * @param ?string                     $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
      * @param array<string, list<string>> $tables    les tables que lisent les rangements en place, par sorte
+     * @param ?Conversations              $encrypted les conversations, quand l'application a nommé un chiffreur
+     * @param list<string>                $clear     ce qui est branché et garde du texte en clair hors des conversations
      */
     public function __construct(
         private ContainerInterface $services,
         private ?Connection $connection,
         private ?string $adminRole,
         private array $tables = [],
+        private ?Conversations $encrypted = null,
+        private array $clear = [],
     ) {
     }
 
@@ -61,7 +68,7 @@ final readonly class Wiring
      */
     public function faults(): array
     {
-        return [...$this->tableFaults(), ...$this->pageFaults()];
+        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults()];
     }
 
     /**
@@ -85,7 +92,45 @@ final readonly class Wiring
             $notes[] = 'la fenêtre de discussion est branchée sans AssetMapper. Si l\'application ne sert pas ses scripts autrement : composer require symfony/asset-mapper, puis composer require symfony/stimulus-bundle.';
         }
 
-        return $notes;
+        return [...$notes, ...$this->cipherNotes()];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function cipherFaults(): array
+    {
+        if (null === $this->encrypted) {
+            return [];
+        }
+
+        if (!$this->encrypted instanceof EncryptsText || !$this->encrypted->encryptsText()) {
+            return [\sprintf('Les conversations se rangent dans %s, qui ne dit pas les chiffrer : synapse.conversation_cipher n\'y change rien. Ne pas remplacer le service %s, ou chiffrer dans le sien et implémenter EncryptsText.', $this->encrypted::class, Conversations::class)];
+        }
+
+        try {
+            return $this->encrypted instanceof DoctrineConversations && false === $this->encrypted->cipherWorks() ? ['Le chiffreur des conversations (synapse.conversation_cipher) ne marche pas pour le compte du fil le plus récent : il ne rend pas un texte chiffré, ou ne rouvre pas ce qu\'il a chiffré. Vérifier sa clé et le service qui le porte.'] : [];
+        } catch (Exception) {
+            return [];
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function cipherNotes(): array
+    {
+        if (null === $this->encrypted) {
+            return [];
+        }
+
+        $notes = [] === $this->clear ? [] : [\sprintf('les conversations sont chiffrées, mais ceci, qui est branché, garde du texte en clair : %s.', implode(', ', $this->clear))];
+
+        try {
+            return $this->encrypted instanceof DoctrineConversations && $this->encrypted->keepsClearText() ? [...$notes, 'des conversations écrites avant le chiffrement sont encore en clair dans la base. Les chiffrer : bin/console synapse:conversations:encrypt.'] : $notes;
+        } catch (Exception) {
+            return $notes;
+        }
     }
 
     /**

@@ -24,6 +24,12 @@ final readonly class Conversation
 
     public const int FAILURE_LENGTH = 255;
 
+    /** Le nom que montre un fil chiffré dont le nom ne se déchiffre pas. */
+    public const string UNREADABLE_TITLE = 'Conversation illisible';
+
+    /** Ce qui tient la place d'un résumé chiffré qui ne se déchiffre pas. */
+    public const string UNREADABLE_SUMMARY = 'Le résumé du début de la conversation ne peut plus être lu.';
+
     /**
      * @param int|null                  $summaryThrough la place du dernier message que le résumé couvre
      * @param array<string, mixed>|null $paused         la réponse arrêtée sur des gestes, de quoi la reprendre

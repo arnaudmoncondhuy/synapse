@@ -9,9 +9,11 @@ use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\EncryptsText;
 use ArnaudMoncondhuy\Synapse\MessageQuery;
 use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\RecentMessages;
+use ArnaudMoncondhuy\Synapse\SearchClosed;
 use ArnaudMoncondhuy\Synapse\ThreadState;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
@@ -31,8 +33,15 @@ use Doctrine\DBAL\Types\Types;
  * « \u00e9 » —, et les données changent sans que le contenu se réécrive. Un message gardé avant
  * ces colonnes a un texte nul et ses données dans son contenu, jusqu'à ce que {@see reindex()} le
  * reprenne.
+ *
+ * Avec le chiffreur de l'application, tout ce qui porte du texte se range fermé, dans les mêmes
+ * colonnes. D'un fil, la colonne `paused` tient alors le nom, le résumé, l'étape, l'échec et la
+ * réponse arrêtée, chacun chiffré, et les colonnes de ceux-ci restent vides. D'un message, le contenu
+ * et les données sont chiffrés, et le texte à plat reste vide. D'une pièce jointe, le contenu chiffré
+ * porte aussi le nom et le type, et sa place se compte en dessous de {@see ConversationMessage::VOICE}.
+ * Une ligne écrite en clair se relit comme elle est.
  */
-final readonly class DoctrineConversations implements Conversations, RecentMessages
+final readonly class DoctrineConversations implements Conversations, RecentMessages, EncryptsText
 {
     public const string TABLE = 'synapse_conversation';
 
@@ -42,6 +51,9 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
 
     /** Les colonnes d'un message qui le redonnent, pièces jointes exceptées. */
     private const array MESSAGE_COLUMNS = ['id', 'conversation', 'position', 'role', 'content', 'created_at', 'text', 'data'];
+
+    /** Les colonnes d'un message qui portent ce qu'il dit. */
+    private const array SAID = ['content' => Types::JSON, 'text' => Types::TEXT, 'data' => Types::JSON, 'data_keys' => Types::TEXT];
 
     private const string UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
 
@@ -58,17 +70,23 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
 
     public function __construct(
         private Connection $connection,
+        private ConversationVault $vault = new ConversationVault(),
     ) {
+    }
+
+    public function encryptsText(): bool
+    {
+        return $this->vault->closes();
     }
 
     public function add(Conversation $conversation): void
     {
-        $this->connection->insert(self::TABLE, ['id' => $conversation->id, 'account' => $conversation->account, 'subject' => $conversation->subject, 'purpose' => $conversation->purpose, 'created_at' => $conversation->createdAt] + self::changing($conversation), self::TYPES);
+        $this->connection->insert(self::TABLE, ['id' => $conversation->id, 'account' => $conversation->account, 'subject' => $conversation->subject, 'purpose' => $conversation->purpose, 'created_at' => $conversation->createdAt] + $this->changing($conversation), self::TYPES);
     }
 
     public function update(Conversation $conversation): void
     {
-        $this->connection->update(self::TABLE, self::changing($conversation), ['id' => $conversation->id], self::TYPES);
+        $this->connection->update(self::TABLE, $this->changing($conversation, $this->unopened($conversation)), ['id' => $conversation->id], self::TYPES);
     }
 
     public function find(string $id): ?Conversation
@@ -120,11 +138,15 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             ->setParameter('id', $id)
             ->fetchAssociative();
 
-        return false === $row ? null : $this->row($row);
+        return false === $row ? null : $this->row($row, $this->owner((string) $row['conversation']));
     }
 
     public function findMessages(?string $account, MessageQuery $query): array
     {
+        if ($this->vault->closes() && (null !== $query->containing || null !== $query->startingWith)) {
+            throw new SearchClosed();
+        }
+
         $ids = null === $query->ids ? null : array_values(array_map(strtolower(...), array_filter($query->ids, static fn (string $id): bool => 1 === preg_match(self::UUID, $id))));
 
         // Un identifiant qui n'est pas un UUID ne désigne aucun message : PostgreSQL le refuserait.
@@ -193,7 +215,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             $select->setMaxResults($query->limit);
         }
 
-        return array_values(array_map($this->row(...), $select->fetchAllAssociative()));
+        return $this->rows($select->fetchAllAssociative(), static fn (): ?string => $account);
     }
 
     public function findConversations(?string $account, ConversationQuery $query): array
@@ -263,7 +285,21 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             return false;
         }
 
-        $changed = $this->row($row)->withData($data);
+        $owner = $this->owner((string) $row['conversation']);
+        $closed = $this->sealed($row);
+
+        if ($closed && !$this->vault->closes()) {
+            throw new \LogicException('Les données d\'un message chiffré ne se changent pas sans le chiffreur de synapse.conversation_cipher.');
+        }
+
+        $changed = $this->row($row, $owner)->withData($data);
+
+        if ($closed || $this->vault->closes()) {
+            $said = $this->said($changed, $owner);
+            $this->connection->update(self::MESSAGES, $closed ? ['data' => $said['data'], 'data_keys' => $said['data_keys']] : $said, ['id' => $message], self::SAID);
+
+            return true;
+        }
 
         // Gardé avant que ses données vivent à part, le message est repris d'abord : texte à plat,
         // contenu sans ses données. Une reprise faite ailleurs entre-temps laisse la suite écrire.
@@ -286,13 +322,29 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             return false;
         }
 
-        $content = $this->connection->fetchOne('SELECT content FROM '.self::MESSAGES.' WHERE id = ?', [$message]);
+        $row = $this->connection->fetchAssociative('SELECT '.implode(', ', self::MESSAGE_COLUMNS).' FROM '.self::MESSAGES.' WHERE id = ?', [$message]);
 
-        if (false === $content) {
+        if (false === $row) {
             return false;
         }
 
-        $content = array_filter($marks, static fn (mixed $mark): bool => null !== $mark) + array_diff_key(self::map($this->connection->convertToPHPValue($content, Types::JSON)), $marks);
+        $kept = array_filter($marks, static fn (mixed $mark): bool => null !== $mark);
+        $closed = $this->sealed($row);
+
+        if ($closed || $this->vault->closes()) {
+            $owner = $this->owner((string) $row['conversation']);
+            $read = $this->row($row, $owner);
+
+            // Un message qui ne s'ouvre pas reste tel quel : l'écrire perdrait ce qu'il garde.
+            if (!$read->unreadable()) {
+                $said = $this->said($read->withContent($kept + array_diff_key($read->content, $marks)), $owner);
+                $this->connection->update(self::MESSAGES, $closed ? ['content' => $said['content']] : $said, ['id' => $message], self::SAID);
+            }
+
+            return true;
+        }
+
+        $content = $kept + array_diff_key(self::map($this->connection->convertToPHPValue($row['content'], Types::JSON)), $marks);
         $this->connection->update(self::MESSAGES, ['content' => $content], ['id' => $message], ['content' => Types::JSON]);
 
         return true;
@@ -321,7 +373,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
                 ->fetchAllAssociative();
 
             foreach ($rows as $row) {
-                $done += $this->upgrade($this->row($row));
+                $done += $this->upgrade($this->row($row, $this->owner((string) $row['conversation'])));
             }
         } while (\count($rows) >= max(1, $batch));
 
@@ -335,14 +387,95 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
      */
     private function upgrade(ConversationMessage $message): int
     {
-        $content = $message->content;
-        unset($content['data']);
-
         return (int) $this->connection->executeStatement(
             'UPDATE '.self::MESSAGES.' SET content = ?, text = ?, data = ?, data_keys = ? WHERE id = ? AND text IS NULL',
-            [$content, $message->text, [] === $message->data() ? null : $message->data(), $message->dataKeys, $message->id],
-            [Types::JSON, Types::TEXT, Types::JSON, Types::TEXT, Types::GUID],
+            [...array_values($this->said($message, $this->owner($message->conversation))), $message->id],
+            [...array_values(self::SAID), Types::GUID],
         );
+    }
+
+    /**
+     * Chiffre ce que les fils ont gardé en clair, un fil à la fois, pièces jointes comprises. Sans
+     * danger quand rien ne reste à chiffrer, ou qu'une réponse s'écrit au même moment.
+     *
+     * @return int le nombre de fils chiffrés
+     *
+     * @throws \LogicException sans chiffreur
+     */
+    public function encryptKept(): int
+    {
+        if (!$this->vault->closes()) {
+            throw new \LogicException('Aucun chiffreur n\'est nommé : réglez synapse.conversation_cipher.');
+        }
+
+        $done = 0;
+
+        foreach ($this->connection->fetchFirstColumn('SELECT id FROM '.self::TABLE.' ORDER BY id') as $id) {
+            $id = (string) $id;
+            $done += $this->locked($id, function () use ($id): int {
+                $conversation = $this->find($id);
+
+                if (null === $conversation || !$this->keepsClear($id)) {
+                    return 0;
+                }
+
+                $this->update($conversation);
+                $this->replaceFrom($id, 0, $this->messages($id));
+
+                return 1;
+            });
+        }
+
+        return $done;
+    }
+
+    /**
+     * Si le chiffreur rouvre ce qu'il chiffre pour le compte du fil le plus récent ; nul sans chiffreur
+     * ou sans fil, faute de compte à essayer.
+     */
+    public function cipherWorks(): ?bool
+    {
+        $latest = $this->vault->closes() ? $this->connection->createQueryBuilder()->select('account')->from(self::TABLE)->orderBy('last_active_at', 'DESC')->setMaxResults(1)->fetchAssociative() : false;
+
+        if (false === $latest) {
+            return null;
+        }
+
+        $account = null === $latest['account'] ? null : (string) $latest['account'];
+        $text = 'Un essai du chiffreur, avec un accent : é.';
+
+        try {
+            $sealed = $this->vault->seal($text, $account);
+        } catch (\RuntimeException) {
+            return false;
+        }
+
+        return !str_contains($sealed, $text) && $text === $this->vault->open($sealed, $account);
+    }
+
+    /**
+     * Si quelque chose de ce fil est encore rangé en clair.
+     */
+    private function keepsClear(string $conversation): bool
+    {
+        $paused = $this->connection->fetchOne('SELECT paused FROM '.self::TABLE." WHERE id = ? AND title = '' AND summary IS NULL", [$conversation]);
+
+        return null === $this->sealedFields(\is_string($paused) ? $paused : null)
+            || array_any($this->connection->fetchAllAssociative('SELECT content FROM '.self::MESSAGES.' WHERE conversation = ?', [$conversation]), fn (array $row): bool => !$this->sealed($row))
+            || false !== $this->connection->fetchOne('SELECT place FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND place >= ?', [$conversation, ConversationMessage::VOICE]);
+    }
+
+    /**
+     * Si la base garde encore du texte de conversation en clair : un nom, un résumé, un message ou une
+     * pièce jointe.
+     */
+    public function keepsClearText(): bool
+    {
+        return array_any([
+            'SELECT 1 FROM '.self::TABLE." WHERE title <> '' OR summary IS NOT NULL",
+            'SELECT 1 FROM '.self::MESSAGES." WHERE text IS NULL OR text <> ''",
+            'SELECT 1 FROM '.self::ATTACHMENTS.' WHERE place >= '.ConversationMessage::VOICE,
+        ], fn (string $query): bool => false !== $this->connection->fetchOne($this->connection->getDatabasePlatform()->modifyLimitQuery($query, 1)));
     }
 
     public function latest(?string $account, ?string $subject = null, int $limit = 50): array
@@ -392,6 +525,10 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
     {
         $words = mb_strtolower(trim($words));
 
+        if ('' !== $words && $this->vault->closes()) {
+            throw new SearchClosed();
+        }
+
         if ('' !== $words) {
             // Le contenu se range en JSON, où une lettre accentuée s'écrit « \u00e9 » : les mots
             // se cherchent sous les deux écritures.
@@ -420,7 +557,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             ->orderBy('position', 'ASC')
             ->fetchAllAssociative();
 
-        $messages = array_values(array_map($this->row(...), $rows));
+        $messages = $this->rows($rows, $this->owner($conversation));
 
         return $files ? $this->withFiles($conversation, $messages) : $messages;
     }
@@ -436,7 +573,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             ->setMaxResults($limit)
             ->fetchAllAssociative();
 
-        return array_values(array_map($this->row(...), array_reverse($rows)));
+        return $this->rows(array_reverse($rows), $this->owner($conversation));
     }
 
     public function attachment(string $conversation, string $message, int $place): ?ConversationAttachment
@@ -446,13 +583,19 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             ->from(self::ATTACHMENTS)
             ->where('conversation = :conversation')
             ->andWhere('message = :message')
-            ->andWhere('place = :place')
+            ->andWhere('place IN (:places)')
             ->setParameter('conversation', $conversation)
             ->setParameter('message', $message)
-            ->setParameter('place', $place, Types::INTEGER)
+            ->setParameter('places', [$place, self::sealedPlace($place)], ArrayParameterType::INTEGER)
             ->fetchAssociative();
 
-        return false === $row ? null : new ConversationAttachment((string) $row['conversation'], (string) $row['message'], (int) $row['place'], (string) $row['name'], (string) $row['format'], $this->bytes($row['data']));
+        if (false === $row) {
+            return null;
+        }
+
+        [$kept, $bytes, $name, $format] = $this->file($row, $this->owner($conversation));
+
+        return null === $bytes ? null : new ConversationAttachment((string) $row['conversation'], (string) $row['message'], $kept, $name ?? (string) $row['name'], $format ?? (string) $row['format'], $bytes);
     }
 
     public function replaceFrom(string $conversation, int $position, array $messages): void
@@ -461,13 +604,21 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             $replaced = array_map(strval(...), $this->connection->fetchFirstColumn('SELECT id FROM '.self::MESSAGES.' WHERE conversation = ? AND position >= ?', [$conversation, $position]));
             $messages = $this->withFiles($conversation, $messages);
             $gone = array_values(array_unique([...$replaced, ...array_map(static fn (ConversationMessage $message): string => $message->id, $messages)]));
+            $closed = $this->unopenedMessages($messages);
+            $missing = self::missingFiles($messages);
+            $owner = $this->owner($conversation);
 
-            $this->connection->executeStatement('DELETE FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND message IN (?)', [$conversation, $gone], [1 => ArrayParameterType::STRING]);
+            // Ce qui ne s'ouvre pas se range à nouveau tel quel : la clé peut revenir.
+            $this->connection->executeStatement('DELETE FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND message IN (?)', [$conversation, array_values(array_diff($gone, array_keys($closed), array_keys($missing)))], [1 => ArrayParameterType::STRING]);
+
+            foreach ($missing as $id => $places) {
+                $this->connection->executeStatement('DELETE FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND message = ? AND place NOT IN (?)', [$conversation, $id, $places], [2 => ArrayParameterType::INTEGER]);
+            }
+
             $this->connection->executeStatement('DELETE FROM '.self::MESSAGES.' WHERE conversation = ? AND position >= ?', [$conversation, $position]);
 
             foreach ($messages as $message) {
                 $content = $message->content;
-                unset($content['data']);
 
                 if ([] !== $message->files()) {
                     $parts = $message->parts();
@@ -477,14 +628,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
                             continue;
                         }
 
-                        $this->connection->insert(self::ATTACHMENTS, [
-                            'conversation' => $conversation,
-                            'message' => $message->id,
-                            'place' => $place,
-                            'name' => mb_substr(\is_string($part['name'] ?? null) ? $part['name'] : '', 0, 255),
-                            'format' => mb_substr(\is_string($part['format'] ?? null) ? $part['format'] : '', 0, 100),
-                            'data' => (string) base64_decode($part['data'], true),
-                        ], ['place' => Types::INTEGER, 'data' => Types::BLOB]);
+                        $this->keepFile($conversation, $message->id, $place, $part, $owner);
                         unset($parts[$place]['data']);
                     }
 
@@ -494,14 +638,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
                 $voice = $message->voice();
 
                 if (null !== $voice && \is_string($voice['data'] ?? null)) {
-                    $this->connection->insert(self::ATTACHMENTS, [
-                        'conversation' => $conversation,
-                        'message' => $message->id,
-                        'place' => ConversationMessage::VOICE,
-                        'name' => mb_substr(\is_string($voice['name'] ?? null) ? $voice['name'] : '', 0, 255),
-                        'format' => mb_substr(\is_string($voice['format'] ?? null) ? $voice['format'] : '', 0, 100),
-                        'data' => (string) base64_decode($voice['data'], true),
-                    ], ['place' => Types::INTEGER, 'data' => Types::BLOB]);
+                    $this->keepFile($conversation, $message->id, ConversationMessage::VOICE, $voice, $owner);
                     unset($voice['data']);
                     $content['voice'] = $voice;
                 }
@@ -511,14 +648,154 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
                     'conversation' => $conversation,
                     'position' => $message->position,
                     'role' => $message->role->value,
-                    'content' => $content,
                     'created_at' => $message->createdAt,
-                    'text' => $message->text,
-                    'data' => [] === $message->data() ? null : $message->data(),
-                    'data_keys' => $message->dataKeys,
-                ], ['position' => Types::INTEGER, 'content' => Types::JSON, 'created_at' => Types::DATETIME_IMMUTABLE, 'text' => Types::TEXT, 'data' => Types::JSON, 'data_keys' => Types::TEXT]);
+                ] + ($closed[$message->id] ?? $this->said($message->withContent($content), $owner)), ['position' => Types::INTEGER, 'created_at' => Types::DATETIME_IMMUTABLE] + self::SAID);
             }
         });
+    }
+
+    /**
+     * Ce que la base garde des messages qui ne s'ouvrent pas, tel quel.
+     *
+     * @param list<ConversationMessage> $messages
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function unopenedMessages(array $messages): array
+    {
+        $ids = array_values(array_map(static fn (ConversationMessage $message): string => $message->id, array_filter($messages, static fn (ConversationMessage $message): bool => $message->unreadable())));
+        $kept = [];
+
+        foreach ([] === $ids ? [] : $this->connection->fetchAllAssociative('SELECT id, content, text, data, data_keys FROM '.self::MESSAGES.' WHERE id IN (?)', [$ids], [ArrayParameterType::STRING]) as $row) {
+            $kept[(string) $row['id']] = [
+                'content' => $this->connection->convertToPHPValue($row['content'], Types::JSON),
+                'text' => $row['text'],
+                'data' => null === $row['data'] ? null : $this->connection->convertToPHPValue($row['data'], Types::JSON),
+                'data_keys' => $row['data_keys'],
+            ];
+        }
+
+        return $kept;
+    }
+
+    /**
+     * Les places des pièces jointes dont le contenu manque encore une fois leur table lue, par
+     * message, telles que la table les compte, en clair et fermées.
+     *
+     * @param list<ConversationMessage> $messages
+     *
+     * @return array<string, list<int>>
+     */
+    private static function missingFiles(array $messages): array
+    {
+        $missing = [];
+
+        foreach ($messages as $message) {
+            $voice = $message->voice();
+
+            foreach ($message->files() + (null === $voice ? [] : [ConversationMessage::VOICE => $voice]) as $place => $part) {
+                if (!\is_string($part['data'] ?? null)) {
+                    $missing[$message->id] = [...$missing[$message->id] ?? [], $place, self::sealedPlace($place)];
+                }
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
+     * Ce que dit un message, tel que ses colonnes le gardent : fermé quand l'application a un
+     * chiffreur. Le nom des clés de ses données reste lisible, pour qu'on les y cherche.
+     *
+     * @param \Closure(): ?string $owner
+     *
+     * @return array{content: array<string, mixed>, text: string, data: array<mixed>|null, data_keys: string|null}
+     */
+    private function said(ConversationMessage $message, \Closure $owner): array
+    {
+        $content = $message->content;
+        unset($content['data']);
+        $data = [] === $message->data() ? null : $message->data();
+
+        if (!$this->vault->closes()) {
+            return ['content' => $content, 'text' => $message->text, 'data' => $data, 'data_keys' => $message->dataKeys];
+        }
+
+        return ['content' => $this->vault->sealValue($content, $owner()), 'text' => '', 'data' => null === $data ? null : $this->vault->sealValue($data, $owner()), 'data_keys' => $message->dataKeys];
+    }
+
+    /**
+     * @param array<mixed>        $part
+     * @param \Closure(): ?string $owner
+     */
+    private function keepFile(string $conversation, string $message, int $place, array $part, \Closure $owner): void
+    {
+        $name = mb_substr(\is_string($part['name'] ?? null) ? $part['name'] : '', 0, 255);
+        $format = mb_substr(\is_string($part['format'] ?? null) ? $part['format'] : '', 0, 100);
+        $bytes = (string) base64_decode(\is_string($part['data'] ?? null) ? $part['data'] : '', true);
+
+        if ($this->vault->closes()) {
+            // Le nom et le type tiennent sur la première ligne ; le JSON n'en contient jamais d'autre.
+            $bytes = $this->vault->seal(json_encode([$name, $format], \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR)."\n".$bytes, $owner());
+            $place = self::sealedPlace($place);
+            $name = $format = '';
+        }
+
+        $this->connection->insert(self::ATTACHMENTS, ['conversation' => $conversation, 'message' => $message, 'place' => $place, 'name' => $name, 'format' => $format, 'data' => $bytes], ['place' => Types::INTEGER, 'data' => Types::BLOB]);
+    }
+
+    /**
+     * Une pièce jointe lue dans sa table : sa place, son contenu — nul quand il ne s'ouvre pas —, puis,
+     * quand elle était fermée, son nom et son type.
+     *
+     * @param array<string, mixed> $row
+     * @param \Closure(): ?string  $owner
+     *
+     * @return array{int, ?string, ?string, ?string}
+     */
+    private function file(array $row, \Closure $owner): array
+    {
+        $place = (int) $row['place'];
+        $bytes = $this->bytes($row['data']);
+
+        if ($place >= ConversationMessage::VOICE) {
+            return [$place, $bytes, null, null];
+        }
+
+        $opened = $this->vault->open($bytes, $this->vault->closes() ? $owner() : null) ?? '';
+        $end = strpos($opened, "\n");
+
+        if (false === $end) {
+            return [self::sealedPlace($place), null, null, null];
+        }
+
+        $named = json_decode(substr($opened, 0, $end), true);
+
+        return [self::sealedPlace($place), substr($opened, $end + 1), \is_array($named) && \is_string($named[0] ?? null) ? $named[0] : '', \is_array($named) && \is_string($named[1] ?? null) ? $named[1] : ''];
+    }
+
+    /**
+     * La place d'une pièce jointe fermée, sous toutes celles des pièces en clair ; et l'inverse.
+     */
+    private static function sealedPlace(int $place): int
+    {
+        return 2 * ConversationMessage::VOICE - 1 - $place;
+    }
+
+    /**
+     * Le compte du fil, lu en base la première fois qu'on le demande.
+     *
+     * @return \Closure(): ?string
+     */
+    private function owner(string $conversation): \Closure
+    {
+        $read = null;
+
+        return function () use ($conversation, &$read): ?string {
+            $read ??= $this->connection->fetchAssociative('SELECT account FROM '.self::TABLE.' WHERE id = ?', [$conversation]) ?: throw new \LogicException(\sprintf('Le fil « %s » n\'existe plus.', $conversation));
+
+            return null === $read['account'] ? null : (string) $read['account'];
+        };
     }
 
     public function remove(string $conversation): void
@@ -532,13 +809,48 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
     }
 
     /**
+     * @param array<array-key, array<string, mixed>> $rows
+     * @param \Closure(): ?string                    $owner
+     *
+     * @return list<ConversationMessage>
+     */
+    private function rows(array $rows, \Closure $owner): array
+    {
+        return array_values(array_map(fn (array $row): ConversationMessage => $this->row($row, $owner), $rows));
+    }
+
+    /**
+     * Si cette ligne garde un message fermé.
+     *
      * @param array<string, mixed> $row
      */
-    private function row(array $row): ConversationMessage
+    private function sealed(array $row): bool
+    {
+        return ConversationVault::isSealed($this->connection->convertToPHPValue($row['content'], Types::JSON));
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param \Closure(): ?string  $owner le compte du fil, demandé seulement pour ouvrir une ligne fermée
+     */
+    private function row(array $row, \Closure $owner): ConversationMessage
     {
         $content = self::map($this->connection->convertToPHPValue($row['content'], Types::JSON));
         $createdAt = $this->connection->convertToPHPValue($row['created_at'], Types::DATETIME_IMMUTABLE);
         \assert($createdAt instanceof \DateTimeImmutable);
+
+        if (ConversationVault::isSealed($content)) {
+            $account = $this->vault->closes() ? $owner() : null;
+            $opened = $this->vault->openValue($content, $account);
+
+            if (null === $opened) {
+                return ConversationMessage::closed((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), $createdAt);
+            }
+
+            $data = null === $row['data'] ? null : $this->vault->openValue($this->connection->convertToPHPValue($row['data'], Types::JSON), $account);
+
+            return new ConversationMessage((string) $row['id'], (string) $row['conversation'], (int) $row['position'], MessageRole::from((string) $row['role']), (null === $data ? [] : ['data' => $data]) + self::map($opened), $createdAt);
+        }
 
         // Un message au texte à plat garde ses données à part ; un message plus ancien, dans son
         // contenu.
@@ -571,8 +883,14 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
 
         $stored = [];
 
+        $owner = $this->owner($conversation);
+
         foreach ($this->connection->fetchAllAssociative('SELECT message, place, data FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND message IN (?)', [$conversation, array_values($ids)], [1 => ArrayParameterType::STRING]) as $row) {
-            $stored[(string) $row['message']][(int) $row['place']] = $this->bytes($row['data']);
+            [$place, $bytes] = $this->file($row, $owner);
+
+            if (null !== $bytes) {
+                $stored[(string) $row['message']][$place] = $bytes;
+            }
         }
 
         return array_map(static function (ConversationMessage $message) use ($stored): ConversationMessage {
@@ -607,11 +925,13 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
     }
 
     /**
+     * @param array<string, string> $unopened ce que la base garde fermé et qui ne s'ouvre pas, à y laisser tel quel
+     *
      * @return array<string, mixed>
      */
-    private static function changing(Conversation $conversation): array
+    private function changing(Conversation $conversation, array $unopened = []): array
     {
-        return [
+        $columns = [
             'title' => $conversation->title,
             'last_active_at' => $conversation->lastActiveAt,
             'trashed_at' => $conversation->trashedAt,
@@ -625,6 +945,62 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             'failure' => $conversation->failure,
             'main' => $conversation->main ? true : null,
         ];
+
+        if (!$this->vault->closes() && [] === $unopened) {
+            return $columns;
+        }
+
+        $sealed = $unopened;
+
+        if ($this->vault->closes()) {
+            foreach (['title' => $conversation->title, 'summary' => $conversation->summary, 'doing' => $conversation->doing, 'failure' => $conversation->failure] as $field => $text) {
+                if (null !== $text && '' !== $text && !isset($sealed[$field])) {
+                    $sealed[$field] = $this->vault->seal($text, $conversation->account);
+                }
+            }
+
+            if (null !== $conversation->paused) {
+                $sealed['paused'] = $this->vault->sealValue($conversation->paused, $conversation->account)[ConversationVault::SEALED];
+            }
+        }
+
+        foreach (array_keys($sealed) as $field) {
+            $columns[$field] = 'title' === $field ? '' : null;
+        }
+
+        return ['paused' => [ConversationVault::SEALED => $sealed] + (null === $columns['paused'] ? [] : ['paused' => $columns['paused']])] + $columns;
+    }
+
+    /**
+     * Le nom et le résumé que la base garde fermés et qui ne s'ouvrent pas, quand le fil n'en a que la
+     * phrase qui le dit : l'écrire à leur place les perdrait, et la clé peut revenir.
+     *
+     * @return array<string, string>
+     */
+    private function unopened(Conversation $conversation): array
+    {
+        $told = array_filter(['title' => Conversation::UNREADABLE_TITLE === $conversation->title, 'summary' => Conversation::UNREADABLE_SUMMARY === $conversation->summary]);
+
+        if ([] === $told) {
+            return [];
+        }
+
+        $paused = $this->connection->fetchOne('SELECT paused FROM '.self::TABLE.' WHERE id = ?', [$conversation->id]);
+
+        return array_filter(array_intersect_key($this->sealedFields(\is_string($paused) ? $paused : null) ?? [], $told), fn (string $sealed): bool => null === $this->vault->open($sealed, $conversation->account));
+    }
+
+    /**
+     * Ce que la colonne `paused` garde fermé d'un fil, par champ ; nul pour un fil écrit en clair.
+     *
+     * @return array<string, string>|null
+     */
+    private function sealedFields(?string $paused): ?array
+    {
+        $kept = null === $paused ? null : $this->connection->convertToPHPValue($paused, Types::JSON);
+        $sealed = \is_array($kept) ? $kept[ConversationVault::SEALED] ?? null : null;
+
+        return \is_array($sealed) ? array_filter(self::map($sealed), \is_string(...)) : null;
     }
 
     /**
@@ -649,27 +1025,41 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
     {
         $date = fn (mixed $value): ?\DateTimeImmutable => null === $value ? null : self::date($this->connection->convertToPHPValue($value, Types::DATETIME_IMMUTABLE));
         $paused = null === $row['paused'] ? null : self::map($this->connection->convertToPHPValue($row['paused'], Types::JSON));
+        $account = null === $row['account'] ? null : (string) $row['account'];
+        $sealed = null === $row['paused'] ? null : $this->sealedFields((string) $row['paused']);
+        $text = fn (string $field, ?string $unreadable = null): ?string => match (true) {
+            isset($sealed[$field]) => $this->vault->open($sealed[$field], $account) ?? $unreadable,
+            null === $row[$field] => null,
+            default => (string) $row[$field],
+        };
+
+        if (null !== $sealed) {
+            // Un accord qui ne s'ouvre pas ne se donne plus : le fil n'attend rien.
+            $paused = isset($sealed['paused']) ? $this->vault->openValue([ConversationVault::SEALED => $sealed['paused']], $account) : ($paused['paused'] ?? null);
+            $paused = \is_array($paused) ? self::map($paused) : null;
+        }
+
         $createdAt = $date($row['created_at']);
         $lastActiveAt = $date($row['last_active_at']);
         \assert(null !== $createdAt && null !== $lastActiveAt);
 
         return new Conversation(
             (string) $row['id'],
-            null === $row['account'] ? null : (string) $row['account'],
+            $account,
             null === $row['subject'] ? null : (string) $row['subject'],
             (string) $row['purpose'],
-            (string) $row['title'],
+            mb_substr((string) $text('title', Conversation::UNREADABLE_TITLE), 0, Conversation::TITLE_LENGTH),
             $createdAt,
             $lastActiveAt,
             $date($row['trashed_at']),
-            null === $row['summary'] ? null : (string) $row['summary'],
+            $text('summary', Conversation::UNREADABLE_SUMMARY),
             null === $row['summary_through'] ? null : (int) $row['summary_through'],
-            null === $row['doing'] ? null : (string) $row['doing'],
+            $text('doing'),
             $date($row['doing_since']),
             $paused,
             null === $row['pace'] ? null : (string) $row['pace'],
             $date($row['unread_since']),
-            null === $row['failure'] ? null : (string) $row['failure'],
+            $text('failure'),
             null !== $row['main'] && (bool) $row['main'],
         );
     }

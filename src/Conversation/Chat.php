@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\EncryptsText;
 use ArnaudMoncondhuy\Synapse\FactCertainty;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
@@ -34,6 +35,7 @@ use ArnaudMoncondhuy\Synapse\RecentMessages;
 use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\Reliability;
+use ArnaudMoncondhuy\Synapse\SearchClosed;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -294,10 +296,21 @@ final readonly class Chat
     }
 
     /**
+     * Si les fils et leurs messages se cherchent par leurs mots : non quand leur texte se range
+     * chiffré.
+     */
+    public function searchable(): bool
+    {
+        return !$this->conversations instanceof EncryptsText || !$this->conversations->encryptsText();
+    }
+
+    /**
      * Les fils de ce compte sur ce sujet dont le titre ou un message contient ces mots ; sans
      * mots, tous, le plus récemment actif d'abord. Avec la corbeille, ceux qui y sont.
      *
      * @return list<Conversation>
+     *
+     * @throws SearchClosed avec des mots, quand les conversations sont chiffrées ({@see searchable()})
      */
     public function search(?string $account, ?string $subject, string $words, int $limit = 50, int $offset = 0, bool $trashed = false): array
     {
@@ -309,6 +322,8 @@ final readonly class Chat
      * le contenu de leurs pièces jointes. Seuls les fils du compte sont lus.
      *
      * @return list<ConversationMessage>
+     *
+     * @throws SearchClosed avec un morceau de texte, quand les conversations sont chiffrées ({@see searchable()})
      */
     public function findMessages(?string $account, MessageQuery $query): array
     {
@@ -320,6 +335,8 @@ final readonly class Chat
      * fils du compte sont lus.
      *
      * @return list<Conversation>
+     *
+     * @throws SearchClosed avec des mots, quand les conversations sont chiffrées ({@see searchable()})
      */
     public function findConversations(?string $account, ConversationQuery $query): array
     {
@@ -1008,6 +1025,10 @@ final readonly class Chat
         }
 
         $asked ??= $this->lastAsked($conversation) ?? throw new \LogicException('Ce fil n\'a aucun message de la personne à qui répondre.');
+
+        if ($asked->unreadable()) {
+            throw new AnswerFailed(AnswerFailed::UNREADABLE);
+        }
 
         $purpose = $this->purposeOf($conversation);
         $followed = $this->conversations->locked($conversation->id, function () use ($conversation, $asked): array {
@@ -1735,7 +1756,8 @@ final readonly class Chat
     private function answering(Conversation $conversation, int $from, string $instructions, \Closure $start, ?array $paused = null, bool $away = false): \Generator
     {
         $asked = $this->whileAnswering ? $this->lastAsked($conversation, $from) : null;
-        $history = self::until($this->conversations->messages($conversation->id, null === $conversation->summaryThrough ? 0 : $conversation->summaryThrough + 1), $from);
+        $rows = $this->historyOf($conversation, $from);
+        $history = self::legible($rows);
         [$history, $dropped] = HistoryBudget::within($history);
         $unseen = $this->unseenFiles($conversation, $history);
 
@@ -1780,6 +1802,10 @@ final readonly class Chat
         $draft = new LiveDraft($this->conversations, $this->clock, $conversation->id, $away ? ($asked ?? $this->lastAsked($conversation, $from))?->id : null);
 
         try {
+            if (self::unanswerable($rows, $from)) {
+                throw new AnswerFailed(AnswerFailed::UNREADABLE);
+            }
+
             $live = $start($sent, $context, $positions);
 
             foreach ($live as $event) {
@@ -2023,6 +2049,72 @@ final readonly class Chat
     }
 
     /**
+     * Les messages que le résumé ne couvre pas, jusqu'au bout de la réponse qui commence à cette
+     * place.
+     *
+     * @return list<ConversationMessage>
+     */
+    private function historyOf(Conversation $conversation, int $from): array
+    {
+        return self::until($this->conversations->messages($conversation->id, null === $conversation->summaryThrough ? 0 : $conversation->summaryThrough + 1), $from);
+    }
+
+    /**
+     * Si la question à laquelle répondre, ou la réponse à reprendre depuis cette place, ne se
+     * déchiffre pas.
+     *
+     * @param list<ConversationMessage> $rows
+     */
+    private static function unanswerable(array $rows, int $from): bool
+    {
+        $asked = array_find(array_reverse($rows), static fn (ConversationMessage $row): bool => MessageRole::User === $row->role);
+
+        return true === $asked?->unreadable() || array_any($rows, static fn (ConversationMessage $row): bool => $row->position >= $from && $row->unreadable());
+    }
+
+    /**
+     * Ces messages, sans les appels d'outils des réponses dont une ligne ne se déchiffre pas : un
+     * appel sans sa réponse, ou l'inverse, ferait refuser tout l'envoi. Leur texte reste, et ce qui ne
+     * peut plus être lu se dit une fois par réponse.
+     *
+     * @param list<ConversationMessage> $rows
+     *
+     * @return list<ConversationMessage>
+     */
+    private static function legible(array $rows): array
+    {
+        if (!array_any($rows, static fn (ConversationMessage $row): bool => $row->unreadable())) {
+            return $rows;
+        }
+
+        $legible = [];
+        $answer = [];
+
+        foreach ([...$rows, null] as $row) {
+            if (null !== $row && MessageRole::User !== $row->role) {
+                $answer[] = $row;
+
+                continue;
+            }
+
+            if (array_any($answer, static fn (ConversationMessage $said): bool => $said->unreadable())) {
+                $told = false;
+                $answer = array_map(static fn (ConversationMessage $said): ConversationMessage => $said->withContent(array_diff_key($said->content, ['calls' => true, 'thinking' => true])), array_filter($answer, static function (ConversationMessage $said) use (&$told): bool {
+                    $repeated = $told && $said->unreadable();
+                    $told = $told || (MessageRole::Assistant === $said->role && $said->unreadable());
+
+                    return MessageRole::Assistant === $said->role && '' !== trim($said->text) && !$repeated;
+                }));
+            }
+
+            $legible = [...$legible, ...array_values($answer), ...(null === $row ? [] : [$row])];
+            $answer = [];
+        }
+
+        return $legible;
+    }
+
+    /**
      * Ces messages, jusqu'au bout de la réponse qui commence à cette place : ceux que la personne a
      * écrits depuis attendent la leur.
      *
@@ -2052,7 +2144,7 @@ final readonly class Chat
             return $conversation;
         }
 
-        $history = self::until($this->conversations->messages($conversation->id, null === $conversation->summaryThrough ? 0 : $conversation->summaryThrough + 1), $from);
+        $history = self::legible($this->historyOf($conversation, $from));
         $cut = HistoryBudget::toSummarize($history);
 
         if (0 === $cut) {

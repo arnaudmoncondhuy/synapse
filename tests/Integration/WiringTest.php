@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemories;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTaskRunner;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTwoStageWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
@@ -22,6 +27,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Filesystem\Filesystem;
@@ -218,6 +224,53 @@ final class WiringTest extends TestCase
 
         self::assertSame(Command::FAILURE, $code);
         self::assertStringContainsString('La base de données ne se lit pas ; vérifier DATABASE_URL', $said);
+    }
+
+    public function testTheDoctorSaysThatTheCipherOfTheConversationsDoesNotWorkAndWhatStaysInClear(): void
+    {
+        $this->start(new SynapseTestKernel(['conversation_cipher' => 'app.cipher', 'traces' => ['enabled' => true], 'common_tools' => ['remember']], services: ['app.cipher' => AccountCipher::class]));
+        $now = new \DateTimeImmutable();
+        new DoctrineConversations($this->connection())->add(new Conversation('0193f3a4-0000-7000-8000-000000000001', 'anne', null, 'chat', 'Mon vélo', $now, $now));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('garde du texte en clair : les traces des appels (synapse.traces.enabled: false les coupe), les notes et les faits retenus.', $said);
+        self::assertStringContainsString('bin/console synapse:conversations:encrypt', $said, 'une conversation d\'avant reste à chiffrer');
+
+        $encrypt = new CommandTester(new Application($this->kernel)->find('synapse:conversations:encrypt'));
+        self::assertSame(Command::SUCCESS, $encrypt->execute([]));
+        self::assertStringContainsString('1 conversation(s) chiffrée(s).', $encrypt->getDisplay(true));
+        self::assertStringNotContainsString('synapse:conversations:encrypt', $this->doctor()[1]);
+
+        AccountCipher::$root = '';
+
+        try {
+            [$code, $said] = $this->doctor();
+        } finally {
+            AccountCipher::$root = AccountCipher::ROOT;
+        }
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('Le chiffreur des conversations (synapse.conversation_cipher) ne marche pas', $said);
+    }
+
+    public function testACipherThatTheConversationsDoNotUseIsRefusedOrNamedByTheDoctor(): void
+    {
+        $this->start(new SynapseTestKernel(['conversation_cipher' => 'app.cipher'], services: ['app.cipher' => AccountCipher::class, Conversations::class => InMemoryConversations::class]));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('qui ne dit pas les chiffrer', $said);
+        $this->kernel->shutdown();
+
+        try {
+            new SynapseTestKernel(['conversation_cipher' => 'app.cipher', 'conversations' => 'app.conversations'], services: ['app.cipher' => AccountCipher::class, 'app.conversations' => InMemoryConversations::class])->boot();
+            self::fail('Un rangement de l\'application chiffre lui-même.');
+        } catch (InvalidConfigurationException $refused) {
+            self::assertStringContainsString('synapse.conversation_cipher ne chiffre que les tables du paquet', $refused->getMessage());
+        }
     }
 
     public function testAnApplicationThatOnlyAsksQuestionsIsToldNothingIsMissing(): void

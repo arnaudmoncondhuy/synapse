@@ -13,6 +13,9 @@ use Doctrine\DBAL\Types\Types;
  * Les réponses gardées en base, dans la table que décrit la correspondance Doctrine du paquet :
  * une ligne par clé. Une réponse se prend par un effacement conditionnel : seul l'appel qui efface
  * la ligne la rend.
+ *
+ * Avec le chiffreur de l'application, la réponse se range fermée. Une réponse qui ne s'ouvre pas ne se
+ * reprend pas : elle compte comme absente.
  */
 final readonly class DoctrineHeldAnswerStore implements HeldAnswerStore
 {
@@ -26,18 +29,19 @@ final readonly class DoctrineHeldAnswerStore implements HeldAnswerStore
 
     public function __construct(
         private Connection $connection,
+        private ConversationVault $vault = new ConversationVault(),
     ) {
     }
 
     public function hold(HeldAnswer $held): void
     {
-        $this->connection->transactional(static function (Connection $connection) use ($held): void {
+        $this->connection->transactional(function (Connection $connection) use ($held): void {
             $connection->delete(self::TABLE, ['answer_key' => $held->key]);
             $connection->insert(self::TABLE, [
                 'answer_key' => $held->key,
                 'account' => $held->account,
                 'purpose' => $held->purpose,
-                'answer' => $held->answer,
+                'answer' => $this->vault->closes() ? $this->vault->sealValue($held->answer, $held->account) : $held->answer,
                 'held_at' => $held->heldAt,
                 'expires_at' => $held->expiresAt,
             ], self::TYPES);
@@ -99,13 +103,22 @@ final readonly class DoctrineHeldAnswerStore implements HeldAnswerStore
     /**
      * @param array<string, mixed> $row
      */
-    private function heldOf(array $row): HeldAnswer
+    private function heldOf(array $row): ?HeldAnswer
     {
         $answer = $this->connection->convertToPHPValue($row['answer'], Types::JSON);
+        $account = null === $row['account'] ? null : (string) $row['account'];
+
+        if (ConversationVault::isSealed($answer)) {
+            $answer = $this->vault->openValue($answer, $account);
+
+            if (null === $answer) {
+                return null;
+            }
+        }
 
         return new HeldAnswer(
             (string) $row['answer_key'],
-            null === $row['account'] ? null : (string) $row['account'],
+            $account,
             (string) $row['purpose'],
             \is_array($answer) ? $answer : [],
             new \DateTimeImmutable((string) $row['held_at']),

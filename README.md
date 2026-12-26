@@ -934,6 +934,15 @@ La discussion s'ouvre à `/assistant/`.
    remplacés par une phrase, les autres partent. Un fichier ancien montré par un outil suit la même
    règle. Rien à faire.
 
+   Les conversations peuvent se ranger chiffrées, avec le chiffreur et les clés de l'application
+   (`synapse.conversation_cipher`, voir « Chiffrer les conversations »). Éteint, ce qui est le
+   départ, rien ne change et rien n'est à faire. Allumé, aucune table ne change non plus, la recherche
+   par les mots dans les fils se ferme, et ce qui était déjà écrit reste en clair, et lisible, jusqu'à
+   `synapse:conversations:encrypt`. Une fois allumé, il ne s'éteint pas : ce qui a été chiffré ne se
+   lirait plus. Une application qui dessine ses écrans par l'API lit `searchable` dans `GET /reglages`
+   avant de montrer un champ de recherche. Un gabarit de l'application qui remplace
+   `threads/page.html.twig` reçoit `closed`, à respecter de même.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1776,7 +1785,9 @@ Le texte d'un message, ce sont ses parties de texte (`ConversationMessage::$text
 ses pièces jointes, ni ce qui en a été lu. Un morceau s'y cherche comme un LIKE dont les jokers ne
 jouent pas (`%` et `_` sont des lettres) ; la casse suit la base — exacte en PostgreSQL comme en
 mémoire. Les messages se rangent par moment d'écriture, puis par fil et par place. Une application
-qui implémente elle-même `Conversations` lui ajoute `findMessages()` et `replaceData()`.
+qui implémente elle-même `Conversations` lui ajoute `findMessages()` et `replaceData()`. Quand les
+conversations sont chiffrées, `containing` et `startingWith` se refusent (« Chiffrer les conversations »),
+et `words` ci-dessous de même.
 
 ### Chercher des fils sur toutes les fiches
 
@@ -1799,6 +1810,94 @@ $chat->findConversations($compte, new ConversationQuery(
 
 Ils se rangent du plus récemment actif au plus ancien, puis par identifiant décroissant ; ceux de
 la corbeille (`Trashed`), du dernier jeté au premier.
+
+### Chiffrer les conversations
+
+Sans réglage, les conversations se rangent en clair. Une application qui veut qu'une copie de sa base
+ou une sauvegarde ne les livre pas nomme son chiffreur :
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    conversation_cipher: App\Workshop\ThreadCipher
+```
+
+```php
+final readonly class ThreadCipher implements ConversationCipher
+{
+    public function __construct(private AccountKeys $keys) {}
+
+    public function encrypt(string $text, ?string $account): string
+    {
+        $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+
+        return base64_encode($nonce.sodium_crypto_secretbox($text, $nonce, $this->keys->of($account)));
+    }
+
+    public function decrypt(string $encrypted, ?string $account): ?string
+    {
+        $raw = base64_decode($encrypted, true);
+        $text = sodium_crypto_secretbox_open(substr($raw, 24), substr($raw, 0, 24), $this->keys->of($account));
+
+        return false === $text ? null : $text;
+    }
+}
+```
+
+Le paquet ne fournit ni clé ni chiffrement. Le compte donné est celui à qui est le fil (nul pour un fil
+sans compte) : une clé par personne est possible. Le texte à chiffrer peut être un fichier, donc des octets
+quelconques ; ce qui est rendu doit être du texte (base64, par exemple). Un chiffreur qui échoue, ou qui
+rend le texte tel quel, arrête l'écriture : rien ne se range en clair à la place.
+
+**Ce qui se chiffre**, dans les mêmes tables :
+
+| Table | Chiffré | Reste lisible |
+|---|---|---|
+| `synapse_conversation` | le nom, le résumé, l'étape en cours, la phrase d'échec, la réponse arrêtée sur un geste | le compte, le sujet, l'usage, l'allure, les dates |
+| `synapse_conversation_message` | le texte, les appels d'outils et leurs réponses, les sources, la phrase dite, le texte d'un worker en train de s'écrire, les données jointes | le fil, la place, qui parle, la date, le nom des clés des données jointes |
+| `synapse_conversation_attachment` | le contenu, le nom et le type ; le texte lu d'un fichier est chiffré avec son message | le fil, le message, la place, et à peu près la taille |
+| `synapse_held_answer` | la réponse gardée | la clé que l'application lui donne, le compte, l'usage, les dates |
+
+**Ce qui reste en clair**, parce que ce ne sont pas les conversations, mais qui peut en répéter des morceaux :
+
+| Quoi | Comment l'éviter |
+|---|---|
+| Les traces des appels (`synapse_call_trace`) : elles gardent **tout** ce qui part au modèle et en revient | `synapse.traces.enabled: false` ; elles sont coupées d'office hors du mode debug |
+| Les notes et les faits retenus (`synapse_fact`) | ne pas offrir `remember`, ou un rangement à soi (`synapse.memories`, `synapse.facts.store`) |
+| Les morceaux où cherche la mémoire (`synapse_memory_chunk`) | l'application les écrit elle-même : ne pas y mettre les fils |
+| Ce que l'assistant programme, les questions qu'il laisse, ce qu'il signale lui manquer | ne pas offrir `schedule_task`, `leave_question`, `report_missing`, ou les ranger ailleurs (`synapse.tasks.store`, `synapse.questions.store`, `synapse.missing_reports`) |
+| Ce que disent les réveils (`synapse_initiative`, `synapse_kept_word`) | ne pas en déclarer, ou les ranger ailleurs (`synapse.initiatives`, `synapse.kept_words`) |
+| Les images dessinées, les fichiers cités | ils vivent dans l'application, qui les range comme elle veut |
+| La file du worker | le message ne porte aucun texte du fil, mais les instructions que l'application donne à la réponse |
+
+Le journal des appels ne garde aucun texte de conversation. L'export d'un fil est un fichier en clair,
+remis à la personne et gardé nulle part. `synapse:doctor` nomme ce qui, parmi les traces et les outils
+offerts, garde du texte en clair.
+
+**La recherche se ferme.** La base ne sait pas chercher dans un texte chiffré : la page des fils n'a plus
+son champ, l'API répond `422` à `q`, et `search()`, `findConversations(words:)`,
+`findMessages(containing:, startingWith:)` lèvent `SearchClosed` au lieu de rendre une liste vide.
+`Chat::searchable()` le dit d'avance. Les autres critères marchent, `withData` compris. Aucun outil donné
+au modèle ne cherche dans les fils par leurs mots.
+
+**Une base qui a déjà des fils.** Ils se lisent comme avant, et ce qui se réécrit se chiffre au passage.
+`synapse:conversations:encrypt` chiffre le reste, pièces jointes comprises ; à lancer à une heure calme,
+et une seconde fois sans risque. Les sauvegardes faites avant gardent, elles, les fils en clair. Une pièce
+jointe chiffrée pèse un tiers de plus avec un chiffreur qui rend du base64.
+
+**Une clé perdue ou changée.** Le message devient « Ce message ne peut plus être lu », le fil « Conversation
+illisible », et le reste s'affiche normalement. Le texte chiffré ne se montre pas, ne part pas au modèle et
+ne va pas au journal, qui dit seulement que l'ouverture a échoué. Il reste en base : la clé revenue, tout se
+relit. L'assistant ne répond pas à une question qu'il ne peut pas lire, et propose d'en écrire une autre ;
+un accord en attente qui ne s'ouvre plus est oublié. Changer de clé demande donc un chiffreur qui sait encore ouvrir
+l'ancienne.
+
+**Donner un fil à un autre compte.** Le paquet n'a pas de fonction pour cela. Une application qui change
+la colonne `account` à la main rend le fil illisible si ses clés vont par compte : relire le fil et ses
+messages avant, puis les réécrire sous le nouveau compte.
+
+Une application qui range elle-même les fils (`synapse.conversations`) les chiffre elle-même, et le dit en
+implémentant `EncryptsText`.
 
 ### Ce qui change sous l'application
 
@@ -1898,7 +1997,8 @@ part de message »). La démonstration, sur un faux modèle, se lance par
 d'électroménager inventé, dont la page d'accueil montre chaque possibilité du paquet et où
 l'essayer — ses réparations, leurs fiches, ses créneaux, son aide « devis », son réveil du matin ;
 son banc d'essai est `demo/bench.yaml`. `DEMO_WORKER=1 demo/bin/start` y fait répondre la
-discussion hors de la requête, comme dans un worker. Une ligne `ANTHROPIC_API_KEY=…` dans
+discussion hors de la requête, comme dans un worker ; `DEMO_CIPHER=1` y range les conversations
+chiffrées. Une ligne `ANTHROPIC_API_KEY=…` dans
 `demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace. Deux lignes de plus,
@@ -3155,8 +3255,8 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 
 | Échange | Requête | Réponse |
 |---|---|---|
-| Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix (`voice`) et si l'API la fait parler (`speak`), pistes, fichiers admis et leur poids (`files`), écrire pendant une réponse (`whileAnswering`), fichiers citables |
-| Les fils | `GET /fils?subject=&q=&page=&trash=`, ou `all=1` pour ceux de tous les sujets permis | `conversations` (chacun avec son `subject`, `trashed` et `trashedAt`, la date ou nul), `more` |
+| Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix (`voice`) et si l'API la fait parler (`speak`), pistes, fichiers admis et leur poids (`files`), écrire pendant une réponse (`whileAnswering`), si les fils se cherchent par leurs mots (`searchable`), fichiers citables |
+| Les fils | `GET /fils?subject=&q=&page=&trash=`, ou `all=1` pour ceux de tous les sujets permis | `conversations` (chacun avec son `subject`, `trashed` et `trashedAt`, la date ou nul), `more` ; `422` pour des mots (`q`) quand les conversations sont chiffrées |
 | Le fil principal | `GET /fils/principal?last=` | comme un fil, ouvert au premier appel |
 | Un fil | `GET /fils/<id>?last=` | ses `messages` (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), `earlier` (vrai s'il y en a d'autres avant), ce qui attend l'accord |
 | Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
@@ -3376,6 +3476,7 @@ services:
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots gardés dont l'heure est venue (`--reveil` pour un seul, `--force` sans attendre son heure, ni la journée, ni l'écart, ni du neuf) ; à lancer chaque minute, ou à intervalle régulier, par le planificateur du serveur. |
 | `synapse:memories:to-facts` | Reprend les notes de l'ancienne table `synapse_memory` dans `synapse_fact`, sous leurs identifiants ; relancée, elle ne refait rien, et l'ancienne table reste. |
 | `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |
+| `synapse:conversations:encrypt` | Chiffre les fils écrits avant `synapse.conversation_cipher`, pièces jointes comprises ; relancée, elle ne reprend que ce qui reste. Présente quand un chiffreur est nommé. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre
 depuis la page des versions : l'historique garde les deux.

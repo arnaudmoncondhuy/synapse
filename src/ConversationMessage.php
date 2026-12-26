@@ -43,6 +43,9 @@ final readonly class ConversationMessage
      */
     public const string WRITING = 'writing';
 
+    /** Ce que montre un message chiffré qui ne se déchiffre pas. */
+    public const string UNREADABLE = 'Ce message ne peut plus être lu : il est chiffré, et l\'application n\'a plus de quoi l\'ouvrir.';
+
     /** Ce que pèsent au plus, en JSON, les données qu'une application joint à un message. */
     public const int DATA_BYTES = 65_536;
 
@@ -87,6 +90,27 @@ final readonly class ConversationMessage
         $this->attachedData = \is_array($data) && [] !== $data ? $data : null;
         $keys = array_map(strval(...), array_keys(array_filter($this->attachedData ?? [], static fn (mixed $value): bool => null !== $value)));
         $this->dataKeys = [] === $keys ? null : (string) json_encode($keys, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * Un message chiffré qui ne se déchiffre pas : il garde sa place, son auteur et sa date, et dit
+     * qu'il ne peut plus être lu.
+     */
+    public static function closed(string $id, string $conversation, int $position, MessageRole $role, \DateTimeImmutable $createdAt): self
+    {
+        return new self($id, $conversation, $position, $role, ['unreadable' => true] + match ($role) {
+            MessageRole::User => ['parts' => [['type' => 'text', 'text' => self::UNREADABLE]]],
+            MessageRole::Assistant => ['text' => self::UNREADABLE],
+            MessageRole::Tool => [],
+        }, $createdAt);
+    }
+
+    /**
+     * Si ce message, chiffré, n'a pas pu se déchiffrer.
+     */
+    public function unreadable(): bool
+    {
+        return true === ($this->content['unreadable'] ?? null);
     }
 
     /**

@@ -7,6 +7,8 @@
       synapse_layout  le gabarit de l'application que la page étend
       subject         le sujet de ces fils, ou nul pour ceux qui ne parlent d'aucune fiche
       words           les mots cherchés, vides pour tous les fils
+      closed          nul quand les fils se cherchent ; sinon pourquoi non (reason), et si des mots
+                      ont quand même été demandés (asked)
       page            le numéro de la page, à partir de 1 ; more, s'il y en a une suivante
       conversations   les fils de cette page, le plus récemment actif d'abord
       trashed         le nombre de fils qui viennent d'être mis à la corbeille, ou nul
@@ -29,7 +31,7 @@
         <div>
             <p><a href="{{ path('synapse_chat', subject is null ? {} : {subject: subject}) }}">← Retour à l'assistant</a></p>
             <h1>Toutes les conversations</h1>
-            <p class="app-muted">{{ in_trash ? 'Les conversations mises à la corbeille : cochez celles à restaurer.' : 'Cherchez dans leur nom et dans ce qui s\'y est dit ; cochez-en plusieurs pour les mettre à la corbeille d\'un coup.' }}</p>
+            <p class="app-muted">{{ in_trash ? 'Les conversations mises à la corbeille : cochez celles à restaurer.' : closed ? 'Cochez-en plusieurs pour les mettre à la corbeille d\'un coup.' : 'Cherchez dans leur nom et dans ce qui s\'y est dit ; cochez-en plusieurs pour les mettre à la corbeille d\'un coup.' }}</p>
         </div>
 
         <nav class="app-tabs" aria-label="Conversations ou corbeille">
@@ -48,6 +50,13 @@
             </div>
         {% endif %}
 
+        {% if closed and closed.asked %}
+            <div class="app-alert" data-tone="info" role="status">
+                <p>{{ closed.reason }}</p>
+            </div>
+        {% endif %}
+
+        {% if not closed %}
         <form class="synapse-toolbar" method="get" action="{{ path('synapse_chat_threads') }}" role="search">
             {% if subject is not null %}<input type="hidden" name="subject" value="{{ subject }}">{% endif %}
             {% if in_trash %}<input type="hidden" name="corbeille" value="1">{% endif %}
@@ -60,6 +69,7 @@
             </div>
             {% if words != '' %}<a class="app-btn" data-variant="ghost" href="{{ path('synapse_chat_threads', base|merge(in_trash ? {corbeille: 1} : {})) }}">Tout afficher</a>{% endif %}
         </form>
+        {% endif %}
 
         {% if conversations is empty %}
             <div class="app-empty">

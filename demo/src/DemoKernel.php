@@ -38,6 +38,7 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
  * trois rôles.
  *
  * `DEMO_WORKER=1` fait répondre la discussion hors de la requête ({@see DemoQueue}).
+ * `DEMO_CIPHER=1` range les conversations chiffrées ({@see DemoCipher}).
  */
 final class DemoKernel extends Kernel
 {
@@ -69,12 +70,17 @@ final class DemoKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return parent::getCacheDir().(self::withWorker() ? '-worker' : '');
+        return parent::getCacheDir().(self::withWorker() ? '-worker' : '').(self::withCipher() ? '-cipher' : '');
     }
 
     private static function withWorker(): bool
     {
         return '1' === getenv('DEMO_WORKER');
+    }
+
+    private static function withCipher(): bool
+    {
+        return '' !== (string) getenv('DEMO_CIPHER');
     }
 
     private function configureContainer(ContainerConfigurator $container): void
@@ -132,7 +138,7 @@ final class DemoKernel extends Kernel
             ],
             'tasks' => ['timezone' => 'Europe/Paris'],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],
-        ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]) + ($worker ? ['answer_queue' => DemoQueue::class] : []));
+        ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]) + ($worker ? ['answer_queue' => DemoQueue::class] : []) + (self::withCipher() ? ['conversation_cipher' => DemoCipher::class] : []));
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set(DemoSetup::class)->autowire();
@@ -155,6 +161,10 @@ final class DemoKernel extends Kernel
         if ($worker) {
             $services->set(DemoQueue::class)->args(['%kernel.project_dir%']);
             $services->set(DemoWorker::class);
+        }
+
+        if (self::withCipher()) {
+            $services->set(DemoCipher::class);
         }
 
         if (null !== $key) {
