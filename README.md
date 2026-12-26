@@ -1106,6 +1106,9 @@ La discussion s'ouvre à `/assistant/`.
    adresse. La carte et la liste des tâches ne comptent plus deux fois un appel quand le journal
    s'écrit pendant leur lecture.
 
+   `synapse:doctor --live` essaie un modèle de voix en lui donnant une phrase à lire : il échouait à
+   tort sur un modèle qui marche.
+
    Les pages de suivi tiennent dans leur cadre à toutes les largeurs, disent ce que donne un choix
    laissé « comme son type » et nomment les réglages en mots ; le graphique des dépenses a une échelle,
    et ses chiffres dans un repli. Une application qui remplace un gabarit du paquet compare le sien :

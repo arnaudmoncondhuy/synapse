@@ -155,8 +155,13 @@
 
         {% if quiet %}
             <div class="app-empty">
-                <p class="app-empty-title">Aucun appel sur cette période</p>
-                <p class="app-muted">Le graphique se remplira dès que l'application appellera un modèle.</p>
+                {% if calls %}
+                    <p class="app-empty-title">{{ filter.mesure == 'cout' ? 'Aucune dépense sur cette période' : 'Rien à montrer sur cette période' }}</p>
+                    <p class="app-muted">{{ filter.mesure == 'cout' ? 'Les appels de la période n\'ont rien coûté.' : 'Les appels de la période comptent zéro pour cette mesure.' }}</p>
+                {% else %}
+                    <p class="app-empty-title">Aucun appel sur cette période</p>
+                    <p class="app-muted">Le graphique se remplira dès que l'application appellera un modèle.</p>
+                {% endif %}
             </div>
         {% else %}
             <figure class="app-chart">

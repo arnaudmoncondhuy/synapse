@@ -2263,6 +2263,19 @@ final class AdminPagesTest extends TestCase
         ], $rows, 'ni le modèle nul ni la liste de secours vide que la version écrit pour cette tâche');
     }
 
+    public function testAChartWithoutSpendingDoesNotSayThereWasNoCall(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/depenses', ['periode' => '7']);
+        self::assertStringContainsString('Aucun appel sur cette période', $this->content());
+
+        $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'raison');
+        $this->browser->request('GET', '/ia/depenses', ['periode' => '7']);
+
+        self::assertStringNotContainsString('Aucun appel sur cette période', $this->content());
+        self::assertStringContainsString('Aucune dépense sur cette période', $this->content());
+    }
+
     public function testAToolboxThatIsDownNeverPreventsGoingBackToAVersion(): void
     {
         $this->boot(services: ['app.mcp_tools' => DownMcpToolbox::class]);

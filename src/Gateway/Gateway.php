@@ -488,7 +488,9 @@ final readonly class Gateway implements ModelProbe
         $route = $settings->model($model) ?? throw new \InvalidArgumentException(\sprintf('Aucun modèle « %s » n\'est déclaré dans les réglages.', $model));
         $call = $this->callOn(Probing::Doctor, $route, $settings, new CallContext());
 
-        if (KnownModel::EMBEDDING === KnownModels::find($route->model)?->kind) {
+        $kind = KnownModels::find($route->model)?->kind;
+
+        if (KnownModel::EMBEDDING === $kind) {
             try {
                 $this->embedOn($call, [new EmbeddingText('ok')], EmbeddingTask::Query, null);
             } catch (\Throwable $failure) {
@@ -499,7 +501,7 @@ final readonly class Gateway implements ModelProbe
         }
 
         try {
-            [$deferred] = $this->send($call, new MessageBag(Message::ofUser('Réponds seulement : ok')), ['stream' => false], []);
+            [$deferred] = $this->send($call, new MessageBag(Message::ofUser(KnownModel::VOICE === $kind ? 'Bonjour.' : 'Réponds seulement : ok')), ['stream' => false], KnownModel::VOICE === $kind ? [Capability::SpeechOutput] : []);
             $result = $deferred->getResult();
         } catch (\Throwable $failure) {
             if (!isset($deferred)) {

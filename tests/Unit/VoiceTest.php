@@ -95,6 +95,25 @@ final class VoiceTest extends TestCase
         self::assertCount(1, $client->getCalls());
     }
 
+    public function testTheDoctorTriesAModelThatSpeaksByAskingASound(): void
+    {
+        $client = new MockModelClient(static fn (): BinaryResult => new BinaryResult(str_repeat("\0\0", 100), 'audio/L16;codec=pcm;rate=24000'));
+        $platform = new Platform([new Provider('mock', [$client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
+        $store = new InMemorySettingsStore();
+        $store->add(new SettingsVersion('v1', new \DateTimeImmutable(), 'test', null, SettingsSchema::normalize([
+            'zones' => ['default' => 'any'],
+            'roles' => ['voice' => ['model' => 'tts']],
+            'models' => ['tts' => ['model' => 'gemini-3.8-flash-tts', 'platform' => 'mock', 'family' => 'gemini', 'voice' => 'Sulafat', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]]]],
+        ])));
+        $log = new InMemoryCallLog();
+        $clock = new MockClock('2026-12-21 10:00:00');
+        $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($log, $clock), $log, $clock);
+
+        self::assertNull($gateway->probe('tts'));
+        self::assertSame(['AUDIO'], $client->getCalls()[0]['options']['generationConfig']['responseModalities'] ?? null);
+        self::assertSame('synapse:doctor', $log->records()[0]->purpose);
+    }
+
     public function testASpeakerSaysWhichModelSpokeAndWhatItCountedWaitsLittleAndTriesOnceMore(): void
     {
         $patience = new CallPatience();
