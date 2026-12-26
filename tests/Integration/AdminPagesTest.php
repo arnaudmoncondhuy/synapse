@@ -689,6 +689,42 @@ final class AdminPagesTest extends TestCase
         self::assertArrayNotHasKey('claude-haiku-4-5', $this->store()->current()?->document['models'] ?? [], 'un modèle que personne ne choisit sort des réglages');
     }
 
+    public function testAnOvhKeyIsEnoughToChooseItsModelsInTheCatalogueWithTheirPricesInEuros(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['exchange_rates'] = ['EUR' => 1.1];
+        $settings['models']['empreintes'] = ['model' => 'gemini-embedding-2', 'platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => $settings['models']['scripted-light']['prices']];
+        $settings['roles']['embedding'] = ['model' => 'empreintes'];
+        $this->boot(synapse: ['purposes' => EmbeddingPurpose::class, 'ovh' => ['api_key' => 'cle-de-test']], settings: $settings);
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        $row = $this->browser->getCrawler()->filter('tbody tr:contains("GPT-OSS 120B")');
+
+        self::assertSame('0,08 EUR', trim($row->filter('td[data-label="Envoi"]')->text()));
+        self::assertSame('0,4 EUR', trim($row->filter('td[data-label="Réponse"]')->text()));
+        self::assertSame('via OVHcloud · eu', $row->filter('td[data-label="Fournisseur"] [data-tooltip]')->attr('data-tooltip'));
+
+        foreach (['gpt-oss-120b', 'bge-m3'] as $id) {
+            $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => $id, 'enable' => '1']);
+            self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/catalogue?enregistre=1'), $id);
+            $model = $this->store()->current()?->document['models'][$id] ?? [];
+            self::assertSame(['synapse.platform.ovh', 'openai', 'eu', 'EUR'], [$model['platform'] ?? null, $model['family'] ?? null, $model['region'] ?? null, $model['prices'][0]['currency'] ?? null], $id);
+        }
+
+        $this->browser->request('GET', '/ia/reglages');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[name="roles[embedding][model]"] option[value="bge-m3"]'), 'l\'empreinte se choisit pour son préréglage');
+    }
+
+    public function testWithoutAnOvhKeyTheCatalogueOffersNoneOfItsModelsEvenBesideAnotherOpenModel(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['ouvert'] = ['model' => 'openai/gpt-oss-120b-maas', 'platform' => 'test.platform', 'family' => 'openai', 'region' => 'eu', 'prices' => $settings['models']['scripted-light']['prices']];
+        $this->boot(settings: $settings);
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+
+        self::assertStringNotContainsString('GPT-OSS 120B', $this->content());
+        self::assertStringNotContainsString('bge-m3', $this->content());
+    }
+
     public function testAModelStillChosenByALevelCannotBeDeactivatedFromTheCatalogue(): void
     {
         $this->boot();

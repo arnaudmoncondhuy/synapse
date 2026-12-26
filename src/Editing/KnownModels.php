@@ -6,7 +6,8 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
 
 /**
  * La liste des modèles que le paquet sait décrire : leur nom chez le fournisseur, ce qu'ils savent
- * faire, et leurs prix publics en USD par million de tokens. Elle ne remplace pas les réglages :
+ * faire, et leurs prix publics par million de tokens, dans la monnaie où le fournisseur facture (en
+ * EUR chez OVH, en USD ailleurs). Elle ne remplace pas les réglages :
  * elle propose des modèles à y ajouter, prix déjà remplis et datés. Un modèle absent de la liste
  * s'ajoute à la main, dans le document entier.
  *
@@ -15,6 +16,9 @@ namespace ArnaudMoncondhuy\Synapse\Editing;
  */
 final class KnownModels
 {
+    /** Le service d'OVH AI Endpoints servi par le paquet. */
+    public const string OVH_PLATFORM = 'synapse.platform.ovh';
+
     private const string FULL_PRICE = 'Plein tarif : les promotions ne se comptent jamais, le coût affiché est un plafond.';
 
     private const string IMAGE_OUTPUT = 'La sortie est comptée par million de tokens d\'image.';
@@ -62,6 +66,23 @@ final class KnownModels
         'gemini-nano-banana-3' => 131072,
         'gemini-nano-banana-2.1' => 131072,
         'gemini-embedding-2' => 8192,
+        'gpt-oss-120b' => 131072,
+        'gpt-oss-20b' => 131072,
+        'DeepSeek-V4.1-Flash-1017' => 1048576,
+        'Qwen3.8-27B' => 262144,
+        'Qwen3.6-27B' => 262144,
+        'Qwen3.5-397B-A17B' => 262144,
+        'Qwen3.5-9B' => 262144,
+        'qwen3.6-35b-a3b' => 262144,
+        'qwen3-vl-30b-a3b' => 32768,
+        'Qwen2.5-VL-72B-Instruct' => 32768,
+        'Mistral-Small-3.2-24B-Instruct-2506' => 131072,
+        'Meta-Llama-3_3-70B-Instruct' => 131072,
+        'gemma-4-26b-a4b' => 262144,
+        'nemotron3-omni-30b' => 131072,
+        'nemotron3-nano-30b' => 262144,
+        'laguna-xs-2.1' => 131072,
+        'bge-m3' => 8192,
     ];
 
     /** Le jour où le fournisseur retire le modèle, quand il l'a annoncé. */
@@ -69,6 +90,9 @@ final class KnownModels
         'claude-opus-4-5' => '2027-01-22',
         'gemini-3.7-flash' => '2027-01-28',
         'gemini-3.6-flash' => '2027-01-28',
+        'Qwen3.6-27B' => '2027-02-10',
+        'Qwen2.5-VL-72B-Instruct' => '2027-02-10',
+        'Meta-Llama-3_3-70B-Instruct' => '2027-02-10',
     ];
 
     /** @var ?list<KnownModel> */
@@ -117,6 +141,24 @@ final class KnownModels
             self::gemini('gemini-3.8-flash-tts', 'Gemini 3.8 Flash, voix', KnownModel::VOICE, 1.0, 18.0, null, [], self::FULL_PRICE),
             self::gemini('gemini-3.8-flash-lite-tts', 'Gemini 3.8 Flash-Lite, voix', KnownModel::VOICE, 1.0, 12.0, null, [], self::FULL_PRICE),
             self::embedding('gemini-embedding-2', 'Gemini Embedding 2 (préversion), empreintes', 0.20, 3072, 'Il ne rédige rien : il rend l\'empreinte d\'un texte, pour chercher par le sens. Seul l\'envoi se paie : ce prix vaut pour le texte (une image se paie 0,45 USD, l\'audio 6,50 USD, la vidéo 12 USD par million de tokens).'),
+
+            self::ovh('gpt-oss-120b', 'GPT-OSS 120B', 'openai', 0.08, 0.40, ['tools', 'thinking', 'structured']),
+            self::ovh('gpt-oss-20b', 'GPT-OSS 20B', 'openai', 0.04, 0.15, ['tools', 'thinking', 'structured']),
+            self::ovh('DeepSeek-V4.1-Flash-1017', 'DeepSeek V4.1 Flash', 'deepseek', 0.27, 1.08, ['image', 'tools', 'thinking', 'structured']),
+            self::ovh('Qwen3.8-27B', 'Qwen 3.8 27B', 'qwen', 0.40, 2.70, ['image', 'tools', 'thinking', 'structured']),
+            self::ovh('Qwen3.6-27B', 'Qwen 3.6 27B', 'qwen', 0.40, 2.70, ['image', 'tools', 'thinking', 'structured']),
+            self::ovh('Qwen3.5-397B-A17B', 'Qwen 3.5 397B', 'qwen', 0.60, 3.60, ['image', 'tools', 'thinking', 'structured']),
+            self::ovh('Qwen3.5-9B', 'Qwen 3.5 9B', 'qwen', 0.10, 0.15, ['image', 'tools', 'thinking', 'structured']),
+            self::ovh('qwen3.6-35b-a3b', 'Qwen 3.6 35B', 'qwen', 0.17, 1.15, ['tools', 'thinking', 'structured']),
+            self::ovh('qwen3-vl-30b-a3b', 'Qwen 3 VL 30B', 'qwen', 0.13, 0.50, ['image', 'tools', 'structured']),
+            self::ovh('Qwen2.5-VL-72B-Instruct', 'Qwen 2.5 VL 72B', 'qwen', 0.91, 0.91, ['image', 'structured']),
+            self::ovh('Mistral-Small-3.2-24B-Instruct-2506', 'Mistral Small 3.2', 'mistral', 0.09, 0.28, ['image', 'tools', 'structured']),
+            self::ovh('Meta-Llama-3_3-70B-Instruct', 'Llama 3.3 70B', 'meta', 0.67, 0.67, ['tools', 'structured']),
+            self::ovh('gemma-4-26b-a4b', 'Gemma 4 26B', 'google', 0.09, 0.35, ['tools', 'thinking', 'structured']),
+            self::ovh('nemotron3-omni-30b', 'Nemotron 3 Omni 30B', 'nvidia', 0.16, 0.49, ['image', 'tools', 'thinking', 'structured']),
+            self::ovh('nemotron3-nano-30b', 'Nemotron 3 Nano 30B', 'nvidia', 0.05, 0.20, ['tools', 'thinking', 'structured']),
+            self::ovh('laguna-xs-2.1', 'Laguna XS 2.1', 'poolside', 0.05, 0.10, ['tools', 'thinking', 'structured']),
+            new KnownModel('bge-m3', 'BGE-M3, empreintes', 'baai', 'openai', KnownModel::EMBEDDING, [['since' => '2026-01-01', 'input' => 0.01, 'output' => 0.0]], 'Il ne rédige rien : il rend l\'empreinte d\'un texte, pour chercher par le sens. Seul l\'envoi se paie.', [], self::CONTEXTS['bge-m3'], dimensions: 1024, currency: 'EUR', region: 'eu', platform: self::OVH_PLATFORM),
         ];
     }
 
@@ -168,6 +210,19 @@ final class KnownModels
     private static function claude(string $id, string $label, float $input, float $output, float $cacheRead, array $abilities, string $thinking, ?string $note = null): KnownModel
     {
         return new KnownModel($id, $label, 'anthropic', 'claude', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $cacheRead, 'cache_write' => $input * self::CLAUDE_CACHE_WRITE]], $note, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, thinking: $thinking);
+    }
+
+    /**
+     * Un modèle de texte d'OVH, hébergé en France. OVH ne publie aucun prix pour ce qui est lu du
+     * cache : il se compte au prix de l'envoi.
+     *
+     * @param non-empty-string $id
+     * @param non-empty-string $maker
+     * @param list<string>     $abilities
+     */
+    private static function ovh(string $id, string $label, string $maker, float $input, float $output, array $abilities): KnownModel
+    {
+        return new KnownModel($id, $label, $maker, 'openai', KnownModel::TEXT, [['since' => '2026-01-01', 'input' => $input, 'output' => $output, 'cache_read' => $input]], null, $abilities, self::CONTEXTS[$id] ?? null, self::RETIREMENTS[$id] ?? null, currency: 'EUR', region: 'eu', platform: self::OVH_PLATFORM);
     }
 
     /**

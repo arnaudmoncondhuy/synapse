@@ -101,7 +101,7 @@
     </section>
 
     <section class="app-card">
-        <p class="app-muted">{{ rows|length }} {{ rows|length > 1 ? 'modèles' : 'modèle' }}{% if rows|length != total %} sur {{ total }}{% endif %}. Prix en dollars (USD) par million de tokens (des morceaux de mots) : « envoi » est ce que l'on envoie au modèle, « réponse » ce qu'il écrit.</p>
+        <p class="app-muted">{{ rows|length }} {{ rows|length > 1 ? 'modèles' : 'modèle' }}{% if rows|length != total %} sur {{ total }}{% endif %}. Prix par million de tokens (des morceaux de mots), dans la monnaie où le fournisseur facture (USD : dollars, EUR : euros) : « envoi » est ce que l'on envoie au modèle, « réponse » ce qu'il écrit.</p>
         <div class="app-table-wrap">
             <table class="app-table synapse-compact synapse-catalog" data-stack="labels">
                 <thead>
@@ -126,8 +126,8 @@
                             <td data-label="Type">{{ row.kind ? kind_labels[row.kind] : '—' }}</td>
                             <td data-label="Sait faire">{% if row.abilities %}<span class="synapse-abilities">{% for ability, label in row.abilities %}<span role="img" aria-label="{{ label }}" data-tooltip="{{ label }}">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: ability_icons[ability]}, with_context = false) }}</span>{% endfor %}</span>{% else %}<span class="app-muted">non renseigné</span>{% endif %}</td>
                             <td data-label="Lit d'un coup" data-numeric>{{ row.context is null ? '—' : (row.context >= 1000000 ? ((row.context / 1000000)|round(1)|replace({'.': ','}) ~ ' M') : ((row.context / 1000)|round ~ ' k')) }}</td>
-                            <td data-label="Envoi" data-numeric>{{ row.input is null ? '—' : row.input|replace({'.': ','}) }}</td>
-                            <td data-label="Réponse" data-numeric>{{ row.output is null ? '—' : row.output|replace({'.': ','}) }}</td>
+                            <td data-label="Envoi" data-numeric>{{ row.input is null ? '—' : row.input|replace({'.': ','}) ~ ' ' ~ row.currency }}</td>
+                            <td data-label="Réponse" data-numeric>{{ row.output is null ? '—' : row.output|replace({'.': ','}) ~ ' ' ~ row.currency }}</td>
                             <td data-label="État">
                                 <form method="post" action="{{ path('synapse_admin_catalog_toggle') }}" data-controller="synapse-model-switch" data-synapse-model-switch-name-value="{{ row.label }}">
                                     <input type="hidden" name="_token" value="{{ synapse_token }}">

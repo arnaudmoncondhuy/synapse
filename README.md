@@ -37,6 +37,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (`Bridge\Google\VertexPlatforms`, `Bridge\Google\GoogleTokenHttpClient`) ; un modèle Gemini
   que Symfony AI ne connaît pas encore se sert quand même, et les modèles ouverts passent par sa
   porte compatible OpenAI.
+- **OVH AI Endpoints servi par une clé** (`synapse.ovh`) : ses modèles de texte et l'empreinte
+  `bge-m3` se choisissent au catalogue, prix en euros déjà remplis (`Bridge\Ovh\OvhPlatform`).
 - **La porte sous une boucle d'agent de l'application** (`Agent\GatewayPlatform`) : chaque appel
   nomme son usage et se compte.
 - **Les replis, la zone des données et les retraits** : un rôle essaie ses modèles dans l'ordre
@@ -224,7 +226,7 @@ bin/console synapse:settings:import reglages.json
 bin/console synapse:doctor --live
 ```
 
-La page `/diagnostic` répond. Un vrai modèle se branche ensuite par `vertex` ou `platforms`
+La page `/diagnostic` répond. Un vrai modèle se branche ensuite par `vertex`, `ovh` ou `platforms`
 (étape 2 ci-dessous) et par les réglages (étape 4) ; le code ne change pas.
 
 **Les pages de suivi.** AssetMapper s'installe avant StimulusBundle, qui s'appuie sur lui :
@@ -454,7 +456,8 @@ La discussion s'ouvre à `/assistant/`.
 2. Dire, dans `config/packages/synapse.yaml`, ce qui tient au code. Vertex AI est servi par le
    paquet, depuis la région que les réglages de chaque modèle disent, avec le compte de service de
    l'application (`GOOGLE_APPLICATION_CREDENTIALS`) ; il demande `symfony/ai-vertex-ai-platform` et
-   `google/auth`. Les autres plateformes sont des services de Symfony AI, dont les clés restent dans
+   `google/auth`. OVH AI Endpoints est servi par le paquet aussi, avec une clé ; il demande
+   `symfony/ai-generic-platform`. Les autres plateformes sont des services de Symfony AI, dont les clés restent dans
    le `.env`.
 
    ```yaml
@@ -462,6 +465,8 @@ La discussion s'ouvre à `/assistant/`.
        purposes: App\Ai\AiPurpose
        vertex:
            project_id: '%env(VERTEX_AI_PROJECT_ID)%'
+       ovh:
+           api_key: '%env(OVH_AI_API_KEY)%'
        platforms: ['ai.platform.anthropic']
    ```
 
@@ -863,6 +868,16 @@ La discussion s'ouvre à `/assistant/`.
    table que rien de branché ne lit se dit « à savoir », sans échec. Les pages de suivi disent quel paquet
    ou quelle ligne leur manque ; `AdminController::UNWIRED` n'existe plus.
 
+   La 0.44 ne change aucune table. OVH AI Endpoints se branche par une clé (`synapse.ovh.api_key`, avec
+   `symfony/ai-generic-platform`) : ses modèles de texte et l'empreinte `bge-m3` se choisissent alors au
+   catalogue, à leurs prix en euros. Rien à faire pour qui ne s'en sert pas.
+
+   Une application qui servait déjà OVH par une plateforme à elle peut la garder, ou la retirer : ses
+   modèles nomment alors `synapse.platform.ovh` dans les réglages, avec la famille `openai` et la région
+   `eu`. Dans les deux cas, le catalogue connaît désormais ces modèles : une tâche qui a un besoin (lire un
+   PDF, une image) saute celui qui ne sait pas le remplir, là où il était cru capable. Le catalogue écrit
+   la monnaie de chaque prix à côté de lui.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -954,6 +969,18 @@ La discussion s'ouvre à `/assistant/`.
    - **Les modèles ouverts.** Sur `synapse.platform.vertexai`, un nom « éditeur/modèle »
      (`openai/gpt-oss-120b-maas`) passe par la porte compatible OpenAI de la région, avec la
      famille `openai` et sans réflexion ; il demande `symfony/ai-generic-platform`.
+   - **OVH.** Avec `synapse.ovh`, les modèles s'activent dans la vue « catalogue » des réglages, ou
+     s'écrivent :
+     `"gpt-oss-120b": {"platform": "synapse.platform.ovh", "family": "openai", "region": "eu", "prices": [{"since": "2026-01-01", "currency": "EUR", "input": 0.08, "cache_read": 0.08, "output": 0.40}]}`,
+     et pour les empreintes
+     `"bge-m3": {"platform": "synapse.platform.ovh", "family": "openai", "region": "eu", "prices": [{"since": "2026-01-01", "currency": "EUR", "input": 0.01, "output": 0}]}`.
+     Des réglages tenus en USD (`currency`) demandent aussi le taux de l'euro
+     (`"exchange_rates": {"EUR": 1.09}`), sans quoi ces modèles ne s'enregistrent pas.
+     Leur réflexion ne se règle pas : laisser `thinking` nul. OVH héberge ces modèles en France : la
+     région « eu » les garde ouverts aux usages dont les données restent en Europe. `bge-m3` rend des
+     empreintes de 1 024 nombres, et d'aucune autre longueur : la mémoire qui s'en sert écrit
+     `synapse.memory.dimensions: 1024`, sans quoi elle se cherche par les mots seuls. Il ne lit pas le
+     titre d'un morceau : ce qui doit compter dans la recherche s'écrit dans son texte.
    - **Les recherches.** `purposes.<usage>.searches` borne les recherches sur internet d'une
      réponse de cet usage, toute la réponse comprise ; l'option `Gateway::MAX_SEARCHES` d'un
      appel peut en demander moins, jamais plus (voir « Les limites »).
@@ -1011,7 +1038,7 @@ La discussion s'ouvre à `/assistant/`.
    « empreintes ». La longueur attendue (`3072` ci-dessus, facultative) est vérifiée : une
    empreinte d'une autre longueur lève `EmbeddingMismatch`, et la réponse arrivée se paie ; une
    longueur plus courte que celle du modèle lui est demandée, une plus longue est refusée avant le
-   départ. Au-delà de ce que le fournisseur accepte en un appel (50 textes chez Vertex AI), la
+   départ. Au-delà de ce que le fournisseur accepte en un appel (50 textes chez Vertex AI, 25 chez OVH), la
    porte découpe : chaque appel passe les plafonds (jour, tâche, personne), s'écrit au journal et
    se paie, et tous sont servis par le modèle qui a servi le premier, pour que les empreintes
    rendues ensemble se comparent. La zone des données, les replis et les pannes qui disent leur
@@ -3143,7 +3170,7 @@ groupes. Chaque information n'y a qu'une place.
   Une seconde vue est **le catalogue** : la liste de tous les modèles des fournisseurs branchés,
   qu'ils soient activés ou
   non, avec leur type (texte, image, voix, empreintes), ce qu'ils savent faire en icônes, leur fenêtre de
-  lecture quand on la connaît et leur prix (publics, plein tarif). On la filtre (nom, fournisseur,
+  lecture quand on la connaît et leur prix (publics, plein tarif, dans la monnaie du fournisseur). On la filtre (nom, fournisseur,
   type, état, et des pastilles cliquables par compétence) et on la trie par colonne (nom, fournisseur,
   type, fenêtre de lecture, prix, état) ; un interrupteur active ou désactive chaque modèle, et
   refuse de retirer un modèle que les réglages choisissent encore. L'essai des modèles utilisés s'y

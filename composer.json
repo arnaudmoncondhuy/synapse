@@ -105,7 +105,7 @@
         "league/commonmark": "Pour la fenêtre de discussion : la mise en forme des réponses.",
         "symfony/stimulus-bundle": "Pour la fenêtre de discussion : son comportement s'enregistre de lui-même.",
         "arnaudmoncondhuy/design-system": "Pour la fenêtre de discussion : sa feuille de style ne cite que les alias du design system.",
-        "symfony/ai-generic-platform": "Pour les modèles ouverts de Vertex AI (un nom « éditeur/modèle »), servis par sa porte compatible OpenAI.",
+        "symfony/ai-generic-platform": "Pour synapse.ovh, et pour les modèles ouverts de Vertex AI (un nom « éditeur/modèle »), servis par leur porte compatible OpenAI.",
         "league/oauth2-server-bundle": "Pour que des connecteurs (claude.ai) appellent le serveur MCP au nom d'une personne (synapse.mcp_oauth)."
     },
     "repositories": [

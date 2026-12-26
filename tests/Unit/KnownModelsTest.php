@@ -116,6 +116,49 @@ final class KnownModelsTest extends TestCase
         self::assertArrayNotHasKey('video', KnownModels::find('claude-fable-5-2')?->abilityLabels() ?? [], 'aucun modèle Claude ne regarde la vidéo');
     }
 
+    public function testTheModelsOfOvhAreInEurosHostedInEuropeAndServedOnlyByItsPlatform(): void
+    {
+        $prices = [
+            'gpt-oss-120b' => [0.08, 0.40],
+            'gpt-oss-20b' => [0.04, 0.15],
+            'DeepSeek-V4.1-Flash-1017' => [0.27, 1.08],
+            'Qwen3.8-27B' => [0.40, 2.70],
+            'Qwen3.6-27B' => [0.40, 2.70],
+            'Qwen3.5-397B-A17B' => [0.60, 3.60],
+            'Qwen3.5-9B' => [0.10, 0.15],
+            'qwen3.6-35b-a3b' => [0.17, 1.15],
+            'qwen3-vl-30b-a3b' => [0.13, 0.50],
+            'Qwen2.5-VL-72B-Instruct' => [0.91, 0.91],
+            'Mistral-Small-3.2-24B-Instruct-2506' => [0.09, 0.28],
+            'Meta-Llama-3_3-70B-Instruct' => [0.67, 0.67],
+            'gemma-4-26b-a4b' => [0.09, 0.35],
+            'nemotron3-omni-30b' => [0.16, 0.49],
+            'nemotron3-nano-30b' => [0.05, 0.20],
+            'laguna-xs-2.1' => [0.05, 0.10],
+            'bge-m3' => [0.01, 0.0],
+        ];
+        $found = [];
+
+        foreach (KnownModels::all() as $model) {
+            if (KnownModels::OVH_PLATFORM !== $model->platform) {
+                continue;
+            }
+
+            $entry = $model->entry($model->platform);
+            $found[$model->id] = [$entry['prices'][0]['input'], $entry['prices'][0]['output']];
+            self::assertSame(['openai', 'eu', 'EUR'], [$entry['family'], $entry['region'], $entry['prices'][0]['currency']], $model->id);
+            self::assertNotNull($model->context, $model->id);
+
+            if (KnownModel::TEXT === $model->kind) {
+                self::assertSame($entry['prices'][0]['input'], $entry['prices'][0]['cache_read'] ?? null, $model->id.' : sans prix publié, le cache se compte au prix de l\'envoi');
+            }
+        }
+
+        self::assertSame($prices, $found);
+        self::assertSame([KnownModel::EMBEDDING, 1024], [KnownModels::find('bge-m3')?->kind, KnownModels::find('bge-m3')?->dimensions]);
+        self::assertSame('2027-02-10', KnownModels::find('Qwen3.6-27B')?->retires);
+    }
+
     public function testNoPromotionIsCountedInTheListAndTheFullPriceIsKept(): void
     {
         foreach (['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash'] as $id) {

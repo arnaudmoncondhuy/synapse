@@ -19,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\RemoteTools;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
+use ArnaudMoncondhuy\Synapse\Bridge\Ovh\OvhPlatform;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallGroup;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
@@ -522,6 +523,17 @@ final class BundleTest extends TestCase
         $settings['models']['scripted-light']['region'] = 'eu';
         $this->editor()->save($settings, 'compte-7');
         self::assertTrue($this->service('test.service_container', ContainerInterface::class)->has('synapse.platform.vertexai'));
+    }
+
+    public function testAnOvhKeyIsEnoughForTheSettingsToNameItsPlatform(): void
+    {
+        $this->boot(new SynapseTestKernel(['ovh' => ['api_key' => 'cle-de-test']]));
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['scripted-light']['platform'] = 'synapse.platform.ovh';
+
+        $this->editor()->save($settings, 'compte-7');
+
+        self::assertInstanceOf(OvhPlatform::class, $this->service('test.service_container', ContainerInterface::class)->get('synapse.platform.ovh'));
     }
 
     public function testTheAssistantAnswersWithTheApplicationsToolsAndThePackagesOnesItAsksFor(): void

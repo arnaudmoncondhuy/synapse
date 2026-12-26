@@ -111,6 +111,7 @@ final readonly class AdminScreen
      * @param array<string, string>      $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
      * @param iterable<ToolboxInterface> $mcpToolboxes    les boîtes que l'application ne sert qu'à son serveur MCP
      * @param int|null                   $traceDays       combien de jours une trace se montre ; nul, tant qu'elle est là
+     * @param list<string>               $platforms       les plateformes que l'application a branchées
      */
     public function __construct(
         private CallLog $log,
@@ -133,6 +134,7 @@ final readonly class AdminScreen
         private ?LimitCards $limits = null,
         private iterable $mcpToolboxes = [],
         private ?int $traceDays = null,
+        private array $platforms = [],
     ) {
     }
 
@@ -959,12 +961,7 @@ final readonly class AdminScreen
         $platform = $text($add['platform'] ?? null);
 
         if (null !== $known && null === $platform) {
-            foreach (\is_array($document['models'] ?? null) ? $document['models'] : [] as $model) {
-                if (\is_array($model) && ($model['family'] ?? null) === $known->family && \is_string($model['platform'] ?? null)) {
-                    $platform = $model['platform'];
-                    break;
-                }
-            }
+            $platform = $this->platformOf($known, \is_array($document['models'] ?? null) ? $document['models'] : []);
         }
 
         if (null !== $known && null !== $platform) {
@@ -1290,8 +1287,29 @@ final readonly class AdminScreen
     }
 
     /**
+     * La plateforme qui servirait un modèle du catalogue : la sienne, quand il n'en a qu'une et que
+     * l'application l'a branchée, sinon celle d'un modèle des réglages de la même famille.
+     *
+     * @param array<array-key, mixed> $models les modèles des réglages
+     */
+    private function platformOf(KnownModel $known, array $models): ?string
+    {
+        if (null !== $known->platform) {
+            return \in_array($known->platform, $this->platforms, true) ? $known->platform : null;
+        }
+
+        foreach ($models as $model) {
+            if (\is_array($model) && ($model['family'] ?? null) === $known->family && \is_string($model['platform'] ?? null)) {
+                return $model['platform'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * La liste de tous les modèles des fournisseurs branchés : ceux des réglages, activés, et ceux que
-     * le paquet connaît pour une famille déjà branchée, à activer. Filtrée et triée comme demandé.
+     * le paquet connaît pour une famille ou une plateforme déjà branchée, à activer. Filtrée et triée comme demandé.
      *
      * @param array<string, string|list<string>> $filters q, fournisseur, type, etat, sait, tri, sens
      *
@@ -1303,7 +1321,6 @@ final readonly class AdminScreen
         /** @var array<string, array<string, mixed>> $models */
         $models = $document['models'] ?? [];
         $references = $this->references($document);
-        $platforms = [];
         $rows = [];
 
         foreach ($models as $alias => $model) {
@@ -1312,10 +1329,6 @@ final readonly class AdminScreen
             $known = KnownModels::find($id);
             $row = $this->modelRow($alias, $model);
             $family = \is_string($model['family'] ?? null) ? $model['family'] : '';
-
-            if (\is_string($model['platform'] ?? null)) {
-                $platforms[$family] ??= $model['platform'];
-            }
 
             $rows[] = [
                 'id' => $id,
@@ -1342,7 +1355,7 @@ final readonly class AdminScreen
 
         foreach (KnownModels::all() as $known) {
             $configured = array_filter($rows, static fn (array $row): bool => $row['id'] === $known->id);
-            $platform = $platforms[$known->family] ?? null;
+            $platform = $this->platformOf($known, $models);
 
             if ([] !== $configured || null === $platform) {
                 continue;
@@ -1358,10 +1371,10 @@ final readonly class AdminScreen
                 'context' => $known->context,
                 'input' => $known->prices[0]['input'],
                 'output' => $known->prices[0]['output'],
-                'currency' => 'USD',
+                'currency' => $known->currency,
                 'platform' => $platform,
                 'platform_label' => self::platformLabel($platform),
-                'region' => 'global',
+                'region' => $known->region,
                 'retires' => null === $known->retires ? null : new \DateTimeImmutable($known->retires)->format('d/m/Y'),
                 'retired' => null !== $known->retires && $known->retires <= $this->today()->format('Y-m-d'),
                 'note' => $known->note,
@@ -1456,14 +1469,7 @@ final readonly class AdminScreen
             $known = KnownModels::find($id);
 
             if (null === $alias && null !== $known) {
-                $platform = null;
-
-                foreach ($models as $model) {
-                    if (($model['family'] ?? null) === $known->family && \is_string($model['platform'] ?? null)) {
-                        $platform = $model['platform'];
-                        break;
-                    }
-                }
+                $platform = $this->platformOf($known, $models);
 
                 if (null !== $platform) {
                     $document['models'][$known->id] = $known->entry($platform);
@@ -1536,6 +1542,7 @@ final readonly class AdminScreen
             str_contains($platform, 'vertex') => 'Google Vertex AI',
             str_contains($platform, 'anthropic') => 'Anthropic',
             str_contains($platform, 'gemini') => 'Google Gemini',
+            KnownModels::OVH_PLATFORM === $platform => 'OVHcloud',
             default => $platform,
         };
     }
