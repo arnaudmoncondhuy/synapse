@@ -24,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemories;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\StoredKeys;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTaskRunner;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTwoStageWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
@@ -308,6 +309,36 @@ final class WiringTest extends TestCase
         } catch (InvalidConfigurationException $refused) {
             self::assertStringContainsString('synapse.conversation_cipher ne chiffre que les tables du paquet', $refused->getMessage());
         }
+    }
+
+    public function testTheDoctorSaysThatAKeyTheApplicationGivesIsMissingAndFailsOnlyWhenAModelNeedsIt(): void
+    {
+        StoredKeys::hold([]);
+        $this->start(new SynapseTestKernel(['ovh' => ['keys' => 'app.keys']], services: ['app.keys' => StoredKeys::class]));
+
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : La clé de « synapse.platform.ovh » manque', $said);
+
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['spare'] = ['platform' => 'synapse.platform.ovh', 'family' => 'openai', 'region' => 'eu'] + $settings['models']['scripted-light'];
+        $settings['roles']['standard']['fallbacks'] = ['spare'];
+        $editor = $this->kernel->getContainer()->get('test.editor');
+        \assert($editor instanceof SettingsEditor);
+        $editor->save($settings, 'compte-7');
+
+        [$code, $said] = $this->doctor(['--live' => true]);
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('  - La clé de « synapse.platform.ovh » manque', $said);
+
+        StoredKeys::hold(['synapse.platform.ovh' => 'cle-tres-reconnaissable'], broken: true);
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('n\'a pas pu être lue (DomainException)', $said);
+        self::assertStringNotContainsString('cle-tres-reconnaissable', $said);
+
+        StoredKeys::hold(['synapse.platform.ovh' => 'cle-tres-reconnaissable']);
+        self::assertSame([Command::SUCCESS, "Les réglages permettent à chaque usage de partir et d'être compté.\n"], $this->doctor());
     }
 
     public function testAnApplicationThatOnlyAsksQuestionsIsToldNothingIsMissing(): void

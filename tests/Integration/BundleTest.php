@@ -14,11 +14,13 @@ use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
+use ArnaudMoncondhuy\Synapse\Bridge\Google\KeyedVertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\RemoteTools;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
+use ArnaudMoncondhuy\Synapse\Bridge\Ovh\KeyedOvhPlatform;
 use ArnaudMoncondhuy\Synapse\Bridge\Ovh\OvhPlatform;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallGroup;
@@ -92,6 +94,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\MessageSearchScenario;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlainSeal;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\PlannedReminders;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\StoredKeys;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\AssignRepairTool;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
@@ -104,6 +107,7 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\ORM\Tools\SchemaValidator;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -124,6 +128,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Finder\Finder;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -586,6 +591,43 @@ final class BundleTest extends TestCase
         $this->editor()->save($settings, 'compte-7');
 
         self::assertInstanceOf(OvhPlatform::class, $this->service('test.service_container', ContainerInterface::class)->get('synapse.platform.ovh'));
+    }
+
+    public function testAnApplicationGivesOnlyItsKeysAndTheyAreNeitherAskedAtTheStartNorWrittenInTheContainer(): void
+    {
+        StoredKeys::hold(['synapse.platform.ovh' => 'cle-tres-reconnaissable', 'synapse.platform.vertexai' => '{"private_key":"cle-tres-reconnaissable"}']);
+        $kernel = new SynapseTestKernel(['ovh' => ['keys' => 'app.keys'], 'vertex' => ['keys' => 'app.keys']], services: ['app.keys' => StoredKeys::class]);
+        $this->boot($kernel);
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['scripted-light'] = ['platform' => 'synapse.platform.ovh', 'region' => 'eu'] + $settings['models']['scripted-light'];
+        $settings['models']['scripted-strong'] = ['platform' => 'synapse.platform.vertexai', 'region' => 'eu'] + $settings['models']['scripted-strong'];
+        $this->editor()->save($settings, 'compte-7');
+        $container = $this->service('test.service_container', ContainerInterface::class);
+
+        self::assertInstanceOf(KeyedOvhPlatform::class, $container->get('synapse.platform.ovh'));
+        self::assertInstanceOf(KeyedVertexPlatforms::class, $container->get('synapse.platform.vertexai'));
+        self::assertSame([], StoredKeys::$asked);
+
+        foreach (new Finder()->files()->in($kernel->getCacheDir()) as $file) {
+            self::assertStringNotContainsString('cle-tres-reconnaissable', $file->getContents(), $file->getFilename());
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $synapse
+     */
+    #[TestWith([['ovh' => ['api_key' => 'cle-de-test', 'keys' => 'app.keys']], 'une seule façon de la donner'])]
+    #[TestWith([['ovh' => []], 'une seule façon de la donner'])]
+    #[TestWith([['vertex' => []], 'demande « project_id »'])]
+    public function testAProviderIsWiredByItsKeyOrByTheServiceThatGivesItNeverBothNorNone(array $synapse, string $said): void
+    {
+        try {
+            $this->boot(new SynapseTestKernel($synapse, services: ['app.keys' => StoredKeys::class]));
+            self::fail('Une clé se donne d\'une façon, et d\'une seule.');
+        } catch (InvalidConfigurationException $refused) {
+            self::assertStringContainsString($said, $refused->getMessage());
+            self::assertStringNotContainsString('cle-de-test', $refused->getMessage());
+        }
     }
 
     public function testTheAssistantAnswersWithTheApplicationsToolsAndThePackagesOnesItAsksFor(): void

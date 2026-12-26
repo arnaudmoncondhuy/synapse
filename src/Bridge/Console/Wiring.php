@@ -17,7 +17,10 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\EncryptsText;
+use ArnaudMoncondhuy\Synapse\Gateway\KeyedPlatform;
+use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use ArnaudMoncondhuy\Synapse\SecretMask;
+use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception;
 use Doctrine\DBAL\Exception\TableNotFoundException;
@@ -49,14 +52,16 @@ final readonly class Wiring
     private const array OAUTH = [MetadataController::class, RegistrationController::class];
 
     /**
-     * @param ContainerInterface          $services  les services branchés : les contrôleurs du paquet sous leur classe, `router`, `twig`, `csrf`, `security` et `asset_mapper`
-     * @param ?string                     $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
-     * @param array<string, list<string>> $tables    les tables que lisent les rangements en place, par sorte
-     * @param ?Conversations              $encrypted les conversations, quand l'application a nommé un chiffreur
-     * @param ?DoctrineHeldAnswerStore    $held      les réponses gardées dans la table du paquet, quand l'application a nommé un chiffreur
-     * @param ?string                     $traces    la table des traces, quand elles sont coupées
-     * @param list<string>                $clear     ce qui est branché et garde du texte en clair hors des conversations
-     * @param array<string, string>       $layouts   les gabarits de l'application que les pages étendent : `admin` pour le suivi, `chat` pour la discussion et les connecteurs
+     * @param ContainerInterface           $services  les services branchés : les contrôleurs du paquet sous leur classe, `router`, `twig`, `csrf`, `security` et `asset_mapper`
+     * @param ?string                      $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
+     * @param array<string, list<string>>  $tables    les tables que lisent les rangements en place, par sorte
+     * @param ?Conversations               $encrypted les conversations, quand l'application a nommé un chiffreur
+     * @param ?DoctrineHeldAnswerStore     $held      les réponses gardées dans la table du paquet, quand l'application a nommé un chiffreur
+     * @param ?string                      $traces    la table des traces, quand elles sont coupées
+     * @param list<string>                 $clear     ce qui est branché et garde du texte en clair hors des conversations
+     * @param array<string, string>        $layouts   les gabarits de l'application que les pages étendent : `admin` pour le suivi, `chat` pour la discussion et les connecteurs
+     * @param array<string, KeyedPlatform> $keyed     les plateformes dont l'application donne la clé, sous le nom que les réglages leur donnent
+     * @param ?SettingsStore               $settings  les réglages, qui disent quelles plateformes servent
      */
     public function __construct(
         private ContainerInterface $services,
@@ -68,6 +73,8 @@ final readonly class Wiring
         private ?string $traces = null,
         private array $clear = [],
         private array $layouts = [],
+        private array $keyed = [],
+        private ?SettingsStore $settings = null,
     ) {
     }
 
@@ -76,7 +83,7 @@ final readonly class Wiring
      */
     public function faults(): array
     {
-        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults()];
+        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults(), ...$this->keyFaults(true)];
     }
 
     /**
@@ -106,7 +113,49 @@ final readonly class Wiring
             $notes[] = \sprintf('synapse.chat.layout nomme le gabarit « %s », qui n\'existe pas : les pages entières de la discussion (chat.php) ne s\'affichent pas. Y écrire le gabarit de l\'application, sauf si elle ne montre que la fenêtre posée dans ses propres pages.', $this->layouts['chat']);
         }
 
-        return [...$notes, ...$this->cipherNotes()];
+        return [...$notes, ...$this->cipherNotes(), ...$this->keyFaults(false)];
+    }
+
+    /**
+     * Les clés que l'application ne donne pas, ou qui ne peuvent pas servir, demandées sans appeler
+     * aucun fournisseur.
+     *
+     * @param bool $used celles des plateformes que les réglages font servir, ou les autres
+     *
+     * @return list<string>
+     */
+    private function keyFaults(bool $used): array
+    {
+        $faults = [];
+
+        foreach ($this->keyed as $name => $platform) {
+            if ($used !== $this->serves($name)) {
+                continue;
+            }
+
+            try {
+                $platform->checkKey();
+            } catch (MissingProviderKey $missing) {
+                $faults[] = $missing->getMessage().($used ? ' Un modèle des réglages en a besoin : l\'enregistrer là où l\'application la garde.' : ' Aucun modèle choisi n\'en a besoin pour l\'instant.');
+            }
+        }
+
+        return $faults;
+    }
+
+    /**
+     * Si un modèle que les réglages choisissent, secours compris, passe par cette plateforme. Des
+     * réglages qui manquent ou ne se lisent pas laissent croire que oui.
+     */
+    private function serves(string $platform): bool
+    {
+        try {
+            $settings = $this->settings?->current()?->settings();
+        } catch (\Throwable) {
+            $settings = null;
+        }
+
+        return null === $settings || array_any($settings->usedModels(), static fn (string $name): bool => $platform === $settings->model($name)?->platform);
     }
 
     /**

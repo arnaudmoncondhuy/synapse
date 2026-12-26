@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Gateway;
 
+use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use Symfony\AI\Platform\Exception\AuthenticationException;
 use Symfony\AI\Platform\Exception\BadRequestException;
@@ -31,6 +32,7 @@ final class FailureReading
     public static function of(\Throwable $error): ?ProviderFailure
     {
         return match (true) {
+            $error instanceof MissingProviderKey => ProviderFailure::Denied,
             $error instanceof ModelNotFoundException => ProviderFailure::NotFound,
             $error instanceof RateLimitExceededException => ProviderFailure::RateLimited,
             $error instanceof ServerException => ProviderFailure::Unavailable,

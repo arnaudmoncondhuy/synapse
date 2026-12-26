@@ -39,6 +39,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   porte compatible OpenAI.
 - **OVH AI Endpoints servi par une clé** (`synapse.ovh`) : ses modèles de texte et l'empreinte
   `bge-m3` se choisissent au catalogue, prix en euros déjà remplis (`Bridge\Ovh\OvhPlatform`).
+- **Les clés gardées par l'application** (`ProviderKeys`) : celles d'OVH et de Vertex AI se demandent
+  à chaque appel, pour une application qui les range en base et les change à l'écran.
 - **La porte sous une boucle d'agent de l'application** (`Agent\GatewayPlatform`) : chaque appel
   nomme son usage et se compte.
 - **Les replis, la zone des données et les retraits** : un rôle essaie ses modèles dans l'ordre
@@ -481,6 +483,43 @@ La discussion s'ouvre à `/assistant/`.
            api_key: '%env(OVH_AI_API_KEY)%'
        platforms: ['ai.platform.anthropic']
    ```
+
+   Une application qui garde ses clés elle-même, chiffrées en base et changées à l'écran, donne
+   seulement la clé : un service qui implémente `ArnaudMoncondhuy\Synapse\ProviderKeys`, nommé à la
+   place de la valeur. Il est demandé à chaque appel à un modèle, donc un worker sert la nouvelle clé
+   sans redémarrer.
+
+   ```yaml
+   synapse:
+       vertex:
+           keys: App\Ai\StoredKeys    # rend le texte JSON du compte de service ; project_id devient facultatif
+       ovh:
+           keys: App\Ai\StoredKeys    # à la place de api_key
+   ```
+
+   ```php
+   final readonly class StoredKeys implements ProviderKeys
+   {
+       public function __construct(private Connection $connection, private KeyVault $vault)
+       {
+       }
+
+       public function key(string $platform): ?string
+       {
+           // Relire la base à chaque demande : une valeur gardée en mémoire resterait l'ancienne.
+           $closed = $this->connection->fetchOne('SELECT secret FROM provider_key WHERE platform = ?', [$platform]);
+
+           return \is_string($closed) ? $this->vault->open($closed) : null;
+       }
+   }
+   ```
+
+   `$platform` vaut `synapse.platform.ovh` ou `synapse.platform.vertexai`. Le paquet ne garde la clé
+   qu'en mémoire, et n'en écrit rien ; le jeton de Google est redemandé dès que le compte de service
+   change. Une clé absente, vide ou inutilisable se lit comme un accès refusé : rien ne part, un modèle
+   de secours d'une autre plateforme répond, et sans lui `ModelUnavailable` dit ce qui manque
+   (`MissingProviderKey` en est la précédente). `synapse:doctor` échoue quand un modèle choisi attend
+   cette clé, et le signale seulement sinon.
 
    Une application qui appelait déjà Vertex par Symfony AI n'a plus à déclarer ses modèles sous
    `ai.platform.vertexai.model_catalog`, ni sa région dans `ai.platform.vertexai.location` : un
@@ -997,6 +1036,12 @@ La discussion s'ouvre à `/assistant/`.
    de l'étape 5). Une application qui écrivait `generationConfig` peut le remplacer : un secours
    d'une autre famille reçoit alors le même réglage. Les options écrites à la façon d'un fournisseur
    partent comme avant.
+
+   Une application peut donner elle-même les clés d'OVH et de Vertex AI, au moment de chaque appel
+   (`synapse.ovh.keys`, `synapse.vertex.keys`, voir l'étape 2). Celle qui avait écrit ses propres
+   plateformes pour relire une clé en base peut les retirer : ses modèles nomment alors
+   `synapse.platform.ovh` et `synapse.platform.vertexai` dans les réglages. `api_key` et
+   `GOOGLE_APPLICATION_CREDENTIALS` marchent comme avant : rien à faire pour qui les garde.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -3630,7 +3675,7 @@ services:
 | `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
-| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
+| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration, une clé que l'application donne) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : ce que l'assistant a programmé, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |

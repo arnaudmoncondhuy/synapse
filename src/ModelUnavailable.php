@@ -28,6 +28,8 @@ final class ModelUnavailable extends \RuntimeException
             $attempts,
         );
 
-        return new self('Aucun modèle n\'a pu répondre. '.implode(' ; ', $lines).'.', $attempts, $previous);
+        $missing = $previous instanceof MissingProviderKey ? ' '.$previous->getMessage() : '';
+
+        return new self('Aucun modèle n\'a pu répondre. '.implode(' ; ', $lines).'.'.$missing, $attempts, $previous);
     }
 }

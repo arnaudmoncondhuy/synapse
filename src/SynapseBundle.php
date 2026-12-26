@@ -58,6 +58,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineTaskPasses;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineToolChoices;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\GoogleTokenHttpClient;
+use ArnaudMoncondhuy\Synapse\Bridge\Google\KeyedVertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\Pulse;
 use ArnaudMoncondhuy\Synapse\Bridge\Http\TracingHttpClient;
@@ -84,6 +85,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Oauth\ConsentListener;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\TokenAuthenticator;
+use ArnaudMoncondhuy\Synapse\Bridge\Ovh\KeyedOvhPlatform;
 use ArnaudMoncondhuy\Synapse\Bridge\Ovh\OvhPlatform;
 use ArnaudMoncondhuy\Synapse\Bridge\Poppler\PopplerFileText;
 use ArnaudMoncondhuy\Synapse\Bridge\Routing\RouterLinkCheck;
@@ -261,16 +263,26 @@ final class SynapseBundle extends AbstractBundle
                     ->scalarPrototype()->cannotBeEmpty()->end()
                 ->end()
                 ->arrayNode('vertex')
-                    ->info('Vertex AI servi par le paquet, depuis la région que les réglages de chaque modèle disent, par le compte de service de l\'application (GOOGLE_APPLICATION_CREDENTIALS). Les réglages le nomment « synapse.platform.vertexai ». Demande symfony/ai-vertex-ai-platform et google/auth.')
+                    ->info('Vertex AI servi par le paquet, depuis la région que les réglages de chaque modèle disent, par le compte de service de l\'application (GOOGLE_APPLICATION_CREDENTIALS, ou celui que donne « keys »). Les réglages le nomment « synapse.platform.vertexai ». Demande symfony/ai-vertex-ai-platform et google/auth.')
+                    ->validate()
+                        ->ifTrue(static fn (array $vertex): bool => !isset($vertex['project_id']) && !isset($vertex['keys']))
+                        ->thenInvalid('synapse.vertex demande « project_id », sauf quand « keys » donne le compte de service, qui dit son projet.')
+                    ->end()
                     ->children()
-                        ->scalarNode('project_id')->info('Le projet Google Cloud qui paie les appels.')->isRequired()->cannotBeEmpty()->end()
+                        ->scalarNode('project_id')->info('Le projet Google Cloud qui paie les appels. Avec « keys », il est facultatif : à défaut, c\'est celui du compte de service.')->cannotBeEmpty()->end()
+                        ->scalarNode('keys')->info('Le service de l\'application (ProviderKeys) qui donne, à chaque appel, le texte JSON du compte de service ; GOOGLE_APPLICATION_CREDENTIALS ne sert alors pas.')->cannotBeEmpty()->end()
                         ->scalarNode('http_client')->info('Le client HTTP sous le jeton du compte de service : un client de l\'application qui règle ses délais ou garde copie des échanges, par exemple.')->defaultValue('http_client')->cannotBeEmpty()->end()
                     ->end()
                 ->end()
                 ->arrayNode('ovh')
                     ->info('OVH AI Endpoints servi par le paquet : ses modèles se choisissent au catalogue, l\'empreinte « bge-m3 » comprise. Les réglages le nomment « synapse.platform.ovh ». Demande symfony/ai-generic-platform.')
+                    ->validate()
+                        ->ifTrue(static fn (array $ovh): bool => isset($ovh['api_key']) === isset($ovh['keys']))
+                        ->thenInvalid('synapse.ovh demande une clé, et une seule façon de la donner : « api_key », ou « keys ».')
+                    ->end()
                     ->children()
-                        ->scalarNode('api_key')->info('La clé d\'accès à AI Endpoints, prise dans l\'environnement.')->isRequired()->cannotBeEmpty()->end()
+                        ->scalarNode('api_key')->info('La clé d\'accès à AI Endpoints, prise dans l\'environnement.')->cannotBeEmpty()->end()
+                        ->scalarNode('keys')->info('Le service de l\'application (ProviderKeys) qui donne la clé à chaque appel, au lieu de « api_key ».')->cannotBeEmpty()->end()
                     ->end()
                 ->end()
                 ->scalarNode('safeguards')
@@ -781,7 +793,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id: string, http_client: string}, ovh?: array{api_key: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -838,13 +850,13 @@ final class SynapseBundle extends AbstractBundle
         $regional = [];
 
         if (isset($config['vertex'])) {
-            $this->loadVertex($config['vertex']['project_id'], $config['vertex']['http_client'], $services, $clock, $tracing);
+            $this->loadVertex($config['vertex'], $services, $clock, $tracing);
             $config['platforms'][] = self::VERTEX_PLATFORM;
             $regional[] = self::VERTEX_PLATFORM;
         }
 
         if (isset($config['ovh'])) {
-            $this->loadOvh($config['ovh']['api_key'], $services, $tracing);
+            $this->loadOvh($config['ovh'], $services, $tracing);
             $config['platforms'][] = self::OVH_PLATFORM;
         }
 
@@ -1069,6 +1081,11 @@ final class SynapseBundle extends AbstractBundle
                 'les questions laissées à la personne' => \in_array(QuestionQueue::GESTURE, $config['common_tools'], true),
                 'ce que l\'assistant signale lui manquer' => \in_array('report_missing', $config['common_tools'], true),
             ])))
+            ->arg('$keyed', array_filter([
+                self::OVH_PLATFORM => isset($config['ovh']['keys']) ? service(self::OVH_PLATFORM) : null,
+                self::VERTEX_PLATFORM => isset($config['vertex']['keys']) ? service(self::VERTEX_PLATFORM) : null,
+            ]))
+            ->arg('$settings', service(SettingsStore::class))
             ->arg('$layouts', ['admin' => $config['admin']['layout'], 'chat' => $config['chat']['layout']]);
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring')])
@@ -1425,32 +1442,45 @@ final class SynapseBundle extends AbstractBundle
             ->tag('console.command');
     }
 
-    private function loadVertex(string $projectId, string $httpClient, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $tracing): void
+    /**
+     * @param array{project_id?: string, keys?: string, http_client: string} $vertex
+     */
+    private function loadVertex(array $vertex, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $tracing): void
     {
         if (!class_exists(\Symfony\AI\Platform\Bridge\VertexAi\Factory::class) || !class_exists(\Google\Auth\ApplicationDefaultCredentials::class)) {
             throw new InvalidConfigurationException('synapse.vertex demande les paquets symfony/ai-vertex-ai-platform et google/auth.');
+        }
+
+        $inner = service($vertex['http_client']);
+
+        if ($tracing) {
+            $services->set('synapse.vertex.traced_client', TracingHttpClient::class)
+                ->args([$inner, service(Tracer::class)]);
+            $inner = service('synapse.vertex.traced_client');
+        }
+
+        if (isset($vertex['keys'])) {
+            $services->set(self::VERTEX_PLATFORM, KeyedVertexPlatforms::class)
+                ->args([service($vertex['keys']), self::VERTEX_PLATFORM, $vertex['project_id'] ?? null, $inner, $clock, service(CallPatience::class), service('event_dispatcher')->nullOnInvalid()]);
+
+            return;
         }
 
         $services->set('synapse.vertex.credentials', \Google\Auth\FetchAuthTokenInterface::class)
             ->factory([\Google\Auth\ApplicationDefaultCredentials::class, 'getCredentials'])
             ->args(['https://www.googleapis.com/auth/cloud-platform']);
 
-        $inner = service($httpClient);
-
-        if ($tracing) {
-            $services->set('synapse.vertex.traced_client', TracingHttpClient::class)
-                ->args([service($httpClient), service(Tracer::class)]);
-            $inner = service('synapse.vertex.traced_client');
-        }
-
         $services->set('synapse.vertex.http_client', GoogleTokenHttpClient::class)
             ->args([$inner, service('synapse.vertex.credentials'), $clock, service(CallPatience::class)]);
 
         $services->set(self::VERTEX_PLATFORM, VertexPlatforms::class)
-            ->args([$projectId, service('synapse.vertex.http_client'), service('event_dispatcher')->nullOnInvalid()]);
+            ->args([$vertex['project_id'] ?? '', service('synapse.vertex.http_client'), service('event_dispatcher')->nullOnInvalid()]);
     }
 
-    private function loadOvh(#[\SensitiveParameter] string $apiKey, ServicesConfigurator $services, bool $tracing): void
+    /**
+     * @param array{api_key?: string, keys?: string} $ovh
+     */
+    private function loadOvh(#[\SensitiveParameter] array $ovh, ServicesConfigurator $services, bool $tracing): void
     {
         if (!class_exists(\Symfony\AI\Platform\Bridge\Generic\Factory::class)) {
             throw new InvalidConfigurationException('synapse.ovh demande le paquet symfony/ai-generic-platform.');
@@ -1464,8 +1494,15 @@ final class SynapseBundle extends AbstractBundle
             $client = service('synapse.ovh.traced_client');
         }
 
+        if (isset($ovh['keys'])) {
+            $services->set(self::OVH_PLATFORM, KeyedOvhPlatform::class)
+                ->args([service($ovh['keys']), self::OVH_PLATFORM, $client, service('event_dispatcher')->nullOnInvalid()]);
+
+            return;
+        }
+
         $services->set(self::OVH_PLATFORM, OvhPlatform::class)
-            ->args([$apiKey, $client, service('event_dispatcher')->nullOnInvalid()]);
+            ->args([$ovh['api_key'] ?? '', $client, service('event_dispatcher')->nullOnInvalid()]);
     }
 
     /**
