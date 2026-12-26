@@ -1105,6 +1105,12 @@ La discussion s'ouvre à `/assistant/`.
    le reste de son adresse. La carte et la liste des tâches ne comptent plus deux fois un appel quand le
    journal s'écrit pendant leur lecture.
 
+   Les pages de suivi tiennent dans leur cadre à toutes les largeurs, disent ce que donne un choix
+   laissé « comme son type » et nomment les réglages en mots ; le graphique des dépenses a une échelle,
+   et ses chiffres dans un repli. Une application qui remplace un gabarit du paquet compare le sien :
+   au catalogue, `input_shown` et `output_shown` remplacent `currency`, et la page d'une version reçoit
+   pour chaque changement un nom (`name`) et des valeurs en mots.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
