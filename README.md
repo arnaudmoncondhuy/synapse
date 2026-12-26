@@ -972,6 +972,12 @@ La discussion s'ouvre à `/assistant/`.
    et `synapse:doctor` le signalent. Une application qui refaisait elle-même l'appel sur un autre
    modèle peut nommer ce modèle en secours. Rien à faire pour les autres.
 
+   Un usage peut attendre et redemander le même modèle quand le quota du fournisseur est atteint :
+   `purposes.<usage>.quota_retry` (voir « Les préréglages »). Éteint au départ : sans lui, rien ne
+   change. Une application qui bouclait elle-même sur ce refus peut retirer sa boucle et écrire ce
+   réglage. L'enregistrement de l'onglet « Modèles » garde aussi les réglages d'une tâche qui ne
+   portait que `searches`, `quick` ou `quick_tools`, qu'il effaçait.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1094,6 +1100,9 @@ La discussion s'ouvre à `/assistant/`.
    - **La mise de côté.** `set_aside.after` (3 par défaut) dit après combien d'échecs de suite
      chez son fournisseur un modèle est mis de côté, `set_aside.minutes` (`[5, 15, 60, 240]` par
      défaut) la pause de chaque nouvel échec, la dernière servant ensuite (voir « Les préréglages »).
+   - **Le quota atteint.** `purposes.<usage>.quota_retry: {times: 2}` fait attendre, puis redemander
+     le même modèle, avant de passer au secours ou d'échouer ; sans ce réglage, le secours sert
+     aussitôt (voir « Les préréglages »).
 
 5. Appeler la porte :
 
@@ -1211,6 +1220,30 @@ table `synapse_model_rest`, partagée entre les requêtes et les processus qui d
 de l'application la crée) ; `model_rests` nomme un autre service. Les pages « Aperçu » et
 « Modèles » montrent chaque modèle mis de côté (« claude-haiku-5-5 mis de côté jusqu'à 11 h 10
 après 6 échecs de suite »), avec un bouton « Réessayer maintenant ».
+
+**Le quota atteint.** Un fournisseur qui répond « trop de demandes » (429) sert souvent de nouveau
+quelques secondes plus tard. `purposes.<usage>.quota_retry` fait redemander le même modèle, avec ou
+sans modèle de secours :
+
+```yaml
+purposes:
+    sorting:
+        quota_retry:
+            times: 2        # nouveaux essais d'un même modèle, de 1 à 5
+            seconds: 1.5    # la première pause ; elle double à chaque essai (1,5 par défaut)
+            longest: 30     # l'attente de l'appel, au plus, tous modèles ensemble
+```
+
+Une attente demandée par le fournisseur (l'en-tête `retry-after`, le `retryDelay` de Google) allonge
+la pause. Sans `longest`, un appel attend au plus 5 secondes, et 60 quand personne ne regarde
+(`CallContext::$background` ou `$away`) ; une commande qui ne pose aucun des deux écrit `longest`. Une
+pause qui dépasserait cette borne n'est pas commencée : le secours sert aussitôt, ou l'appel lève
+`ModelUnavailable`. La borne vaut pour un appel au modèle ; une réponse qui en fait plusieurs peut
+attendre à chacun. Dans une page, au-delà d'une dizaine de secondes, un serveur intermédiaire peut
+couper la connexion. Seul un quota atteint se redemande ainsi, jamais une panne ni un accès refusé, et
+le passage rapide n'attend jamais. Chaque essai s'écrit au journal, sans coût ; le modèle ne compte
+qu'un échec, après le dernier, pour la mise de côté, et ces essais n'entament pas la limite d'appels
+par heure de la personne. L'onglet « Modèles » montre le réglage dans « Les tâches ».
 
 **Plus d'outil.** L'option `Gateway::NO_MORE_TOOLS => true` d'un appel interdit au modèle d'appeler
 un outil pour cette réponse, ses outils restant déclarés : `tool_choice: {type: none}` chez Claude,

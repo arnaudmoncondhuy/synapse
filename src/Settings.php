@@ -81,7 +81,7 @@ final readonly class Settings
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
          *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, accounts?: array{daily?: float, monthly?: float, purposes: array<string, float>}, urgent?: float, gestures?: array<string, array{max: int, hours: ?int}>},
-         *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, quick_tools?: bool, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
+         *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, quick_tools?: bool, quota_retry?: array{times: int, seconds: float, longest: ?float}, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
          *     paces?: array<string, array{label: string, role: string, quick?: ?string, quick_tools?: bool}>,
@@ -429,9 +429,6 @@ final readonly class Settings
     }
 
     /**
-     * Combien d'allers-retours d'outils une réponse de cet usage peut faire.
-     */
-    /**
      * Combien de recherches sur internet une réponse de cet usage fait au plus ; nul : à l'idée du
      * fournisseur.
      */
@@ -442,6 +439,34 @@ final readonly class Settings
         return \is_array($own) && \is_int($own['searches'] ?? null) ? $own['searches'] : null;
     }
 
+    /**
+     * Comment cet usage redemande le même modèle quand le quota de son fournisseur est atteint ;
+     * nul : il ne le redemande pas.
+     */
+    public function quotaRetryFor(Purpose $purpose): ?QuotaRetry
+    {
+        $own = $this->document['purposes'][(string) $purpose->value]['quota_retry'] ?? null;
+
+        if (!\is_array($own) || !\is_int($own['times'] ?? null)) {
+            return null;
+        }
+
+        return new QuotaRetry($own['times'], (float) ($own['seconds'] ?? QuotaRetry::FIRST_PAUSE), isset($own['longest']) ? (float) $own['longest'] : null);
+    }
+
+    /**
+     * @return list<string> les usages, par leur valeur, qui redemandent le même modèle quand le quota est atteint
+     */
+    public function purposesRetryingQuota(): array
+    {
+        $purposes = \is_array($this->document['purposes'] ?? null) ? $this->document['purposes'] : [];
+
+        return array_map(strval(...), array_keys(array_filter($purposes, static fn (mixed $own): bool => \is_array($own) && isset($own['quota_retry']))));
+    }
+
+    /**
+     * Combien d'allers-retours d'outils une réponse de cet usage peut faire.
+     */
     public function roundsFor(Purpose $purpose): int
     {
         return $this->ownRounds[(string) $purpose->value] ?? $this->rounds;

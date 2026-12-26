@@ -11,8 +11,8 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
+use ArnaudMoncondhuy\Synapse\Gateway\HourlyCalls;
 use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
-use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
@@ -117,7 +117,7 @@ final readonly class LimitCards
         ], 'answer', 'Dépense d\'une réponse, tous ses appels compris', \is_int($answer) || \is_float($answer) ? 'au plus '.self::money((float) $answer, $currency) : null);
 
         $hourly = $settings->personHourlyCalls();
-        $most = null === $hourly ? 0 : $this->mostCallsInTheLastHour($now);
+        $most = null === $hourly ? 0 : new HourlyCalls($this->log)->most($settings, $now);
         $perPerson = [
             ...$this->accountCards($settings, $now),
             self::card('person_hourly', 'Appels au modèle', null === $hourly ? null : self::gauge($most, $hourly), 'Sur la dernière heure', [
@@ -170,8 +170,7 @@ final readonly class LimitCards
         $hourly = $settings->personHourlyCalls();
 
         if (null !== $hourly) {
-            $since = $now->modify('-1 hour');
-            $made = $this->log->count(new CallQuery(since: $since, account: $account)) - $this->log->count(new CallQuery(outcome: Outcome::Refused, since: $since, account: $account));
+            $made = new HourlyCalls($this->log)->of($account, $settings, $now);
             $cards[] = self::card('person_hourly', 'Vos demandes', self::gauge($made, $hourly), 'Sur la dernière heure');
         }
 
@@ -369,28 +368,6 @@ final readonly class LimitCards
     private static function money(float $amount, string $currency): string
     {
         return number_format($amount, 2, ',', ' ').' '.$currency;
-    }
-
-    /**
-     * Le plus d'appels au modèle qu'une même personne a faits sur la dernière heure, sans ceux qui
-     * ont été refusés.
-     */
-    private function mostCallsInTheLastHour(\DateTimeImmutable $now): int
-    {
-        $since = $now->modify('-1 hour');
-        $made = [];
-
-        foreach ($this->log->breakdown(new CallQuery(since: $since), CallGrouping::Account) as $group) {
-            $made[$group->key] = $group->calls;
-        }
-
-        foreach ($this->log->breakdown(new CallQuery(outcome: Outcome::Refused, since: $since), CallGrouping::Account) as $group) {
-            $made[$group->key] = ($made[$group->key] ?? 0) - $group->calls;
-        }
-
-        unset($made['']);
-
-        return [] === $made ? 0 : max(0, max($made));
     }
 
     /**

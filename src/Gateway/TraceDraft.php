@@ -38,4 +38,7 @@ final class TraceDraft
 
     /** La réponse du fournisseur, lue une fois l'appel terminé. */
     public ?ResponseInterface $response = null;
+
+    /** Combien de secondes le fournisseur demande d'attendre, quand son quota est atteint et qu'il le dit. */
+    public ?float $askedWait = null;
 }

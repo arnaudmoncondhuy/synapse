@@ -74,6 +74,7 @@ use Symfony\AI\Platform\Result\VectorResult;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 use Symfony\AI\Platform\Tool\Tool;
+use Symfony\Component\Clock\ClockInterface as SleepingClock;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -99,6 +100,10 @@ use Symfony\Component\Uid\Uuid;
  * modèle de secours qui sait, sinon du premier modèle des réglages qui sait et produit la même
  * chose. Un modèle dont le catalogue ne connaît pas les compétences est cru capable. Un modèle
  * forcé par le contexte n'est jamais remplacé.
+ *
+ * Un usage peut demander qu'un quota atteint fasse d'abord attendre, puis redemander le même modèle
+ * ({@see \ArnaudMoncondhuy\Synapse\QuotaRetry}) : chaque essai s'écrit au journal, et le modèle n'est
+ * compté en échec qu'après le dernier.
  *
  * Un modèle qui échoue de suite par la faute de son fournisseur est mis de côté, d'après les
  * réglages : il est sauté au profit de ses secours pendant une pause qui s'allonge à chaque nouvel
@@ -234,6 +239,7 @@ final readonly class Gateway implements ModelProbe
                     throw $failure;
                 }
 
+                $call->draft->askedWait = AskedWait::of($failure, $deferred, $this->clock->now());
                 $usage = $this->usageOfUnreadable($deferred, $options);
                 $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
 
@@ -291,6 +297,7 @@ final readonly class Gateway implements ModelProbe
                 if (FailureReading::cutAfterSending($failure)) {
                     $this->closeCut($call, $failure, $estimate, $options);
                 } else {
+                    $call->draft->askedWait = AskedWait::of($failure, $deferred, $this->clock->now());
                     $this->close($call, Outcome::Failed, null, $failure);
                 }
 
@@ -576,6 +583,9 @@ final readonly class Gateway implements ModelProbe
         $refused = [];
         $retried = false;
         $bareFrom = null;
+        $quota = $context->quick ? null : $settings->quotaRetryFor($purpose);
+        $quotaTries = [];
+        $waited = 0.0;
 
         for ($index = 0; $index < \count($routes); ++$index) {
             $route = $routes[$index];
@@ -584,8 +594,10 @@ final readonly class Gateway implements ModelProbe
                 continue;
             }
 
+            $open = $this->callOn($purpose, $route, $settings, $context, $read, null !== $bareFrom && $index >= $bareFrom);
+
             try {
-                $result = $this->inSlot($this->callOn($purpose, $route, $settings, $context, $read, null !== $bareFrom && $index >= $bareFrom), $settings, $call);
+                $result = $this->inSlot($open, $settings, $call);
                 $this->recovered($route);
 
                 return $result;
@@ -632,6 +644,27 @@ final readonly class Gateway implements ModelProbe
                     throw $failure;
                 }
 
+                $pause = ProviderFailure::RateLimited !== $reason ? null : $quota?->nextPause(
+                    $quotaTries[$index] ?? 0,
+                    $waited,
+                    $open->draft->askedWait ?? AskedWait::of($failure, null, $this->clock->now()),
+                    !$context->background && !$context->away,
+                );
+
+                if (null !== $pause) {
+                    $this->logger->info('Le quota du modèle {model} est atteint pour l\'usage {purpose} : il est redemandé dans {seconds} s.', [
+                        'model' => $route->model,
+                        'purpose' => $purpose->value,
+                        'seconds' => $pause,
+                    ]);
+                    $this->pause($pause);
+                    $quotaTries[$index] = ($quotaTries[$index] ?? 0) + 1;
+                    $waited += $pause;
+                    --$index;
+
+                    continue;
+                }
+
                 $attempts[] = ['model' => $route->model, 'region' => $route->region, 'failure' => $reason];
                 $this->failedOn($route, $reason, $settings);
 
@@ -656,6 +689,17 @@ final readonly class Gateway implements ModelProbe
         }
 
         throw new \LogicException('Aucun modèle n\'a été essayé.');
+    }
+
+    private function pause(float $seconds): void
+    {
+        if ($this->clock instanceof SleepingClock) {
+            $this->clock->sleep($seconds);
+
+            return;
+        }
+
+        usleep((int) ceil($seconds * 1_000_000));
     }
 
     /**
@@ -840,6 +884,7 @@ final readonly class Gateway implements ModelProbe
         try {
             $result = $deferred->getResult();
         } catch (\Throwable $failure) {
+            $call->draft->askedWait = AskedWait::of($failure, $deferred, $this->clock->now());
             $usage = $this->usageOfUnreadable($deferred, $options);
             $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
 

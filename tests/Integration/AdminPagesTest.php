@@ -1418,6 +1418,28 @@ final class AdminPagesTest extends TestCase
         self::assertArrayNotHasKey('note_care', $this->store()->current()?->document['purposes'] ?? [], 'tout remis comme prévu, la tâche n\'a plus de réglage à part');
     }
 
+    public function testTheWaitForAQuotaIsShownWithTheTaskAndSavingThePageKeepsWhatItDoesNotShow(): void
+    {
+        $this->boot();
+        $settings = SynapseTestKernel::settings();
+        $settings['purposes'] = ['chat' => ['quota_retry' => ['times' => 2]], 'sorting' => ['quota_retry' => ['times' => 1, 'seconds' => 10, 'longest' => 30]], 'research' => ['searches' => 3]];
+        $this->editor()->save($settings, 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        $table = $crawler->filter('[data-slot="purposes"]');
+
+        self::assertNotNull($table->attr('open'), 'une tâche réglée à part ouvre le tableau');
+        self::assertStringContainsString('2 nouveaux essais après 1,5 s puis le double à chaque fois, 5 s d\'attente au plus (60 s sans personne devant l\'écran)', $table->filter('[data-slot="quota-retry"] li')->eq(1)->text());
+        self::assertStringContainsString('1 nouvel essai après 10 s, 30 s d\'attente au plus', $table->filter('[data-slot="quota-retry"] li')->eq(0)->text());
+
+        $this->browser->submit($crawler->filter('form.app-stack')->form());
+
+        $purposes = $this->store()->current()?->document['purposes'] ?? [];
+        self::assertSame(2, $purposes['chat']['quota_retry']['times'] ?? null);
+        self::assertSame(3, $purposes['research']['searches'] ?? null);
+    }
+
     public function testAVoiceOrEmbeddingTaskIsOfferedOnlyModelsOfItsKindAndSavingThePageKeepsItsModel(): void
     {
         $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);

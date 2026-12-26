@@ -37,6 +37,7 @@ use ArnaudMoncondhuy\Synapse\PresetPurpose;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -812,6 +813,7 @@ final readonly class AdminScreen
                 'rounds' => $own[(string) $purpose->value]['rounds'] ?? null,
                 'answer' => $own[(string) $purpose->value]['answer'] ?? null,
                 'ceiling' => $ceilings['purposes'][(string) $purpose->value] ?? null,
+                'quota_retry' => self::quotaRetryText($current?->settings()->quotaRetryFor($purpose)),
                 'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
             ], $this->purposes::cases()),
             'models' => array_map(fn (string $name, array $model): array => $this->modelRow($name, $model), array_keys($models), $models),
@@ -925,7 +927,7 @@ final readonly class AdminScreen
                 unset($own['stages']);
             }
 
-            if (null === $own['model'] && null === ($own['preset'] ?? null) && null === $own['thinking'] && null === ($own['rounds'] ?? null) && null === ($own['answer'] ?? null) && [] === ($own['fallbacks'] ?? []) && !isset($own['stages'])) {
+            if ([] === array_filter($own, static fn (mixed $value): bool => !\in_array($value, [null, false, []], true))) {
                 unset($document['purposes'][$purpose]);
             } else {
                 $document['purposes'][$purpose] = $own;
@@ -1179,6 +1181,24 @@ final readonly class AdminScreen
         }
 
         return $kept;
+    }
+
+    private static function quotaRetryText(?QuotaRetry $retry): ?string
+    {
+        if (null === $retry) {
+            return null;
+        }
+
+        $seconds = static fn (float $value): string => str_replace('.', ',', (string) round($value, 1)).' s';
+
+        return \sprintf(
+            '%s après %s, %s',
+            1 === $retry->times ? '1 nouvel essai' : $retry->times.' nouveaux essais',
+            $seconds($retry->seconds).($retry->times > 1 ? ' puis le double à chaque fois' : ''),
+            null === $retry->longest
+                ? \sprintf('%s d\'attente au plus (%s sans personne devant l\'écran)', $seconds(QuotaRetry::WATCHED), $seconds(QuotaRetry::UNWATCHED))
+                : $seconds($retry->longest).' d\'attente au plus',
+        );
     }
 
     /**

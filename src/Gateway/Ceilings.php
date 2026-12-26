@@ -11,7 +11,6 @@ use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NoSettings;
-use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -48,10 +47,7 @@ final readonly class Ceilings
         $hourly = $settings->personHourlyCalls();
 
         if (null !== $hourly && null !== $account) {
-            $since = $this->clock->now()->modify('-1 hour');
-            $made = $this->log->count(new CallQuery(since: $since, account: $account)) - $this->log->count(new CallQuery(outcome: Outcome::Refused, since: $since, account: $account));
-
-            if ($made >= $hourly) {
+            if (new HourlyCalls($this->log)->of($account, $settings, $this->clock->now()) >= $hourly) {
                 throw CeilingReached::personRate($hourly);
             }
         }

@@ -169,7 +169,7 @@
         </section>
         {% endif %}{% endfor %}
 
-        <details class="app-card" data-slot="purposes"{% if posted or purposes|filter(p => p.preset or p.model or p.fallback or p.thinking or p.stages|filter(s => s.role or s.model or s.thinking) is not empty) is not empty %} open{% endif %}>
+        <details class="app-card" data-slot="purposes"{% if posted or purposes|filter(p => p.preset or p.model or p.fallback or p.thinking or p.quota_retry or p.stages|filter(s => s.role or s.model or s.thinking) is not empty) is not empty %} open{% endif %}>
             <summary><strong>Les tâches</strong> <span class="app-muted">· réglages à part, facultatif</span></summary>
             <div>
                 <p class="app-card-meta">Une tâche prend le modèle de son préréglage ou de son type, sauf si on lui en nomme un autre ici. Une tâche à plusieurs étages en a une ligne par étage : chacun suit ce que l'application a prévu pour lui, sauf si on lui donne ici un autre préréglage, un autre modèle ou une autre réflexion. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
@@ -256,6 +256,13 @@
                     </tbody>
                 </table>
             </div>
+            {% set waiting = purposes|filter(p => p.quota_retry) %}
+            {% if waiting is not empty %}
+                <div data-slot="quota-retry">
+                    <p>Quand le quota du fournisseur est atteint, ces tâches attendent puis redemandent le même modèle, avant de passer au modèle de secours s'il y en a un :</p>
+                    <ul>{% for purpose in waiting %}<li>{{ usage.name(purpose.value) }} : {{ purpose.quota_retry }}</li>{% endfor %}</ul>
+                </div>
+            {% endif %}
         </details>
 
         {% else %}

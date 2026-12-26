@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
+use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\Thinking;
@@ -232,6 +233,16 @@ final class SettingsSchema
                         ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->max(self::MOST)->defaultNull()->end()
                         ->enumNode('quick')->info('Le rôle d\'un passage rapide : il répond d\'abord à ce qui se répond vite, et passe la main au modèle de l\'usage dès qu\'il faut un outil ou une vraie réflexion. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
                         ->booleanNode('quick_tools')->info('Si le passage rapide peut se servir des outils de la réponse — noter, dater, cocher — avant de passer la main pour ce qui demande une recherche ou une vraie réflexion. Faux : il voit ces outils sans en exécuter aucun ; dès qu\'il en appelle un, le modèle de l\'usage répond à sa place.')->defaultFalse()->end()
+                        ->arrayNode('quota_retry')
+                            ->info('Quand le quota du fournisseur est atteint : attendre, puis redemander le même modèle avant de passer au modèle de secours, ou d\'échouer s\'il n\'y en a pas. Vaut pour tous les étages de l\'usage, jamais pour son passage rapide. Absent ou nul : aucun nouvel essai.')
+                            ->treatNullLike(false)
+                            ->canBeUnset()
+                            ->children()
+                                ->integerNode('times')->info('Combien de nouveaux essais d\'un même modèle, au plus.')->isRequired()->min(1)->max(5)->end()
+                                ->floatNode('seconds')->info('La pause avant le premier nouvel essai, en secondes ; elle double à chaque essai, et s\'allonge si le fournisseur demande d\'attendre davantage.')->min(0.1)->max(60)->defaultValue(QuotaRetry::FIRST_PAUSE)->end()
+                                ->floatNode('longest')->info('Combien de secondes l\'appel attend au plus, tous essais et tous modèles ensemble ; une pause qui dépasserait n\'est pas commencée. Nul : 5 quand une personne attend la réponse, 60 pour un travail de fond.')->min(0.1)->max(600)->defaultNull()->end()
+                            ->end()
+                        ->end()
                         ->arrayNode('stages')
                             ->info('Ce qu\'un étage de cet usage règle autrement que sa déclaration, par son nom. Ce qu\'il ne dit pas lui vient de ce que l\'application déclare pour lui.')
                             ->useAttributeAsKey('stage')

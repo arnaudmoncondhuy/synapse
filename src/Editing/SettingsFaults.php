@@ -89,6 +89,14 @@ final class SettingsFaults
             }
         }
 
+        foreach ($document['purposes'] ?? [] as $value => $settings) {
+            $retry = \is_array($settings) ? $settings['quota_retry'] ?? null : null;
+
+            if (\is_array($retry) && isset($retry['seconds'], $retry['longest']) && $retry['longest'] < $retry['seconds']) {
+                $faults[] = \sprintf('L\'usage « %s » attend %s s avant un nouvel essai quand le quota est atteint, mais %s s au plus en tout : il ne réessaierait jamais.', $value, $retry['seconds'], $retry['longest']);
+            }
+        }
+
         foreach ($paces as $key => $pace) {
             if (\strlen((string) $key) > Pace::KEY_LENGTH) {
                 $faults[] = \sprintf('La clé de l\'allure « %s » compte plus de %d octets.', $key, Pace::KEY_LENGTH);
