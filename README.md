@@ -619,6 +619,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    `traces.keep_days` ne se montre plus dans les pages de suivi. Un bouton de réponse proposé qui porte
    des lettres invisibles disparaît, et une note les perd.
 
+   La 0.43 ne change aucune table. Un plafond par personne et par mois existe
+   (`ceilings.accounts.monthly`), réglable sur la page « Limites », qui dit aussi ce que chacun a
+   dépensé dans le mois ; chaque personne en voit sa part sur « Ma consommation », comme celle de son
+   plafond du jour quand elle en a un. Rien à faire : sans cette clé, aucun appel n'est refusé de plus.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -895,7 +900,7 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
     "daily": 2.0,
     "purposes": {"note_care": 0.5},
     "reserve": {"amount": 0.4, "purposes": ["urgent"], "stages": {"wake": ["evening"]}},
-    "accounts": {"daily": 0.5, "purposes": {"wake": 0.2}},
+    "accounts": {"daily": 0.5, "monthly": 8.0, "purposes": {"wake": 0.2}},
     "gestures": {"check_note": {"max": 3}, "write_note": {"max": 10, "hours": 24}},
     "person_hourly": 60
 }
@@ -911,7 +916,9 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
   `daily`. Sans plafond du jour, la réserve est refusée.
 - **Le plafond de chaque personne.** `ceilings.accounts.daily` borne ce qu'une seule personne
   dépense par jour, tous usages ensemble, et `ceilings.accounts.purposes.<usage>` ce qu'elle dépense
-  pour un usage : chaque personne a le sien, et ce qu'une autre a dépensé n'y compte pas. Ils jouent
+  pour un usage. `ceilings.accounts.monthly` borne ce qu'elle dépense par mois, tous usages
+  ensemble ; le mois recommence le 1er à minuit, dans le fuseau de l'horloge. Chaque personne a les
+  siens, et ce qu'une autre a dépensé n'y compte pas. Ils jouent
   pour tout appel qui nomme son compte, ou dont l'application donne le compte (`ActingAccount`),
   avec la même estimation que les autres plafonds. `Ceilings::refusal()` dit lequel refuserait un
   appel (`CeilingReached`, ou nul), et `Gateway::estimate($purpose, $usage, $context)` ce que des
@@ -930,7 +937,8 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
   `synapse.gesture_names` (`facts_person_changes: Ce que je sais de toi, corrigé`) passe avant, y
   compris pour les gestes que le paquet compte seul (`facts_person_changes`, `leave_question`).
 - **Lire la dépense.** `Ceilings::spentToday(?$purpose, ?$account)` rend ce qui est dépensé
-  aujourd'hui, en tout, par usage, par personne ou les deux ; `CallLog::breakdown()` regroupe par
+  aujourd'hui, en tout, par usage, par personne ou les deux ;
+  `Ceilings::spentThisMonth($account)`, ce qu'une personne a dépensé depuis le 1er ; `CallLog::breakdown()` regroupe par
   jour, usage, compte ou modèle. Un appel que la porte ne voit pas peut s'écrire par
   `CallLog::record()`, mais tout ce qui passe par l'IA passe désormais par la porte.
 - **Pour quel compte l'application agit.** Un service de l'application qui implémente
@@ -945,8 +953,10 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
 
 `synapse:declaration:check` refuse une réserve sans plafond du jour, plus grande que lui, ou qui
 nomme un usage ou un étage que le code ne déclare pas. La page « Limites » montre la dépense du jour
-face au plafond et à la réserve, celle de chaque usage qui a son plafond, et chaque geste compté,
-par personne.
+face au plafond et à la réserve, celle de chaque usage qui a son plafond, celle de chaque personne
+sur le mois (et sur le jour quand un plafond la borne), et chaque geste compté, par personne. Le
+plafond du mois s'y règle ; chaque personne voit la part qu'elle a prise du sien sur « Ma
+consommation ».
 
 ## Les outils
 

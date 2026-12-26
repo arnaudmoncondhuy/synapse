@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Gateway;
 
+use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
@@ -18,10 +19,11 @@ use Psr\Clock\ClockInterface;
 
 /**
  * Les plafonds de dépense par jour : un pour tous les usages, un par usage qui en déclare, et les
- * mêmes pour chaque personne (`ceilings.accounts`) ; la réserve du plafond du jour, gardée pour
- * certains usages ou étages ; et le frein d'une personne, qui compte ses appels partis dans l'heure.
+ * mêmes pour chaque personne (`ceilings.accounts`), qui peut aussi en avoir un par mois ; la réserve
+ * du plafond du jour, gardée pour certains usages ou étages ; et le frein d'une personne, qui compte
+ * ses appels partis dans l'heure.
  *
- * Le jour est celui du fuseau de l'horloge de l'application. Un plafond se compare à ce qui a
+ * Le jour et le mois sont ceux du fuseau de l'horloge de l'application. Un plafond se compare à ce qui a
  * déjà été dépensé, plus ce que l'appel annonce pouvoir coûter au plus : sans estimation, l'appel
  * qui franchit le plafond part encore, celui d'après est refusé. Hors de la réserve, le plafond du
  * jour s'arrête à la réserve.
@@ -106,6 +108,16 @@ final readonly class Ceilings
 
             if ($spent->plus($estimate)->isAtLeast($mine)) {
                 throw CeilingReached::accountFor($purpose, $spent, $mine);
+            }
+        }
+
+        $mine = $settings->accountMonthly();
+
+        if (null !== $mine) {
+            $spent = $this->spentInMonthBy($account, $reference);
+
+            if ($spent->plus($estimate)->isAtLeast($mine)) {
+                throw CeilingReached::accountMonthly($spent, $mine);
             }
         }
     }
@@ -230,6 +242,28 @@ final readonly class Ceilings
     }
 
     /**
+     * Ce qu'une personne a dépensé depuis le début du mois, tous usages ensemble, dans la monnaie
+     * des plafonds.
+     *
+     * @throws NoSettings quand le paquet n'a pas de réglages
+     */
+    public function spentThisMonth(string $account): Money
+    {
+        return $this->spentInMonthBy($account, $this->current()->exchange->reference);
+    }
+
+    private function spentInMonthBy(string $account, Currency $reference): Money
+    {
+        foreach ($this->log->breakdown(new CallQuery(since: $this->startOfMonth(), account: $account), CallGrouping::Account) as $group) {
+            if ($group->spent->currency === $reference) {
+                return $group->spent;
+            }
+        }
+
+        return Money::zero($reference);
+    }
+
+    /**
      * Une estimation donnée à la porte, dans la monnaie des plafonds.
      */
     public static function moneyOf(float|Money|null $estimate, Settings $settings): ?Money
@@ -249,6 +283,11 @@ final readonly class Ceilings
     public function startOfDay(): \DateTimeImmutable
     {
         return $this->clock->now()->setTime(0, 0);
+    }
+
+    public function startOfMonth(): \DateTimeImmutable
+    {
+        return $this->startOfDay()->modify('first day of this month');
     }
 
     private function current(): Settings

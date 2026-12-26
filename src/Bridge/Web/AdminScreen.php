@@ -765,7 +765,7 @@ final readonly class AdminScreen
         $roles = $document['roles'] ?? [];
         /** @var array<string, array{preset?: ?string, model?: ?string, fallbacks?: list<string>, thinking?: ?string, rounds?: ?int, answer?: ?float}> $own */
         $own = $document['purposes'] ?? [];
-        /** @var array{daily?: ?float, answer?: ?float, purposes?: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int} $ceilings */
+        /** @var array{daily?: ?float, answer?: ?float, purposes?: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, accounts?: array{monthly?: float}} $ceilings */
         $ceilings = $document['ceilings'] ?? [];
         $currency = \is_string($document['currency'] ?? null) ? $document['currency'] : Currency::Usd->value;
         $needed = array_values(array_unique(array_map(static fn (Purpose $purpose): string => $purpose->role()->value, $this->purposes::cases())));
@@ -821,6 +821,7 @@ final readonly class AdminScreen
             'ability_icons' => KnownModel::ABILITY_ICONS,
             'daily' => $ceilings['daily'] ?? null,
             'answer' => $ceilings['answer'] ?? null,
+            'account_monthly' => $ceilings['accounts']['monthly'] ?? null,
             'person_hourly' => $ceilings['person_hourly'] ?? null,
             'mcp_per_minute' => $ceilings['mcp_per_minute'] ?? null,
             'rounds' => $document['rounds'] ?? Settings::DEFAULT_ROUNDS,
@@ -935,6 +936,16 @@ final readonly class AdminScreen
 
         if (\array_key_exists('answer', $form)) {
             $document['ceilings']['answer'] = $amount($form['answer']);
+        }
+
+        if (\array_key_exists('account_monthly', $form)) {
+            $monthly = $amount($form['account_monthly']);
+
+            if (null === $monthly) {
+                unset($document['ceilings']['accounts']['monthly']);
+            } else {
+                $document['ceilings']['accounts']['monthly'] = $monthly;
+            }
         }
 
         foreach (['person_hourly', 'mcp_per_minute'] as $brake) {

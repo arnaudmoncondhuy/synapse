@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
+use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
 use ArnaudMoncondhuy\Synapse\Outcome;
@@ -35,6 +36,9 @@ final readonly class LimitCards
     public const int WARNING = 70;
 
     public const int DANGER = 90;
+
+    /** Combien de personnes le détail d'une carte nomme au plus. */
+    private const int PEOPLE = 20;
 
     /** Le nom des gestes que le paquet compte lui-même, sans qu'un outil de l'assistant le porte. */
     public const array GESTURES = [
@@ -115,6 +119,7 @@ final readonly class LimitCards
         $hourly = $settings->personHourlyCalls();
         $most = null === $hourly ? 0 : $this->mostCallsInTheLastHour($now);
         $perPerson = [
+            ...$this->accountCards($settings, $now),
             self::card('person_hourly', 'Appels au modèle', null === $hourly ? null : self::gauge($most, $hourly), 'Sur la dernière heure', [
                 null === $hourly ? 'Pas de limite par personne.' : \sprintf('Au plus %d appels au modèle par personne sur la dernière heure, toutes tâches confondues. La personne qui en a fait le plus : %d.', $hourly, $most),
                 'Un appel refusé ne compte pas.',
@@ -146,8 +151,9 @@ final readonly class LimitCards
     }
 
     /**
-     * Les limites qui s'appliquent à cette personne : ses appels de l'heure, ses gestes comptés, et
-     * la limite du jour de toute l'application, qui l'arrête aussi quand elle est atteinte.
+     * Les limites qui s'appliquent à cette personne : ses appels de l'heure, sa dépense du jour et du
+     * mois quand elles ont un plafond, ses gestes comptés, et la limite du jour de toute
+     * l'application, qui l'arrête aussi quand elle est atteinte.
      *
      * @return array{forecast: ?string, cards: list<array<string, mixed>>}
      */
@@ -167,6 +173,16 @@ final readonly class LimitCards
             $since = $now->modify('-1 hour');
             $made = $this->log->count(new CallQuery(since: $since, account: $account)) - $this->log->count(new CallQuery(outcome: Outcome::Refused, since: $since, account: $account));
             $cards[] = self::card('person_hourly', 'Vos demandes', self::gauge($made, $hourly), 'Sur la dernière heure');
+        }
+
+        $reference = $settings->exchange->reference;
+
+        if (null !== $mine = $settings->accountDaily()) {
+            $cards[] = self::card('account_daily', 'Votre dépense du jour', self::gauge($this->spentByPerson($now->setTime(0, 0), $reference, $account)[$account] ?? 0.0, $mine->amount()), 'Réinitialisation à '.self::resetAt($now, $this->timing->zone));
+        }
+
+        if (null !== $mine = $settings->accountMonthly()) {
+            $cards[] = self::card('account_monthly', 'Votre dépense du mois', self::gauge($this->spentByPerson(self::startOfMonth($now), $reference, $account)[$account] ?? 0.0, $mine->amount()), 'Réinitialisation '.self::monthResetAt($now, $this->timing->zone));
         }
 
         foreach ($settings->gestureLimits() as $gesture => $limit) {
@@ -237,6 +253,87 @@ final readonly class LimitCards
         $next = $now->setTime(0, 0)->modify('+1 day')->setTimezone($zone);
 
         return '0' === $next->format('G') && '00' === $next->format('i') ? 'minuit' : self::time($next);
+    }
+
+    /**
+     * Le jour et l'heure, dans ce fuseau, où le mois des limites recommence : « le 1er à minuit ».
+     */
+    public static function monthResetAt(\DateTimeImmutable $now, \DateTimeZone $zone): string
+    {
+        $next = self::startOfMonth($now)->modify('+1 month')->setTimezone($zone);
+        $day = $next->format('j');
+
+        return 'le '.('1' === $day ? '1er' : $day).' à '.('00:00' === $next->format('H:i') ? 'minuit' : self::time($next));
+    }
+
+    private static function startOfMonth(\DateTimeImmutable $now): \DateTimeImmutable
+    {
+        return $now->setTime(0, 0)->modify('first day of this month');
+    }
+
+    /**
+     * Les cartes de la dépense d'une personne : par jour quand un plafond la borne, et par mois, avec
+     * ce que chacun a pris.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function accountCards(Settings $settings, \DateTimeImmutable $now): array
+    {
+        $reference = $settings->exchange->reference;
+        $currency = $reference->value;
+        $cards = [];
+
+        if (null !== $daily = $settings->accountDaily()) {
+            $spent = $this->spentByPerson($now->setTime(0, 0), $reference);
+            $cards[] = self::card('account_daily', 'Dépense du jour', self::gauge([] === $spent ? 0 : max($spent), $daily->amount()), 'Réinitialisation à '.self::resetAt($now, $this->timing->zone), [
+                \sprintf('Au plus %s par personne et par jour, toutes tâches confondues.', self::money($daily->amount(), $currency)),
+                self::shares($spent, $currency),
+            ], null, 'Dépense d\'une personne, par jour');
+        }
+
+        $monthly = $settings->accountMonthly();
+        $spent = null === $monthly ? [] : $this->spentByPerson(self::startOfMonth($now), $reference);
+        $cards[] = self::card('account_monthly', 'Dépense du mois', null === $monthly ? null : self::gauge([] === $spent ? 0 : max($spent), $monthly->amount()), 'Réinitialisation '.self::monthResetAt($now, $this->timing->zone), null === $monthly ? ['Pas de limite par personne et par mois.'] : [
+            \sprintf('Au plus %s par personne et par mois, toutes tâches confondues. La barre montre la personne qui a le plus dépensé.', self::money($monthly->amount(), $currency)),
+            self::shares($spent, $currency),
+        ], 'account_monthly', 'Dépense d\'une personne, par mois');
+
+        return $cards;
+    }
+
+    /**
+     * Ce que chaque personne a dépensé depuis ce moment, la plus grosse dépense d'abord ; les appels
+     * sans compte n'y sont pas.
+     *
+     * @return array<string, float>
+     */
+    private function spentByPerson(\DateTimeImmutable $since, Currency $reference, ?string $account = null): array
+    {
+        $spent = [];
+
+        foreach ($this->log->breakdown(new CallQuery(since: $since, account: $account), CallGrouping::Account) as $group) {
+            if ('' !== $group->key && $group->spent->currency === $reference) {
+                $spent[$group->key] = $group->spent->amount();
+            }
+        }
+
+        return $spent;
+    }
+
+    /**
+     * @param array<string, float> $spent
+     */
+    private static function shares(array $spent, string $currency): string
+    {
+        $people = [];
+
+        foreach (\array_slice($spent, 0, self::PEOPLE, true) as $account => $amount) {
+            $people[] = $account.' : '.self::money($amount, $currency);
+        }
+
+        $others = \count($spent) - \count($people);
+
+        return [] === $people ? 'Aucune dépense.' : 'Dépensé : '.implode(', ', $people).($others > 0 ? \sprintf(', et %d autre%s.', $others, $others > 1 ? 's' : '') : '.');
     }
 
     /**

@@ -80,7 +80,7 @@ final readonly class Settings
          *     models: array<string, array{model?: ?string, platform: string, family: string, region: ?string, retires?: ?string, voice?: ?string, prices: list<array{since: string, currency: string, input: float, cache_read: float, cache_write: float, output: float, thinking: ?float, search?: float}>}>,
          *     zones?: array{default: string, purposes: array<string, string>},
          *     rounds?: int,
-         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, accounts?: array{daily?: float, purposes: array<string, float>}, urgent?: float, gestures?: array<string, array{max: int, hours: ?int}>},
+         *     ceilings: array{daily: ?float, answer?: ?float, purposes: array<string, float>, person_hourly?: ?int, mcp_per_minute?: ?int, reserve?: array{amount: float, purposes: list<string>, stages: array<string, list<string>>}, accounts?: array{daily?: float, monthly?: float, purposes: array<string, float>}, urgent?: float, gestures?: array<string, array{max: int, hours: ?int}>},
          *     purposes?: array<string, array{preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string, rounds: ?int, answer: ?float, quick?: ?string, quick_tools?: bool, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<non-empty-string>, thinking: ?string}>}>,
          *     features?: array<string, string>,
          *     tools?: array<string, string>,
@@ -654,6 +654,16 @@ final readonly class Settings
     public function accountDaily(): ?Money
     {
         $amount = $this->document['ceilings']['accounts']['daily'] ?? null;
+
+        return \is_float($amount) || \is_int($amount) ? Money::of((float) $amount, $this->exchange->reference) : null;
+    }
+
+    /**
+     * Ce qu'une seule personne dépense au plus par mois, tous usages ensemble, ou nul sans plafond.
+     */
+    public function accountMonthly(): ?Money
+    {
+        $amount = $this->document['ceilings']['accounts']['monthly'] ?? null;
 
         return \is_float($amount) || \is_int($amount) ? Money::of((float) $amount, $this->exchange->reference) : null;
     }

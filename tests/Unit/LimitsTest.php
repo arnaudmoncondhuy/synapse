@@ -256,6 +256,43 @@ final class LimitsTest extends TestCase
         self::assertSame(0.1, $merged['document']['ceilings']['urgent']);
     }
 
+    public function testEachPersonHasHerOwnCeilingOfTheMonthWhichStartsAgainOnTheFirst(): void
+    {
+        $gateway = $this->gateway(['accounts' => ['monthly' => 2.0]]);
+        $anne = new CallContext(account: 'anne');
+        $this->clock->modify('2026-11-30 23:59:00');
+        $gateway->ask(TestPurpose::Sorting, 'Le mois d\'avant', context: $anne);
+        $this->clock->modify('2026-12-01 00:00:00');
+        $gateway->ask(TestPurpose::Chat, 'Un', context: $anne);
+        $this->clock->modify('2026-12-21 10:00:00');
+        $tooMuch = $this->ceilings()->refusal(TestPurpose::Sorting, 1.0, 'anne');
+        $gateway->ask(TestPurpose::Sorting, 'Deux', context: $anne);
+        $refused = self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Trois', context: $anne));
+        $gateway->ask(TestPurpose::Sorting, 'Une autre personne', context: new CallContext(account: 'paul'));
+        $gateway->ask(TestPurpose::Sorting, 'Sans personne');
+
+        self::assertInstanceOf(CeilingReached::class, $tooMuch, 'l\'estimation compte aussi pour le mois');
+        self::assertInstanceOf(CeilingReached::class, $refused);
+        self::assertSame('Le plafond du mois de cette personne est atteint : 2.00 USD dépensés pour 2.00 USD permis. Ses appels reprennent le mois prochain.', $refused->getMessage());
+        self::assertFalse($refused->hourly);
+        self::assertSame(2.0, $this->ceilings()->spentThisMonth('anne')->amount(), 'tous usages ensemble, sans le mois d\'avant');
+
+        $this->clock->modify('2027-01-01 00:00:00');
+        self::assertNull($this->ceilings()->refusal(TestPurpose::Sorting, 1.0, 'anne'), 'le mois recommence le 1er à minuit');
+    }
+
+    public function testTheCeilingOfTheMonthAloneBoundsTheCallsUnderWayOfAPerson(): void
+    {
+        $slots = new CallSlots(new ArrayAdapter());
+        $gateway = $this->gateway(['accounts' => ['monthly' => 1000.0]], slots: $slots);
+
+        for ($made = 0; $made < CallSlots::PER_PERSON; ++$made) {
+            $slots->take($this->openCall('anne'));
+        }
+
+        self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'))));
+    }
+
     public function testImportingTheDeclarationAddsTheReserveAndTheGesturesThatAreMissing(): void
     {
         $current = self::document(['daily' => 3.0]);

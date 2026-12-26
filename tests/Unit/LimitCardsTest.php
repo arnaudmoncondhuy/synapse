@@ -9,6 +9,15 @@ use PHPUnit\Framework\TestCase;
 
 final class LimitCardsTest extends TestCase
 {
+    public function testTheMonthOfTheLimitsStartsAgainOnTheFirstReadInTheZoneOfTheApplication(): void
+    {
+        $paris = new \DateTimeZone('Europe/Paris');
+
+        self::assertSame('le 1er à minuit', LimitCards::monthResetAt(new \DateTimeImmutable('2026-12-31 12:00:00', $paris), $paris));
+        self::assertSame('le 1er à 1 h 00', LimitCards::monthResetAt(new \DateTimeImmutable('2026-12-21 12:00:00', new \DateTimeZone('UTC')), $paris));
+        self::assertSame('le 31 à 19 h 00', LimitCards::monthResetAt(new \DateTimeImmutable('2026-12-21 12:00:00', new \DateTimeZone('UTC')), new \DateTimeZone('America/New_York')));
+    }
+
     public function testAGaugeIsOrangeFromSeventyPercentAndRedFromNinety(): void
     {
         self::assertSame(['percent' => 69, 'tone' => 'accent'], LimitCards::gauge(0.69, 1.0));

@@ -117,6 +117,23 @@ final class ChatPagesTest extends TestCase
         self::assertStringNotContainsString('USD', $crawler->text(), 'aucun montant de l\'application');
     }
 
+    public function testAPersonSeesTheShareOfHerOwnMonthAndDayWhenTheyHaveACeiling(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['ceilings'] = ['accounts' => ['daily' => 0.1, 'monthly' => 0.4]];
+        $this->service('test.editor', SettingsEditor::class)->save($settings, 'compte-7');
+        $log = $this->service('test.call_log', CallLog::class);
+        foreach (['anne' => 40_000, 'paul' => 90_000] as $account => $micros) {
+            $log->record(new CallRecord(Uuid::v7()->toRfc4122(), 'chat', Role::Standard, 'claude-test', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, null));
+        }
+
+        $this->browser->request('GET', '/assistant/consommation');
+
+        $limits = $this->browser->getCrawler()->filter('[data-slot="limits"]');
+        self::assertSame(['Votre dépense du jour 40 % utilisés Réinitialisation à minuit', 'Votre dépense du mois 10 % utilisés Réinitialisation le 1er à minuit'], $limits->filter('.synapse-limit')->each(static fn ($card): string => trim((string) preg_replace('/\s+/u', ' ', $card->text()))));
+        self::assertStringNotContainsString('paul', $limits->text(), 'rien de ce que les autres ont dépensé');
+    }
+
     public function testAPersonWhoHasNotCalledTheAssistantYetSeesHerSpendingPage(): void
     {
         $this->browser->request('GET', '/assistant/consommation');

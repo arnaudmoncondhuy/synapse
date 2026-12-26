@@ -413,6 +413,37 @@ final class AdminPagesTest extends TestCase
         self::assertEqualsCanonicalizing(['Ce que je sais de toi, corrigé', 'Questions laissées par l\'assistant', 'Peut-être cocher une note', 'Fiches ouvertes'], $names());
     }
 
+    public function testTheCeilingOfTheMonthOfEachPersonIsSetOnScreenAndShowsWhoSpentWhat(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['ceilings'] = ['accounts' => ['purposes' => ['sorting' => 0.8]]];
+        $this->boot(settings: $settings);
+        $this->browser->request('GET', '/ia/reglages/limites');
+        self::assertStringContainsString('pas de limite', $this->browser->getCrawler()->filter('[data-limit="account_monthly"]')->text());
+
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'account_monthly' => '2,5']);
+        self::assertSame(2.5, $this->store()->current()?->document['ceilings']['accounts']['monthly']);
+        foreach (['anne' => 1_000_000, 'paul' => 2_000_000] as $account => $micros) {
+            $this->service('test.call_log', CallLog::class)->record(new CallRecord(Uuid::v7()->toRfc4122(), 'sorting', Role::Standard, 'claude-test', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, null));
+        }
+
+        $this->browser->request('GET', '/ia/reglages/limites');
+        $crawler = $this->browser->getCrawler();
+        self::assertStringContainsString('80 % utilisés', $crawler->filter('[data-limit="account_monthly"]')->text(), 'la barre suit la personne qui a le plus dépensé');
+        $dialog = $crawler->filter('dialog#synapse-limit-account-monthly');
+        self::assertStringContainsString('Dépensé : paul : 2,00 USD, anne : 1,00 USD.', $dialog->text());
+        self::assertSame('2,5', $dialog->filter('input[name="account_monthly"]')->attr('value'));
+
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'account_monthly' => '']);
+        $accounts = $this->store()->current()?->document['ceilings']['accounts'];
+        self::assertArrayNotHasKey('monthly', $accounts, 'vide : pas de limite');
+        self::assertSame(['sorting' => 0.8], $accounts['purposes'], 'les autres plafonds par personne restent');
+
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'account_monthly' => 'beaucoup']);
+        self::assertSame(422, $this->statusCode());
+        self::assertNotNull($this->browser->getCrawler()->filter('dialog#synapse-limit-account-monthly')->attr('open'));
+    }
+
     public function testAGaugeTurnsOrangeThenRedAsItsLimitComesNear(): void
     {
         foreach ([[300_000, 'accent'], [1_100_000, 'warning'], [1_400_000, 'danger']] as [$spent, $tone]) {

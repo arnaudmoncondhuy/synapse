@@ -92,6 +92,7 @@
     {% set fields = {
         daily: {value: daily is null ? '' : daily|replace({'.': ','}), unit: currency, money: true},
         answer: {value: answer is null ? '' : answer|replace({'.': ','}), unit: currency, money: true},
+        account_monthly: {value: account_monthly is null ? '' : account_monthly|replace({'.': ','}), unit: currency, money: true},
         person_hourly: {value: person_hourly, unit: 'par heure', money: false},
         mcp_per_minute: {value: mcp_per_minute, unit: 'par minute', money: false},
     } %}

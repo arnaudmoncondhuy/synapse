@@ -625,7 +625,7 @@ final readonly class Gateway implements ModelProbe
      */
     private function inSlot(OpenCall $open, Settings $settings, \Closure $call): mixed
     {
-        $bounded = null !== $settings->daily || null !== $settings->ceilingFor($open->purpose) || null !== $settings->personHourlyCalls() || null !== $settings->accountDaily() || null !== $settings->accountCeilingFor($open->purpose);
+        $bounded = null !== $settings->daily || null !== $settings->ceilingFor($open->purpose) || null !== $settings->personHourlyCalls() || null !== $settings->accountDaily() || null !== $settings->accountMonthly() || null !== $settings->accountCeilingFor($open->purpose);
 
         if ($bounded && false === $this->slots?->take($open)) {
             $refusal = CeilingReached::atOnce(CallSlots::PER_PERSON);
