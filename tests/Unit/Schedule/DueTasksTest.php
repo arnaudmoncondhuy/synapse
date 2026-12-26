@@ -159,6 +159,7 @@ final class DueTasksTest extends TestCase
         self::assertSame([], $this->conversations->messages($paused->id), 'un fil qui attend un accord ne reçoit rien');
         $titles = array_map(static fn ($conversation): string => $conversation->title, $this->conversations->latest('anne'));
         self::assertContains('Programmé : Le colis', $titles);
+        self::assertStringContainsString('**Programmé : Le colis**', (string) json_encode(array_map(static fn (ConversationMessage $message): array => $message->content, $this->conversations->messages($thread->id)), \JSON_UNESCAPED_UNICODE));
     }
 
     public function testATaskNeverWritesInTheConversationOfAnotherPerson(): void

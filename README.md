@@ -527,6 +527,13 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    messages sur un modèle qui ne sait pas, et les libellés de `ScheduledTaskState` (« Fait »,
    « Arrêté » ; les valeurs rangées dans la table sont les mêmes).
 
+   La 0.40.1 ne change pas les tables. Sur la carte, une tâche de l'application qui part d'une page ou
+   d'une commande de Synapse sans le déclarer redevient un écart (la 0.39 n'en disait plus rien), sauf
+   la tâche qui déclare répondre dans la discussion et ce que Synapse appelle de lui-même : des écarts
+   peuvent donc paraître, à déclarer une fois (voir « La carte »). Ce que l'assistant avait programmé
+   commence son message par « Programmé : … » au lieu de « Tâche « … » » ; son échec s'écrit au journal
+   technique « Ce que l'assistant avait programmé a échoué. ».
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2090,9 +2097,10 @@ final class AppTasks implements TaskList
   reçu le message.
 - Ce qui n'est ni une page, ni une commande, ni un message se nomme par `Origins::during()`, du
   geste qu'il fait (`SortMessage::class`), pas de l'écran où il se trouve.
-- Ce que Synapse lance lui-même (`synapse_chat_send`…), Synapse le déclare : la carte le connaît sans
-  vous. Le déclarer aussi sert à deux choses : l'onglet « Tâches » dit alors ce qui lance la tâche, et
-  votre phrase remplace la sienne.
+- Ce que Synapse lance lui-même (`synapse_chat_send`…), Synapse le connaît : la carte lui donne une
+  phrase sans vous. À vous de dire quelle tâche en part, dans ses déclencheurs ; une seule page de
+  discussion suffit à la tâche qui y répond. L'onglet « Tâches » dit alors ce qui la lance, et votre
+  phrase remplace celle de Synapse.
 
 **Ce qu'elle envoie.** Un service qui implémente `TaskShowcase` rend, pour une tâche, un
 `TaskSample` : ce qui part, la consigne, la forme de réponse, un exemple, le dernier message envoyé.
@@ -2170,8 +2178,7 @@ sans origine, se rangent à part et ne sont pas des écarts.
 
 **Chacun déclare ce qu'il lance** : l'application ses pages, ses commandes et ses messages, Synapse
 les siens. Synapse connaît d'office (`Bridge\Web\OwnTrigger`) ce qu'il lance dans toute application
-qui l'installe ; la carte le montre dès qu'il a servi, sous sa phrase et l'étiquette « Synapse », et
-n'en fait jamais un écart :
+qui l'installe ; la carte le montre dès qu'il a servi, sous sa phrase et l'étiquette « Synapse » :
 
 | Ce qui lance | Son nom au journal |
 |---|---|
@@ -2180,6 +2187,22 @@ n'en fait jamais un écart :
 | La réponse faite en fond, dans un worker | la classe `AnswerInBackground` |
 | La recherche dans la mémoire | `synapse:memory-search` |
 | Les réveils, les tâches prévues, le banc d'essai | `synapse:wake`, `synapse:tasks:run`, `synapse:bench` |
+
+Une tâche de l'application qui en part sans le déclarer est un écart, comme ailleurs : un outil appelé
+pendant une réponse peut en lancer une autre, et c'est à l'application de le dire. Trois cas n'en sont
+pas :
+
+- **la tâche qui répond dans la discussion** : déclarer une de ces pages (`synapse_chat_send`, par
+  exemple) vaut pour toutes les réponses — écrire, donner un accord, relancer, par la fenêtre, par
+  l'API ou en fond — et pour ce que l'assistant y programme ;
+- **ce que Synapse appelle de lui-même** pendant une réponse, sous l'usage que les réglages lui
+  donnent : `image_purpose`, `research_purpose`, `summary_purpose`, `memory.purpose` ; et
+  `tasks.purpose`, pour ce que l'assistant programme ;
+- **là où Synapse est seul à appeler l'IA** : lire à voix haute, chercher dans la mémoire, le banc
+  d'essai.
+
+Une tâche qui distingue les cas d'une de ces pages les nomme tous : un cas qu'elle ne nomme pas est un
+écart.
 
 #### Ce que lit chaque appel
 

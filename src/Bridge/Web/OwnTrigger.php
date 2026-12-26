@@ -65,7 +65,7 @@ enum OwnTrigger: string
             self::Background => 'quand une réponse se fait en fond, dans un worker, après un message envoyé',
             self::MemorySearch => 'à chaque recherche dans la mémoire, pour chercher par le sens',
             self::Wakes => 'au passage des réveils, que la crontab lance',
-            self::Tasks => 'à l\'heure d\'une tâche prévue, posée par l\'assistant ou déclarée par l\'application',
+            self::Tasks => 'à l\'heure de ce qui est programmé, par l\'assistant ou par l\'application',
             self::Bench => 'quand un banc d\'essai se joue, à la main',
         };
     }
@@ -76,5 +76,26 @@ enum OwnTrigger: string
             self::Wakes, self::Tasks => TriggerKind::Clock,
             default => TriggerKind::Event,
         };
+    }
+
+    /**
+     * Si l'assistant y répond dans une discussion. Une tâche qui déclare l'une de ces réponses les
+     * sert toutes : écrire, donner un accord, relancer, par la fenêtre, par l'API ou en fond.
+     */
+    public function answers(): bool
+    {
+        return match ($this) {
+            self::ChatSend, self::ChatDecide, self::ChatRetry, self::ApiSend, self::ApiDecide, self::ApiRetry, self::Background => true,
+            default => false,
+        };
+    }
+
+    /**
+     * Si les outils de l'application y travaillent : une autre de ses tâches peut alors en partir, et
+     * c'est à elle de le déclarer. Ailleurs, le paquet est seul à appeler l'IA.
+     */
+    public function runsTools(): bool
+    {
+        return $this->answers() || self::Wakes === $this || self::Tasks === $this;
     }
 }

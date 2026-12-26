@@ -13,6 +13,9 @@ use PHPUnit\Framework\TestCase;
  */
 final class VocabularyTest extends TestCase
 {
+    /** Les phrases où ces mots gardent leur sens de tous les jours. */
+    private const array IN_THEIR_USUAL_SENSE = ['le droit de faire cette action'];
+
     public function testNoScreenSaysActionOrFunctionForWhatIsAToolOrAnOption(): void
     {
         $root = \dirname(__DIR__, 2);
@@ -31,6 +34,29 @@ final class VocabularyTest extends TestCase
         foreach ([...AdminController::TRACE_VIEWS, ...array_map(static fn (Feature $feature): string => $feature->label().' '.$feature->description(), Feature::cases())] as $words) {
             self::assertDoesNotMatchRegularExpression('/\b(actions?|fonctions?)\b/iu', $words);
         }
+    }
+
+    public function testNoTextOfTheCodeSaysActionOrFunctionNorATaskPostedByTheAssistant(): void
+    {
+        $root = \dirname(__DIR__, 2).'/src';
+        $files = new \RegexIterator(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)), '/\.php$/');
+        $read = 0;
+
+        foreach ($files as $file) {
+            foreach (\PhpToken::tokenize((string) file_get_contents((string) $file)) as $token) {
+                // Un nom technique tient en un mot ; une phrase a des espaces.
+                if (!$token->is([\T_CONSTANT_ENCAPSED_STRING, \T_ENCAPSED_AND_WHITESPACE]) || !str_contains($token->text, ' ')) {
+                    continue;
+                }
+
+                ++$read;
+                $said = str_replace(self::IN_THEIR_USUAL_SENSE, '', $token->text);
+
+                self::assertDoesNotMatchRegularExpression('/(?<![\w-])(actions?|fonctions?|tâches? (à heure dite )?posées?)(?![\w-])/iu', $said, substr((string) $file, \strlen($root) + 1).':'.$token->line.' : une tâche, un outil, une option, et « programmé » pour ce que l\'assistant fera plus tard');
+            }
+        }
+
+        self::assertGreaterThan(500, $read);
     }
 
     /**

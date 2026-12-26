@@ -656,9 +656,9 @@ final class SynapseBundle extends AbstractBundle
                         ->integerNode('per_day')->info('Le plus de tâches qu\'une personne fait poser sur vingt-quatre heures.')->defaultValue(10)->min(1)->end()
                         ->integerNode('active')->info('Le plus de tâches en cours pour une personne.')->defaultValue(20)->min(1)->end()
                         ->integerNode('shortest_interval')->info('L\'intervalle le plus court d\'une tâche répétée, en minutes.')->defaultValue(60)->min(1)->end()
-                        ->scalarNode('purpose')->info('La valeur de l\'usage sous lequel passe toute tâche posée par l\'assistant. Nul : celui de la réponse qui l\'a posée.')->defaultNull()->end()
-                        ->scalarNode('instructions')->info('La consigne de l\'application pour une tâche posée qui passe : qui est l\'assistant, pour qui il travaille.')->defaultValue('')->end()
-                        ->scalarNode('store')->info('Le service où se rangent les tâches posées par l\'assistant (ScheduledTasks). Par défaut, la table du paquet.')->defaultValue('synapse.scheduled_tasks.doctrine')->end()
+                        ->scalarNode('purpose')->info('La valeur de l\'usage sous lequel passe tout ce que l\'assistant programme. Nul : celui de la réponse qui l\'a programmé.')->defaultNull()->end()
+                        ->scalarNode('instructions')->info('La consigne de l\'application quand passe ce que l\'assistant a programmé : qui est l\'assistant, pour qui il travaille.')->defaultValue('')->end()
+                        ->scalarNode('store')->info('Le service où se range ce que l\'assistant programme (ScheduledTasks). Par défaut, la table du paquet.')->defaultValue('synapse.scheduled_tasks.doctrine')->end()
                         ->scalarNode('passes')->info('Le service où se rangent les passages des tâches déclarées que le paquet fait passer (TaskPasses). Par défaut, la table du paquet.')->defaultValue('synapse.task_passes.doctrine')->end()
                     ->end()
                 ->end()
@@ -924,7 +924,7 @@ final class SynapseBundle extends AbstractBundle
         }
 
         $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
-        $this->loadAdmin($config['admin'], $config['purposes'], $config['gesture_names'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
+        $this->loadAdmin($config['admin'], $config['purposes'], $config['gesture_names'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true), array_values(array_filter([$config['image_purpose'], $config['research_purpose'], $config['summary_purpose'], $config['memory']['purpose']])), $config['tasks']['purpose']);
 
         $services->set('synapse.command.declaration_check', CheckDeclarationCommand::class)
             ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox.local')->nullOnInvalid()])
@@ -1875,8 +1875,10 @@ final class SynapseBundle extends AbstractBundle
      * @param array<string, string>                                                                 $gestureNames
      * @param array<string, string>                                                                 $toolPermissions
      * @param bool                                                                                  $scheduling      vrai quand l'assistant peut poser des tâches
+     * @param list<string>                                                                          $served          les usages que le paquet appelle de lui-même pendant une réponse
+     * @param string|null                                                                           $scheduled       l'usage de tout ce que l'assistant programme
      */
-    private function loadAdmin(array $admin, string $purposes, array $gestureNames, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $scheduling = false): void
+    private function loadAdmin(array $admin, string $purposes, array $gestureNames, array $toolPermissions, ServicesConfigurator $services, ReferenceConfigurator $clock, bool $scheduling = false, array $served = [], ?string $scheduled = null): void
     {
         if (!class_exists(Environment::class) || !interface_exists(CsrfTokenManagerInterface::class) || !interface_exists(UrlGeneratorInterface::class)) {
             return;
@@ -1912,7 +1914,7 @@ final class SynapseBundle extends AbstractBundle
         $services->set(TasksScreen::class)
             ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(CallLog::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, $scheduling]);
         $services->set(MapScreen::class)
-            ->args([service(TaskBook::class), service(CallLog::class), $clock, service(Timing::class), service(PurposeNames::class)]);
+            ->args([service(TaskBook::class), service(CallLog::class), $clock, service(Timing::class), service(PurposeNames::class), $served, $scheduled]);
         $services->alias(ModelProbe::class, Gateway::class);
         $services->set(AdminController::class)
             ->public()

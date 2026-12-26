@@ -34,7 +34,8 @@ use Psr\Clock\ClockInterface;
  * la carte en tire ce que lit chaque tâche, qui lit quoi, et ce qui part sans être nommé.
  *
  * Ce que le paquet lance lui-même est déclaré par lui ({@see OwnTrigger}) : l'application n'a pas à
- * le redire, et la phrase qu'elle en donne, s'il y en a une, l'emporte.
+ * le redire, et la phrase qu'elle en donne, s'il y en a une, l'emporte. Une tâche de l'application
+ * qui part de là sans le déclarer reste un écart, sauf quand le paquet la sert lui-même.
  *
  * Un appel dont l'origine a pour parent le passage d'une tâche (un de ses déclencheurs) est une
  * suite de cette tâche : la carte la compare à ce que la tâche déclare envoyer
@@ -43,7 +44,7 @@ use Psr\Clock\ClockInterface;
  *
  * @phpstan-type Tally array{calls: int, failed: int, passes: array<string, true>, spent: list<Money>}
  * @phpstan-type Reads array{calls: int, silent: int, described: int, undescribed: int, pieces: array<string, array{calls: int, signs: int, count: ?int}>}
- * @phpstan-type Chain array{parent: string, origin: string, case: ?string, passers: list<string>, children: array<string, true>, tally: Tally}
+ * @phpstan-type Chain array{parent: string, origin: string, case: ?string, passers: list<string>, children: array<string, true>, own: bool, tally: Tally}
  */
 final readonly class MapScreen
 {
@@ -81,12 +82,18 @@ final readonly class MapScreen
     /** Le plus de caractères que le titre d'un nœud garde ; le titre entier reste dans sa bulle. */
     private const int TITLE_LENGTH = 40;
 
+    /**
+     * @param list<string> $served    les usages que le paquet appelle de lui-même pendant une réponse : chercher sur internet, dessiner, résumer un fil, ranger la mémoire
+     * @param string|null  $scheduled l'usage que les réglages donnent à tout ce que l'assistant programme ; nul, celui de la réponse qui l'a programmé
+     */
     public function __construct(
         private TaskBook $book,
         private CallLog $log,
         private ClockInterface $clock,
         private Timing $timing,
         private PurposeNames $names,
+        private array $served = [],
+        private ?string $scheduled = null,
     ) {
     }
 
@@ -160,14 +167,15 @@ final readonly class MapScreen
             }
 
             $builtIn = null === $call->origin ? null : OwnTrigger::tryFrom($call->origin);
+            $explained = null !== $trigger || (null !== $builtIn && $this->serves($builtIn, $call->purpose, $tasks));
             $from = match (true) {
                 null !== $trigger => self::keyOf($trigger),
-                null !== $builtIn => self::keyOfOwn($builtIn),
+                null !== $builtIn => self::keyOfOwn($builtIn, $call->originCase),
                 null !== $call->origin => 'origin:'.$call->origin."\n".($call->originCase ?? ''),
                 null === $firstOrigin || $call->startedAt < $firstOrigin => 'before',
                 default => 'none',
             };
-            $triggers[$from] ??= null === $builtIn ? $this->observedNode($call, $from) : self::ownNode($builtIn);
+            $triggers[$from] ??= null === $builtIn ? $this->observedNode($call, $from) : self::ownNode($builtIn, $call->originCase, $from);
             $triggers[$from]['tally'] = self::add($triggers[$from]['tally'], $call);
 
             if (null !== $call->originParent) {
@@ -195,7 +203,7 @@ final readonly class MapScreen
                 ++$reads[$to]['silent'];
             }
 
-            $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => null !== $builtIn, 'tally' => self::tally()];
+            $links[$from."\n".$to] ??= ['from' => $from, 'to' => $to, 'declared' => $explained, 'tally' => self::tally()];
             $links[$from."\n".$to]['tally'] = self::add($links[$from."\n".$to]['tally'], $call);
 
             if (null !== $call->origin && null !== $call->originParent) {
@@ -203,8 +211,9 @@ final readonly class MapScreen
 
                 if ([] !== $passers) {
                     $chain = $call->originParent."\n".$call->origin."\n".($call->originCase ?? '');
-                    $chains[$chain] ??= ['parent' => $call->originParent, 'origin' => $call->origin, 'case' => $call->originCase, 'passers' => $passers, 'children' => [], 'tally' => self::tally()];
+                    $chains[$chain] ??= ['parent' => $call->originParent, 'origin' => $call->origin, 'case' => $call->originCase, 'passers' => $passers, 'children' => [], 'own' => null !== $builtIn, 'tally' => self::tally()];
                     $chains[$chain]['children'][$to] = true;
+                    $chains[$chain]['own'] = $chains[$chain]['own'] && $explained;
                     $chains[$chain]['tally'] = self::add($chains[$chain]['tally'], $call);
                 }
             }
@@ -275,6 +284,41 @@ final readonly class MapScreen
         return [$found, $best];
     }
 
+    /**
+     * Si le paquet explique lui-même un appel qu'aucun déclencheur ne nomme : il est seul à appeler
+     * l'IA à cet endroit, l'usage est un de ceux qu'il sert, ou une tâche de cet usage déclare
+     * répondre dans ses discussions. Une tâche qui distingue les cas de ce déclencheur doit les
+     * nommer tous.
+     *
+     * @param list<Task> $tasks
+     */
+    private function serves(OwnTrigger $own, string $purpose, array $tasks): bool
+    {
+        if (!$own->runsTools() || \in_array($purpose, $this->served, true) || (OwnTrigger::Tasks === $own && $purpose === $this->scheduled)) {
+            return true;
+        }
+
+        $answers = false;
+
+        foreach ($tasks as $task) {
+            if ((string) $task->purpose->value !== $purpose) {
+                continue;
+            }
+
+            foreach ($task->triggers as $trigger) {
+                $declared = OwnTrigger::tryFrom((string) ($trigger->event ?? $trigger->command));
+
+                if ($declared === $own && null !== $trigger->case) {
+                    return false;
+                }
+
+                $answers = $answers || true === $declared?->answers();
+            }
+        }
+
+        return $answers && ($own->answers() || OwnTrigger::Tasks === $own);
+    }
+
     private static function keyOf(Trigger $trigger): string
     {
         return TriggerKind::Event === $trigger->kind
@@ -286,9 +330,9 @@ final readonly class MapScreen
      * La même clé que le déclencheur que l'application déclarerait sous ce nom : les deux ne font
      * qu'un nœud.
      */
-    private static function keyOfOwn(OwnTrigger $own): string
+    private static function keyOfOwn(OwnTrigger $own, ?string $case): string
     {
-        return TriggerKind::Event === $own->kind() ? 'event:'.$own->value."\n" : 'clock:'.$own->value;
+        return TriggerKind::Event === $own->kind() ? 'event:'.$own->value."\n".($case ?? '') : 'clock:'.$own->value;
     }
 
     private function sentenceOf(Trigger $trigger): string
@@ -331,15 +375,17 @@ final readonly class MapScreen
      *
      * @return array<string, mixed>
      */
-    private static function ownNode(OwnTrigger $own): array
+    private static function ownNode(OwnTrigger $own, ?string $case, string $key): array
     {
+        $case = null === $case || TriggerKind::Clock === $own->kind() ? '' : ' · '.$case;
+
         return [
-            'key' => self::keyOfOwn($own),
+            'key' => $key,
             'kind' => $own->kind()->value,
             'kind_label' => $own->kind()->label(),
             'title' => self::upperFirst(self::opening($own->sentence())),
-            'code' => self::shortName($own->value),
-            'full_code' => $own->value,
+            'code' => self::shortName($own->value).$case,
+            'full_code' => $own->value.$case,
             'declared' => true,
             'own' => true,
             'sentences' => [['task' => 'Synapse', 'text' => $own->sentence()]],
@@ -679,14 +725,14 @@ final readonly class MapScreen
 
     /**
      * Si cette suite est déclarée : par une des tâches de ce passage, ou par le paquet, qui la lance
-     * lui-même.
+     * lui-même et explique chacun de ses appels.
      *
      * @param list<Task> $tasks
      * @param Chain      $chain
      */
     private static function declares(array $tasks, array $chain): bool
     {
-        return null !== OwnTrigger::tryFrom($chain['origin']) || self::launchedByATask($tasks, $chain);
+        return $chain['own'] || self::launchedByATask($tasks, $chain);
     }
 
     /**
@@ -980,7 +1026,7 @@ final readonly class MapScreen
         foreach ($links as $link) {
             $origin = $triggers[$link['from']] ?? null;
 
-            if ($link['declared'] || null === $origin || 'origin' !== $origin['kind'] || !($tasks[$link['to']]['declared'] ?? false)) {
+            if ($link['declared'] || null === $origin || \in_array($origin['kind'], ['before', 'none'], true) || !($tasks[$link['to']]['declared'] ?? false)) {
                 continue;
             }
 

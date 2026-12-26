@@ -155,7 +155,7 @@ final readonly class DueTasks
         $purpose = ($this->purposes)::tryFrom($this->purpose ?? $task->purpose);
 
         if (!$purpose instanceof Purpose) {
-            return $this->failed($id, $name, $task, $now, null, 'la tâche de la réponse qui l\'a posée n\'existe plus', null);
+            return $this->failed($id, $name, $task, $now, null, 'l\'application n\'a plus la tâche où cela avait été programmé', null);
         }
 
         $run = Uuid::v7()->toRfc4122();
@@ -193,9 +193,9 @@ final readonly class DueTasks
 
         try {
             $thread = $usable ?? $this->chat->openTitled($purpose, $task->account, $task->subject, 'Programmé : '.$task->title);
-            $thread = $this->chat->post($thread, \sprintf("**Tâche « %s »**\n\n%s", $task->title, $text));
+            $thread = $this->chat->post($thread, \sprintf("**Programmé : %s**\n\n%s", $task->title, $text));
         } catch (\Throwable $failure) {
-            return $this->failed($id, $name, $task, $now, $run, 'ce qu\'elle avait à dire n\'a pas pu être remis', $failure);
+            return $this->failed($id, $name, $task, $now, $run, 'ce qu\'il avait à dire n\'a pas pu être remis', $failure);
         }
 
         foreach ($this->deliveries as $delivery) {
@@ -259,7 +259,7 @@ final readonly class DueTasks
 
     private function failed(string $id, string $name, ScheduledTask $task, \DateTimeImmutable $now, ?string $run, string $reason, ?\Throwable $failure): Initiative
     {
-        $this->logger?->error('Une tâche posée par l\'assistant a échoué.', ['task' => $task->id, 'account' => $task->account, 'exception' => $failure]);
+        $this->logger?->error('Ce que l\'assistant avait programmé a échoué.', ['task' => $task->id, 'account' => $task->account, 'exception' => $failure]);
 
         return new Initiative($id, $name, $task->account, $now, InitiativeOutcome::Failed, reason: $reason, run: $run);
     }
