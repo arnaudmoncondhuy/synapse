@@ -52,9 +52,9 @@ final class PublicTextTest extends TestCase
     {
         foreach ([
             'plombier 12 Grande Rue', 'plombier 3 bis, vieille route', 'livraison 7 petite rue Neuve', 'livraison 4 Grand-Rue',
-            'livraison 12B Grande Rue', 'livraison 12 quater Gde Rue', 'livraison 12 ancien chemin', 'livraison 12 bas chemin', "livraison 12 alle\u{301}e Verte",
+            'livraison 12B Grande Rue', 'livraison 12 quater Gde Rue', 'livraison 12 ancien chemin', 'livraison 12 bas chemin', 'livraison 12 grand bd', 'livraison 12 petite résidence', "livraison 12 alle\u{301}e Verte",
             'horoscope né le 12 mars 1985', 'personne né(e) le 12 mars', 'horoscope née le 1er août 1990', 'NÉ LE 12 MARS 1985', 'âge si né en mars 1985',
-            'né·e le 12 mars 1985', 'né.e le 12 mars 1985', 'née à Lyon le 12 mars 1985', 'né le jeudi 12 mars 1985', 'né le 12 déc. 1985', 'ne le 12 mars 1985',
+            'né·e le 12 mars 1985', 'né.e le 12 mars 1985', 'née à Lyon le 12 mars 1985', 'né le jeudi 12 mars 1985', 'né le 12 déc. 1985', "né le\n12 mars 1985", 'née à St. Malo le 12 mars 1985', 'née à la maternité du Belvédère de Mont-Saint-Aignan le 12 mars 1985', 'né le 12-mars-1985', 'née le 1 er août 1990', 'né le 12 juill. 1985', 'ne le 12 mars 1985',
             "ne\u{301} le 12 mars 1985", "né le 12 ma\u{200B}rs 1985", 'date de naissance : 12 mars 1985', 'date de naissance (12 mars 1985)',
             'ma date de naissance est le 12 mars 1985', 'date de naissance : mars 1985', 'naissance le 3 décembre',
         ] as $text) {
@@ -63,7 +63,7 @@ final class PublicTextTest extends TestCase
 
         foreach ([
             'météo du 26 décembre 2026', 'marché de Noël 12 grandes villes', 'route du Rhum classement', 'feuille de route', 'quel chanteur est né en Normandie',
-            '3 petites routes à vélo', 'cadeau de naissance', 'prime de naissance 2027', 'prime de naissance janvier 2027', 'congé de naissance en juillet 2026',
+            '3 petites routes à vélo', 'cadeau de naissance', 'prime de naissance 2027', 'prime de naissance janvier 2027', 'congé de naissance applicable au 1er janvier 2027', 'congé de naissance en juillet 2026',
             'agneaux nés en mars', 'vent NE mars 2026', '2026 Grande Place Bruxelles', '2026 nouveau cours de cuisine', 'ne ferme pas le 12 mars',
         ] as $text) {
             self::assertTrue(PublicText::allows($text), $text);
@@ -234,6 +234,17 @@ final class PublicTextTest extends TestCase
         ] as $text) {
             self::assertTrue(PublicText::allows($text), $text);
         }
+    }
+
+    public function testALongTextIsReadInAMomentWhateverItRepeats(): void
+    {
+        $start = microtime(true);
+
+        foreach (['date de naissance'.str_repeat(' ', 50_000), 'date de naissance'.str_repeat("\n", 50_000), 'né'.str_repeat(' ', 50_000), str_repeat('né le 12 ', 5_000), str_repeat('12 grande ', 5_000), '12'.str_repeat(' ', 50_000)] as $text) {
+            PublicText::allows($text.'fin');
+        }
+
+        self::assertLessThan(3.0, microtime(true) - $start);
     }
 
     public function testATextTheFilterCannotReadNeverLeavesInAWebSearch(): void

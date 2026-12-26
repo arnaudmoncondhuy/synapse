@@ -284,6 +284,7 @@ final class RemoteMcpToolsTest extends TestCase
     public function testAnAnswerOfADeclaredServerThatIsTooBigIsCut(): void
     {
         $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+            self::assertArrayNotHasKey('accept-encoding', $options['normalized_headers'], 'le client HTTP décompresse lui-même ce qu\'il n\'a pas demandé tel quel');
             $message = json_decode((string) $options['body'], true);
             \assert(\is_array($message));
             $result = 'tools/call' === $message['method']

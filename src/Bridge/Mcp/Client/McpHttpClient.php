@@ -212,10 +212,6 @@ final class McpHttpClient
             $sent['Mcp-Session-Id'] = $session;
         }
 
-        if (null !== $server->most) {
-            $sent = ['Accept-Encoding' => 'identity', ...$sent];
-        }
-
         try {
             $response = $this->http->request('POST', $server->url, [
                 'headers' => $sent,

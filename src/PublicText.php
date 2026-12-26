@@ -27,17 +27,18 @@ final class PublicText
     /** Une rue numérotée que son nom décrit d'abord : « 12 Grande Rue », « 12B vieux chemin ». Une année n'est pas un numéro. */
     private const string DESCRIBED_ADDRESS = '/\b(?!(?:19|20)\d{2}\b)\d+\s*+(?:(?:bis|ter|quater|[a-d])\b)?+\s*+,?+\s*+'
         .'(?:grande?|gde?|petite?|vieux|vieil(?:le)?|haute?|bas(?:se)?|nouveau|nouvel(?:le)?|ancien(?:ne)?|beau|belle)[\s\'’.-]+'
-        .'(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square)\b/iu';
+        .'(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
 
-    private const string MONTH = '(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|janv|f[ée]vr?|avr|juil|sept|oct|nov|d[ée]c)(?!\p{L})';
+    private const string MONTH = '(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|janv|f[ée]vr?|avr|juill?|sept|oct|nov|d[ée]c)(?!\p{L})';
 
     /**
-     * Une naissance datée en toutes lettres : un jour et un mois dans la phrase, après « né » ou
-     * « naissance » (« née à Lyon le 12 mars 1985 »), ou un mois et son année (« né en mars 1985 »).
+     * Une naissance datée en toutes lettres : un jour et un mois peu après « né » ou « naissance »
+     * (« née à Lyon le 12 mars 1985 »), ou un mois et son année juste après (« né en mars 1985 »).
      */
-    private const string BIRTH = '/(?<!\p{L})(?:n(?:é(?:\(e\)|[·.-]?e)?(?:[·.-]?s)?(?!\p{L})|ee?s?(?=\s+le\s+\d))|naissance(?!\p{L}))'
-        .'[^.!?\n]{0,40}?(?<!\d)\d{1,2}(?:er)?\s+'.self::MONTH
-        .'|(?<!\p{L})(?:né(?:\(e\)|[·.-]?e)?s?\s+en|date\s+de\s+naissance\s*:?)\s+'.self::MONTH.'\.?\s+(?:19|20)\d{2}/iu';
+    private const string BIRTH = '/(?<!\p{L})(?:'
+        .'(?:né(?:\(e\)|[·.-]?e)?(?:[·.-]?s)?(?!\p{L})(?:[^.!?]|\bste?\.){0,80}?|nee?s?\s++le\s++|naissances?(?!\p{L})[^.!?]{0,12}?)'
+        .'(?<!\d)\d{1,2}(?:\s?er)?[\s-]{1,3}'.self::MONTH
+        .'|(?:né(?:\(e\)|[·.-]?e)?s?\s++en\s++|date\s++de\s++naissance\s*+:?+\s*+)'.self::MONTH.'\.?\s++(?:19|20)\d{2})/iu';
 
     /** Un courriel ou un lien. */
     private const string CONTACT = '/@|https?:|www\./u';

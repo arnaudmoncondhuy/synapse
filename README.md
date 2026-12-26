@@ -1074,14 +1074,15 @@ La discussion s'ouvre à `/assistant/`.
    Image et Flash-Lite Image, `low` comme `minimal` vers Nano Banana 2.1 et 3 ; 3 Pro Image reçoit
    toujours `high`.
 
-   Une recherche sur internet qui porte une rue comme « 12 Grande Rue », ou un jour et un mois après
-   « né » ou « naissance », ne part plus : l'appel répond sans chercher, et le journal le dit. Une
-   date de naissance qu'aucun de ces mots n'annonce part encore : l'application qui la connaît la
-   donne parmi les noms privés (`PrivateNames`).
+   Une recherche sur internet qui porte une rue comme « 12 Grande Rue », ou un jour et un mois peu
+   après « né » ou « naissance », ne part plus : `WebResearch` la refuse en disant pourquoi ; un appel
+   qui cherche par la porte répond sans chercher, et le journal de l'application le dit. Une date de
+   naissance que rien n'annonce part encore : l'application qui la connaît la donne parmi les noms
+   privés (`PrivateNames`).
 
-   La réponse d'un serveur de `mcp_clients` se lit jusqu'à dix millions d'octets, au lieu d'être sans
-   borne : au-delà, l'appel échoue comme devant un serveur en panne. `max_bytes` la règle par serveur ;
-   une application qui la bornait elle-même peut retirer son client.
+   La réponse d'un serveur de `mcp_clients` se lit jusqu'à dix millions d'octets, une fois
+   décompressée, au lieu d'être sans borne : au-delà, l'appel échoue comme devant un serveur en panne.
+   `max_bytes` la règle par serveur ; une application qui la bornait elle-même peut retirer son client.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
