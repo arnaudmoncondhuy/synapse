@@ -254,13 +254,15 @@ final readonly class Ceilings
 
     private function spentInMonthBy(string $account, Currency $reference): Money
     {
+        $spent = Money::zero($reference);
+
         foreach ($this->log->breakdown(new CallQuery(since: $this->startOfMonth(), account: $account), CallGrouping::Account) as $group) {
             if ($group->spent->currency === $reference) {
-                return $group->spent;
+                $spent = $spent->plus($group->spent);
             }
         }
 
-        return Money::zero($reference);
+        return $spent;
     }
 
     /**

@@ -9,6 +9,20 @@ use PHPUnit\Framework\TestCase;
 
 final class LimitCardsTest extends TestCase
 {
+    public function testTheCardOfTheMonthNamesTheTwentyWhoSpentTheMostAndCountsTheOthers(): void
+    {
+        $shares = new \ReflectionMethod(LimitCards::class, 'shares');
+        $spent = [];
+
+        for ($person = 1; $person <= 22; ++$person) {
+            $spent['p'.$person] = (float) (30 - $person);
+        }
+
+        self::assertStringEndsWith('p20 : 10,00 USD, et 2 autres.', $shares->invoke(null, $spent, 'USD'));
+        self::assertStringEndsWith('p20 : 10,00 USD, et 1 autre.', $shares->invoke(null, \array_slice($spent, 0, 21, true), 'USD'));
+        self::assertSame('Aucune dépense.', $shares->invoke(null, [], 'USD'));
+    }
+
     public function testTheMonthOfTheLimitsStartsAgainOnTheFirstReadInTheZoneOfTheApplication(): void
     {
         $paris = new \DateTimeZone('Europe/Paris');

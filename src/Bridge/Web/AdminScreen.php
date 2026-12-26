@@ -755,7 +755,7 @@ final readonly class AdminScreen
      *
      * @return array<string, mixed>
      */
-    public function settingsView(): array
+    public function settingsView(bool $limits = true): array
     {
         $current = $this->store->current();
         $document = $current->document ?? [];
@@ -842,7 +842,7 @@ final readonly class AdminScreen
             ),
             'faults' => $this->editor->faultsOfCurrent(),
             'warnings' => $this->editor->warningsOfCurrent(),
-            'limits' => ($this->limits ?? new LimitCards($this->store, $this->log, $this->clock, $this->purposes, $this->quota, $this->names, $this->toolbox))->all(),
+            'limits' => !$limits ? null : ($this->limits ?? new LimitCards($this->store, $this->log, $this->clock, $this->purposes, $this->quota, $this->names, $this->toolbox))->all(),
         ];
     }
 

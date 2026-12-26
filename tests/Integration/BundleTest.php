@@ -565,6 +565,22 @@ final class BundleTest extends TestCase
         self::assertSame(['r2' => 90, 'r1' => 70], array_column(array_map(static fn (CallGroup $group): array => [$group->key, $group->spent->micros], $log->breakdown(new CallQuery(stage: 'thinking'), CallGrouping::Run)), 1, 0), 'la réponse la plus chère d\'abord');
     }
 
+    public function testTheCallsOfEachPersonAreAddedUpByTheDatabaseAsOneByOne(): void
+    {
+        $this->boot();
+        $log = $this->service('test.call_log', CallLog::class);
+        $records = [];
+
+        foreach ([['anne', Outcome::Answered, 40, Currency::Usd], ['anne', Outcome::Failed, 0, Currency::Usd], ['anne', Outcome::Answered, 70, Currency::Eur], ['paul', Outcome::Answered, 90, Currency::Usd], [null, Outcome::Interrupted, 10, Currency::Usd]] as $i => [$account, $outcome, $micros, $currency]) {
+            $records[] = $record = new CallRecord(Uuid::v7()->toRfc4122(), 'watch', Role::Strong, 'm', null, new \DateTimeImmutable('2026-12-0'.($i + 1).' 10:00:00'), 10, $outcome, 1, 2, 3, 4, 5, 0, $micros, $currency, $micros, $currency, null, $account, null, null);
+            $log->record($record);
+        }
+
+        self::assertEquals(CallGroup::fold($records, CallGrouping::Account), $log->breakdown(new CallQuery(), CallGrouping::Account));
+        $anne = new CallQuery(since: new \DateTimeImmutable('2026-12-02 00:00:00'), account: 'anne');
+        self::assertEquals(CallGroup::fold(array_values(array_filter($records, $anne->matches(...))), CallGrouping::Account), $log->breakdown($anne, CallGrouping::Account));
+    }
+
     public function testAnAttachmentIsKeptApartFromItsMessageAndComesBackWholeForTheModel(): void
     {
         $connection = $this->boot()->getConnection();

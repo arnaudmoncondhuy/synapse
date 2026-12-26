@@ -73,6 +73,16 @@ final class SettingsEditorTest extends TestCase
         self::assertStringStartsWith('« ceilings.mcp_per_minute » vaut au moins 1, pas 0.', $small->faults[0]);
     }
 
+    public function testACeilingTooBigToBeCountedIsRefusedInFrench(): void
+    {
+        foreach ([1.0e13, \INF] as $amount) {
+            $document = self::document();
+            $document['ceilings']['daily'] = $amount;
+
+            self::assertStringStartsWith('« ceilings.daily » vaut au plus 1 000 000 000, pas ', self::refusalOf(fn () => $this->editor->save($document, 'compte-7'))->faults[0]);
+        }
+    }
+
     public function testEveryVersionSaysWhoSavedIt(): void
     {
         self::refusalOf(fn () => $this->editor->save(self::document(), '  '));

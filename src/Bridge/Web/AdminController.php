@@ -265,13 +265,13 @@ final readonly class AdminController
         $tab = self::SECTIONS[$section][1];
 
         if (!$request->isMethod('POST')) {
-            return $this->render('settings', $tab, $this->screen->settingsView() + ['section' => $section]);
+            return $this->render('settings', $tab, $this->screen->settingsView('limits' === $section) + ['section' => $section]);
         }
 
         $this->checkToken($request);
         $form = $request->request->all();
 
-        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView() + ['form' => $form, 'rejected' => $faults, 'section' => $section], $tab, self::SECTIONS[$section][0]);
+        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView('limits' === $section) + ['form' => $form, 'rejected' => $faults, 'section' => $section], $tab, self::SECTIONS[$section][0]);
     }
 
     public function catalog(Request $request): Response

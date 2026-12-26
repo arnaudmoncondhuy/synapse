@@ -292,10 +292,10 @@ final readonly class LimitCards
         }
 
         $monthly = $settings->accountMonthly();
-        $spent = null === $monthly ? [] : $this->spentByPerson(self::startOfMonth($now), $reference);
-        $cards[] = self::card('account_monthly', 'Dépense du mois', null === $monthly ? null : self::gauge([] === $spent ? 0 : max($spent), $monthly->amount()), 'Réinitialisation '.self::monthResetAt($now, $this->timing->zone), null === $monthly ? ['Pas de limite par personne et par mois.'] : [
-            \sprintf('Au plus %s par personne et par mois, toutes tâches confondues. La barre montre la personne qui a le plus dépensé.', self::money($monthly->amount(), $currency)),
-            self::shares($spent, $currency),
+        $spent = $this->spentByPerson(self::startOfMonth($now), $reference);
+        $cards[] = self::card('account_monthly', 'Dépense du mois', null === $monthly ? null : self::gauge([] === $spent ? 0 : max($spent), $monthly->amount()), 'Réinitialisation '.self::monthResetAt($now, $this->timing->zone), [
+            null === $monthly ? 'Pas de limite par personne et par mois.' : \sprintf('Au plus %s par personne et par mois, toutes tâches confondues. La barre montre la personne qui a le plus dépensé.', self::money($monthly->amount(), $currency)),
+            'Depuis le début du mois. '.self::shares($spent, $currency),
         ], 'account_monthly', 'Dépense d\'une personne, par mois');
 
         return $cards;

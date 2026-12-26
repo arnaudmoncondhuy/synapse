@@ -154,11 +154,16 @@ final readonly class DoctrineCallLog implements CallLog
     }
 
     /**
-     * Les appels se relisent un à un, sans ce qu'ils ne disent pas d'eux-mêmes : grouper par jour
-     * ou par heure ne s'écrit pas de la même façon d'une base à l'autre.
+     * Par compte, la base additionne. Pour le reste, les appels se relisent un à un, sans ce qu'ils
+     * ne disent pas d'eux-mêmes : grouper par jour ou par heure ne s'écrit pas de la même façon
+     * d'une base à l'autre.
      */
     public function breakdown(CallQuery $query, CallGrouping $by): array
     {
+        if (CallGrouping::Account === $by) {
+            return $this->breakdownByAccount($query);
+        }
+
         $rows = $this->where($this->connection->createQueryBuilder()->select('*')->from(self::TABLE), $query)
             ->executeQuery()
             ->iterateAssociative();
@@ -168,6 +173,42 @@ final readonly class DoctrineCallLog implements CallLog
                 yield self::recordOf($row);
             }
         })($rows), $by);
+    }
+
+    /**
+     * @return list<CallGroup> la plus grosse dépense d'abord
+     */
+    private function breakdownByAccount(CallQuery $query): array
+    {
+        $rows = $this->where($this->connection->createQueryBuilder()
+            ->select(
+                "COALESCE(account, '') AS who",
+                'reference_currency',
+                'COUNT(*) AS calls',
+                'SUM(CASE WHEN outcome = :answered THEN 0 ELSE 1 END) AS failed',
+                'SUM(input_tokens + cache_read_tokens + cache_write_tokens) AS input',
+                'SUM(output_tokens + thinking_tokens) AS output',
+                'SUM(cache_read_tokens) AS cache_read',
+                'SUM(reference_cost_micros) AS spent',
+            )
+            ->from(self::TABLE), $query)
+            ->setParameter('answered', Outcome::Answered->value)
+            ->groupBy("COALESCE(account, '')", 'reference_currency')
+            ->executeQuery()
+            ->fetchAllAssociative();
+
+        $groups = array_map(static fn (array $row): CallGroup => new CallGroup(
+            (string) $row['who'],
+            (int) $row['calls'],
+            (int) $row['failed'],
+            (int) $row['input'],
+            (int) $row['output'],
+            new Money((int) $row['spent'], Currency::from((string) $row['reference_currency'])),
+            (int) $row['cache_read'],
+        ), $rows);
+        usort($groups, static fn (CallGroup $a, CallGroup $b): int => [$b->spent->micros, $b->calls, $a->key] <=> [$a->spent->micros, $a->calls, $b->key]);
+
+        return $groups;
     }
 
     public function get(string $id): ?CallRecord

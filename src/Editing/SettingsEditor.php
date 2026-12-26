@@ -130,6 +130,12 @@ final readonly class SettingsEditor
         );
         $fault = (string) preg_replace('/^The value (\S+) is too small for path "settings\.([^"]+)"\. Should be greater than or equal to (\S+)$/', '« $2 » vaut au moins $3, pas $1.', $fault);
 
+        $fault = (string) preg_replace_callback(
+            '/^The value (\S+) is too big for path "settings\.([^"]+)"\. Should be less than or equal to (\S+)$/',
+            static fn (array $match): string => \sprintf('« %s » vaut au plus %s, pas %s.', $match[2], number_format((float) $match[3], 0, ',', ' '), $match[1]),
+            $fault,
+        );
+
         return null === $hint ? $fault : $fault.' '.$hint;
     }
 }

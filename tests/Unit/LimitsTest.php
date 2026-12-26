@@ -273,7 +273,7 @@ final class LimitsTest extends TestCase
 
         self::assertInstanceOf(CeilingReached::class, $tooMuch, 'l\'estimation compte aussi pour le mois');
         self::assertInstanceOf(CeilingReached::class, $refused);
-        self::assertSame('Le plafond du mois de cette personne est atteint : 2.00 USD dépensés pour 2.00 USD permis. Ses appels reprennent le mois prochain.', $refused->getMessage());
+        self::assertSame('Le plafond du mois de cette personne est atteint : 2.00 USD dépensés pour 2.00 USD permis.', $refused->getMessage());
         self::assertFalse($refused->hourly);
         self::assertSame(2.0, $this->ceilings()->spentThisMonth('anne')->amount(), 'tous usages ensemble, sans le mois d\'avant');
 
@@ -291,6 +291,16 @@ final class LimitsTest extends TestCase
         }
 
         self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Bonjour', [], new CallContext('anne'))));
+    }
+
+    public function testACeilingAtZeroLetsNoCallLeave(): void
+    {
+        foreach ([['daily' => 0.0], ['purposes' => ['sorting' => 0.0]], ['accounts' => ['daily' => 0.0]], ['accounts' => ['monthly' => 0.0]]] as $ceilings) {
+            $gateway = $this->gateway($ceilings);
+
+            self::assertInstanceOf(CeilingReached::class, self::failureOf(static fn () => $gateway->ask(TestPurpose::Sorting, 'Bonjour', context: new CallContext(account: 'anne'))));
+            self::assertCount(0, $this->client->getCalls());
+        }
     }
 
     public function testImportingTheDeclarationAddsTheReserveAndTheGesturesThatAreMissing(): void

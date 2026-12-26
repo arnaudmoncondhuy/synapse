@@ -22,6 +22,9 @@ use Symfony\Component\Config\Definition\Processor;
  */
 final class SettingsSchema
 {
+    /** Le plus grand montant d'un plafond, dans la monnaie des plafonds. */
+    private const float MOST = 1_000_000_000.0;
+
     /**
      * Le document, complété de ses valeurs par défaut.
      *
@@ -153,21 +156,21 @@ final class SettingsSchema
                 ->info('Les plafonds de dépense, dans la monnaie des plafonds.')
                 ->addDefaultsIfNotSet()
                 ->children()
-                    ->floatNode('daily')->info('Pour tous les usages ensemble. Nul : pas de plafond.')->min(0)->defaultNull()->end()
-                    ->floatNode('answer')->info('Pour une réponse qui enchaîne plusieurs appels, tous ensemble ; revu entre deux allers-retours. Nul : pas de plafond.')->min(0)->defaultNull()->end()
+                    ->floatNode('daily')->info('Pour tous les usages ensemble. Nul : pas de plafond.')->min(0)->max(self::MOST)->defaultNull()->end()
+                    ->floatNode('answer')->info('Pour une réponse qui enchaîne plusieurs appels, tous ensemble ; revu entre deux allers-retours. Nul : pas de plafond.')->min(0)->max(self::MOST)->defaultNull()->end()
                     ->integerNode('person_hourly')->info('Le plus d\'appels au modèle qu\'une personne fait en une heure, toutes tâches confondues. Nul : pas de limite.')->min(1)->defaultNull()->end()
                     ->integerNode('mcp_per_minute')->info('Le plus d\'appels d\'outils qu\'un agent MCP fait en une minute, au nom d\'une personne. Nul : pas de limite.')->min(1)->defaultNull()->end()
                     ->arrayNode('purposes')
                         ->info('Pour un usage, par sa valeur.')
                         ->useAttributeAsKey('purpose')
                         ->normalizeKeys(false)
-                        ->floatPrototype()->min(0)->end()
+                        ->floatPrototype()->min(0)->max(self::MOST)->end()
                     ->end()
                     ->arrayNode('reserve')
                         ->info('Une part du plafond du jour gardée pour certains usages ou étages : les autres s\'arrêtent avant, eux peuvent aller jusqu\'au plafond. Sans plafond du jour, elle ne sert pas.')
                         ->canBeUnset()
                         ->children()
-                            ->floatNode('amount')->info('La part gardée, dans la monnaie des plafonds.')->isRequired()->min(0)->end()
+                            ->floatNode('amount')->info('La part gardée, dans la monnaie des plafonds.')->isRequired()->min(0)->max(self::MOST)->end()
                             ->arrayNode('purposes')
                                 ->info('Les usages qui y ont droit, par leur valeur.')
                                 ->scalarPrototype()->cannotBeEmpty()->end()
@@ -184,13 +187,13 @@ final class SettingsSchema
                         ->info('Les plafonds de chaque personne : ce qu\'une seule personne dépense au plus, en plus des plafonds de tous.')
                         ->canBeUnset()
                         ->children()
-                            ->floatNode('daily')->info('Par jour, pour tous ses usages ensemble. Absent : pas de plafond.')->min(0)->end()
-                            ->floatNode('monthly')->info('Par mois, du 1er au dernier jour, pour tous ses usages ensemble. Absent : pas de plafond.')->min(0)->end()
+                            ->floatNode('daily')->info('Par jour, pour tous ses usages ensemble. Absent : pas de plafond.')->min(0)->max(self::MOST)->end()
+                            ->floatNode('monthly')->info('Par mois, du 1er au dernier jour, pour tous ses usages ensemble. Absent : pas de plafond.')->min(0)->max(self::MOST)->end()
                             ->arrayNode('purposes')
                                 ->info('Par jour, pour un usage, par sa valeur.')
                                 ->useAttributeAsKey('purpose')
                                 ->normalizeKeys(false)
-                                ->floatPrototype()->min(0)->end()
+                                ->floatPrototype()->min(0)->max(self::MOST)->end()
                             ->end()
                         ->end()
                     ->end()
@@ -226,7 +229,7 @@ final class SettingsSchema
                         ->enumNode('thinking')->info('Combien le modèle réfléchit pour cet usage. Nul : comme son rôle, ou, avec model, le réglage du fournisseur.')->values([...$levels, null])->defaultNull()->end()
                         ->integerNode('rounds')->info('Les allers-retours d\'outils d\'une réponse de cet usage. Nul : le réglage commun.')->min(1)->defaultNull()->end()
                         ->integerNode('searches')->info('Combien de recherches sur internet une réponse de cet usage fait au plus, quand le fournisseur sait les compter (Claude). Nul : à son idée.')->min(1)->defaultNull()->end()
-                        ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->defaultNull()->end()
+                        ->floatNode('answer')->info('Le plafond d\'une réponse de cet usage. Nul : le plafond commun.')->min(0)->max(self::MOST)->defaultNull()->end()
                         ->enumNode('quick')->info('Le rôle d\'un passage rapide : il répond d\'abord à ce qui se répond vite, et passe la main au modèle de l\'usage dès qu\'il faut un outil ou une vraie réflexion. Nul : pas de passage rapide.')->values([...$roleNames, null])->defaultNull()->end()
                         ->booleanNode('quick_tools')->info('Si le passage rapide peut se servir des outils de la réponse — noter, dater, cocher — avant de passer la main pour ce qui demande une recherche ou une vraie réflexion. Faux : il voit ces outils sans en exécuter aucun ; dès qu\'il en appelle un, le modèle de l\'usage répond à sa place.')->defaultFalse()->end()
                         ->arrayNode('stages')

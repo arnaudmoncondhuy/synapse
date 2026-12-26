@@ -66,7 +66,7 @@ final class CeilingReached extends \RuntimeException
     public static function accountMonthly(Money $spent, Money $ceiling): self
     {
         return new self(\sprintf(
-            'Le plafond du mois de cette personne est atteint : %.2f %s dépensés pour %.2f %s permis. Ses appels reprennent le mois prochain.',
+            'Le plafond du mois de cette personne est atteint : %.2f %s dépensés pour %.2f %s permis.',
             $spent->amount(),
             $spent->currency->value,
             $ceiling->amount(),

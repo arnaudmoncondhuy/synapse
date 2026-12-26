@@ -420,12 +420,17 @@ final class AdminPagesTest extends TestCase
         $this->boot(settings: $settings);
         $this->browser->request('GET', '/ia/reglages/limites');
         self::assertStringContainsString('pas de limite', $this->browser->getCrawler()->filter('[data-limit="account_monthly"]')->text());
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'account_monthly' => '1e999']);
+        self::assertSame(422, $this->statusCode(), 'un montant sans fin se refuse');
 
-        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'account_monthly' => '2,5']);
-        self::assertSame(2.5, $this->store()->current()?->document['ceilings']['accounts']['monthly']);
         foreach (['anne' => 1_000_000, 'paul' => 2_000_000] as $account => $micros) {
             $this->service('test.call_log', CallLog::class)->record(new CallRecord(Uuid::v7()->toRfc4122(), 'sorting', Role::Standard, 'claude-test', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, null));
         }
+
+        $this->browser->request('GET', '/ia/reglages/limites');
+        self::assertStringContainsString('paul : 2,00 USD, anne : 1,00 USD.', $this->browser->getCrawler()->filter('dialog#synapse-limit-account-monthly')->text(), 'la dépense se lit avant de choisir une limite');
+        $this->browser->request('POST', '/ia/reglages/limites', ['_token' => $this->token(), 'account_monthly' => '2,5']);
+        self::assertSame(2.5, $this->store()->current()?->document['ceilings']['accounts']['monthly']);
 
         $this->browser->request('GET', '/ia/reglages/limites');
         $crawler = $this->browser->getCrawler();
@@ -480,6 +485,8 @@ final class AdminPagesTest extends TestCase
             self::assertCount(1, $dialog->filter('button[type="submit"]:contains("Enregistrer")'));
             self::assertCount(1, $dialog->filter('button[data-action="dialog#close"]:contains("Annuler")'));
         }
+        self::assertSame('Vide : pas de limite. 0 : aucun appel ne part.', $crawler->filter('#synapse-limit-daily-hint')->text(), 'zéro bloque, il ne lève pas la limite');
+        self::assertSame('Vide : pas de limite.', $crawler->filter('#synapse-limit-person-hourly-hint')->text());
         self::assertStringContainsString('allers-retours', $crawler->filter('dialog#synapse-limit-answer')->text(), 'l\'explication passe dans la fenêtre de sa limite');
         self::assertStringContainsString('En vigueur : la version du', $this->content());
         self::assertCount(1, $crawler->filter('a[href="/ia/reglages/versions?depuis=limits"]'));

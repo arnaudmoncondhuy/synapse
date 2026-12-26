@@ -620,9 +620,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    des lettres invisibles disparaît, et une note les perd.
 
    La 0.43 ne change aucune table. Un plafond par personne et par mois existe
-   (`ceilings.accounts.monthly`), réglable sur la page « Limites », qui dit aussi ce que chacun a
-   dépensé dans le mois ; chaque personne en voit sa part sur « Ma consommation », comme celle de son
-   plafond du jour quand elle en a un. Rien à faire : sans cette clé, aucun appel n'est refusé de plus.
+   (`ceilings.accounts.monthly`), réglable sur la page « Limites », qui dit aussi, avec ou sans ce
+   plafond, qui a dépensé quoi dans le mois (les vingt premiers) ; chaque personne en voit sa part sur « Ma consommation », comme celle de son
+   plafond du jour quand elle en a un. Un plafond de dépense de plus
+   d'un milliard est refusé, à l'enregistrement. Rien à faire : sans la nouvelle clé, aucun appel n'est
+   refusé de plus.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -917,7 +919,10 @@ déclare sous `ceilings` (dans sa déclaration ou à l'écran), et Synapse les f
 - **Le plafond de chaque personne.** `ceilings.accounts.daily` borne ce qu'une seule personne
   dépense par jour, tous usages ensemble, et `ceilings.accounts.purposes.<usage>` ce qu'elle dépense
   pour un usage. `ceilings.accounts.monthly` borne ce qu'elle dépense par mois, tous usages
-  ensemble ; le mois recommence le 1er à minuit, dans le fuseau de l'horloge. Chaque personne a les
+  ensemble ; le mois recommence le 1er à minuit, dans le fuseau de l'horloge. Changer la monnaie
+  des plafonds fait repartir ces comptes de zéro : seuls comptent les appels écrits dans la nouvelle. Un
+  travail suivi qu'arrête le plafond du mois est remis au lendemain, chaque jour jusqu'au 1er, ou
+  jusqu'à ce que le plafond soit relevé. Chaque personne a les
   siens, et ce qu'une autre a dépensé n'y compte pas. Ils jouent
   pour tout appel qui nomme son compte, ou dont l'application donne le compte (`ActingAccount`),
   avec la même estimation que les autres plafonds. `Ceilings::refusal()` dit lequel refuserait un
