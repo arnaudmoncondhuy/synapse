@@ -50,11 +50,22 @@ final class PublicTextTest extends TestCase
 
     public function testAStreetNamedByItsLooksAndABirthDateInWordsStayOutOfAWebSearch(): void
     {
-        foreach (['plombier 12 Grande Rue', 'plombier 3 bis, vieille route', 'livraison 7 petite rue Neuve', 'livraison 4 Grand-Rue', 'horoscope né le 12 mars 1985', 'personne né(e) le 12 mars', 'horoscope née le 1er août 1990', 'NÉ LE 12 MARS 1985', 'âge si né en mars 1985', 'date de naissance : 12 mars 1985', 'naissance le 3 décembre'] as $text) {
+        foreach ([
+            'plombier 12 Grande Rue', 'plombier 3 bis, vieille route', 'livraison 7 petite rue Neuve', 'livraison 4 Grand-Rue',
+            'livraison 12B Grande Rue', 'livraison 12 quater Gde Rue', 'livraison 12 ancien chemin', 'livraison 12 bas chemin', "livraison 12 alle\u{301}e Verte",
+            'horoscope né le 12 mars 1985', 'personne né(e) le 12 mars', 'horoscope née le 1er août 1990', 'NÉ LE 12 MARS 1985', 'âge si né en mars 1985',
+            'né·e le 12 mars 1985', 'né.e le 12 mars 1985', 'née à Lyon le 12 mars 1985', 'né le jeudi 12 mars 1985', 'né le 12 déc. 1985', 'ne le 12 mars 1985',
+            "ne\u{301} le 12 mars 1985", "né le 12 ma\u{200B}rs 1985", 'date de naissance : 12 mars 1985', 'date de naissance (12 mars 1985)',
+            'ma date de naissance est le 12 mars 1985', 'date de naissance : mars 1985', 'naissance le 3 décembre',
+        ] as $text) {
             self::assertFalse(PublicText::allows($text), $text);
         }
 
-        foreach (['météo du 26 décembre 2026', 'marché de Noël 12 grandes villes', 'route du Rhum classement', 'feuille de route', 'quel chanteur est né en Normandie', '3 petites routes à vélo', 'cadeau de naissance', 'prime de naissance 2027'] as $text) {
+        foreach ([
+            'météo du 26 décembre 2026', 'marché de Noël 12 grandes villes', 'route du Rhum classement', 'feuille de route', 'quel chanteur est né en Normandie',
+            '3 petites routes à vélo', 'cadeau de naissance', 'prime de naissance 2027', 'prime de naissance janvier 2027', 'congé de naissance en juillet 2026',
+            'agneaux nés en mars', 'vent NE mars 2026', '2026 Grande Place Bruxelles', '2026 nouveau cours de cuisine', 'ne ferme pas le 12 mars',
+        ] as $text) {
             self::assertTrue(PublicText::allows($text), $text);
         }
     }

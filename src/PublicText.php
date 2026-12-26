@@ -15,8 +15,8 @@ namespace ArnaudMoncondhuy\Synapse;
  */
 final class PublicText
 {
-    /** Une rue avec son numéro : « 12 rue des Lilas », « 3 bis, avenue… », « 12 Grande Rue ». */
-    private const string ADDRESS = '/\b\d+\s*+(?:bis|ter)?+\s*+,?+\s*+(?:(?:grande?|petite?|vieille|vieux|haute?|basse?|nouvelle|nouveau|ancienne?)[\s\'’-]+)?+(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
+    /** Une rue avec son numéro : « 12 rue des Lilas », « 3 bis, avenue… ». */
+    private const string ADDRESS = '/\b\d+\s*+(?:bis|ter)?+\s*+,?+\s*+(?:rue|avenue|av|bd|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square|lotissement|r[ée]sidence)\b/iu';
 
     /** Une rue sans son numéro : « rue des Lilas », « avenue de la Gare », « chemin du Moulin ». */
     private const string STREET = '/\b(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|quai|lotissement|r[ée]sidence)\s+(?:du|des|de\s+la|de\s+l[\'’]|de|d[\'’])\s*\p{L}/iu';
@@ -24,9 +24,20 @@ final class PublicText
     /** Une plaque d'immatriculation, une date complète (comme une date de naissance). */
     private const string IDENTITY = '/\b\p{Lu}{2}-?\d{3}-?\p{Lu}{2}\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/u';
 
-    /** Une naissance datée en toutes lettres : « né le 12 mars 1985 », « date de naissance : 1er août ». */
-    private const string BIRTH = '/\b(?:n[ée](?:\(e\)s?|e?s?\b)|naissance\b)[\s:,]*(?:(?:le|en)\s+)?(?:\d{1,2}(?:er)?\s+)?'
-        .'(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\b/iu';
+    /** Une rue numérotée que son nom décrit d'abord : « 12 Grande Rue », « 12B vieux chemin ». Une année n'est pas un numéro. */
+    private const string DESCRIBED_ADDRESS = '/\b(?!(?:19|20)\d{2}\b)\d+\s*+(?:(?:bis|ter|quater|[a-d])\b)?+\s*+,?+\s*+'
+        .'(?:grande?|gde?|petite?|vieux|vieil(?:le)?|haute?|bas(?:se)?|nouveau|nouvel(?:le)?|ancien(?:ne)?|beau|belle)[\s\'’.-]+'
+        .'(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|route|place|quai|cours|square)\b/iu';
+
+    private const string MONTH = '(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|janv|f[ée]vr?|avr|juil|sept|oct|nov|d[ée]c)(?!\p{L})';
+
+    /**
+     * Une naissance datée en toutes lettres : un jour et un mois dans la phrase, après « né » ou
+     * « naissance » (« née à Lyon le 12 mars 1985 »), ou un mois et son année (« né en mars 1985 »).
+     */
+    private const string BIRTH = '/(?<!\p{L})(?:n(?:é(?:\(e\)|[·.-]?e)?(?:[·.-]?s)?(?!\p{L})|ee?s?(?=\s+le\s+\d))|naissance(?!\p{L}))'
+        .'[^.!?\n]{0,40}?(?<!\d)\d{1,2}(?:er)?\s+'.self::MONTH
+        .'|(?<!\p{L})(?:né(?:\(e\)|[·.-]?e)?s?\s+en|date\s+de\s+naissance\s*:?)\s+'.self::MONTH.'\.?\s+(?:19|20)\d{2}/iu';
 
     /** Un courriel ou un lien. */
     private const string CONTACT = '/@|https?:|www\./u';
@@ -77,8 +88,10 @@ final class PublicText
             return false;
         }
 
-        foreach ([self::CONTACT, self::PHONE, self::ADDRESS, self::STREET, self::IDENTITY, self::BIRTH] as $pattern) {
-            if (self::finds($pattern, $text)) {
+        $composed = self::composed($text);
+
+        foreach ([self::CONTACT, self::PHONE, self::ADDRESS, self::DESCRIBED_ADDRESS, self::STREET, self::IDENTITY, self::BIRTH] as $pattern) {
+            if (self::finds($pattern, $text) || self::finds($pattern, $composed)) {
                 return false;
             }
         }
@@ -135,6 +148,15 @@ final class PublicText
     private static function finds(string $pattern, string $text): bool
     {
         return 0 !== preg_match($pattern, $text);
+    }
+
+    /** Le texte sans ses signes invisibles, chaque accent réuni à sa lettre. */
+    private static function composed(string $text): string
+    {
+        $visible = preg_replace('/\p{Cf}+/u', '', $text) ?? $text;
+        $composed = \Normalizer::normalize($visible, \Normalizer::FORM_C);
+
+        return false === $composed ? $visible : $composed;
     }
 
     /**

@@ -616,6 +616,19 @@ final class AdminPagesTest extends TestCase
         self::assertStringNotContainsString('réflexion poussée', $this->browser->getCrawler()->filter('[data-task="chat"] [data-slot="set-model"]')->text(), 'l\'onglet « Tâches » ne montre pas un effort qui ne part pas');
     }
 
+    public function testTheTasksTabShowsTheThinkingLevelThatAGeminiModelReallyReceives(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['flash'] = ['model' => 'gemini-3.8-flash', 'platform' => 'test.platform', 'family' => 'gemini', 'region' => 'eu', 'prices' => $settings['models']['scripted-light']['prices']];
+        $settings['roles']['standard'] = ['model' => 'flash', 'thinking' => 'minimal'];
+        $this->boot(settings: $settings);
+
+        $this->browser->request('GET', '/ia/taches');
+        $shown = $this->browser->getCrawler()->filter('[data-task="chat"] [data-slot="set-model"]')->text();
+        self::assertStringContainsString('réflexion légère', $shown);
+        self::assertStringNotContainsString('réflexion minimale', $shown);
+    }
+
     public function testThePresetsOfTheApplicationAreShownAndSetLikeTheStartingOnesAndATaskCanBeGivenOne(): void
     {
         $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0];

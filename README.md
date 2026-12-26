@@ -1067,11 +1067,17 @@ La discussion s'ouvre à `/assistant/`.
    La 0.48 ne change aucune table, et ne demande rien à une application.
 
    Un modèle de Gemini ne reçoit plus un niveau de réflexion qu'il ne prend pas : `minimal` part
-   comme `low` vers 3.7 Flash, 3.8 Flash, 3.1 Pro et les Gemini 4 du catalogue, qui réfléchissent
-   donc un peu plus, et coûtent un peu plus, que ce que le réglage laissait croire ; 3.5 Flash-Lite
-   garde `minimal`. Les modèles d'images reçoivent de même le niveau le plus proche qu'ils prennent.
-   Une recherche sur internet qui porte une rue comme « 12 Grande Rue » ou une date de naissance en
-   toutes lettres ne part plus.
+   comme `low` vers 3.7 Flash, 3.8 Flash, 3.1 Pro et les Gemini 4 du catalogue. Cette réflexion se
+   paie, et se compte sous le plafond d'écriture : une application réglée en `minimal` sur l'un
+   d'eux relève un plafond serré, ou prend 3.5 Flash-Lite, qui garde `minimal`. Un modèle d'images
+   reçoit le niveau du dessous qu'il prend : `low` et `medium` partent comme `minimal` vers 3.1 Flash
+   Image et Flash-Lite Image, `low` comme `minimal` vers Nano Banana 2.1 et 3 ; 3 Pro Image reçoit
+   toujours `high`.
+
+   Une recherche sur internet qui porte une rue comme « 12 Grande Rue », ou un jour et un mois après
+   « né » ou « naissance », ne part plus : l'appel répond sans chercher, et le journal le dit. Une
+   date de naissance qu'aucun de ces mots n'annonce part encore : l'application qui la connaît la
+   donne parmi les noms privés (`PrivateNames`).
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

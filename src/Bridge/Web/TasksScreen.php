@@ -333,7 +333,7 @@ final readonly class TasksScreen
      */
     private static function thinkingOf(?ModelRoute $route): ?string
     {
-        return null === $route?->thinking || !$route->family->setsThinking() ? null : AdminScreen::THINKING[$route->thinking->value];
+        return null === $route?->thinking || !$route->family->setsThinking() ? null : AdminScreen::THINKING[KnownModels::closestThinking($route->model, $route->thinking)->value];
     }
 
     /**
