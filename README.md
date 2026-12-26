@@ -75,7 +75,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   « Carte » le compare à ce qui a servi, d'après l'origine que le journal garde de chaque appel. Une tâche
   peut avoir plusieurs étages (`StagedPurpose`, `Stage`), chacun à son niveau et avec sa réflexion,
   réglables un par un dans l'onglet « Niveaux ». L'assistant
-  peut aussi se poser une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
+  peut aussi programmer une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
 - **Les réveils** (`Wake`, `TwoStageWake`) : l'assistant regarde de lui-même pour une personne, aux
   heures ou aux événements que l'application choisit. Un réveil à deux étages trie d'abord à peu de
   frais, ne réfléchit que si cela vaut la peine, puis dit, demande, garde un mot pour plus tard
@@ -536,6 +536,11 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    commence son message par « Programmé : … » au lieu de « Tâche « … » » ; son échec s'écrit au journal
    technique « Ce que l'assistant avait programmé a échoué. », et deux raisons d'échec changent de mots
    au journal des initiatives.
+
+   La 0.40.2 ne change ni les tables, ni aucun nom du code ou réglage. L'assistant dit « C'est
+   programmé » au lieu de « C'est posé » : la description de l'outil `schedule_task`, ce qu'il rend et
+   la consigne de ce qui passe à l'heure dite changent de mots, pas de règles. Un test ou une consigne
+   d'application qui cite « C'est posé » ou « Rien n'a été posé » les change chez elle.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1857,7 +1862,7 @@ une recherche est refusée. L'outil suit l'interrupteur de la recherche sur inte
 (`features.web_search`) ; une réponse qui ne peut pas chercher ne le voit pas. Sur le serveur MCP,
 il suit le placement des outils (`tool_places`), comme les autres.
 
-Un pas d'un travail suivi et une tâche posée par l'assistant le reçoivent aussi : la personne les a
+Un pas d'un travail suivi et ce que l'assistant a programmé le reçoivent aussi : la personne les a
 demandés. Sans cet outil, ils ne cherchent pas : le fournisseur aurait sous les yeux tout ce que leur
 appel porte. Un réveil simple (`Wake`), que personne n'a demandé, ne le reçoit pas.
 
@@ -2042,7 +2047,7 @@ plus ancien ; leur coût se lit par leur `run` dans le journal des appels (`Call
 
 Hors de toute requête, rien ne dit à l'application pour qui elle travaille : un service qui
 implémente `ActsForAccount` (`run($compte, $travail)`) entoure chaque passage d'un réveil, simple ou
-à deux étages, chaque mot gardé qui sonne et chaque tâche posée par l'assistant.
+à deux étages, chaque mot gardé qui sonne et tout ce que l'assistant a programmé.
 
 ### Les tâches
 
@@ -2270,12 +2275,12 @@ La frise montre, pour chaque tâche qui a servi, ses appels sur la période, en 
 sur 24 heures, de trois heures sur 3 jours et de six heures sur 7 jours ; la période commence au
 début d'une case, à l'heure du fuseau. Une case survolée dit son heure, ses appels et leur coût.
 
-### Les tâches posées par l'assistant
+### Ce que l'assistant programme
 
-Avec l'outil commun `schedule_task`, l'assistant pose une tâche qu'il fera plus tard, seul : une
+Avec l'outil commun `schedule_task`, l'assistant programme une tâche qu'il fera plus tard, seul : une
 fois à une heure dite (« reviens vérifier demain à 9 h si le colis est arrivé »), ou à intervalles
 réguliers. Elle est gardée dans la table `synapse_scheduled_task` (à créer par une migration),
-montrée dans l'onglet « Tâches » avec qui l'a posée, sa conversation et son prochain passage, et
+montrée dans l'onglet « Tâches » avec qui l'a demandée, sa conversation et son prochain passage, et
 sur `/assistant/reveils` pour la personne ; un bouton l'arrête, à l'une comme à l'autre — la
 personne n'arrête que les siennes.
 
@@ -2284,19 +2289,19 @@ synapse:
     common_tools: [schedule_task]
     tasks:
         timezone: Europe/Paris   # l'heure que l'assistant lit et écrit ; celle de PHP par défaut
-        per_day: 10              # tâches posées par personne sur vingt-quatre heures
+        per_day: 10              # tâches programmées par personne sur vingt-quatre heures
         active: 20               # tâches en cours par personne
         shortest_interval: 60    # en minutes : pas plus souvent
-        purpose: ~               # l'usage sous lequel toute tâche passe ; nul, celui de la réponse qui l'a posée
+        purpose: ~               # l'usage sous lequel toute tâche passe ; nul, celui de la réponse qui l'a programmée
         instructions: ''         # la consigne de l'application, avant celle du paquet
 ```
 
 Une tâche est toujours celle de la personne de la réponse : le compte vient du contexte, jamais du
 modèle. Elle passe à son nom, avec les droits qu'elle prête et **en lecture seule**, comme un
-réveil : elle ne voit donc pas `schedule_task`, et ne pose jamais d'autres tâches. Une réponse qui
-a lu un texte venu du dehors ne pose rien sans l'accord de la personne. Chaque passage tombe sous
+réveil : elle ne voit donc pas `schedule_task`, et n'en programme jamais d'autres. Une réponse qui
+a lu un texte venu du dehors ne programme rien sans l'accord de la personne. Chaque passage tombe sous
 les limites de dépense et s'inscrit au journal des initiatives. Ce que dit la tâche arrive dans la
-conversation où elle a été posée ; quand celle-ci est à la corbeille, en pause ou attend un accord,
+conversation où elle a été programmée ; quand celle-ci est à la corbeille, en pause ou attend un accord,
 dans une conversation neuve « Programmé : … ». Un service qui implémente `TaskDelivery` prévient en
 plus la personne (une notification).
 
@@ -2340,7 +2345,7 @@ $outcome = $step->take(new Work(
   l'instruction, et non dans les notes, que l'assistant ne suit pas ;
 - `Failed` : pourquoi cela ne se fera pas.
 
-Le pas a les outils d'une tâche posée : ceux de lecture que la personne prête, la
+Le pas a les outils d'une tâche programmée : ceux de lecture que la personne prête, la
 recherche sur internet quand l'application offre `search_web`, et aucun qui écrit. Il finit par l'outil « conclude » ; sans lui, le travail
 n'est jamais dit fait : il est `Still`, et ce que l'assistant avait écrit passe en notes. Les notes
 peuvent recopier un mail ou une page : le pas suivant les lit comme une donnée à vérifier.
@@ -2355,7 +2360,7 @@ Pour un essai sans IA : `new ScriptedPlatform([new ToolCall('1', 'conclude', ['s
 ### Ce qui est prévu pour une personne
 
 `Schedule\Upcoming` (service public) rend tout ce qui va se passer seul pour un compte, en une
-liste : les tâches posées et les mots gardés du paquet, et ce que l'application annonce.
+liste : les tâches programmées et les mots gardés du paquet, et ce que l'application annonce.
 
 ```php
 foreach ($upcoming->of($compte) as $prevu) {   // list<Planned>, le plus proche d'abord
@@ -2760,7 +2765,7 @@ Le paquet livre aussi les pages de suivi de l'IA, sur le design system, en dix o
   même un modèle qu'il ne connaît pas ; un
   modèle déjà choisi reste toujours dans sa liste, pour qu'enregistrer la page ne l'efface jamais ;
 - **les tâches** : ce qui lance chaque tâche que l'application déclare, son prochain passage, ses
-  tours, son modèle (chaque étage, pour une tâche qui en a) et sa semaine, puis les tâches que l'assistant a posées, qu'un bouton arrête
+  tours, son modèle (chaque étage, pour une tâche qui en a) et sa semaine, puis ce que l'assistant a programmé, qu'un bouton arrête
   (voir « Les tâches ») ; une application qui ne déclare rien y lit qu'elle ne le fait pas encore ;
 - **la carte** : ce qui lance chaque tâche, dessiné d'après les déclarations et d'après le journal,
   sur 24 heures, 3 jours ou 7 jours, avec les passages, les appels et la dépense de chaque lien, et
@@ -2882,7 +2887,7 @@ services:
 | `synapse:doctor` | Vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
-| `synapse:tasks:run` | Fait passer ce qui est dû : les tâches posées par l'assistant, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
+| `synapse:tasks:run` | Fait passer ce qui est dû : ce que l'assistant a programmé, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots gardés dont l'heure est venue (`--reveil` pour un seul, `--force` sans attendre son heure, ni la journée, ni l'écart, ni du neuf) ; à lancer chaque minute, ou à intervalle régulier, par le planificateur du serveur. |
 | `synapse:memories:to-facts` | Reprend les notes de l'ancienne table `synapse_memory` dans `synapse_fact`, sous leurs identifiants ; relancée, elle ne refait rien, et l'ancienne table reste. |
 | `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |

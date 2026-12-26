@@ -52,7 +52,7 @@ final class VocabularyTest extends TestCase
                 ++$read;
                 $said = str_replace(self::IN_THEIR_USUAL_SENSE, '', $token->text);
 
-                self::assertDoesNotMatchRegularExpression('/(?<![\w-])(actions?|fonctions?|tâches? (à heure dite )?posées?)(?![\w-])/iu', $said, substr((string) $file, \strlen($root) + 1).':'.$token->line.' : une tâche, un outil, une option, et « programmé » pour ce que l\'assistant fera plus tard');
+                self::assertDoesNotMatchRegularExpression('/(?<![\w-])(actions?|fonctions?|tâches?[^.:«»]{0,30} posées?|poser? (une|des) tâches?|(est|été) posé)(?![\w-])/iu', $said, substr((string) $file, \strlen($root) + 1).':'.$token->line.' : une tâche, un outil, une option, et « programmé » pour ce que l\'assistant fera plus tard');
             }
         }
 

@@ -19,7 +19,7 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * Pose une tâche que l'assistant fera plus tard, seul : une fois, à une heure dite, ou à
+ * Programme ce que l'assistant fera plus tard, seul : une fois, à une heure dite, ou à
  * intervalles réguliers.
  *
  * La tâche est toujours celle de la personne de la réponse — le compte vient du contexte, jamais
@@ -30,7 +30,7 @@ use Symfony\Component\Uid\Uuid;
  * personne, comme tout outil qui écrit.
  */
 #[ToolPermission(ToolPermission::ANYONE)]
-#[AsTool(self::NAME, 'Pose une tâche que tu feras plus tard, seul, pour la personne : une fois à une heure dite (« reviens vérifier demain à 9 h si le colis est arrivé »), ou à intervalles réguliers. Ne pose une tâche que si la personne le demande ou l\'accepte. title : quelques mots qui la nomment. instruction : ce que tu devras faire et ce qui mérite d\'être dit, écrit pour se comprendre seul, sans le reste de la conversation. at : la date et l\'heure du premier passage, à l\'heure locale, au format 2026-12-20T09:00. every : pour répéter, l\'intervalle en durée ISO 8601 (PT6H, P1D, P1W) ; vide pour une seule fois. Quand elle passera, tu ne pourras que lire, et ce que tu diras arrivera dans cette conversation.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false))]
+#[AsTool(self::NAME, 'Programme ce que tu feras plus tard, seul, pour la personne : une fois à une heure dite (« reviens vérifier demain à 9 h si le colis est arrivé »), ou à intervalles réguliers. Ne programme rien que la personne n\'ait demandé ou accepté. title : quelques mots qui disent de quoi il s\'agit. instruction : ce que tu devras faire et ce qui mérite d\'être dit, écrit pour se comprendre seul, sans le reste de la conversation. at : la date et l\'heure du premier passage, à l\'heure locale, au format 2026-12-20T09:00. every : pour répéter, l\'intervalle en durée ISO 8601 (PT6H, P1D, P1W) ; vide pour une seule fois. L\'heure venue, tu ne pourras que lire, et ce que tu diras arrivera dans cette conversation.', effectHints: new ToolEffectHints(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false))]
 final readonly class ScheduleTaskTool implements Labeled
 {
     public const string NAME = 'schedule_task';
@@ -62,7 +62,7 @@ final readonly class ScheduleTaskTool implements Labeled
     }
 
     /**
-     * @param string      $title       quelques mots qui nomment la tâche
+     * @param string      $title       quelques mots qui disent de quoi il s'agit
      * @param string      $instruction ce qu'il faudra faire, écrit pour se comprendre seul
      * @param string      $at          le premier passage, à l'heure locale : 2026-12-20T09:00
      * @param string|null $every       l'intervalle entre deux passages, en durée ISO 8601 ; vide pour une seule fois
@@ -83,49 +83,49 @@ final readonly class ScheduleTaskTool implements Labeled
         $purpose = $this->purpose ?? (null === $this->scope->purpose() ? null : (string) $this->scope->purpose()->value);
 
         if ('' === $account) {
-            return 'Rien n\'a été posé : personne n\'est connecté.';
+            return 'Rien n\'a été programmé : personne n\'est connecté.';
         }
 
         if ('' === $title || '' === $instruction) {
-            return 'Rien n\'a été posé : la tâche demande un titre et une consigne.';
+            return 'Rien n\'a été programmé : il faut un titre et une consigne.';
         }
 
         if (null === $purpose) {
-            return 'Rien n\'a été posé : une tâche ne peut pas être posée d\'ici.';
+            return 'Rien n\'a été programmé : cela ne se fait pas d\'ici.';
         }
 
         $first = $this->moment($at);
 
         if (null === $first) {
-            return \sprintf('Rien n\'a été posé : « %s » n\'est pas une date et une heure au format 2026-12-20T09:00.', $at);
+            return \sprintf('Rien n\'a été programmé : « %s » n\'est pas une date et une heure au format 2026-12-20T09:00.', $at);
         }
 
         if ($first <= $now->modify('-1 minute')) {
-            return \sprintf('Rien n\'a été posé : %s est passé. Il est maintenant %s.', $this->said($first), $this->said($now));
+            return \sprintf('Rien n\'a été programmé : %s est passé. Il est maintenant %s.', $this->said($first), $this->said($now));
         }
 
         if ($first > $now->modify(\sprintf('+%d days', self::FARTHEST_DAYS))) {
-            return 'Rien n\'a été posé : une tâche se pose au plus un an à l\'avance.';
+            return 'Rien n\'a été programmé : c\'est au plus un an à l\'avance.';
         }
 
         if (null !== $every) {
             $seconds = Trigger::seconds($every);
 
             if (null === $seconds || $seconds <= 0) {
-                return \sprintf('Rien n\'a été posé : « %s » n\'est pas un intervalle en durée ISO 8601 (PT6H, P1D, P1W).', $every);
+                return \sprintf('Rien n\'a été programmé : « %s » n\'est pas un intervalle en durée ISO 8601 (PT6H, P1D, P1W).', $every);
             }
 
             if ($seconds < $this->shortest * 60) {
-                return \sprintf('Rien n\'a été posé : une tâche ne se répète pas plus souvent que toutes les %d minutes.', $this->shortest);
+                return \sprintf('Rien n\'a été programmé : rien ne se répète plus souvent que toutes les %d minutes.', $this->shortest);
             }
         }
 
         if ($this->tasks->activeCount($account) >= $this->active) {
-            return \sprintf('Rien n\'a été posé : la personne a déjà %d tâches en cours, le plus permis. Elle peut en arrêter une.', $this->active);
+            return \sprintf('Rien n\'a été programmé : la personne a atteint sa limite, %d en même temps. Elle peut en arrêter.', $this->active);
         }
 
         if ($this->tasks->postedSince($account, $now->modify('-1 day')) >= $this->perDay) {
-            return \sprintf('Rien n\'a été posé : %d tâches ont déjà été posées ces dernières vingt-quatre heures, le plus permis.', $this->perDay);
+            return \sprintf('Rien n\'a été programmé : la personne a atteint sa limite, %d par vingt-quatre heures.', $this->perDay);
         }
 
         $this->tasks->add(new ScheduledTask(
@@ -144,7 +144,7 @@ final readonly class ScheduleTaskTool implements Labeled
         ));
 
         return \sprintf(
-            'C\'est posé : « %s » passera %s%s (heure de %s). La personne peut l\'arrêter quand elle veut.',
+            'C\'est programmé : « %s », %s%s (heure de %s). La personne peut l\'arrêter quand elle veut.',
             $title,
             $this->said($first),
             null === $every ? '' : ', puis '.Trigger::inWords($every),

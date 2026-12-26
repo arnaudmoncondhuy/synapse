@@ -40,7 +40,7 @@ final class ScheduleTaskToolTest extends TestCase
     {
         $said = $this->post(['title' => 'Le colis', 'instruction' => 'Regarder si le colis est arrivé.', 'at' => '2026-12-21T09:00', 'every' => 'P1D']);
 
-        self::assertSame('C\'est posé : « Le colis » passera le 21/12/2026 à 09:00, puis chaque jour (heure de Europe/Paris). La personne peut l\'arrêter quand elle veut.', $said);
+        self::assertSame('C\'est programmé : « Le colis », le 21/12/2026 à 09:00, puis chaque jour (heure de Europe/Paris). La personne peut l\'arrêter quand elle veut.', $said);
         $task = $this->tasks->of('anne')[0];
         self::assertSame(['anne', 'c1', 'chat', ScheduledTaskState::Active, '2026-12-21 08:00'], [$task->account, $task->conversation, $task->purpose, $task->state, $task->nextAt?->format('Y-m-d H:i')]);
     }
@@ -55,9 +55,9 @@ final class ScheduleTaskToolTest extends TestCase
 
     public function testATimeThatIsPastTooFarOrTooOftenIsRefused(): void
     {
-        self::assertStringStartsWith('Rien n\'a été posé : le 20/12/2026 à 08:00 est passé. Il est maintenant le 20/12/2026 à 09:00.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2026-12-20T08:00']));
-        self::assertSame('Rien n\'a été posé : une tâche se pose au plus un an à l\'avance.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2028-12-20T08:00']));
-        self::assertSame('Rien n\'a été posé : une tâche ne se répète pas plus souvent que toutes les 60 minutes.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2026-12-21T08:00', 'every' => 'PT10M']));
+        self::assertStringStartsWith('Rien n\'a été programmé : le 20/12/2026 à 08:00 est passé. Il est maintenant le 20/12/2026 à 09:00.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2026-12-20T08:00']));
+        self::assertSame('Rien n\'a été programmé : c\'est au plus un an à l\'avance.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2028-12-20T08:00']));
+        self::assertSame('Rien n\'a été programmé : rien ne se répète plus souvent que toutes les 60 minutes.', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => '2026-12-21T08:00', 'every' => 'PT10M']));
         self::assertStringContainsString('n\'est pas une date et une heure', $this->post(['title' => 'a', 'instruction' => 'b', 'at' => 'demain']));
         self::assertSame([], $this->tasks->of('anne'));
     }
@@ -71,11 +71,11 @@ final class ScheduleTaskToolTest extends TestCase
             $said[] = $this->post(['title' => 'Tâche '.$i, 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool);
         }
 
-        self::assertStringStartsWith('Rien n\'a été posé : la personne a déjà 2 tâches en cours', $said[2]);
+        self::assertStringStartsWith('Rien n\'a été programmé : la personne a atteint sa limite, 2 en même temps', $said[2]);
         $this->tasks->stop($this->tasks->of('anne')[0]->id, 'anne', $this->clock->now(), 'anne');
-        self::assertStringStartsWith('C\'est posé', $this->post(['title' => 'x', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
+        self::assertStringStartsWith('C\'est programmé', $this->post(['title' => 'x', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
         $this->tasks->stop($this->tasks->of('anne')[0]->id, 'anne', $this->clock->now(), 'anne');
-        self::assertStringStartsWith('Rien n\'a été posé : 3 tâches ont déjà été posées ces dernières vingt-quatre heures', $this->post(['title' => 'y', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
+        self::assertStringStartsWith('Rien n\'a été programmé : la personne a atteint sa limite, 3 par vingt-quatre heures.', $this->post(['title' => 'y', 'instruction' => 'b', 'at' => '2026-12-21T08:00'], $tool));
     }
 
     public function testASecretInTheInstructionIsKeptHidden(): void

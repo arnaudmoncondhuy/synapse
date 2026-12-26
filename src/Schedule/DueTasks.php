@@ -162,7 +162,7 @@ final readonly class DueTasks
         $rule = $this->brief->own('Consigne d\'une tâche à heure dite', self::RULE);
         $instructions = '' === trim($this->instructions) ? $rule : $this->brief->own('Consigne de l\'application pour ses tâches', $this->instructions)."\n\n".$rule;
         $brief = $this->brief->own('La tâche à faire', \sprintf(
-            "La tâche, posée %s : « %s ».\nCe qu'il faut faire : %s\nNous sommes %s.",
+            "La tâche, programmée %s : « %s ».\nCe qu'il faut faire : %s\nNous sommes %s.",
             $this->timing->moment($task->createdAt, $now),
             $task->title,
             $task->instruction,
