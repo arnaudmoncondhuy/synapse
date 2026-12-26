@@ -2,6 +2,12 @@
 {% import '@Synapse/admin/_purpose.html.twig' as usage %}
 
 {#
+    Ce que donne une liste laissée sur son premier choix (« comme son type », « comme prévu »), d'après
+    les réglages enregistrés ; la feuille de style le cache dès qu'un autre choix est pris.
+#}
+{% macro given(id, value) %}{% if value %}<span class="app-field-hint synapse-given" id="{{ id }}" data-slot="given"><span class="app-sr-only">Le premier choix </span>donne : {{ value }}</span>{% endif %}{% endmacro %}
+
+{#
     Les modèles qu'un choix propose, rangés par fournisseur. Pour une tâche qui a des besoins, un
     modèle qui ne sait pas les remplir est marqué et ne se choisit pas ; déjà choisi, il le reste,
     marqué, pour que l'enregistrement ne change rien en silence.
@@ -174,7 +180,7 @@
             <div>
                 <p class="app-card-meta">Une tâche prend le modèle de son préréglage ou de son type, sauf si on lui en nomme un autre ici. Une tâche à plusieurs étages en a une ligne par étage : chacun suit ce que l'application a prévu pour lui, sauf si on lui donne ici un autre préréglage, un autre modèle ou une autre réflexion. Une tâche qui a des besoins n'est servie que par un modèle qui sait les remplir : sinon, le premier modèle de secours qui sait, ou un autre modèle des réglages qui sait, répond à sa place.</p>
             </div>
-            <div class="app-table-wrap">
+            <div class="app-table-wrap synapse-fit">
                 <table class="app-table synapse-compact synapse-choices synapse-purposes" data-stack="labels">
                     <thead><tr><th scope="col">Tâche</th><th scope="col">Type</th><th scope="col">Modèle</th><th scope="col">Modèle de secours</th><th scope="col">Effort de réflexion</th><th scope="col">Autres réglages</th></tr></thead>
                     <tbody>
@@ -193,32 +199,32 @@
                                     </select></div>
                                 {% else %}{{ purpose.declared_preset ?? purpose.role }}{% endif %}</td>
                                 <td data-label="Modèle">
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de la tâche {{ purpose.value|synapse_purpose }}">
+                                    <div class="app-field" data-size="sm"><select aria-describedby="{{ 'synapse-given-' ~ purpose.value ~ '-model' }}" name="purposes[{{ purpose.value }}][model]" aria-label="Modèle de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {{ _self.models(model_groups[purpose.kind], chosen, purpose.needs, ability_labels) }}
-                                    </select></div>
+                                    </select>{{ _self.given('synapse-given-' ~ purpose.value ~ '-model', purpose.given.model) }}</div>
                                 </td>
                                 <td data-label="Modèle de secours">
                                     {% set backup = posted ? (posted.purposes[purpose.value].fallback ?? '') : purpose.fallback %}
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de la tâche {{ purpose.value|synapse_purpose }}">
+                                    <div class="app-field" data-size="sm"><select aria-describedby="{{ 'synapse-given-' ~ purpose.value ~ '-fallback' }}" name="purposes[{{ purpose.value }}][fallback]" aria-label="Modèle de secours de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {{ _self.models(model_groups[purpose.kind], backup, purpose.needs, ability_labels) }}
-                                    </select></div>
+                                    </select>{{ _self.given('synapse-given-' ~ purpose.value ~ '-fallback', purpose.given.fallback) }}</div>
                                 </td>
                                 <td data-label="Effort de réflexion">
                                     {% if purpose.kind == 'embedding' %}<span class="app-muted">—</span>{% else %}
-                                    <div class="app-field" data-size="sm"><select name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de la tâche {{ purpose.value|synapse_purpose }}">
+                                    <div class="app-field" data-size="sm"><select aria-describedby="{{ 'synapse-given-' ~ purpose.value ~ '-thinking' }}" name="purposes[{{ purpose.value }}][thinking]" aria-label="Effort de réflexion de la tâche {{ purpose.value|synapse_purpose }}">
                                         <option value="">comme son type</option>
                                         {% for value, label in thinking %}<option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                                    </select></div>
+                                    </select>{{ _self.given('synapse-given-' ~ purpose.value ~ '-thinking', purpose.given.thinking) }}</div>
                                     {% endif %}
                                 </td>
                                 <td data-label="Autres réglages" class="app-muted">
                                     {%- set extras = [] -%}
                                     {%- if purpose.fallbacks is not empty %}{% set extras = extras|merge(['modèles de secours : ' ~ purpose.fallbacks|join(', ')]) %}{% endif -%}
                                     {%- if purpose.rounds %}{% set extras = extras|merge([purpose.rounds ~ ' allers-retours']) %}{% endif -%}
-                                    {%- if purpose.answer is not null %}{% set extras = extras|merge(['limite par réponse : ' ~ purpose.answer ~ ' ' ~ currency]) %}{% endif -%}
-                                    {%- if purpose.ceiling is not null %}{% set extras = extras|merge(['limite par jour : ' ~ purpose.ceiling ~ ' ' ~ currency]) %}{% endif -%}
+                                    {%- if purpose.answer is not null %}{% set extras = extras|merge(['limite par réponse : ' ~ purpose.answer]) %}{% endif -%}
+                                    {%- if purpose.ceiling is not null %}{% set extras = extras|merge(['limite par jour : ' ~ purpose.ceiling]) %}{% endif -%}
                                     {{- extras is empty ? '—' : extras|join(' · ') -}}
                                 </td>
                             </tr>
@@ -237,17 +243,17 @@
                                         </select></div>
                                     </td>
                                     <td data-label="Modèle">
-                                        <div class="app-field" data-size="sm"><select name="{{ field }}[model]" aria-label="Modèle de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
+                                        <div class="app-field" data-size="sm"><select aria-describedby="{{ 'synapse-given-' ~ purpose.value ~ '-' ~ stage.name ~ '-model' }}" name="{{ field }}[model]" aria-label="Modèle de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
                                             <option value="">selon son préréglage</option>
                                             {{ _self.models(model_groups[purpose.kind], stage_model, purpose.needs, ability_labels) }}
-                                        </select></div>
+                                        </select>{{ _self.given('synapse-given-' ~ purpose.value ~ '-' ~ stage.name ~ '-model', stage.given.model) }}</div>
                                     </td>
                                     <td data-label="Modèle de secours" class="app-muted">{{ stage.fallbacks is empty ? '—' : stage.fallbacks|join(', ') }}</td>
                                     <td data-label="Effort de réflexion">
-                                        <div class="app-field" data-size="sm"><select name="{{ field }}[thinking]" aria-label="Effort de réflexion de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
+                                        <div class="app-field" data-size="sm"><select aria-describedby="{{ 'synapse-given-' ~ purpose.value ~ '-' ~ stage.name ~ '-thinking' }}" name="{{ field }}[thinking]" aria-label="Effort de réflexion de l'étage {{ stage.title }} de la tâche {{ purpose.value|synapse_purpose }}">
                                             <option value="">comme prévu</option>
                                             {% for value, label in thinking %}<option value="{{ value }}"{% if value == stage_thinking %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                                        </select></div>
+                                        </select>{{ _self.given('synapse-given-' ~ purpose.value ~ '-' ~ stage.name ~ '-thinking', stage.given.thinking) }}</div>
                                     </td>
                                     <td data-label="Autres réglages" class="app-muted">—</td>
                                 </tr>

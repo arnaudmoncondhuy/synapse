@@ -208,8 +208,8 @@ final class AdminPagesTest extends TestCase
         $row = $crawler->filter('table tbody tr')->reduce(static fn ($tr): bool => str_contains($tr->text(), 'ceilings › daily'));
 
         self::assertCount(1, $row, 'la limite du jour fait partie de ce qui changerait');
-        self::assertStringContainsString('9.0', $row->text(), 'la valeur en vigueur');
-        self::assertStringContainsString('1.5', $row->text(), 'la valeur de cette version');
+        self::assertStringContainsString('9,0', $row->text(), 'la valeur en vigueur');
+        self::assertStringContainsString('1,5', $row->text(), 'la valeur de cette version');
         self::assertSame('confirm', $crawler->filter('form[action$="'.$first->id.'"]')->attr('data-controller'), 'le retour demande confirmation');
     }
 
@@ -866,7 +866,7 @@ final class AdminPagesTest extends TestCase
         $row = $this->browser->getCrawler()->filter('tbody tr:contains("GPT-OSS 120B")');
 
         self::assertSame('0,08 EUR', trim($row->filter('td[data-label="Envoi"]')->text()));
-        self::assertSame('0,4 EUR', trim($row->filter('td[data-label="Réponse"]')->text()));
+        self::assertSame('0,40 EUR', trim($row->filter('td[data-label="Réponse"]')->text()));
         self::assertSame('via OVHcloud · eu', $row->filter('td[data-label="Fournisseur"] [data-tooltip]')->attr('data-tooltip'));
 
         foreach (['gpt-oss-120b', 'bge-m3'] as $id) {
@@ -929,7 +929,7 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/reglages/catalogue');
         $row = $this->browser->getCrawler()->filter('tbody tr:contains("claude-haiku-4-5")');
 
-        self::assertSame('claude-haiku-4-5', $row->filter('td[data-label="Modèle"] [data-tooltip]')->attr('data-tooltip'), 'le nom technique passe dans la bulle');
+        self::assertStringStartsWith('claude-haiku-4-5 · ', (string) $row->filter('td[data-label="Modèle"] [data-tooltip]')->attr('data-tooltip'), 'le nom technique passe dans la bulle');
         self::assertStringStartsWith('via ', (string) $row->filter('td[data-label="Fournisseur"] [data-tooltip]')->attr('data-tooltip'), 'la plateforme passe dans la bulle');
         self::assertCount(0, $row->filter('td[data-label="Modèle"] br, td[data-label="Fournisseur"] br'), 'une seule ligne visible');
     }
@@ -2113,6 +2113,198 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/reglages/versions?depuis=ailleurs');
         self::assertSame('Modèles', trim($this->browser->getCrawler()->filter('.synapse-tabs [aria-current="page"]')->text()));
+    }
+
+    public function testAWideTableFollowsTheRoomItsFrameLeavesInsteadOfScrollingSideways(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-1');
+
+        foreach (['/ia/reglages/catalogue' => '.synapse-catalog', '/ia/reglages' => '.synapse-purposes', '/ia/appels' => '.synapse-calls', '/ia/appels?vue=reponses' => '.synapse-calls'] as $address => $table) {
+            $this->browser->request('GET', $address);
+            self::assertCount(1, $this->browser->getCrawler()->filter('.synapse-fit > '.$table), $address);
+        }
+
+        $styles = (string) file_get_contents(\dirname(__DIR__, 2).'/public/admin.css');
+        self::assertMatchesRegularExpression('/\.synapse-fit \{\s*container-type: inline-size;/', $styles, 'le tableau se mesure à son cadre, pas à l\'écran');
+    }
+
+    public function testAChoiceLeftToTheTypeOfItsTaskSaysWhichModelAndWhichEffortItGives(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['purposes']['chat'] = ['model' => 'scripted-strong'];
+        $this->boot(settings: $settings);
+
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        $given = static function (string $task, string $choice) use ($crawler): string {
+            $select = $crawler->filter('select[name="purposes['.$task.']['.$choice.']"]');
+            $hint = $crawler->filter('[id="'.$select->attr('aria-describedby').'"]');
+
+            return trim($hint->text());
+        };
+
+        self::assertStringContainsString('donne : scripted-light', $given('sorting', 'model'));
+        self::assertStringContainsString($settings['roles']['standard']['model'], $given('chat', 'model'), 'un autre choix n\'y change rien : la phrase dit ce que donne le premier');
+        self::assertStringNotContainsString('scripted-strong', $given('chat', 'model'));
+        self::assertStringStartsWith('Le premier choix donne : ', $given('sorting', 'thinking'));
+        self::assertStringStartsWith('Le premier choix donne : ', $given('sorting', 'fallback'));
+    }
+
+    public function testAStageLeftAsPlannedSaysWhichModelAndWhichEffortItGives(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+
+        $this->browser->request('GET', '/ia/reglages');
+        $given = $this->browser->getCrawler()->filter('tr[data-stage="note_care/effort-3"] [data-slot="given"]')->each(static fn (Crawler $hint): string => trim($hint->text()));
+
+        self::assertCount(2, $given, 'son modèle et son effort');
+        self::assertStringContainsString('scripted-strong', $given[0], 'le modèle du préréglage que l\'application prévoit pour cet étage');
+    }
+
+    public function testWhatAModelCanDoReadsAtTheKeyboardWithoutAnyMoreStopThanItsName(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/catalogue');
+        $row = $this->browser->getCrawler()->filter('tbody tr:contains("claude-haiku-4-5")');
+
+        self::assertStringContainsString('Sait faire : lit les images, ', (string) $row->filter('td[data-label="Modèle"] [tabindex="0"]')->attr('data-tooltip'));
+        self::assertCount(0, $row->filter('td[data-label="Sait faire"] [tabindex]'), 'une icône n\'arrête pas la touche de tabulation');
+        self::assertNotSame('', (string) $row->filter('td[data-label="Sait faire"] [role="img"]')->first()->attr('aria-label'));
+    }
+
+    public function testTheSpendingChartHasARoundScaleAndItsFiguresReadWithoutHovering(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Answered, 730_000);
+        $this->record('chat', 'scripted-light', Outcome::Answered, 200_000, at: '-1 day');
+
+        $this->browser->request('GET', '/ia/depenses', ['periode' => '7']);
+        $crawler = $this->browser->getCrawler();
+        $marks = $crawler->filter('.synapse-scale-mark > span')->each(static fn (Crawler $mark): string => trim($mark->text()));
+
+        self::assertSame(['0,50 USD', '1,00 USD', '1,50 USD'], $marks, 'la limite du jour, 1,50 USD, est le haut du graphique');
+        self::assertSame(['0,20 USD', '0,73 USD'], $crawler->filter('details[data-slot="figures"] tbody td[data-numeric]')->each(static fn (Crawler $cell): string => trim($cell->text())), 'un jour sans dépense n\'y figure pas');
+        self::assertCount(0, $crawler->filter('.app-chart [tabindex]'), 'aucune barre n\'arrête la touche de tabulation');
+
+        $this->browser->request('GET', '/ia/depenses', ['periode' => '7', 'mesure' => 'appels']);
+        self::assertSame(['1'], $this->browser->getCrawler()->filter('.synapse-scale-mark > span')->each(static fn (Crawler $mark): string => trim($mark->text())), 'un compte n\'a pas de demi-repère');
+    }
+
+    public function testTheListOfCallsKeepsTheNameOfEachFigureForANarrowScreenAndTheReasonOfAFailureUnderItsTask(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Failed, 0, error: 'quota');
+
+        $this->browser->request('GET', '/ia/appels');
+        $cells = $this->browser->getCrawler()->filter('.synapse-calls tbody td');
+
+        self::assertSame(['durée', 'texte envoyé → reçu'], array_values(array_filter($cells->each(static fn (Crawler $cell): ?string => $cell->attr('data-label')))));
+        self::assertStringContainsString('échoué', $cells->filter('[data-slot="detail"] [data-slot="outcome"]')->text());
+        self::assertSame('—', trim($cells->filter('[data-slot="aside"]')->text()), 'un appel qui n\'a pas abouti et ne se paie pas n\'a pas de montant');
+    }
+
+    public function testErasingTheContentOfTheExchangesIsOfferedUnderTheListNotAboveIt(): void
+    {
+        $this->boot();
+        $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+
+        $this->browser->request('GET', '/ia/appels');
+        $content = $this->content();
+
+        self::assertGreaterThan(strpos($content, '</table>'), strpos($content, 'Effacer le contenu des échanges'));
+    }
+
+    public function testThePagesOfTheListOfCallsLeadToTheFirstAndToTheLastOne(): void
+    {
+        $this->boot();
+
+        for ($call = 0; $call < 401; ++$call) {
+            $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+        }
+
+        $pages = function (int $page): array {
+            $this->browser->request('GET', '/ia/appels', ['page' => $page]);
+
+            return $this->browser->getCrawler()->filter('.app-pagination li')->each(static fn (Crawler $item): string => trim($item->text()));
+        };
+
+        self::assertSame(['Précédente', '1', '2', '3', '…', '9', 'Suivante'], $pages(1));
+        self::assertSame(['Précédente', '1', '2', '3', '4', '5', '6', '…', '9', 'Suivante'], $pages(4), 'des pages voisines se suivent sans points');
+        self::assertSame(['Précédente', '1', '…', '3', '4', '5', '6', '7', '…', '9', 'Suivante'], $pages(5));
+    }
+
+    public function testWhatWouldChangeNamesEachSettingInWordsAndLeavesOutWhatIsEmptyOnBothSides(): void
+    {
+        $this->boot();
+        $settings = SynapseTestKernel::settings();
+        $first = $this->store()->current();
+        self::assertNotNull($first);
+        $this->editor()->save(['features' => ['voice_conversation' => 'off'], 'purposes' => ['chat' => ['thinking' => 'high']]] + $settings, 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages/versions/'.$first->id);
+        $rows = $this->browser->getCrawler()->filter('table tbody tr')->each(static fn (Crawler $row): array => $row->filter('td')->each(static fn (Crawler $cell): string => trim($cell->text())));
+
+        self::assertSame([
+            ['Option « La conversation vocale »features › voice_conversation', 'désactivée', 'toujours activée'],
+            ['Tâche « chat » : effort de réflexionpurposes › chat › thinking', 'poussée', 'non réglé'],
+        ], $rows, 'ni le modèle nul ni la liste de secours vide que la version écrit pour cette tâche');
+    }
+
+    public function testAVersionSavedWithoutAnAccountSaysInWordsWhereItComesFrom(): void
+    {
+        $this->boot();
+        $this->editor()->save(SynapseTestKernel::settings(), 'écran');
+        $this->browser->request('GET', '/ia/reglages/versions');
+        self::assertStringContainsString('une personne non connectée', $this->content());
+
+        self::assertSame('la console (deploy)', AdminScreen::authorLabel('console:deploy'));
+        self::assertSame('la console', AdminScreen::authorLabel('console:'));
+        self::assertSame('compte-7', AdminScreen::authorLabel('compte-7'));
+    }
+
+    public function testAPriceAlwaysHasTwoDecimalsAndMoreOnlyWhenItIsWrittenSo(): void
+    {
+        $this->boot();
+
+        self::assertSame(['0,50 USD', '2,00 EUR', '0,075 USD', '1 200,00 USD'], [AdminScreen::price(0.5, 'USD'), AdminScreen::price(2, 'EUR'), AdminScreen::price(0.075, 'USD'), AdminScreen::price(1200, 'USD')]);
+    }
+
+    public function testACallSaysInWordsWhereItWasServedAndDoesNotRepeatItsStage(): void
+    {
+        $this->boot();
+        $call = $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+
+        $this->browser->request('GET', '/ia/appels/'.$call->id);
+
+        self::assertStringContainsString('monde entier', $this->content());
+        self::assertStringNotContainsString('· global', $this->content());
+
+        $this->log()->record(new CallRecord(Uuid::v7()->toRfc4122(), 'assistant.voix', Role::Voice, 'scripted-voice', 'global', new \DateTimeImmutable(), 800, Outcome::Answered, 100, 0, 0, 20, 0, 0, 500, Currency::Usd, 500, Currency::Usd, null, 'anne', null, null, stage: 'voix'));
+        $this->browser->request('GET', '/ia/appels', ['usage' => 'assistant.voix']);
+        self::assertSame('assistant · voix · scripted-voice', trim($this->browser->getCrawler()->filter('.synapse-calls [data-slot="detail"]')->text()));
+    }
+
+    public function testACallOpensOnTheFirstSectionThatHasSomethingToReadAndItsProseIsNotInCode(): void
+    {
+        $this->boot();
+        $call = $this->record('chat', 'scripted-light', Outcome::Answered, 1000);
+        $this->service('test.call_traces', CallTraces::class)->record(new CallTrace($call->id, new \DateTimeImmutable(), null, [['role' => 'user', 'text' => 'Où est la fiche 12 ?', 'files' => 0, 'tool' => null]], [], null, [], null, null, null));
+
+        $this->browser->request('GET', '/ia/appels/'.$call->id);
+
+        self::assertStringContainsString('Où est la fiche 12 ?', $this->content(), 'sans instructions, la page s\'ouvre sur les messages');
+        self::assertSame('Où est la fiche 12 ?', trim($this->browser->getCrawler()->filter('pre[data-prose]')->first()->text()));
+    }
+
+    public function testAnEmptyLimitReadsNoLimitWithoutItsUnitBehind(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages/limites');
+        $field = $this->browser->getCrawler()->filter('.synapse-unit > input[value=""]')->first();
+
+        self::assertSame('pas de limite', $field->attr('placeholder'));
+        self::assertMatchesRegularExpression('/\.synapse-unit > input:placeholder-shown \+ \.synapse-unit-label \{\s*display: none;/', (string) file_get_contents(\dirname(__DIR__, 2).'/public/admin.css'));
     }
 
     /**

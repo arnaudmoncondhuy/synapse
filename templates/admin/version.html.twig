@@ -25,9 +25,9 @@
                         <tbody>
                             {% for change in changes %}
                                 <tr>
-                                    <td data-slot="title">{{ change.path }}</td>
-                                    <td data-label="En vigueur">{% if change.before is null %}<span class="app-muted">absent</span>{% else %}<code>{{ change.before }}</code>{% endif %}</td>
-                                    <td data-label="Avec cette version">{% if change.after is null %}<span class="app-muted">retiré</span>{% else %}<code>{{ change.after }}</code>{% endif %}</td>
+                                    <td data-slot="title"><div class="synapse-setting-name">{% if change.name %}{{ change.name }}<br>{% endif %}<code class="app-muted">{{ change.path }}</code></div></td>
+                                    <td data-label="En vigueur">{% if change.before is null %}<span class="app-muted">non réglé</span>{% else %}{{ change.before }}{% endif %}</td>
+                                    <td data-label="Avec cette version">{% if change.after is null %}<span class="app-muted">non réglé</span>{% else %}{{ change.after }}{% endif %}</td>
                                 </tr>
                             {% endfor %}
                         </tbody>

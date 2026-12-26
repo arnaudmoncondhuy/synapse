@@ -5,6 +5,9 @@
     {% for key in keys %}{% if filter[key] != '' %}<input type="hidden" name="{{ key }}" value="{{ filter[key] }}">{% endif %}{% endfor %}
 {% endmacro %}
 
+{# Ce que compte le graphique, après son nombre. #}
+{% macro unit(measure, value) %}{{ measure == 'appels' ? (value > 1 ? ' appels' : ' appel') : (measure == 'tokens' ? ' tokens' : '') }}{% endmacro %}
+
 {% block synapse_intro %}<p class="app-muted">Ce que l'IA a coûté sur la période choisie, son cours dans le temps, et où la dépense est partie.</p>{% endblock %}
 
 {% block synapse_admin %}
@@ -157,12 +160,15 @@
             </div>
         {% else %}
             <figure class="app-chart">
-                <div class="app-chart-plot">
+                <div class="app-chart-plot"{% if scale is not empty %} style="--synapse-scale-chars: {{ scale|map(mark => mark.label|length)|reduce((longest, length) => max(longest, length), 0) }}"{% endif %}>
+                    {% for mark in scale %}<div class="app-chart-line synapse-scale-mark" style="--app-chart-value: {{ mark.percent }}%" aria-hidden="true"><span>{{ mark.label }}</span></div>{% endfor %}
                     <ol class="app-chart-bars">
+                        {% set ticks = 0 %}
                         {% for step in steps %}
                             <li class="app-chart-bar" style="--app-chart-value: {{ step.percent }}%"{% if step.over %} data-tone="danger"{% endif %}>
-                                <span class="app-chart-label{{ step.tick ? '' : ' app-sr-only' }}">{{ step.label }}</span>
-                                <span class="app-chart-value">{{ step.shown }}{{ filter.mesure == 'appels' ? (step.value > 1 ? ' appels' : ' appel') : (filter.mesure == 'tokens' ? ' tokens' : '') }}</span>
+                                {% if step.tick %}{% set ticks = ticks + 1 %}{% endif %}
+                                <span class="app-chart-label{{ step.tick ? '' : ' app-sr-only' }}"{% if step.tick and ticks is even %} data-minor{% endif %}>{{ step.label }}</span>
+                                <span class="app-chart-value">{{ step.shown }}{{ _self.unit(filter.mesure, step.value) }}</span>
                             </li>
                         {% endfor %}
                     </ol>
@@ -170,6 +176,15 @@
                 </div>
                 <figcaption class="app-sr-only">{{ measures[filter.mesure]|capitalize }}, {{ hourly ? 'heure par heure' : 'jour par jour' }}, du {{ since }} au {{ until }}.</figcaption>
             </figure>
+            <details class="app-accordion" data-slot="figures">
+                <summary>Les chiffres du graphique</summary>
+                <div class="app-accordion-body">
+                    <table class="app-table synapse-compact">
+                        <thead><tr><th scope="col">{{ hourly ? 'Heure' : 'Jour' }}</th><th scope="col" data-numeric>{{ measures[filter.mesure]|capitalize }}</th></tr></thead>
+                        <tbody>{% for step in steps|filter(step => step.value > 0) %}<tr><td>{{ step.label }}</td><td data-numeric>{{ step.shown }}{{ _self.unit(filter.mesure, step.value) }}{% if step.over %} <span class="app-badge" data-tone="danger">limite atteinte</span>{% endif %}</td></tr>{% endfor %}</tbody>
+                    </table>
+                </div>
+            </details>
         {% endif %}
     </section>
 

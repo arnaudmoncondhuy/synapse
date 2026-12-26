@@ -104,7 +104,7 @@
 
     <section class="app-card">
         <p class="app-muted">{{ rows|length }} {{ rows|length > 1 ? 'modèles' : 'modèle' }}{% if rows|length != total %} sur {{ total }}{% endif %}. Prix par million de tokens (des morceaux de mots), dans la monnaie où le fournisseur facture (USD : dollars, EUR : euros) : « envoi » est ce que l'on envoie au modèle, « réponse » ce qu'il écrit.</p>
-        <div class="app-table-wrap">
+        <div class="app-table-wrap synapse-fit">
             <table class="app-table synapse-compact synapse-catalog" data-stack="labels">
                 <thead>
                     <tr>
@@ -122,14 +122,15 @@
                     {% for row in rows %}
                         <tr class="synapse-catalog-row"{% if row.retires %} data-retiring="{{ row.retired ? 'past' : 'soon' }}"{% endif %}{% if row.active %} data-active{% endif %}>
                             {% set model_tip = (row.retires ? (row.retired ? 'Retiré le ' : 'Retrait annoncé le ') ~ row.retires ~ '. ' : '') ~ row.id ~ (row.alias and row.alias != row.id ? ' · nommé « ' ~ row.alias ~ ' » dans les réglages' : '') ~ (row.note ? '. ' ~ row.note : '') %}
+                            {% set abilities_tip = row.abilities ? ' · Sait faire : ' ~ row.abilities|join(', ') : '' %}
                             {% set maker_tip = 'via ' ~ row.platform_label ~ (row.region and row.region != 'global' ? ' · ' ~ row.region : '') %}
-                            <td data-label="Modèle"><span class="synapse-catalog-hint" tabindex="0" data-tooltip="{{ model_tip }}">{{ row.label }}</span><span class="app-sr-only"> : {{ model_tip }}</span></td>
+                            <td data-label="Modèle"><span class="synapse-catalog-hint" tabindex="0" data-tooltip="{{ model_tip ~ abilities_tip }}">{{ row.label }}</span><span class="app-sr-only"> : {{ model_tip }}</span></td>
                             <td data-label="Fournisseur"><span class="synapse-catalog-hint" tabindex="0" data-tooltip="{{ maker_tip }}">{{ row.maker }}</span><span class="app-sr-only"> : {{ maker_tip }}</span></td>
                             <td data-label="Type">{{ row.kind ? kind_labels[row.kind] : '—' }}</td>
                             <td data-label="Sait faire">{% if row.abilities %}<span class="synapse-abilities">{% for ability, label in row.abilities %}<span role="img" aria-label="{{ label }}" data-tooltip="{{ label }}">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: ability_icons[ability]}, with_context = false) }}</span>{% endfor %}</span>{% else %}<span class="app-muted">non renseigné</span>{% endif %}</td>
                             <td data-label="Lit d'un coup" data-numeric>{{ row.context is null ? '—' : (row.context >= 1000000 ? ((row.context / 1000000)|round(1)|replace({'.': ','}) ~ ' M') : ((row.context / 1000)|round ~ ' k')) }}</td>
-                            <td data-label="Envoi" data-numeric>{{ row.input is null ? '—' : row.input|replace({'.': ','}) ~ ' ' ~ row.currency }}</td>
-                            <td data-label="Réponse" data-numeric>{{ row.output is null ? '—' : row.output|replace({'.': ','}) ~ ' ' ~ row.currency }}</td>
+                            <td data-label="Envoi" data-numeric>{{ row.input_shown }}</td>
+                            <td data-label="Réponse" data-numeric>{{ row.output_shown }}</td>
                             <td data-label="État">
                                 <form method="post" action="{{ path('synapse_admin_catalog_toggle') }}" data-controller="synapse-model-switch" data-synapse-model-switch-name-value="{{ row.label }}">
                                     <input type="hidden" name="_token" value="{{ synapse_token }}">

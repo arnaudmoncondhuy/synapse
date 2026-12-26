@@ -54,14 +54,6 @@
         {% endfor %}
         {% if narrowing|length > 1 %}<a href="{{ path('synapse_admin_calls', by_run ? {vue: 'reponses'} : {}) }}">Tout ôter</a>{% endif %}
         <span class="app-muted">{{ total }} {{ by_run ? 'réponse' : 'appel' }}{{ total > 1 ? 's' : '' }}{% if pages > 1 %} · page {{ page }} sur {{ pages }}{% endif %}</span>
-        {% if tracing %}
-            <form class="synapse-toolbar-end" method="post" action="{{ path('synapse_admin_erase_traces') }}"
-                  data-controller="confirm" data-action="submit->confirm#ask"
-                  data-confirm-question-value="Effacer le contenu de tous les échanges ? Le journal des appels reste, mais les instructions, les messages et les réponses de chaque appel ne se reliront plus.">
-                <input type="hidden" name="_token" value="{{ synapse_token }}">
-                <button class="app-btn" type="submit" data-variant="subtle" data-tone="danger" data-size="sm">Effacer le contenu des échanges</button>
-            </form>
-        {% endif %}
     </div>
 
     {% if erased is not null %}
@@ -78,8 +70,8 @@
             </div>
         {% else %}
             {% set today = 'now'|date('d/m') %}
-            <div class="app-table-wrap">
-                <table class="app-table" data-stack>
+            <div class="app-table-wrap synapse-fit">
+                <table class="app-table synapse-calls" data-stack>
                     <thead>
                         <tr>
                             <th scope="col">Quand</th>
@@ -96,7 +88,7 @@
                                 <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: run.first, liste: here}) }}" title="{{ run.at }}">{% if run.day != today %}<span class="app-muted">{{ run.day }}</span> {% endif %}{{ run.time }}</a></td>
                                 <td data-slot="detail"><span{% if run.purpose is synapse_labelled_purpose %} title="{{ run.purpose }}"{% endif %}>{{ run.purpose|synapse_purpose }}</span>{% if run.account %} <span class="app-muted synapse-nowrap">· {{ run.account }}</span>{% endif %}{% if run.subject %} <span class="app-muted synapse-nowrap">· {{ run.subject }}</span>{% endif %}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.calls }} appel{{ run.calls > 1 ? 's' : '' }}</td>
-                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ run.duration }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-label="durée" data-numeric>{{ run.duration }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ run.spent }}</td>
                                 <td>{% if run.failed %}<span class="app-badge" data-tone="{{ run.answered ? 'warning' : 'danger' }}">{{ run.answered ? run.failed ~ ' échec' ~ (run.failed > 1 ? 's' : '') ~ ' en route' : 'n\'a pas abouti' }}</span>{% endif %}</td>
                             </tr>
@@ -113,8 +105,8 @@
             </div>
         {% else %}
             {% set today = 'now'|date('d/m') %}
-            <div class="app-table-wrap">
-                <table class="app-table" data-stack>
+            <div class="app-table-wrap synapse-fit">
+                <table class="app-table synapse-calls" data-stack>
                     <thead>
                         <tr>
                             <th scope="col">Quand</th>
@@ -122,18 +114,16 @@
                             <th scope="col" data-numeric>Durée</th>
                             <th scope="col" class="synapse-nowrap" data-numeric>Texte <abbr title="envoyé au modèle, puis reçu de lui, en tokens (morceaux de mots)">envoyé → reçu</abbr></th>
                             <th scope="col" data-numeric>Coût</th>
-                            <th scope="col"><span class="app-sr-only">Résultat</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for call in calls %}
                             <tr>
                                 <td data-slot="title" class="synapse-nowrap"><a class="app-tabular-nums" href="{{ path('synapse_admin_call', {id: call.id, liste: here}) }}" title="{{ call.at }}">{% if call.day != today %}<span class="app-muted">{{ call.day }}</span> {% endif %}{{ call.time }}</a></td>
-                                <td data-slot="detail"><span{% if call.purpose is synapse_labelled_purpose %} title="{{ call.purpose }}"{% endif %}>{{ call.purpose|synapse_purpose }}</span>{% if call.stage %} <span class="app-muted synapse-nowrap">· {{ call.stage|synapse_stage(call.purpose) }}</span>{% endif %} <span class="app-muted synapse-nowrap">· {{ call.model }}</span></td>
-                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.duration }}</td>
-                                <td class="synapse-nowrap app-tabular-nums" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
+                                <td data-slot="detail"><span{% if call.purpose is synapse_labelled_purpose %} title="{{ call.purpose }}"{% endif %}>{{ call.purpose|synapse_purpose }}</span>{% set stage = call.stage ? call.stage|synapse_stage(call.purpose) : null %}{% if stage and stage != call.purpose|synapse_purpose|split(' · ')|last %} <span class="app-muted synapse-nowrap">· {{ stage }}</span>{% endif %} <span class="app-muted synapse-nowrap">· {{ call.model }}</span>{% if not call.answered %}<div data-slot="outcome">{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}</div>{% endif %}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-label="durée" data-numeric>{{ call.duration }}</td>
+                                <td class="synapse-nowrap app-tabular-nums" data-label="texte envoyé → reçu" data-numeric>{{ call.input|number_format(0, ',', ' ') }} → {{ call.output|number_format(0, ',', ' ') }}</td>
                                 <td class="synapse-nowrap app-tabular-nums" data-slot="aside" data-numeric>{{ call.spent }}</td>
-                                <td>{% if not call.answered %}{{ include('@Synapse/admin/_outcome.html.twig', {call: call}, with_context = false) }}{% endif %}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -145,12 +135,24 @@
     {% if pages > 1 %}
         <nav aria-label="Pages du journal">
             <ol class="app-pagination">
+                {% set shown = max(1, page - 2)..min(pages, page + 2) %}
                 <li>{% if page > 1 %}<a class="app-pagination-item" href="{{ path('synapse_admin_calls', here|merge({page: page - 1})) }}">Précédente</a>{% else %}<a class="app-pagination-item" aria-disabled="true">Précédente</a>{% endif %}</li>
-                {% for number in max(1, page - 2)..min(pages, page + 2) %}
+                {% if shown|first > 1 %}<li><a class="app-pagination-item" href="{{ path('synapse_admin_calls', here|merge({page: 1})) }}">1</a></li>{% if shown|first > 2 %}<li class="app-pagination-gap" aria-hidden="true">…</li>{% endif %}{% endif %}
+                {% for number in shown %}
                     <li><a class="app-pagination-item" href="{{ path('synapse_admin_calls', here|merge({page: number})) }}"{% if number == page %} aria-current="page"{% endif %}>{{ number }}</a></li>
                 {% endfor %}
+                {% if shown|last < pages %}{% if shown|last < pages - 1 %}<li class="app-pagination-gap" aria-hidden="true">…</li>{% endif %}<li><a class="app-pagination-item" href="{{ path('synapse_admin_calls', here|merge({page: pages})) }}">{{ pages }}</a></li>{% endif %}
                 <li>{% if page < pages %}<a class="app-pagination-item" href="{{ path('synapse_admin_calls', here|merge({page: page + 1})) }}">Suivante</a>{% else %}<a class="app-pagination-item" aria-disabled="true">Suivante</a>{% endif %}</li>
             </ol>
         </nav>
+    {% endif %}
+
+    {% if tracing %}
+        <form class="synapse-toolbar" method="post" action="{{ path('synapse_admin_erase_traces') }}"
+              data-controller="confirm" data-action="submit->confirm#ask"
+              data-confirm-question-value="Effacer le contenu de tous les échanges ? Le journal des appels reste, mais les instructions, les messages et les réponses de chaque appel ne se reliront plus.">
+            <input type="hidden" name="_token" value="{{ synapse_token }}">
+            <button class="app-btn" type="submit" data-variant="subtle" data-tone="danger" data-size="sm">Effacer le contenu des échanges</button>
+        </form>
     {% endif %}
 {% endblock %}

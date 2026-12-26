@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\CallQuery;
+use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
@@ -176,12 +177,28 @@ final readonly class AdminController
     {
         $this->guard();
         $view = $request->query->getString('vue');
+        $call = $this->screen->call($id) ?? throw new NotFoundHttpException();
 
-        return $this->render('call', 'calls', ($this->screen->call($id) ?? throw new NotFoundHttpException()) + [
-            'view' => \array_key_exists($view, self::TRACE_VIEWS) ? $view : array_key_first(self::TRACE_VIEWS),
+        return $this->render('call', 'calls', $call + [
+            'view' => \array_key_exists($view, self::TRACE_VIEWS) ? $view : self::firstTraceView($call['trace'] ?? null),
             'views' => self::TRACE_VIEWS,
             'list' => self::listFilters($request->query->all()['liste'] ?? null),
         ]);
+    }
+
+    /**
+     * La rubrique d'une trace qui s'ouvre d'abord : la première qui a quelque chose à lire.
+     */
+    private static function firstTraceView(mixed $trace): string
+    {
+        return !$trace instanceof CallTrace ? 'consigne' : match (true) {
+            '' !== ($trace->system ?? '') => 'consigne',
+            [] !== $trace->messages => 'messages',
+            '' !== ($trace->answer ?? '') => 'reponse',
+            [] !== $trace->toolCalls => 'outils',
+            null !== $trace->request || null !== $trace->response => 'brut',
+            default => 'consigne',
+        };
     }
 
     public function spending(Request $request): Response
@@ -446,13 +463,13 @@ final readonly class AdminController
                 'from' => $from,
                 'version' => AdminScreen::versionRow($version, $this->screen->isCurrent($version) ? $version : null),
                 'json' => AdminScreen::json($version->document),
-                'changes' => AdminScreen::changes($this->screen->currentDocument() ?? [], $version->document),
+                'changes' => $this->screen->changesTo($version->document),
             ]);
         }
 
         $this->checkToken($request);
         $note = \sprintf('Retour aux réglages du %s.', $version->savedAt->format('d/m/Y à H:i'));
-        $changes = AdminScreen::changes($this->screen->currentDocument() ?? [], $version->document);
+        $changes = $this->screen->changesTo($version->document);
 
         return $this->save($version->document, $note, 'version', static fn (array $faults): array => [
             'from' => $from,

@@ -23,6 +23,12 @@ pre.synapse-code {
     background: var(--app-surface);
 }
 
+/* Une phrase de la trace se lit comme du texte ; ses retours à la ligne restent. */
+pre.synapse-code[data-prose] {
+    font-family: inherit;
+    font-size: var(--app-text);
+}
+
 /* Une date, un nom de modèle ou un montant se lit d'un bloc. */
 .synapse-nowrap {
     white-space: nowrap;
@@ -78,6 +84,40 @@ pre.synapse-code {
 .synapse-share {
     width: 25%;
     min-width: 4rem;
+}
+
+/* L'échelle du graphique : ses repères, à gauche du tracé, dans la place que leur nombre de
+   caractères (--synapse-scale-chars) réserve. */
+.app-chart-plot:has(> .synapse-scale-mark) {
+    margin-inline-start: calc(var(--synapse-scale-chars, 6) * 0.6 * var(--app-text-xs) + var(--app-space-xs));
+}
+
+.synapse-scale-mark {
+    border-top: var(--app-line-width) solid var(--app-line);
+}
+
+.synapse-scale-mark > span {
+    right: 100%;
+    bottom: 0;
+    padding-inline: 0 var(--app-space-xs);
+    translate: 0 50%;
+    background: none;
+    white-space: nowrap;
+}
+
+/* Sur un écran étroit, une date sur deux se tait à l'œil, pour que les autres ne se chevauchent pas. */
+@media (max-width: 39.99em) {
+    .app-chart-label[data-minor] {
+        clip-path: inset(50%);
+    }
+}
+
+/* Rangée en lignes, une valeur qui ne se comprend pas seule reprend le nom de sa colonne. */
+@media (max-width: 39.99em) {
+    .app-table[data-stack=""] tbody td[data-label]::before {
+        content: attr(data-label) " ";
+        color: var(--app-ink-muted);
+    }
 }
 
 /* Les onglets, en groupes côte à côte : ce qui se lit, ce qui se règle, puis les pages de
@@ -173,6 +213,11 @@ pre.synapse-code {
     align-items: center;
     color: var(--app-ink-muted);
     pointer-events: none;
+}
+
+/* Un champ vide dit déjà « pas de limite » : son unité n'arrive qu'avec un chiffre. */
+.synapse-unit > input:placeholder-shown + .synapse-unit-label {
+    display: none;
 }
 
 /* Ce qu'un modèle sait faire : une rangée d'icônes, chacune avec son nom au survol. */
@@ -440,7 +485,18 @@ pre.synapse-code {
 
 /* Dans le tableau des tâches, chaque liste garde assez de place pour lire son premier choix. */
 .synapse-purposes select {
-    min-width: 9.5rem;
+    min-width: 11rem;
+}
+
+/* Le nom d'un réglage, puis son chemin dessous, se lisent de gauche à droite même en fiche. */
+.synapse-setting-name {
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+/* Ce que donne une liste laissée sur son premier choix ; un autre choix le rend sans objet. */
+.app-field select:not(:has(option[value=""]:checked)) ~ .synapse-given {
+    display: none;
 }
 
 /* Un tableau à plusieurs colonnes dans une carte étroite serre ses cellules pour tenir en largeur. */
@@ -451,6 +507,111 @@ pre.synapse-code {
 /* Six colonnes, dont quatre de listes : des marges plus fines laissent la dernière se lire. */
 .synapse-purposes :is(th, td) {
     padding-inline: var(--app-space-sm);
+}
+
+/* Un tableau large se règle sur la place que lui laisse la page, et non sur la largeur de
+   l'écran : la même fenêtre en laisse plus ou moins selon le menu de l'application. */
+.synapse-fit {
+    container-type: inline-size;
+}
+
+/* La liste des appels garde ses montants et ses dates d'un bloc, et serre le reste. */
+@container (max-width: 50rem) {
+    .synapse-calls {
+        font-size: var(--app-text-sm);
+    }
+
+    .synapse-calls :is(th, td) {
+        padding-inline: var(--app-space-xs);
+    }
+
+    .synapse-calls th {
+        white-space: normal;
+    }
+}
+
+/* Le catalogue laisse d'abord un nom passer à la ligne, puis serre ses colonnes, puis coupe un
+   montant de sa monnaie. */
+@container (max-width: 75rem) {
+    .synapse-catalog-hint {
+        white-space: normal;
+    }
+}
+
+@container (max-width: 67rem) {
+    .synapse-catalog {
+        font-size: var(--app-text-sm);
+    }
+
+    .synapse-catalog :is(th, td) {
+        padding-inline: var(--app-space-xs);
+    }
+
+    .synapse-catalog .synapse-abilities {
+        flex-wrap: wrap;
+        gap: var(--app-space-2xs) var(--app-space-xs);
+        min-width: 4.5rem;
+    }
+}
+
+@container (max-width: 36rem) {
+    .synapse-catalog td[data-numeric] {
+        white-space: normal;
+    }
+}
+
+/* Les réglages d'une tâche deviennent une fiche : son nom, puis ses listes côte à côte, chacune
+   sous son étiquette. */
+@container (max-width: 66rem) {
+    .synapse-purposes thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .synapse-purposes,
+    .synapse-purposes tbody {
+        display: block;
+    }
+
+    .synapse-purposes[data-stack="labels"] tbody tr {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+        gap: var(--app-space-sm) var(--app-space-lg);
+        padding: var(--app-space-md) var(--app-space-lg);
+        border-bottom: var(--app-line-width) solid var(--app-line);
+    }
+
+    .synapse-purposes[data-stack="labels"] tbody tr:last-child {
+        border-bottom: 0;
+    }
+
+    .synapse-purposes[data-stack="labels"] tbody td {
+        display: flex;
+        flex-direction: column;
+        gap: var(--app-space-2xs);
+        padding: 0;
+        border-bottom: 0;
+    }
+
+    .synapse-purposes[data-stack="labels"] tbody td:first-child {
+        display: block;
+        grid-column: 1 / -1;
+    }
+
+    .synapse-purposes[data-stack="labels"] tbody td:not(:first-child)::before {
+        content: attr(data-label);
+        font-size: var(--app-text-xs);
+        font-weight: var(--app-weight-bold);
+        color: var(--app-ink-soft);
+    }
+
+    .synapse-purposes[data-stack="labels"] tbody td:first-child::before {
+        content: none;
+    }
 }
 
 /* Un tableau de listes à choisir : sur un écran étroit, chaque liste passe sous son étiquette et

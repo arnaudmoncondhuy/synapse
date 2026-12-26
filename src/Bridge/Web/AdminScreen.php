@@ -20,6 +20,7 @@ use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Editing\FallbackGaps;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
+use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
@@ -140,6 +141,56 @@ final readonly class AdminScreen
         private ?int $traceDays = null,
         private array $platforms = [],
     ) {
+    }
+
+    /**
+     * L'auteur d'une version tel qu'il se lit après « par » : le compte, ou d'où elle vient quand
+     * aucun compte ne l'a enregistrée.
+     */
+    public static function authorLabel(string $author): string
+    {
+        if (AdminController::ANONYMOUS === $author) {
+            return 'une personne non connectée';
+        }
+
+        if (!str_starts_with($author, MissingSettings::IMPORT_AUTHOR)) {
+            return $author;
+        }
+
+        $who = trim(substr($author, \strlen(MissingSettings::IMPORT_AUTHOR)));
+
+        return '' === $who ? 'la console' : \sprintf('la console (%s)', $who);
+    }
+
+    /**
+     * Où un modèle est servi, en mots ; une région précise garde le nom que lui donne le fournisseur.
+     */
+    public static function regionLabel(?string $region): ?string
+    {
+        return match ($region) {
+            'global' => 'monde entier',
+            'eu' => 'Europe',
+            default => $region,
+        };
+    }
+
+    /**
+     * Un prix ou une limite tel qu'il est écrit dans les réglages : deux décimales, et davantage
+     * seulement quand il en a.
+     */
+    public static function price(float $amount, string $currency): string
+    {
+        [$units, $decimals] = explode(',', number_format($amount, 6, ',', ' '));
+
+        return $units.','.str_pad(rtrim($decimals, '0'), 2, '0').' '.$currency;
+    }
+
+    /**
+     * Ce qu'un appel a coûté ; un tiret quand il n'a pas abouti et ne se paie pas.
+     */
+    private static function costOf(CallRecord $record, Money $cost, ?int $decimals = null): string
+    {
+        return 0 === $cost->micros && Outcome::Answered !== $record->outcome ? '—' : DailyReport::money([$cost], $decimals);
     }
 
     /**
@@ -358,7 +409,7 @@ final readonly class AdminScreen
                     'failed' => \count($failed),
                     'answered' => Outcome::Answered === $last->outcome,
                     'duration' => DailyReport::seconds(array_sum(array_map(static fn (CallRecord $call): int => $call->durationMs, $calls))),
-                    'spent' => DailyReport::money(DailyReport::total(array_map(static fn (CallRecord $call): Money => $call->referenceCost(), $calls))),
+                    'spent' => 1 === \count($calls) ? self::costOf($first, $first->referenceCost()) : DailyReport::money(DailyReport::total(array_map(static fn (CallRecord $call): Money => $call->referenceCost(), $calls))),
                 ];
             }, $shown)),
             'total' => $total,
@@ -390,7 +441,7 @@ final readonly class AdminScreen
                 'cache_write' => $record->cacheWriteTokens,
                 'thinking_tokens' => $record->thinkingTokens,
                 'searches' => $record->searches,
-                'invoice' => DailyReport::money([$record->cost()], 6),
+                'invoice' => self::costOf($record, $record->cost(), 6),
                 'reference' => DailyReport::money([$record->referenceCost()], 6),
                 'converted' => $record->cost()->currency !== $record->referenceCost()->currency,
                 'account' => $record->account,
@@ -494,6 +545,7 @@ final readonly class AdminScreen
             'line' => null === $lineValue ? null : round($lineValue * 100 / $highest, 1),
             'hourly' => $hourly,
             'steps' => $steps,
+            'scale' => \count($total) > 1 ? [] : self::scale($highest, $measure, ($single->currency ?? Currency::Usd)->value),
             'quiet' => [] === array_filter($steps, static fn (array $step): bool => $step['value'] > 0),
             'breakdowns' => [
                 ['title' => 'Par modèle', 'alone' => 'Un seul modèle', 'narrows' => 'modele', 'rows' => $this->groups($query, CallGrouping::Model, 20)],
@@ -510,6 +562,38 @@ final readonly class AdminScreen
             'until' => $until->modify('-1 second')->format($hourly ? 'd/m/Y H:i' : 'd/m/Y'),
             'months' => array_map(fn (int $back): array => ['value' => $this->today()->modify('first day of this month')->modify(\sprintf('-%d months', $back))->format('Y-m'), 'label' => self::monthName($this->today()->modify('first day of this month')->modify(\sprintf('-%d months', $back)))], range(0, 11)),
         ];
+    }
+
+    /**
+     * L'échelle du graphique des dépenses : trois repères au plus, à des valeurs rondes, sous la
+     * plus haute.
+     *
+     * @return list<array{percent: float, label: string}>
+     */
+    private static function scale(int $highest, string $measure, string $currency): array
+    {
+        $magnitude = 10 ** (int) floor(log10($highest / 3));
+        $step = 10 * $magnitude;
+
+        foreach ([1, 2, 5] as $factor) {
+            if ($factor * $magnitude >= $highest / 3) {
+                $step = $factor * $magnitude;
+
+                break;
+            }
+        }
+
+        $step = max(1, (int) round($step));
+        $marks = [];
+
+        for ($value = $step; $value <= $highest; $value += $step) {
+            $marks[] = [
+                'percent' => round($value * 100 / $highest, 1),
+                'label' => 'cout' === $measure ? self::price($value / 1_000_000, $currency) : number_format($value, 0, ',', ' '),
+            ];
+        }
+
+        return $marks;
     }
 
     /**
@@ -848,7 +932,7 @@ final readonly class AdminScreen
                 'value' => (string) $purpose->value,
                 'role' => self::ROLES[$purpose->role()->value],
                 'kind' => self::kindOfPurpose($purpose, $own, $models),
-                'stages' => self::stageRows($purpose, $own, $presets),
+                'stages' => self::stageRows($purpose, $own, $presets, $document),
                 'preset' => \is_string($own[(string) $purpose->value]['preset'] ?? null) ? $own[(string) $purpose->value]['preset'] : null,
                 'declared_preset' => $purpose instanceof PresetPurpose && null !== $purpose->preset() && isset($presets[$purpose->preset()]) ? (string) ($presets[$purpose->preset()]['label'] ?? $purpose->preset()) : null,
                 'model' => $own[(string) $purpose->value]['model'] ?? null,
@@ -856,8 +940,9 @@ final readonly class AdminScreen
                 'fallback' => $own[(string) $purpose->value]['fallbacks'][0] ?? null,
                 'thinking' => $own[(string) $purpose->value]['thinking'] ?? null,
                 'rounds' => $own[(string) $purpose->value]['rounds'] ?? null,
-                'answer' => $own[(string) $purpose->value]['answer'] ?? null,
-                'ceiling' => $ceilings['purposes'][(string) $purpose->value] ?? null,
+                'answer' => null === ($answer = $own[(string) $purpose->value]['answer'] ?? null) ? null : self::price($answer, $currency),
+                'ceiling' => null === ($ceiling = $ceilings['purposes'][(string) $purpose->value] ?? null) ? null : self::price($ceiling, $currency),
+                'given' => self::given($document, $purpose),
                 'quota_retry' => self::quotaRetryText($current?->settings()->quotaRetryFor($purpose)),
                 'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
             ], $this->purposes::cases()),
@@ -1090,15 +1175,47 @@ final readonly class AdminScreen
         return [
             'id' => $version->id,
             'saved_at' => $version->savedAt->format('d/m/Y à H:i'),
-            'author' => $version->author,
+            'author' => self::authorLabel($version->author),
             'note' => $version->note,
             'current' => $current?->id === $version->id,
         ];
     }
 
     /**
+     * Ce qui changerait si ces réglages remplaçaient ceux en vigueur, chaque réglage nommé en mots
+     * (nul quand le paquet ne sait pas le dire), ses valeurs aussi.
+     *
+     * @param array<string, mixed> $to
+     *
+     * @return list<array{name: ?string, path: string, before: ?string, after: ?string}>
+     */
+    public function changesTo(array $to): array
+    {
+        $tools = [];
+
+        foreach ([$this->toolbox, ...$this->mcpToolboxes] as $toolbox) {
+            foreach ($toolbox?->getTools() ?? [] as $tool) {
+                $tools[$tool->getName()] ??= self::toolLabel($tool);
+            }
+        }
+
+        $words = new SettingWords($this->names, $tools);
+
+        return array_map(static function (array $change) use ($words): array {
+            $path = explode(self::PATH_SEPARATOR, $change['path']);
+            $value = static fn (?string $json): ?string => null === $json ? null : $words->value($path, json_decode($json, true));
+
+            return ['name' => $words->name($path), 'path' => $change['path'], 'before' => $value($change['before']), 'after' => $value($change['after'])];
+        }, self::changes($this->currentDocument() ?? [], $to));
+    }
+
+    /** Ce qui sépare les clés d'un chemin de réglage. */
+    private const string PATH_SEPARATOR = ' › ';
+
+    /**
      * Ce qui change dans les réglages en passant de l'un à l'autre, réglage par réglage, avec la
-     * valeur d'avant et celle d'après (nulle quand le réglage n'existe pas d'un côté).
+     * valeur d'avant et celle d'après (nulle quand le réglage n'est pas réglé d'un côté : absent,
+     * nul, faux ou vide, ce qui revient au même).
      *
      * @param array<string, mixed> $from
      * @param array<string, mixed> $to
@@ -1132,11 +1249,11 @@ final readonly class AdminScreen
         $flat = [];
 
         foreach ($document as $key => $value) {
-            $path = '' === $prefix ? (string) $key : $prefix.' › '.$key;
+            $path = '' === $prefix ? (string) $key : $prefix.self::PATH_SEPARATOR.$key;
 
-            if (\is_array($value) && [] !== $value) {
+            if (\is_array($value)) {
                 $flat += self::flatten($value, $path);
-            } else {
+            } elseif (null !== $value && false !== $value) {
                 $flat[$path] = json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION) ?: '…';
             }
         }
@@ -1274,10 +1391,11 @@ final readonly class AdminScreen
      *
      * @param array<array-key, mixed> $own
      * @param array<array-key, mixed> $presets
+     * @param array<string, mixed>    $document
      *
-     * @return list<array{name: string, title: string, declared_preset: string, declared_thinking: ?string, role: ?string, model: ?string, thinking: ?string, fallbacks: list<string>}>
+     * @return list<array{name: string, title: string, declared_preset: string, declared_thinking: ?string, role: ?string, model: ?string, thinking: ?string, fallbacks: list<string>, given: array{model: ?string, fallback: string, thinking: string}}>
      */
-    private static function stageRows(Purpose $purpose, array $own, array $presets = []): array
+    private static function stageRows(Purpose $purpose, array $own, array $presets, array $document): array
     {
         $rows = [];
         $set = \is_array($own[(string) $purpose->value] ?? null) && \is_array($own[(string) $purpose->value]['stages'] ?? null) ? $own[(string) $purpose->value]['stages'] : [];
@@ -1299,10 +1417,49 @@ final readonly class AdminScreen
                 'model' => $text('model'),
                 'thinking' => $text('thinking'),
                 'fallbacks' => array_values(array_filter(\is_array($mine['fallbacks'] ?? null) ? $mine['fallbacks'] : [], \is_string(...))),
+                'given' => self::given($document, $purpose, $stage->name),
             ];
         }
 
         return $rows;
+    }
+
+    /**
+     * Ce qu'une tâche, ou un de ses étages, reçoit pour chaque choix laissé « comme son type » :
+     * les réglages relus sans ce choix.
+     *
+     * @param array<string, mixed> $document
+     *
+     * @return array{model: ?string, fallback: string, thinking: string}
+     */
+    private static function given(array $document, Purpose $purpose, ?string $stage = null): array
+    {
+        if ([] === $document) {
+            return ['model' => null, 'fallback' => 'aucun', 'thinking' => 'au choix du modèle'];
+        }
+
+        $value = (string) $purpose->value;
+        $without = static function (array $emptied) use ($document, $value, $stage): Settings {
+            if (null === $stage && isset($document['purposes'][$value])) {
+                $document['purposes'][$value] = $emptied + $document['purposes'][$value];
+            } elseif (isset($document['purposes'][$value]['stages'][$stage])) {
+                $document['purposes'][$value]['stages'][$stage] = $emptied + $document['purposes'][$value]['stages'][$stage];
+            }
+
+            return Settings::fromDocument($document);
+        };
+        $typed = $without(['model' => null, 'fallbacks' => []]);
+        $route = $typed->routeFor($purpose, $stage);
+        $thinking = $without(['thinking' => null])->routeFor($purpose, $stage);
+        $type = $document['presets'][$typed->presetOf($purpose) ?? ''] ?? $document['roles'][$purpose->role()->value] ?? [];
+        // Le modèle de secours du type ne suit que le modèle du type.
+        $backup = \is_string($document['purposes'][$value]['model'] ?? null) ? null : $type['fallbacks'][0] ?? null;
+
+        return [
+            'model' => null === $route ? null : self::modelLabel('' === $route->name ? $route->model : $route->name, $route->model),
+            'fallback' => null === $backup ? 'aucun' : self::modelLabel($backup, $typed->model($backup)->model ?? $backup),
+            'thinking' => null === $thinking?->thinking || !$thinking->family->setsThinking() ? 'au choix du modèle' : self::THINKING[KnownModels::closestThinking($thinking->model, $thinking->thinking)->value],
+        ];
     }
 
     private static function kindOfRole(string $role): string
@@ -1405,7 +1562,8 @@ final readonly class AdminScreen
                 'context' => $known?->context,
                 'input' => $row['price']['input'] ?? null,
                 'output' => $row['price']['output'] ?? null,
-                'currency' => $row['price']['currency'] ?? null,
+                'input_shown' => null === $row['price'] ? '—' : self::price($row['price']['input'], $row['price']['currency']),
+                'output_shown' => null === $row['price'] ? '—' : self::price($row['price']['output'], $row['price']['currency']),
                 'platform' => $row['platform'],
                 'platform_label' => $row['platform_label'],
                 'region' => $row['region'],
@@ -1436,7 +1594,8 @@ final readonly class AdminScreen
                 'context' => $known->context,
                 'input' => $known->prices[0]['input'],
                 'output' => $known->prices[0]['output'],
-                'currency' => $known->currency,
+                'input_shown' => self::price($known->prices[0]['input'], $known->currency),
+                'output_shown' => self::price($known->prices[0]['output'], $known->currency),
                 'platform' => $platform,
                 'platform_label' => self::platformLabel($platform),
                 'region' => $known->region,
@@ -1666,11 +1825,11 @@ final readonly class AdminScreen
             'purpose' => $record->purpose,
             'stage' => $record->stage,
             'model' => $record->model,
-            'region' => $record->region,
+            'region' => self::regionLabel($record->region),
             'duration' => DailyReport::seconds($record->durationMs),
             'input' => $record->inputTokens + $record->cacheReadTokens + $record->cacheWriteTokens,
             'output' => $record->outputTokens + $record->thinkingTokens,
-            'spent' => DailyReport::money([$record->referenceCost()]),
+            'spent' => self::costOf($record, $record->referenceCost()),
             'outcome' => $label,
             'tone' => $tone,
             'error' => $record->error,
@@ -1696,7 +1855,7 @@ final readonly class AdminScreen
                 return [
                     'id' => $version->id,
                     'at' => $version->savedAt->format('d/m/Y H:i'),
-                    'author' => $version->author,
+                    'author' => self::authorLabel($version->author),
                     'note' => $version->note,
                     'current' => $version->id === $history[0]->id,
                 ];

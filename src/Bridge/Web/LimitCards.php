@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
+use ArnaudMoncondhuy\Synapse\Bridge\Report\DailyReport;
 use ArnaudMoncondhuy\Synapse\CallGrouping;
 use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
@@ -13,6 +14,7 @@ use ArnaudMoncondhuy\Synapse\Currency;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Gateway\HourlyCalls;
 use ArnaudMoncondhuy\Synapse\Memory\RevisionBounds;
+use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
@@ -367,7 +369,7 @@ final readonly class LimitCards
 
     private static function money(float $amount, string $currency): string
     {
-        return number_format($amount, 2, ',', ' ').' '.$currency;
+        return DailyReport::money([Money::of($amount, Currency::from($currency))]);
     }
 
     /**
