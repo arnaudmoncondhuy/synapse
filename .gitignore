@@ -11,3 +11,6 @@
 /.php-cs-fixer.cache
 /.phpunit.cache/
 /.deptrac.cache
+
+# Ce qui ne se publie pas : carnet, feuille de route, notes de travail.
+/.local/
