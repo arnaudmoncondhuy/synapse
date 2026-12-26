@@ -1101,15 +1101,17 @@ La discussion s'ouvre à `/assistant/`.
 
    Rien à changer dans une application. Après un appel coupé par le délai, le modèle de secours ne part
    que si les plafonds le permettent encore : l'appel lève alors `CeilingReached` au lieu de
-   `ModelUnavailable`. Le message d'un serveur MCP en panne ne montre plus que le nom du serveur, sans
-   le reste de son adresse. La carte et la liste des tâches ne comptent plus deux fois un appel quand le
-   journal s'écrit pendant leur lecture.
+   `ModelUnavailable`. Un appel d'empreintes coupé se compte lui aussi, au prix du texte envoyé. Le
+   message d'un serveur MCP en panne ne montre plus que le nom du serveur, sans le reste de son
+   adresse. La carte et la liste des tâches ne comptent plus deux fois un appel quand le journal
+   s'écrit pendant leur lecture.
 
    Les pages de suivi tiennent dans leur cadre à toutes les largeurs, disent ce que donne un choix
    laissé « comme son type » et nomment les réglages en mots ; le graphique des dépenses a une échelle,
    et ses chiffres dans un repli. Une application qui remplace un gabarit du paquet compare le sien :
-   au catalogue, `input_shown` et `output_shown` remplacent `currency`, et la page d'une version reçoit
-   pour chaque changement un nom (`name`) et des valeurs en mots.
+   au catalogue, `input_shown` et `output_shown` remplacent `currency` ; aux réglages, `purpose.answer`
+   et `purpose.ceiling` portent déjà leur monnaie ; la page d'une version reçoit pour chaque changement
+   un nom (`name`) et des valeurs en mots.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -3383,6 +3385,10 @@ synapse:
 Une adresse écrite en toutes lettres se vérifie au démarrage ; une adresse tirée de
 l'environnement se vérifie au premier échange : ni https:// ni http://, le serveur est absent,
 avec un avertissement au journal, comme un serveur en panne (0.17.1).
+
+Une clé se donne dans un en-tête (ci-dessous), jamais dans l'adresse : le paquet n'écrit que le nom
+du serveur, mais le client HTTP de Symfony note au journal, au niveau « info », l'adresse entière de
+chaque demande.
 
 Le paquet ne garde aucun secret : à chaque échange, il demande à l'application les en-têtes qui
 ouvrent le serveur pour la personne de la réponse, par un service qui implémente

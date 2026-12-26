@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * Un plafond de dépense est atteint : l'appel n'est pas parti, et ne s'est donc pas payé.
+ * Un plafond de dépense est atteint : cet appel n'est pas parti, et ne s'est donc pas payé. Un appel
+ * parti avant lui pour la même demande, coupé avant sa réponse, reste compté.
  */
 final class CeilingReached extends \RuntimeException
 {

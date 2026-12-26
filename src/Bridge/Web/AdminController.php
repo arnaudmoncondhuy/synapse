@@ -136,7 +136,7 @@ final readonly class AdminController
         $issue = $request->query->getString('issue');
         $outcome = Outcome::tryFrom($issue);
         $unsuccessful = AdminScreen::UNSUCCESSFUL === $issue;
-        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $request->query->getString('jour')) ?: null;
+        $day = AdminScreen::readDate('!Y-m-d', $request->query->getString('jour'));
         $run = $text($request->query->getString('reponse'));
         $period = null === $day ? AdminScreen::readPeriod($request->query->getString('periode')) : null;
         $query = new CallQuery($purpose, $outcome, $day ?? $period['since'] ?? null, $day?->modify('+1 day') ?? $period['until'] ?? null, $run, $model, $account, unsuccessful: $unsuccessful);
@@ -208,9 +208,9 @@ final readonly class AdminController
         $now = $this->clock->now();
         $today = $now->setTime(0, 0);
         $period = $query->getString('periode', '30');
-        $month = \DateTimeImmutable::createFromFormat('!Y-m', $query->getString('mois')) ?: null;
-        $from = \DateTimeImmutable::createFromFormat('!Y-m-d', $query->getString('du')) ?: null;
-        $to = \DateTimeImmutable::createFromFormat('!Y-m-d', $query->getString('au')) ?: null;
+        $month = AdminScreen::readDate('!Y-m', $query->getString('mois'));
+        $from = AdminScreen::readDate('!Y-m-d', $query->getString('du'));
+        $to = AdminScreen::readDate('!Y-m-d', $query->getString('au'));
 
         $hour = $now->setTime((int) $now->format('H'), 0);
         $asked = $period;

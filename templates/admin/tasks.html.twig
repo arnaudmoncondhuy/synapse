@@ -94,7 +94,7 @@
                                         {% if task.model %}{{ task.model }}{% if task.model_name and task.model_name != task.model %} <span class="app-muted">(« {{ task.model_name }} » dans les réglages)</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
                                         <br><span class="app-muted">{% if task.own %}modèle propre{% else %}préréglage {{ task.preset }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>
                                     {% endif %}
-                                    {% if task.zone %}{% if task.stages is empty %}<br>{% endif %}<span class="app-muted">{{ task.zone == 'eu' ? 'données gardées en Europe' : 'données traitées n\'importe où dans le monde' }}{% if task.region and task.region != 'global' %} · {{ task.region }}{% endif %}</span>{% endif %}
+                                    {% if task.zone %}{% if task.stages is empty %}<br>{% endif %}<span class="app-muted">{{ task.zone == 'eu' ? 'données gardées en Europe' : 'données traitées n\'importe où dans le monde' }}{% if task.region and task.region != 'global' and not (task.region == 'eu' and task.zone == 'eu') %} · {{ task.region == 'eu' ? 'Europe' : task.region }}{% endif %}</span>{% endif %}
                                 </dd>
                             {% endif %}
                             <dt>{{ periods[period]|capitalize }}</dt>

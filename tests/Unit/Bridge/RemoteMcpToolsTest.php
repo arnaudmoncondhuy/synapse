@@ -67,6 +67,7 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class RemoteMcpToolsTest extends TestCase
@@ -212,10 +213,31 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertNotSame([], $this->warnings);
     }
 
+    public function testTheErrorAServerAnswersGivesNoAddressWithItsKey(): void
+    {
+        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options): JsonMockResponse {
+            $body = $options['body'] ?? '';
+            $asked = json_decode(\is_string($body) ? $body : '', true);
+
+            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => -32001, 'message' => 'Clé refusée sur "https://budget.example/mcp?key=a\'secret", réessayez.']]);
+        }));
+
+        try {
+            $client->listTools(new RemoteServer('budget', 'https://budget.example/mcp?key=a\'secret', 'Budget', 'budget_'), [], 'session');
+            self::fail('Le serveur refuse.');
+        } catch (McpClientFailure $failure) {
+            self::assertStringEndsWith('l\'erreur -32001 : Clé refusée sur "https://budget.example", réessayez.', $failure->getMessage());
+        }
+    }
+
+    #[TestWith(['Could not resolve host: budget.example for "https://budget.example/mcp?key=a\'secret".', 'https://budget.example/mcp?key=a\'secret'])]
+    #[TestWith(['Could not resolve host for "https://anne:a\'secret@budget.example/mcp".'])]
+    #[TestWith(['Malformed URL "https://budget.example:99999 secret".', 'https://budget.example:99999 secret'])]
+    #[TestWith(['Malformed URL "https://budget.example/mcp?key=a"secret".', 'https://budget.example/mcp?key=a"secret'])]
     #[TestWith(['Could not resolve host: budget.example for "https://anne:secret@budget.example/mcp/secret?key=secret".'])]
     #[TestWith(['Idle timeout reached for "https://budget.example?key=secret".'])]
     #[TestWith(['Failed to connect to https://budget.example/#secret'])]
-    public function testTheFailureOfAServerNamesItWithoutTheRestOfItsAddress(string $reason): void
+    public function testTheFailureOfAServerNamesItWithoutTheRestOfItsAddress(string $reason, string $url = 'https://budget.example/mcp?key=secret'): void
     {
         $client = new McpHttpClient(new MockHttpClient(static fn () => throw new TransportException($reason)));
         $late = new McpHttpClient(new MockHttpClient(static fn () => new MockResponse((static function () use ($reason): \Generator {
@@ -224,7 +246,7 @@ final class RemoteMcpToolsTest extends TestCase
 
         foreach ([$client, $late] as $one) {
             try {
-                $one->listTools(new RemoteServer('budget', 'https://budget.example/mcp?key=secret', 'Budget', 'budget_'), [], 'session');
+                $one->listTools(new RemoteServer('budget', $url, 'Budget', 'budget_'), [], 'session');
                 self::fail('Le serveur est en panne.');
             } catch (McpClientFailure $failure) {
                 self::assertStringContainsString('https://budget.example', $failure->getMessage());

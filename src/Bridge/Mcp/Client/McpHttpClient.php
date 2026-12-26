@@ -224,7 +224,7 @@ final class McpHttpClient
 
             return null === $server->most ? $response : new BoundedResponse($this->http, $response, $server->most);
         } catch (ExceptionInterface|\JsonException $failure) {
-            throw self::unreachable(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé', $server->name), $failure);
+            throw self::unreachable(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé', $server->name), $failure, $server->url);
         }
     }
 
@@ -232,11 +232,19 @@ final class McpHttpClient
      * La panne d'un serveur qu'on n'a pas pu joindre, sans l'erreur d'origine : une adresse peut
      * porter une clé, et il n'en reste que le nom du serveur.
      */
-    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure): McpClientFailure
+    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure, #[\SensitiveParameter] string $url = ''): McpClientFailure
     {
-        $reason = preg_replace('#(https?://)(?:[^\s"\'<>/?\#]*@)?([^\s"\'<>/?\#@]*)[^\s"\'<>]*#i', '$1$2', $failure->getMessage()) ?? $failure::class;
+        $said = '' === $url ? $failure->getMessage() : str_replace($url, preg_replace('/\s.*$/s', '', $url) ?? '', $failure->getMessage());
 
-        return new McpClientFailure($what.' : '.$reason, McpClientFailure::UNREACHABLE);
+        return new McpClientFailure($what.' : '.self::withoutAddresses($said), McpClientFailure::UNREACHABLE);
+    }
+
+    /**
+     * Un texte dont chaque adresse ne garde que le nom de son serveur.
+     */
+    private static function withoutAddresses(#[\SensitiveParameter] string $text): string
+    {
+        return preg_replace('#(https?://)(?:[^\s<>/?\#]*@)?([^\s"<>/?\#@]*)[^\s<>]*?("?[.,;:)]{0,3})(?=[\s<>]|$)#i', '$1$2$3', $text) ?? '…';
     }
 
     /**
@@ -274,7 +282,7 @@ final class McpHttpClient
         if (\is_array($message['error'] ?? null)) {
             $error = $message['error'];
 
-            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_scalar($error['code'] ?? null) ? (string) $error['code'] : '?', \is_string($error['message'] ?? null) ? $error['message'] : '…'));
+            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_scalar($error['code'] ?? null) ? (string) $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutAddresses($error['message']) : '…'));
         }
 
         if (!\is_array($message['result'] ?? null)) {

@@ -315,6 +315,14 @@ final readonly class AdminScreen
     }
 
     /**
+     * Une date qu'une adresse porte ; rien quand elle ne se lit pas.
+     */
+    public static function readDate(string $format, string $date): ?\DateTimeImmutable
+    {
+        return str_contains($date, "\0") ? null : (\DateTimeImmutable::createFromFormat($format, $date) ?: null);
+    }
+
+    /**
      * La période qu'une adresse porte, et la façon de la dire ; rien quand elle ne se lit pas.
      *
      * @return array{since: \DateTimeImmutable, until: ?\DateTimeImmutable, text: string}|null
@@ -322,8 +330,8 @@ final readonly class AdminScreen
     public static function readPeriod(string $period): ?array
     {
         $bounds = explode('/', $period);
-        $since = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $bounds[0]) ?: null;
-        $until = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $bounds[1] ?? '') ?: null;
+        $since = self::readDate('!Y-m-d\TH:i', $bounds[0]);
+        $until = self::readDate('!Y-m-d\TH:i', $bounds[1] ?? '');
 
         if (null === $since || (null !== $until && $until <= $since) || self::period($since, $until) !== $period) {
             return null;
@@ -1191,22 +1199,44 @@ final readonly class AdminScreen
      */
     public function changesTo(array $to): array
     {
-        $tools = [];
-
-        foreach ([$this->toolbox, ...$this->mcpToolboxes] as $toolbox) {
-            foreach ($toolbox?->getTools() ?? [] as $tool) {
-                $tools[$tool->getName()] ??= self::toolLabel($tool);
-            }
-        }
-
-        $words = new SettingWords($this->names, $tools);
+        $changes = self::changes($this->currentDocument() ?? [], $to);
+        $words = new SettingWords($this->names, $this->toolNamesFor($changes));
 
         return array_map(static function (array $change) use ($words): array {
             $path = explode(self::PATH_SEPARATOR, $change['path']);
             $value = static fn (?string $json): ?string => null === $json ? null : $words->value($path, json_decode($json, true));
 
             return ['name' => $words->name($path), 'path' => $change['path'], 'before' => $value($change['before']), 'after' => $value($change['after'])];
-        }, self::changes($this->currentDocument() ?? [], $to));
+        }, $changes);
+    }
+
+    /**
+     * Le nom lisible des outils, par nom technique, quand un de ces changements règle un outil ou un
+     * geste. Une boîte à outils en panne n'en donne pas : ses outils gardent leur nom technique.
+     *
+     * @param list<array{path: string, before: ?string, after: ?string}> $changes
+     *
+     * @return array<string, string>
+     */
+    private function toolNamesFor(array $changes): array
+    {
+        $named = [];
+
+        if (!array_any($changes, static fn (array $change): bool => str_starts_with($change['path'], 'tools'.self::PATH_SEPARATOR) || str_starts_with($change['path'], 'ceilings'.self::PATH_SEPARATOR.'gestures'.self::PATH_SEPARATOR))) {
+            return $named;
+        }
+
+        foreach ([$this->toolbox, ...$this->mcpToolboxes] as $toolbox) {
+            try {
+                foreach ($toolbox?->getTools() ?? [] as $tool) {
+                    $named[$tool->getName()] ??= self::toolLabel($tool);
+                }
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+
+        return $named;
     }
 
     /** Ce qui sépare les clés d'un chemin de réglage. */
@@ -1567,6 +1597,7 @@ final readonly class AdminScreen
                 'platform' => $row['platform'],
                 'platform_label' => $row['platform_label'],
                 'region' => $row['region'],
+                'region_label' => self::regionLabel($row['region']),
                 'retires' => $row['retires'],
                 'retired' => $row['retired'],
                 'note' => $known?->note,
@@ -1599,6 +1630,7 @@ final readonly class AdminScreen
                 'platform' => $platform,
                 'platform_label' => self::platformLabel($platform),
                 'region' => $known->region,
+                'region_label' => self::regionLabel($known->region),
                 'retires' => null === $known->retires ? null : new \DateTimeImmutable($known->retires)->format('d/m/Y'),
                 'retired' => null !== $known->retires && $known->retires <= $this->today()->format('Y-m-d'),
                 'note' => $known->note,

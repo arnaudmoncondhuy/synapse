@@ -123,7 +123,7 @@
                         <tr class="synapse-catalog-row"{% if row.retires %} data-retiring="{{ row.retired ? 'past' : 'soon' }}"{% endif %}{% if row.active %} data-active{% endif %}>
                             {% set model_tip = (row.retires ? (row.retired ? 'Retiré le ' : 'Retrait annoncé le ') ~ row.retires ~ '. ' : '') ~ row.id ~ (row.alias and row.alias != row.id ? ' · nommé « ' ~ row.alias ~ ' » dans les réglages' : '') ~ (row.note ? '. ' ~ row.note : '') %}
                             {% set abilities_tip = row.abilities ? ' · Sait faire : ' ~ row.abilities|join(', ') : '' %}
-                            {% set maker_tip = 'via ' ~ row.platform_label ~ (row.region and row.region != 'global' ? ' · ' ~ row.region : '') %}
+                            {% set maker_tip = 'via ' ~ row.platform_label ~ (row.region and row.region != 'global' ? ' · ' ~ row.region_label : '') %}
                             <td data-label="Modèle"><span class="synapse-catalog-hint" tabindex="0" data-tooltip="{{ model_tip ~ abilities_tip }}">{{ row.label }}</span><span class="app-sr-only"> : {{ model_tip }}</span></td>
                             <td data-label="Fournisseur"><span class="synapse-catalog-hint" tabindex="0" data-tooltip="{{ maker_tip }}">{{ row.maker }}</span><span class="app-sr-only"> : {{ maker_tip }}</span></td>
                             <td data-label="Type">{{ row.kind ? kind_labels[row.kind] : '—' }}</td>

@@ -37,6 +37,7 @@ use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AbleTestPurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\DownMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\EmbeddingTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FarModelProbe;
@@ -52,6 +53,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\WakeBeforeAnswerTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Message\Message;
@@ -877,7 +879,7 @@ final class AdminPagesTest extends TestCase
 
         self::assertSame('0,08 EUR', trim($row->filter('td[data-label="Envoi"]')->text()));
         self::assertSame('0,40 EUR', trim($row->filter('td[data-label="Réponse"]')->text()));
-        self::assertSame('via OVHcloud · eu', $row->filter('td[data-label="Fournisseur"] [data-tooltip]')->attr('data-tooltip'));
+        self::assertSame('via OVHcloud · Europe', $row->filter('td[data-label="Fournisseur"] [data-tooltip]')->attr('data-tooltip'));
 
         foreach (['gpt-oss-120b', 'bge-m3'] as $id) {
             $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => $id, 'enable' => '1']);
@@ -2259,6 +2261,36 @@ final class AdminPagesTest extends TestCase
             ['Option « La conversation vocale »features › voice_conversation', 'désactivée', 'toujours activée'],
             ['Tâche « chat » : effort de réflexionpurposes › chat › thinking', 'poussée', 'non réglé'],
         ], $rows, 'ni le modèle nul ni la liste de secours vide que la version écrit pour cette tâche');
+    }
+
+    public function testAToolboxThatIsDownNeverPreventsGoingBackToAVersion(): void
+    {
+        $this->boot(services: ['app.mcp_tools' => DownMcpToolbox::class]);
+        $first = $this->store()->current();
+        self::assertNotNull($first);
+        $this->editor()->save(['tools' => ['look_up' => 'off', 'far_away' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages/versions/'.$first->id);
+        self::assertStringContainsString('Outil « far_away »', $this->content(), 'son nom technique, faute de mieux');
+        self::assertStringNotContainsString('Outil « look_up »', $this->content());
+
+        $token = $this->browser->getCrawler()->filter('input[name="_token"]')->first()->attr('value');
+        $this->browser->request('POST', '/ia/reglages/versions/'.$first->id, ['_token' => $token]);
+        self::assertTrue($this->browser->getResponse()->isRedirect());
+        self::assertSame([], $this->store()->current()->document['tools'] ?? []);
+    }
+
+    #[TestWith(['/ia/appels?jour=%00'])]
+    #[TestWith(['/ia/appels?periode=%00/%00'])]
+    #[TestWith(['/ia/depenses?periode=mois&mois=%00'])]
+    #[TestWith(['/ia/depenses?periode=dates&du=%00&au=%00'])]
+    public function testADateThatCannotBeReadIsLeftOut(string $address): void
+    {
+        $this->boot();
+
+        $this->browser->request('GET', $address);
+
+        self::assertSame(200, $this->browser->getResponse()->getStatusCode());
     }
 
     public function testAVersionSavedWithoutAnAccountSaysInWordsWhereItComesFrom(): void

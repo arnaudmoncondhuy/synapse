@@ -232,7 +232,7 @@ final readonly class Gateway implements ModelProbe
      * @param array<string, mixed>       $options      les réglages propres à cet appel, qui l'emportent sur ceux du rôle
      * @param list<Capability>           $capabilities ce que le fournisseur doit pouvoir faire lui-même
      *
-     * @throws CeilingReached   quand un plafond est atteint ; l'appel n'est pas parti
+     * @throws CeilingReached   quand un plafond est atteint ; cet appel n'est pas parti, un appel coupé avant lui est payé
      * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
      * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
      * @throws NoAbleModel      quand aucun modèle permis ne sait faire ce dont l'usage a besoin ; l'appel n'est pas parti
@@ -298,7 +298,7 @@ final readonly class Gateway implements ModelProbe
      * @param array<string, mixed>       $options
      * @param list<Capability>           $capabilities
      *
-     * @throws CeilingReached   quand un plafond est atteint ; l'appel n'est pas parti
+     * @throws CeilingReached   quand un plafond est atteint ; cet appel n'est pas parti, un appel coupé avant lui est payé
      * @throws NoSettings       quand aucun réglage ne dit quel modèle tient le rôle ; l'appel n'est pas parti
      * @throws ModelUnavailable quand aucun modèle du rôle n'a pu servir l'appel
      * @throws NoAbleModel      quand aucun modèle permis ne sait faire ce dont l'usage a besoin ; l'appel n'est pas parti
@@ -720,6 +720,11 @@ final readonly class Gateway implements ModelProbe
                     throw ModelUnavailable::after($attempts, $failure);
                 }
 
+                // Un appel coupé après son départ est compté : les plafonds le voient avant le repli.
+                if (FailureReading::cutAfterSending($failure)) {
+                    $this->guard($purpose, $left[array_key_first($left)], $settings, $context, $estimate, $read);
+                }
+
                 $this->logger->warning(ProviderFailure::Denied === $reason
                     ? 'Le fournisseur refuse l\'accès au modèle {model} pour l\'usage {purpose} ({reason}) : les replis de la même plateforme sont sautés, le premier d\'une autre est essayé.'
                     : 'Le modèle {model} n\'a pas pu servir l\'usage {purpose} ({reason}) : le repli suivant est essayé.', [
@@ -727,11 +732,6 @@ final readonly class Gateway implements ModelProbe
                         'purpose' => $purpose->value,
                         'reason' => $reason->value,
                     ]);
-
-                // Un appel coupé après son départ est compté : les plafonds le voient avant le repli.
-                if (FailureReading::cutAfterSending($failure)) {
-                    $this->guard($purpose, $left[array_key_first($left)], $settings, $context, $estimate, $read);
-                }
             }
         }
 
@@ -950,6 +950,12 @@ final readonly class Gateway implements ModelProbe
             $this->tracer?->begin($call->draft, $input, $options);
             $deferred = $platform->invoke($route->model, $input, $options);
         } catch (\Throwable $failure) {
+            if (FailureReading::cutAfterSending($failure)) {
+                $this->closeCutEmbedding($call, $failure, $input);
+
+                throw $failure;
+            }
+
             $this->close($call, Outcome::Failed, null, $failure);
 
             throw $failure;
@@ -958,6 +964,12 @@ final readonly class Gateway implements ModelProbe
         try {
             $result = $deferred->getResult();
         } catch (\Throwable $failure) {
+            if (FailureReading::cutAfterSending($failure)) {
+                $this->closeCutEmbedding($call, $failure, $input);
+
+                throw $failure;
+            }
+
             $call->draft->askedWait = AskedWait::of($failure, $deferred, $this->clock->now());
             $usage = $this->usageOfUnreadable($deferred, $options);
             $this->close($call, null === $usage ? Outcome::Failed : Outcome::Unreadable, $usage, $failure);
@@ -968,7 +980,7 @@ final readonly class Gateway implements ModelProbe
         $reported = $result->getMetadata()->get('token_usage');
         $usage = $reported instanceof TokenUsageInterface && ($reported->getPromptTokens() ?? 0) > 0
             ? $reported
-            : new TokenUsage(promptTokens: intdiv(array_sum(array_map(mb_strlen(...), $input)), 4) + 1);
+            : new TokenUsage(promptTokens: self::tokensIn($input));
         $vectors = $result instanceof VectorResult ? array_values(array_map(static fn ($vector): array => array_map(floatval(...), $vector->getData()), $result->getContent())) : [];
         $mismatch = match (true) {
             \count($vectors) !== \count($input) => EmbeddingMismatch::count($route->model, \count($input), \count($vectors)),
@@ -984,6 +996,29 @@ final readonly class Gateway implements ModelProbe
         [$cost, $reference] = $this->close($call, Outcome::Answered, $usage, null);
 
         return ['vectors' => $vectors, 'tokens' => $usage->getPromptTokens() ?? 0, 'cost' => $cost, 'reference' => $reference];
+    }
+
+    /**
+     * Un appel d'empreintes parti puis coupé a pu être facturé : il s'écrit au journal comme
+     * interrompu, au prix du texte envoyé, pour que les plafonds le voient.
+     *
+     * @param list<string> $texts
+     */
+    private function closeCutEmbedding(OpenCall $call, \Throwable $failure, array $texts): void
+    {
+        $charged = $call->route->tariff->at($call->startedAt)?->cost(new Usage(input: self::tokensIn($texts)));
+
+        $this->close($call, Outcome::Interrupted, null, $failure, null, $charged);
+    }
+
+    /**
+     * Les tokens de ces textes quand le fournisseur ne les dit pas : un pour quatre caractères.
+     *
+     * @param list<string> $texts
+     */
+    private static function tokensIn(array $texts): int
+    {
+        return intdiv(array_sum(array_map(mb_strlen(...), $texts)), 4) + 1;
     }
 
     /**

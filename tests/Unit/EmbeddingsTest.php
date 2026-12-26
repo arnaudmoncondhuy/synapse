@@ -31,6 +31,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 
@@ -215,6 +216,23 @@ final class EmbeddingsTest extends TestCase
         self::assertSame(['eu', 'global', 'global'], array_map(static fn (array $call): string => str_contains($call['url'], '/locations/eu/') ? 'eu' : 'global', $this->sent));
         self::assertSame([Outcome::Failed, Outcome::Answered, Outcome::Answered], array_map(static fn (CallRecord $record): Outcome => $record->outcome, $this->log->records()));
         self::assertSame('unavailable', $this->log->records()[0]->error);
+    }
+
+    public function testACutEmbeddingCallIsCountedAtThePriceOfItsTextAndTheCeilingSeesItBeforeTheFallback(): void
+    {
+        $sent = 0;
+        $gateway = $this->gateway(new MockHttpClient(static function () use (&$sent): never {
+            ++$sent;
+
+            throw new TransportException('Idle timeout reached for "https://aiplatform.googleapis.com/".');
+        }), fallback: true, daily: 0.15);
+
+        $failure = self::failureOf(static fn () => $gateway->embed(EmbeddingPurpose::Memory, [str_repeat('a', 4_000_000)]));
+
+        self::assertInstanceOf(CeilingReached::class, $failure, 'le million de tokens envoyé compte 0,20 : le plafond de 0,15 est dépassé');
+        self::assertSame(1, $sent);
+        self::assertSame([Outcome::Interrupted, Outcome::Refused], array_map(static fn (CallRecord $record): Outcome => $record->outcome, $this->log->records()));
+        self::assertSame(200_000, $this->log->records()[0]->referenceCostMicros);
     }
 
     public function testARefusedAccessSaysItsCauseAndTriesNoFallback(): void
