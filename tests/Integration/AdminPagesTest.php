@@ -379,6 +379,16 @@ final class AdminPagesTest extends TestCase
         }
     }
 
+    public function testTheOnlyModelOfAPeriodKeepsItsNameWhole(): void
+    {
+        $this->boot();
+        $this->record('learning.atelier', 'gemini-3.8-flash', Outcome::Answered, 1000);
+
+        $this->browser->request('GET', '/ia/depenses');
+
+        self::assertStringContainsString('Un seul modèle sur la période : gemini-3.8-flash.', $this->content());
+    }
+
     public function testAnAnswerFoundByAFilterStillShowsAllItsCalls(): void
     {
         $this->boot();

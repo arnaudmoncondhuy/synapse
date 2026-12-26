@@ -217,7 +217,7 @@
 
         {% set alone = breakdowns|filter(breakdown => breakdown.rows|length == 1) %}
         {% if alone is not empty %}
-            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à une personne.' : breakdown.alone ~ ' sur la période : ' ~ (breakdown.narrows == 'usage' ? breakdown.rows[0].key|synapse_purpose : breakdown.rows[0].key|replace({'.': ' · '})) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
+            <p class="app-muted">{% for breakdown in alone %}{{ breakdown.rows[0].filter == '' and breakdown.narrows == 'compte' ? 'Aucun appel n\'est rattaché à une personne.' : breakdown.alone ~ ' sur la période : ' ~ (breakdown.narrows == 'usage' ? breakdown.rows[0].key|synapse_purpose : (breakdown.narrows is null ? breakdown.rows[0].key|replace({'.': ' · '}) : breakdown.rows[0].key)) ~ '.' }}{{ loop.last ? '' : ' ' }}{% endfor %}</p>
         {% endif %}
 
         {% if failures is not empty %}

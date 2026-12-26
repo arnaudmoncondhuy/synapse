@@ -483,6 +483,11 @@ pre.synapse-code[data-prose] {
     padding-inline-start: calc(var(--app-space-md, 1rem) * 1.5);
 }
 
+/* « au choix du modèle » se lit en entier, à toutes les largeurs. */
+.synapse-choices select[name$="[thinking]"] {
+    min-width: 12rem;
+}
+
 /* Dans le tableau des tâches, chaque liste garde assez de place pour lire son premier choix. */
 .synapse-purposes select {
     min-width: 11rem;
