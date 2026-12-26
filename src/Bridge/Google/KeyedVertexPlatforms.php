@@ -27,14 +27,22 @@ final class KeyedVertexPlatforms implements RegionalPlatform, BatchesEmbeddings,
 {
     private const string SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 
+    private const array FIELDS = ['client_email', 'private_key', 'project_id', 'private_key_id'];
+
+    /** Le nom d'un projet : il fait partie de l'adresse appelée. */
+    private const string PROJECT = '/^[a-z0-9][a-z0-9.:-]*$/iD';
+
+    /** La plus petite clé avec laquelle un jeton se signe, en bits. */
+    private const int SMALLEST_KEY = 2048;
+
     private ?VertexPlatforms $served = null;
 
     /** L'empreinte du compte avec lequel les plateformes sont préparées. */
     private string $print = '';
 
     /**
-     * @param ?non-empty-string                                        $projectId   le projet Google Cloud qui paie les appels ; nul, celui du compte de service
-     * @param ?\Closure(array<string, mixed>): FetchAuthTokenInterface $credentials ce qui demande les jetons d'un compte de service ; nul, le paquet google/auth
+     * @param ?non-empty-string                                         $projectId   le projet Google Cloud qui paie les appels ; nul, celui du compte de service
+     * @param ?\Closure(array<string, string>): FetchAuthTokenInterface $credentials ce qui demande les jetons d'un compte de service ; nul, le paquet google/auth
      */
     public function __construct(
         private readonly ProviderKeys $keys,
@@ -74,28 +82,74 @@ final class KeyedVertexPlatforms implements RegionalPlatform, BatchesEmbeddings,
     }
 
     /**
-     * @return array{array<string, mixed>, non-empty-string} le compte de service, et le projet qui paie
+     * Seuls les champs qui signent un jeton et le projet sont repris du compte, chacun vérifié.
+     *
+     * @return array{array<string, string>, non-empty-string} le compte de service, et le projet qui paie
      *
      * @throws MissingProviderKey
      */
     private function accountOf(#[\SensitiveParameter] string $key): array
     {
-        $account = json_decode($key, true);
+        $given = json_decode($key, true);
 
-        if (!\is_array($account)) {
-            throw MissingProviderKey::unusable($this->name, 'ce n\'est pas le texte JSON d\'un compte de service');
+        if (!\is_array($given)) {
+            throw $this->unusable('ce n\'est pas le texte JSON d\'un compte de service');
         }
 
-        foreach (['client_email', 'private_key', ...null === $this->projectId ? ['project_id'] : []] as $field) {
-            if (!\is_string($account[$field] ?? null) || '' === $account[$field]) {
-                throw MissingProviderKey::unusable($this->name, \sprintf('ce n\'est pas un compte de service entier, il y manque « %s »', $field));
+        $account = [];
+
+        foreach (self::FIELDS as $field) {
+            $value = $given[$field] ?? '';
+
+            if (!\is_string($value)) {
+                throw $this->unusable(\sprintf('« %s » n\'y est pas un texte', $field));
+            }
+
+            if ('' !== $value) {
+                $account[$field] = $value;
             }
         }
 
-        if (false === openssl_pkey_get_private($account['private_key'])) {
-            throw MissingProviderKey::unusable($this->name, 'sa « private_key » ne se lit pas');
+        $project = $this->projectId ?? $account['project_id'] ?? null;
+
+        if (!isset($account['client_email'], $account['private_key'], $project)) {
+            $missing = array_keys(array_filter(['client_email' => !isset($account['client_email']), 'private_key' => !isset($account['private_key']), 'project_id' => null === $project]));
+
+            throw $this->unusable(\sprintf('ce n\'est pas un compte de service entier, il y manque « %s »', implode(' », « ', $missing)));
         }
 
-        return [$account, $this->projectId ?? $account['project_id']];
+        if (isset($account['project_id']) && 1 !== preg_match(self::PROJECT, $account['project_id'])) {
+            throw $this->unusable('son « project_id » n\'est pas le nom d\'un projet');
+        }
+
+        $this->checkPrivateKey($account['private_key']);
+
+        return [$account, $project];
+    }
+
+    /**
+     * @throws MissingProviderKey
+     */
+    private function checkPrivateKey(#[\SensitiveParameter] string $key): void
+    {
+        if (!str_starts_with($key, '-----BEGIN')) {
+            throw $this->unusable('sa « private_key » n\'est pas un texte PEM (« -----BEGIN… »)');
+        }
+
+        $read = openssl_pkey_get_private($key);
+        $details = false === $read ? false : openssl_pkey_get_details($read);
+
+        if (false === $details) {
+            throw $this->unusable('sa « private_key » ne se lit pas');
+        }
+
+        if (\OPENSSL_KEYTYPE_RSA !== $details['type'] || $details['bits'] < self::SMALLEST_KEY) {
+            throw $this->unusable(\sprintf('sa « private_key » n\'est pas une clé RSA d\'au moins %d bits', self::SMALLEST_KEY));
+        }
+    }
+
+    private function unusable(string $why): MissingProviderKey
+    {
+        return MissingProviderKey::unusable($this->name, $why);
     }
 }

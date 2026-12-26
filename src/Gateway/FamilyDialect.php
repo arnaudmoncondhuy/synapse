@@ -79,7 +79,7 @@ final class FamilyDialect
         return $options;
     }
 
-    /** Les proportions d'image que servent les modèles de Gemini qui dessinent. */
+    /** Les proportions d'image qu'un modèle au moins sert. */
     private const array IMAGE_RATIOS = ['1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'];
 
     /** Les tailles d'image qu'un modèle au moins sert. */
@@ -115,7 +115,7 @@ final class FamilyDialect
         }
 
         if (Family::Gemini === $family && self::asksForAnImage($options)) {
-            $image = array_filter(['aspectRatio' => $ratio, 'imageSize' => null !== $size && KnownModels::drawsAt($model, $size) ? $size : null], is_string(...));
+            $image = array_filter(['aspectRatio' => null !== $ratio && KnownModels::drawsIn($model, $ratio) ? $ratio : null, 'imageSize' => null !== $size && KnownModels::drawsAt($model, $size) ? $size : null], is_string(...));
 
             if ([] !== $image) {
                 $said['generationConfig']['imageConfig'] = $image;

@@ -481,6 +481,7 @@ La discussion s'ouvre à `/assistant/`.
            project_id: '%env(VERTEX_AI_PROJECT_ID)%'
        ovh:
            api_key: '%env(OVH_AI_API_KEY)%'
+           # http_client: app.ovh_client   # un client de l'application, pour régler ses délais
        platforms: ['ai.platform.anthropic']
    ```
 
@@ -516,7 +517,14 @@ La discussion s'ouvre à `/assistant/`.
 
    `$platform` vaut `synapse.platform.ovh` ou `synapse.platform.vertexai`. Le paquet ne garde la clé
    qu'en mémoire, et n'en écrit rien ; le jeton de Google est redemandé dès que le compte de service
-   change. Une clé absente, vide ou inutilisable se lit comme un accès refusé : rien ne part, un modèle
+   change. Du compte de service, seuls `client_email`, `private_key` (une clé RSA d'au moins 2048
+   bits, en texte PEM), `private_key_id` et `project_id` sont lus.
+
+   Le profileur de Symfony, là où il est actif, garde chaque demande HTTP avec ses en-têtes : la clé
+   d'OVH et le jeton de Google s'y lisent en clair, quelle que soit la façon de donner la clé. Le
+   laisser éteint en production, et prendre une clé à part pour le développement.
+
+   Une clé absente, vide ou inutilisable se lit comme un accès refusé : rien ne part, un modèle
    de secours d'une autre plateforme répond, et sans lui `ModelUnavailable` dit ce qui manque
    (`MissingProviderKey` en est la précédente). `synapse:doctor` échoue quand un modèle choisi attend
    cette clé, et le signale seulement sinon.
@@ -1041,7 +1049,15 @@ La discussion s'ouvre à `/assistant/`.
    (`synapse.ovh.keys`, `synapse.vertex.keys`, voir l'étape 2). Celle qui avait écrit ses propres
    plateformes pour relire une clé en base peut les retirer : ses modèles nomment alors
    `synapse.platform.ovh` et `synapse.platform.vertexai` dans les réglages. `api_key` et
-   `GOOGLE_APPLICATION_CREDENTIALS` marchent comme avant : rien à faire pour qui les garde.
+   `GOOGLE_APPLICATION_CREDENTIALS` marchent comme avant : rien à faire pour qui les garde. Un
+   déploiement qui s'arrête sur l'échec de `synapse:doctor` enregistre la clé avant, ou ne le lance
+   qu'après la première saisie : une clé qui manque à un modèle choisi le fait échouer.
+
+   Un jeton que Google refuse (compte révoqué, fichier absent, droits retirés), une panne de Google
+   ou une coupure à ce moment-là se lisent comme les échecs d'un modèle : le secours est essayé, et
+   sans lui l'application reçoit `ModelUnavailable`, au lieu de l'erreur brute de `google/auth`. Une
+   application qui attrapait cette erreur attrape désormais celle-là. `synapse.ovh.http_client` nomme
+   le client HTTP qui appelle OVH, comme `synapse.vertex.http_client`.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1231,8 +1247,9 @@ La discussion s'ouvre à `/assistant/`.
    sa taille de lot en implémentant `Gateway\BatchesEmbeddings`. Rien de secret n'y est masqué
    d'office : une empreinte se protège comme le texte dont elle vient.
 
-   Le client HTTP de Vertex se choisit sous `synapse.vertex.http_client`, pour régler ses délais
-   ou garder copie des échanges.
+   Le client HTTP de Vertex se choisit sous `synapse.vertex.http_client`, celui d'OVH sous
+   `synapse.ovh.http_client`, pour régler ses délais ou garder copie des échanges. Le jeton de Google
+   se demande à part, en dix secondes au plus.
 
    Ce qui se règle à l'appel s'écrit une fois, sous un nom commun, et chaque modèle essayé, secours
    compris, le reçoit dans les mots de son fournisseur :
@@ -1250,7 +1267,7 @@ La discussion s'ouvre à `/assistant/`.
    | `PlatformOptions::MAX_OUTPUT_TOKENS` | la limite d'écriture, en tokens | aucun |
    | `response_format`, avec un schéma (`json_schema`) | la forme imposée | aucun |
    | `Gateway::TEMPERATURE` | un nombre de 0 à 2, ramené à 1 au plus pour Claude | Claude à partir de 4.7, et tout modèle de Claude absent du catalogue ; Claude Opus 4.5 et 4.6, Sonnet 4.6 et Haiku 4.5 quand ils réfléchissent ou que l'appel règle `top_p` ; `gemini-nano-banana-3` et `gemini-nano-banana-2.1` |
-   | `Gateway::IMAGE_RATIO` | `1:1`, `3:2`, `2:3`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9`, `1:4`, `4:1`, `1:8`, `8:1` | tout appel qui ne demande pas d'image |
+   | `Gateway::IMAGE_RATIO` | `1:1`, `3:2`, `2:3`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9`, `1:4`, `4:1`, `1:8`, `8:1` | tout appel qui ne demande pas d'image ; pour `1:4`, `4:1`, `1:8` et `8:1`, `gemini-3-pro-image` et `gemini-3.1-flash-lite-image` aussi |
    | `Gateway::IMAGE_SIZE` | `512`, `1K`, `2K`, `4K`, `8K` | tout appel qui ne demande pas d'image, et un modèle qui ne sert pas cette taille : `512` n'existe que chez `gemini-3.1-flash-image`, `8K` que chez `gemini-nano-banana-3`, et `gemini-3.1-flash-lite-image` ne sert que `1K` |
 
    Une option qu'un modèle refuse se retire, sans faire échouer l'appel ; une valeur hors de ce

@@ -13,8 +13,10 @@ use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
+use ArnaudMoncondhuy\Synapse\ProviderKeys;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryModelRests;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardLogs;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedCredentials;
@@ -104,6 +106,23 @@ final class ProviderKeysTest extends TestCase
         self::assertCount(1, $this->sent);
     }
 
+    public function testAKeyGivenAfterSeveralCallsWithoutItServesAtOnce(): void
+    {
+        $rests = new InMemoryModelRests();
+        $gateway = $this->gateway('ovh', ['vertex'], rests: $rests);
+        StoredKeys::hold([self::VERTEX => self::account('premier')]);
+
+        for ($call = 0; $call < 5; ++$call) {
+            $this->ask($gateway);
+        }
+
+        StoredKeys::$keys[self::OVH] = 'premiere-cle';
+        $this->ask($gateway);
+
+        self::assertSame('premiere-cle', $this->sent[5]['bearer']);
+        self::assertSame([], $rests->all());
+    }
+
     public function testAMissingKeyLetsTheModelOfAnotherPlatformServe(): void
     {
         StoredKeys::hold([self::VERTEX => self::account('premier')]);
@@ -149,8 +168,49 @@ final class ProviderKeysTest extends TestCase
         yield 'Vertex, pas du JSON' => ['vertex', [self::VERTEX => '{"private_key": "SECRET'], 'La clé de « synapse.platform.vertexai » ne peut pas servir : ce n\'est pas le texte JSON d\'un compte de service'];
         yield 'Vertex, sans compte' => ['vertex', $partial(['client_email' => null]), 'il y manque « client_email »'];
         yield 'Vertex, sans projet' => ['vertex', $partial(['project_id' => null]), 'il y manque « project_id »'];
-        yield 'Vertex, clé privée abîmée' => ['vertex', $partial([]), 'sa « private_key » ne se lit pas'];
+        yield 'Vertex, clé privée abîmée' => ['vertex', $partial(['private_key' => '-----BEGIN PRIVATE KEY----- SECRET']), 'sa « private_key » ne se lit pas'];
+        $signed = static fn (array $changed): array => [self::VERTEX => (string) json_encode(array_replace((array) json_decode(self::account('atelier'), true), $changed))];
+
+        yield 'Vertex, clé privée qui nomme un fichier' => ['vertex', $partial(['private_key' => 'file:///SECRET.pem']), 'sa « private_key » n\'est pas un texte PEM'];
+        yield 'Vertex, clé trop courte' => ['vertex', $signed(['private_key' => self::pem(1024)]), 'sa « private_key » n\'est pas une clé RSA d\'au moins 2048 bits'];
+        yield 'Vertex, numéro de clé qui n\'est pas un texte' => ['vertex', $signed(['private_key_id' => ['SECRET']]), '« private_key_id » n\'y est pas un texte'];
+        yield 'Vertex, projet qui change l\'adresse' => ['vertex', $signed(['project_id' => 'SECRET/../autre']), 'son « project_id » n\'est pas le nom d\'un projet'];
+        yield 'Vertex, projet qui remonte l\'adresse' => ['vertex', $signed(['project_id' => '..']), 'son « project_id » n\'est pas le nom d\'un projet'];
         yield 'Vertex, rangement en panne' => ['vertex', $partial([]), 'n\'a pas pu être lue (DomainException)', true];
+    }
+
+    public function testOnlyWhatSignsATokenIsReadInTheAccount(): void
+    {
+        $account = (array) json_decode(self::account('premier'), true);
+        StoredKeys::hold([self::VERTEX => (string) json_encode($account + ['private_key_id' => 'k1', 'universe_domain' => ['x'], 'quota_project_id' => ['y']])]);
+        $given = [];
+        $platforms = new KeyedVertexPlatforms(new StoredKeys(), self::VERTEX, null, new MockHttpClient(), new MockClock(), credentials: static function (array $read) use (&$given): FetchAuthTokenInterface {
+            $given = array_keys($read);
+
+            return new ScriptedCredentials([]);
+        });
+        $platforms->in('eu');
+        new KeyedVertexPlatforms(new StoredKeys(), self::VERTEX, null, new MockHttpClient(), new MockClock())->in('eu');
+
+        self::assertEqualsCanonicalizing(['client_email', 'private_key', 'project_id', 'private_key_id'], $given);
+    }
+
+    public function testTheErrorOfAnAnonymousClassNeverShowsAPathOfTheServer(): void
+    {
+        $keys = new class implements ProviderKeys {
+            public function key(string $platform): ?string
+            {
+                throw new class extends \DomainException {};
+            }
+        };
+
+        try {
+            new KeyedOvhPlatform($keys, self::OVH, new MockHttpClient())->checkKey();
+            self::fail('La clé ne se lit pas.');
+        } catch (MissingProviderKey $missing) {
+            self::assertStringContainsString('(DomainException@anonymous)', $missing->getMessage());
+            self::assertStringNotContainsString(__DIR__, $missing->getMessage());
+        }
     }
 
     public function testThePlatformsSayWhatTheyServeWithoutAskingForTheKey(): void
@@ -186,21 +246,25 @@ final class ProviderKeysTest extends TestCase
      */
     private static function account(string $project): string
     {
-        if (null === self::$rsa) {
-            $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => \OPENSSL_KEYTYPE_RSA]);
-            self::assertNotFalse($key);
-            openssl_pkey_export($key, $pem);
-            self::$rsa = (string) $pem;
-        }
+        self::$rsa ??= self::pem(2048);
 
         return (string) json_encode(['type' => 'service_account', 'client_email' => $project.'@atelier.test', 'private_key' => self::$rsa, 'project_id' => $project]);
+    }
+
+    private static function pem(int $bits): string
+    {
+        $key = openssl_pkey_new(['private_key_bits' => $bits, 'private_key_type' => \OPENSSL_KEYTYPE_RSA]);
+        self::assertNotFalse($key);
+        openssl_pkey_export($key, $pem);
+
+        return (string) $pem;
     }
 
     /**
      * @param list<string>      $fallbacks
      * @param ?non-empty-string $project
      */
-    private function gateway(string $model = 'ovh', array $fallbacks = [], ?string $project = null): Gateway
+    private function gateway(string $model = 'ovh', array $fallbacks = [], ?string $project = null, ?InMemoryModelRests $rests = null): Gateway
     {
         $http = new MockHttpClient(function (string $method, string $url, array $request): JsonMockResponse {
             $bearer = preg_grep('/^Authorization: Bearer /', $request['headers']) ?: [''];
@@ -241,6 +305,7 @@ final class ProviderKeysTest extends TestCase
             $this->log,
             $clock,
             $this->heard,
+            rests: $rests,
         );
     }
 }

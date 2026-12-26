@@ -118,6 +118,7 @@ use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\UserMessage;
+use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Tool\Tool;
@@ -129,6 +130,8 @@ use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -611,6 +614,42 @@ final class BundleTest extends TestCase
         foreach (new Finder()->files()->in($kernel->getCacheDir()) as $file) {
             self::assertStringNotContainsString('cle-tres-reconnaissable', $file->getContents(), $file->getFilename());
         }
+    }
+
+    public function testAMissingFileOfTheServiceAccountIsReadAsARefusedAccessSoThatAnotherPlatformServes(): void
+    {
+        $before = getenv('GOOGLE_APPLICATION_CREDENTIALS');
+        putenv('GOOGLE_APPLICATION_CREDENTIALS=/absent/compte.json');
+
+        try {
+            $this->boot(new SynapseTestKernel(['vertex' => ['project_id' => 'projet-test']]));
+            $settings = SynapseTestKernel::settings();
+            $settings['models']['far'] = ['model' => 'gemini-3.5-flash', 'platform' => 'synapse.platform.vertexai', 'region' => 'eu'] + $settings['models']['scripted-light'];
+            $settings['roles']['standard'] = ['model' => 'far', 'fallbacks' => ['scripted-light']];
+            $this->editor()->save($settings, 'compte-7');
+
+            self::assertSame('Bonjour', $this->service('test.gateway', Gateway::class)->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Bonjour')))->getContent());
+        } finally {
+            putenv(false === $before ? 'GOOGLE_APPLICATION_CREDENTIALS' : 'GOOGLE_APPLICATION_CREDENTIALS='.$before);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $synapse
+     */
+    #[TestWith([['ovh' => ['api_key' => 'cle-de-test', 'http_client' => 'app.http']]])]
+    #[TestWith([['ovh' => ['keys' => 'app.keys', 'http_client' => 'app.http']]])]
+    public function testOvhIsCalledThroughTheHttpClientTheApplicationNames(array $synapse): void
+    {
+        StoredKeys::hold(['synapse.platform.ovh' => 'cle-de-test']);
+        $this->boot(new SynapseTestKernel($synapse, services: ['app.keys' => StoredKeys::class, 'app.http' => MockHttpClient::class]));
+        $http = $this->service('app.http', MockHttpClient::class);
+        $http->setResponseFactory([new JsonMockResponse(['choices' => [['message' => ['role' => 'assistant', 'content' => 'ok'], 'finish_reason' => 'stop']]])]);
+
+        $platform = $this->service('test.service_container', ContainerInterface::class)->get('synapse.platform.ovh');
+        \assert($platform instanceof PlatformInterface);
+        self::assertSame('ok', $platform->invoke('gpt-oss-120b', new MessageBag(Message::ofUser('Bonjour')))->asText());
+        self::assertSame(1, $http->getRequestsCount());
     }
 
     /**

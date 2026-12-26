@@ -22,11 +22,14 @@ final class MissingProviderKey extends \RuntimeException
     }
 
     /**
-     * @param class-string<\Throwable> $error
+     * @param class-string<\Throwable> $error le nom d'une classe anonyme se coupe avant le chemin de son fichier
      */
     public static function unread(string $platform, string $error): self
     {
-        return new self($platform, \sprintf('La clé de « %s » n\'a pas pu être lue (%s) par le service de l\'application qui la donne.', $platform, new \ReflectionClass($error)->getShortName()));
+        $class = explode("\0", $error)[0];
+        $cut = strrpos($class, '\\');
+
+        return new self($platform, \sprintf('La clé de « %s » n\'a pas pu être lue (%s) par le service de l\'application qui la donne.', $platform, false === $cut ? $class : substr($class, $cut + 1)));
     }
 
     /**

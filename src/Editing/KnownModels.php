@@ -110,6 +110,12 @@ final class KnownModels
     /** Les modèles de Gemini qui refusent une demande portant une température. */
     private const array GEMINI_WITHOUT_TEMPERATURE = ['gemini-nano-banana-3', 'gemini-nano-banana-2.1'];
 
+    /** Les proportions d'image que certains modèles seulement servent. */
+    private const array LONG_RATIOS = ['1:4', '4:1', '1:8', '8:1'];
+
+    /** Les modèles qui dessinent sans servir {@see self::LONG_RATIOS}. */
+    private const array WITHOUT_LONG_RATIOS = ['gemini-3-pro-image', 'gemini-3.1-flash-lite-image'];
+
     /** Les tailles d'image que sert chaque modèle qui dessine. */
     private const array IMAGE_SIZES = [
         'gemini-3.1-flash-image' => ['512', '1K', '2K', '4K'],
@@ -215,6 +221,14 @@ final class KnownModels
     public static function drawsAt(string $id, string $size): bool
     {
         return \in_array($size, self::IMAGE_SIZES[$id] ?? [$size], true);
+    }
+
+    /**
+     * Si ce modèle dessine dans ces proportions ; un modèle absent de la liste est cru capable.
+     */
+    public static function drawsIn(string $id, string $ratio): bool
+    {
+        return !\in_array($id, self::WITHOUT_LONG_RATIOS, true) || !\in_array($ratio, self::LONG_RATIOS, true);
     }
 
     public static function find(string $id): ?KnownModel

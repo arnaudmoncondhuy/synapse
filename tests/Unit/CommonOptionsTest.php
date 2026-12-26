@@ -86,7 +86,7 @@ final class CommonOptionsTest extends TestCase
      * @param ?array<string, mixed> $expected
      */
     #[DataProvider('images')]
-    public function testTheShapeAndTheSizeOfAnImageAreSaidUnderCommonNamesAndASizeAModelDoesNotServeIsLeftOut(string $model, array $options, ?array $expected): void
+    public function testTheShapeAndTheSizeOfAnImageAreSaidUnderCommonNamesAndWhatAModelDoesNotServeIsLeftOut(string $model, array $options, ?array $expected): void
     {
         $this->ask($options, $model, 'gemini', capabilities: [Capability::ImageOutput]);
 
@@ -107,6 +107,9 @@ final class CommonOptionsTest extends TestCase
         yield 'un modèle qui ne sert qu\'une taille' => ['gemini-3.1-flash-lite-image', $wide, ['aspectRatio' => '16:9']];
         yield 'une taille d\'un seul modèle, chez lui' => ['gemini-nano-banana-3', [Gateway::IMAGE_SIZE => '8K'], ['imageSize' => '8K']];
         yield 'une taille d\'un seul modèle, ailleurs' => ['gemini-3-pro-image', [Gateway::IMAGE_SIZE => '8K'], null];
+        yield 'des proportions que ce modèle ne sert pas' => ['gemini-3-pro-image', [Gateway::IMAGE_RATIO => '1:8', Gateway::IMAGE_SIZE => '2K'], ['imageSize' => '2K']];
+        yield 'des proportions que le petit modèle ne sert pas' => ['gemini-3.1-flash-lite-image', [Gateway::IMAGE_RATIO => '4:1'], null];
+        yield 'les mêmes, chez un modèle qui les sert' => ['gemini-3.1-flash-image', [Gateway::IMAGE_RATIO => '1:8'], ['aspectRatio' => '1:8']];
         yield 'un modèle absent du catalogue' => ['gemini-9-image', $wide, ['aspectRatio' => '16:9', 'imageSize' => '2K']];
     }
 

@@ -22,6 +22,7 @@ use ArnaudMoncondhuy\Synapse\EmbeddingText;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
+use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\ModelRoute;
@@ -179,7 +180,8 @@ final readonly class Gateway implements ModelProbe
 
     /**
      * L'option d'un appel qui dit les proportions de l'image demandée, largeur puis hauteur :
-     * « 16:9 », « 1:1 »… Un appel qui ne demande pas d'image part sans elle.
+     * « 16:9 », « 1:1 »… Un appel qui ne demande pas d'image part sans elle, et un modèle qui ne
+     * sert pas ces proportions dessine dans ses proportions habituelles.
      */
     public const string IMAGE_RATIO = 'synapse_image_ratio';
 
@@ -702,7 +704,11 @@ final readonly class Gateway implements ModelProbe
                 }
 
                 $attempts[] = ['model' => $route->model, 'region' => $route->region, 'failure' => $reason];
-                $this->failedOn($route, $reason, $settings);
+
+                // Sans clé, rien n'est parti : le modèle sert dès qu'elle est donnée.
+                if (!$failure instanceof MissingProviderKey) {
+                    $this->failedOn($route, $reason, $settings);
+                }
 
                 if (ProviderFailure::Denied === $reason) {
                     $refused[$route->platform] = true;
