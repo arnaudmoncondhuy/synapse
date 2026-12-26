@@ -519,7 +519,13 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    s'active ou se coupe). « Outils » remplace « Actions » et « Options » remplace « Fonctions » ; ce
    que l'assistant fera plus tard se lit sous « Programmé pour plus tard », et son outil s'appelle
    « Programmer pour plus tard ». Une application qui a son propre lien « Mes fonctions » vers
-   `synapse_chat_features`, ou un test qui lit ces mots, les change chez elle.
+   `synapse_chat_features`, ou un test qui lit ces mots, les change chez elle. Changent aussi, hors
+   des écrans : le titre d'une conversation neuve ouverte par ce qui était programmé
+   (« Programmé : … » au lieu de « Tâche : … » ; les anciennes gardent le leur), le refus du serveur
+   MCP quand un outil est coupé (« Cette option est coupée… »), le message de
+   `synapse:declaration:check` sur un outil inconnu, le nom du besoin « utilise les outils » dans les
+   messages sur un modèle qui ne sait pas, et les libellés de `ScheduledTaskState` (« Fait »,
+   « Arrêté » ; les valeurs rangées dans la table sont les mêmes).
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1516,7 +1522,7 @@ rendent nul quand il n'y a rien à dire. Chaque essai attend au plus vingt secon
 (`Speaker::PATIENCE`, sur Vertex AI, dont le client lit `CallPatience`), et un appel qu'aucun
 modèle n'a pu servir se refait une fois.
 
-Un seul micro : un clic écoute et écrit le message, qui part à la fin de la phrase. La option
+Un seul micro : un clic écoute et écrit le message, qui part à la fin de la phrase. L'option
 « conversation vocale » (`Feature::VoiceConversation`, réglable comme les autres) rouvre le micro
 après chaque réponse lue, jusqu'à un silence ou un nouveau clic.
 L'écoute reste celle du navigateur.
@@ -2258,7 +2264,7 @@ réveil : elle ne voit donc pas `schedule_task`, et ne pose jamais d'autres tâc
 a lu un texte venu du dehors ne pose rien sans l'accord de la personne. Chaque passage tombe sous
 les limites de dépense et s'inscrit au journal des initiatives. Ce que dit la tâche arrive dans la
 conversation où elle a été posée ; quand celle-ci est à la corbeille, en pause ou attend un accord,
-dans une conversation neuve « Tâche : … ». Un service qui implémente `TaskDelivery` prévient en
+dans une conversation neuve « Programmé : … ». Un service qui implémente `TaskDelivery` prévient en
 plus la personne (une notification).
 
 `synapse:tasks:run`, lancé **chaque minute**, fait passer ce qui est dû :
