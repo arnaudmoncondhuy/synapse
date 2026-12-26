@@ -1079,6 +1079,10 @@ La discussion s'ouvre à `/assistant/`.
    date de naissance qu'aucun de ces mots n'annonce part encore : l'application qui la connaît la
    donne parmi les noms privés (`PrivateNames`).
 
+   La réponse d'un serveur de `mcp_clients` se lit jusqu'à dix millions d'octets, au lieu d'être sans
+   borne : au-delà, l'appel échoue comme devant un serveur en panne. `max_bytes` la règle par serveur ;
+   une application qui la bornait elle-même peut retirer son client.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -3339,6 +3343,7 @@ synapse:
             # contacts: false                     # courriels et téléphones de ses réponses, masqués
             # timeout: 10                         # secondes d'attente d'un échange
             # list_for: 300                       # secondes de garde de sa liste d'outils
+            # max_bytes: 10000000                 # la plus grande réponse lue
     # mcp_credentials: App\Mcp\McpKeys           # par défaut, le service nommé McpServerCredentials
 ```
 
@@ -3395,6 +3400,10 @@ ou « Toujours demander ». Ce qui ne donne rien lève `RemoteToolFailed`, dont 
 lève `InvalidArgumentException`. Les limites d'actions (`ceilings.gestures`) et les accords
 qu'exige l'application (`Approvals`) ne valent que pour l'assistant. Le résultat est un texte venu du dehors, secrets et
 contacts compris : s'il part ensuite à un modèle, il se met dans un `Agent\OutsideText`.
+
+Un service de clés (`McpServerCredentials`) qui dépend, même de loin, du code qui lit par `RemoteTools`
+forme une boucle que Symfony refuse : il reçoit ce code par un chargement différé
+(`#[Autowire(lazy: true)]`).
 
 ### Les serveurs qu'une personne ajoute
 

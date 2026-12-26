@@ -16,6 +16,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\KeyedVertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteMcpToolbox;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\RemoteServer;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\RemoteTools;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerInstructions;
@@ -1174,6 +1175,18 @@ final class BundleTest extends TestCase
         self::assertInstanceOf(RemoteMcpToolbox::class, $this->service('test.toolbox', ToolboxInterface::class));
         self::assertInstanceOf(RemoteTools::class, $this->kernel->getContainer()->get(RemoteTools::class));
         self::assertSame(['look_up', 'server:budget'], $this->service('test.tool_places', ToolPlaces::class)->in('assistant'));
+    }
+
+    public function testTheAnswerOfADeclaredServerIsBoundedAndTheApplicationSetsTheBound(): void
+    {
+        $budget = ['url' => 'https://budget.example/mcp', 'permission' => 'anyone'];
+        $this->kernel = new SynapseTestKernel(['mcp_clients' => ['budget' => $budget, 'releves' => ['max_bytes' => 2_000_000] + $budget]]);
+        $this->kernel->boot();
+
+        $remote = $this->service('test.toolbox', ToolboxInterface::class);
+        $servers = new \ReflectionProperty(RemoteMcpToolbox::class, 'servers')->getValue($remote);
+        self::assertIsArray($servers);
+        self::assertSame([10_000_000, 2_000_000], array_map(static fn (mixed $server): ?int => $server instanceof RemoteServer ? $server->most : null, $servers));
     }
 
     public function testARemoteMcpServerWhoseAddressComesFromTheEnvironmentStartsAndAnUnusableAddressLeavesItAbsent(): void

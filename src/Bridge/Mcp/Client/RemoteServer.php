@@ -21,6 +21,7 @@ final readonly class RemoteServer
      * @param float       $timeout    le plus long qu'un échange attend, en secondes
      * @param int         $listFor    combien de secondes sa liste d'outils se garde
      * @param string|null $connection sa connexion, pour un serveur ajouté par une personne ({@see \ArnaudMoncondhuy\Synapse\AddedServer}) : sa session et sa liste d'outils n'en servent pas une autre
+     * @param int|null    $most       la plus grande réponse lue, en octets ; nul quand le client HTTP la borne lui-même
      */
     public function __construct(
         public string $name,
@@ -31,6 +32,7 @@ final readonly class RemoteServer
         public float $timeout = 10.0,
         public int $listFor = 300,
         public ?string $connection = null,
+        public ?int $most = null,
     ) {
     }
 

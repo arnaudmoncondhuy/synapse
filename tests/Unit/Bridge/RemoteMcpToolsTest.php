@@ -281,6 +281,32 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertCount(2, array_keys($asked->getArrayCopy(), 'initialize', true), 'ouverte, rouverte une fois, pas davantage');
     }
 
+    public function testAnAnswerOfADeclaredServerThatIsTooBigIsCut(): void
+    {
+        $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+            $message = json_decode((string) $options['body'], true);
+            \assert(\is_array($message));
+            $result = 'tools/call' === $message['method']
+                ? ['content' => [['type' => 'text', 'text' => str_repeat('a', 'court' === $message['params']['name'] ? 1000 : 6000)]]]
+                : ['protocolVersion' => '2025-06-18'];
+
+            return new MockResponse((string) json_encode(['jsonrpc' => '2.0', 'id' => $message['id'] ?? null, 'result' => $result]), ['response_headers' => ['Content-Type: application/json']]);
+        });
+        $client = new McpHttpClient($http);
+        $server = new RemoteServer('budget', 'https://budget.example/mcp', 'Budget', 'budget_', most: 5000);
+
+        self::assertSame(str_repeat('a', 1000), $client->callTool($server, [], 'anne', 'court', [])['content'][0]['text'] ?? null);
+
+        $cut = null;
+
+        try {
+            $client->callTool($server, [], 'anne', 'long', []);
+        } catch (McpClientFailure $cut) {
+        }
+
+        self::assertStringContainsString('dépasse 5000 octets', (string) $cut?->getMessage());
+    }
+
     public function testSlowServersTogetherDoNotKeepAnAnswerWaitingBeyondAPersonsPatience(): void
     {
         $asked = [];

@@ -212,14 +212,21 @@ final class McpHttpClient
             $sent['Mcp-Session-Id'] = $session;
         }
 
+        if (null !== $server->most) {
+            $sent = ['Accept-Encoding' => 'identity', ...$sent];
+        }
+
         try {
-            return $this->http->request('POST', $server->url, [
+            $response = $this->http->request('POST', $server->url, [
                 'headers' => $sent,
                 'body' => json_encode($message, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE),
                 'timeout' => $left,
                 'max_duration' => $left,
                 'max_redirects' => 0,
+                ...(null === $server->most ? [] : ['buffer' => false]),
             ]);
+
+            return null === $server->most ? $response : new BoundedResponse($this->http, $response, $server->most);
         } catch (ExceptionInterface|\JsonException $failure) {
             throw new McpClientFailure(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé : %s', $server->name, $failure->getMessage()), McpClientFailure::UNREACHABLE, $failure);
         }
