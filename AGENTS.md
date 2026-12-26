@@ -4,8 +4,38 @@ Le paquet est décrit dans `README.md`, et ses règles de comportement, chacune 
 tient, dans `docs/decisions.md` : les lire avant toute chose. Une règle de ce fichier ne change pas
 sans que son test change avec elle.
 
-`notes/archive-ancien-moteur/` garde les notes d'une version abandonnée : elles ne décrivent pas
+`.local/archive-ancien-moteur/` garde les notes d'une version abandonnée : elles ne décrivent pas
 le paquet d'aujourd'hui.
+
+## Publier une version
+
+Une version est une étiquette git `vX.Y.Z` sur `main`. Dès qu'elle est poussée, une application
+peut l'installer, et le dépôt est public.
+
+1. Écrire le lot avec ses tests. Chaque comportement nouveau ou changé a sa ligne dans
+   `docs/decisions.md` et un test qui porte la règle dans son nom.
+2. Écrire la note de la version dans `README.md`, « Brancher le paquet », étape 3, à la suite
+   des autres : ce qui change dans les tables (ou « ne change aucune table »), puis ce qu'une
+   application doit faire ou peut ignorer. Il n'y a pas de `CHANGELOG.md`.
+3. `./check.sh` vert sur l'état final.
+4. Commit en français, le numéro entre parenthèses à la fin du titre. Ne jamais ajouter un
+   fichier `demo/.env.local*` : ils portent des clés.
+5. S'arrêter là. Celui qui écrit le lot ne pose pas l'étiquette et n'envoie rien : la version
+   est d'abord relue (« Sous-agents », ci-dessous).
+6. Après la relecture : étiquette `vX.Y.Z`, puis envoi de `main` et de l'étiquette.
+
+## Sous-agents
+
+- **Avant chaque étiquette qui touche `src/`, `config/`, `templates/`, `public/` ou
+  `composer.json`** : `relecteur-de-paquet`, sur les commits depuis la dernière étiquette. Lui
+  donner le numéro visé, le but en une phrase, et dire si `./check.sh` est passé sur l'état final.
+- **En même temps, si la version touche ce qui part vers un modèle ou vers internet, ce que le
+  journal garde, un serveur MCP, l'API des applications ou ce qu'un compte voit d'un autre** :
+  l'audit de sécurité de l'application d'où le lot est lancé, sur les mêmes commits.
+- **Écrans** (pages de suivi, fenêtre de discussion) : pas d'agent propre. Un écran changé se
+  regarde dans la démo, au navigateur piloté, avant d'être dit fait.
+- Aucun agent ne corrige ni ne publie. Un défaut qu'un agent aurait dû voir se note en une
+  ligne dans `.local/meta-agents/oublis.md`.
 
 ## Attribution
 
