@@ -36,6 +36,8 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
  * Une clé `ANTHROPIC_API_KEY`, dans l'environnement ou dans `.env.local`, branche en plus Claude
  * (`demo.anthropic`), dont l'échange brut est tracé ; `settings.claude.json` le sert alors aux
  * trois rôles.
+ *
+ * `DEMO_WORKER=1` fait répondre la discussion hors de la requête ({@see DemoQueue}).
  */
 final class DemoKernel extends Kernel
 {
@@ -65,6 +67,16 @@ final class DemoKernel extends Kernel
         return \dirname(__DIR__);
     }
 
+    public function getCacheDir(): string
+    {
+        return parent::getCacheDir().(self::withWorker() ? '-worker' : '');
+    }
+
+    private static function withWorker(): bool
+    {
+        return '1' === getenv('DEMO_WORKER');
+    }
+
     private function configureContainer(ContainerConfigurator $container): void
     {
         $container->extension('framework', [
@@ -89,6 +101,7 @@ final class DemoKernel extends Kernel
         $key = self::local($this->getProjectDir(), 'ANTHROPIC_API_KEY');
         $vertex = self::vertexProject($this->getProjectDir());
         $platforms = ['demo.platform'];
+        $worker = self::withWorker();
 
         if (null !== $key) {
             $platforms[] = 'demo.anthropic';
@@ -119,7 +132,7 @@ final class DemoKernel extends Kernel
             ],
             'tasks' => ['timezone' => 'Europe/Paris'],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],
-        ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]));
+        ] + (null === $vertex ? [] : ['vertex' => ['project_id' => $vertex]]) + ($worker ? ['answer_queue' => DemoQueue::class] : []));
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set(DemoSetup::class)->autowire();
@@ -138,6 +151,11 @@ final class DemoKernel extends Kernel
         $services->set(DemoImages::class)->args(['%kernel.project_dir%/var/images']);
         $services->alias(ImageStore::class, DemoImages::class);
         $services->set('demo.platform', Platform::class)->factory([DemoModel::class, 'create']);
+
+        if ($worker) {
+            $services->set(DemoQueue::class)->args(['%kernel.project_dir%']);
+            $services->set(DemoWorker::class);
+        }
 
         if (null !== $key) {
             $services->set('demo.anthropic_http', HttpClientInterface::class)->factory([HttpClient::class, 'create']);

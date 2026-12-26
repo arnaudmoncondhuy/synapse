@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventOf, shown, withoutVoice } from '../../public/chat_text.js';
+import { eventOf, grown, shown, withoutVoice } from '../../public/chat_text.js';
 
 test('le HTML que dicte la réponse s\'affiche en toutes lettres et ne s\'exécute pas', () => {
     const html = shown('Bonjour <script>alert(1)</script> et <img src=x onerror=alert(1)>');
@@ -49,4 +49,9 @@ test('un événement du flux se lit par son nom et ses données, et un bloc illi
     assert.deepEqual(eventOf('event: done\ndata: {"a":\ndata: 1}'), { name: 'done', data: { a: 1 } });
     assert.equal(eventOf(': battement'), null);
     assert.equal(eventOf('event: text\ndata: {coupé'), null);
+});
+
+test('un morceau s\'ajoute au texte reçu, ou le remplace quand la réponse a recommencé', () => {
+    assert.equal(grown('Voici ', { text: 'Paul.' }), 'Voici Paul.');
+    assert.equal(grown('Une version perdue', { text: 'Une autre', fresh: true }), 'Une autre');
 });

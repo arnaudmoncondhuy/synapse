@@ -20,7 +20,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * Une réponse donnée en direct au navigateur, en événements envoyés par le serveur.
  *
  * Quatre événements, chacun avec ses données en JSON : `step` (`label`, `tool`) pendant que
- * l'assistant travaille, `text` (`text`) pour chaque morceau de la réponse, `done` à la fin
+ * l'assistant travaille, `text` (`text`) pour chaque morceau de la réponse — avec `fresh`, il remplace
+ * tout le texte reçu avant lui —, `done` à la fin
  * (`ending`, `text`, `pending` : les gestes qui attendent l'accord, avec leur `id` et leur
  * `description`, `made` : le nombre d'appels d'outils faits, plus ce que l'application ajoute), et `error` (`message`, une phrase à montrer
  * telle quelle) quand la réponse n'a pas pu se faire.
@@ -103,7 +104,7 @@ final class LiveAnswer
                 foreach ($live as $event) {
                     match (true) {
                         $event instanceof Step => $send('step', ['label' => $event->label, 'tool' => $event->tool]),
-                        $event instanceof Text => $send('text', ['text' => $event->text]),
+                        $event instanceof Text => $send('text', ['text' => $event->text] + ($event->fresh ? ['fresh' => true] : [])),
                         default => null,
                     };
                 }

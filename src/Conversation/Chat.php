@@ -62,8 +62,8 @@ use Symfony\Component\Uid\Uuid;
  * Avec une {@see AnswerQueue}, la réponse peut se faire ailleurs que dans la requête : le message
  * se garde, la réponse est confiée ({@see sayLater()}, {@see decideLater()}, {@see retryLater()}),
  * l'autre processus la donne ({@see answerQueued()}) et l'écrit dans le fil, et la requête suit le
- * fil jusqu'à ce qu'elle y soit ({@see follow()}). Ce qui part au modèle passe d'abord, s'il y en
- * a une, par la {@see ChatPreparation} de l'application.
+ * fil jusqu'à ce qu'elle y soit, texte en train de s'écrire compris ({@see follow()}). Ce qui part
+ * au modèle passe d'abord, s'il y en a une, par la {@see ChatPreparation} de l'application.
  *
  * L'application dont la file répond elle-même, sans le moteur, dit l'étape en cours
  * ({@see working()}), pose sa réponse ({@see post()}, {@see keepVoice()}) et la dit finie
@@ -743,11 +743,13 @@ final readonly class Chat
      * encore. Une application qui répond elle-même l'appelle à chaque pas, et s'arrête quand il rend
      * faux.
      *
+     * @param string|null $text le texte de la réponse écrit jusqu'ici, en entier, tel que la personne peut le lire : qui suit le fil le voit arriver. Chaque appel écrit en base : le donner quelques fois par seconde, pas à chaque mot. Nul, celui d'avant reste
+     *
      * @return bool faux, sans rien écrire, quand la personne a demandé l'arrêt ({@see stopRequested()}) ou que la réponse est déjà finie
      */
-    public function working(AnswerRequest $request, string $step): bool
+    public function working(AnswerRequest $request, string $step, ?string $text = null): bool
     {
-        return $this->conversations->locked($request->conversation, function () use ($request, $step): bool {
+        return $this->conversations->locked($request->conversation, function () use ($request, $step, $text): bool {
             $conversation = $this->underway($request);
 
             if (null === $conversation || self::STOPPING === $conversation->doing) {
@@ -755,6 +757,11 @@ final readonly class Chat
             }
 
             $this->conversations->update($conversation->doing($step, $this->clock->now()));
+            $asked = null === $text ? null : $this->askedBy($request);
+
+            if (null !== $asked) {
+                $this->conversations->annotate($asked->id, [ConversationMessage::WRITING => $text]);
+            }
 
             return true;
         });
@@ -854,8 +861,14 @@ final readonly class Chat
      */
     private function settled(Conversation $conversation, ?ConversationMessage $asked, ?string $failure = null): Conversation
     {
-        if (null !== $asked && isset($asked->content[ConversationMessage::HANDED])) {
-            $this->conversations->annotate($asked->id, [ConversationMessage::HANDED => null === $failure ? null : ['failure' => $failure]]);
+        $marks = null === $asked?->writing() ? [] : [ConversationMessage::WRITING => null];
+
+        if (isset($asked->content[ConversationMessage::HANDED])) {
+            $marks[ConversationMessage::HANDED] = null === $failure ? null : ['failure' => $failure];
+        }
+
+        if (null !== $asked && [] !== $marks) {
+            $this->conversations->annotate($asked->id, $marks);
         }
 
         return $this->resting($this->whileAnswering ? $conversation->failing($failure) : $conversation);
@@ -1329,7 +1342,12 @@ final readonly class Chat
         }
 
         // Le fil dit travailler dès que la réponse commence : qui le suit sait qu'elle n'est pas finie.
-        $conversation = $this->change($conversation, function (Conversation $current) use ($request): Conversation {
+        $conversation = $this->change($conversation, function (Conversation $current) use ($request, $asked): Conversation {
+            if (null !== $asked?->writing()) {
+                // Un processus disparu en route a laissé son texte : la réponse repart de rien.
+                $this->conversations->annotate($asked->id, [ConversationMessage::WRITING => '']);
+            }
+
             $current = $this->outspoken($current, $request) ? $this->refuseWaiting($current) : $current;
 
             return self::STOPPING === $current->doing ? $current : $current->doing(Step::THINKING, $this->clock->now());
@@ -1363,10 +1381,11 @@ final readonly class Chat
     }
 
     /**
-     * Suit le fil où la réponse confiée se fait : chaque étape qu'il dit, puis le texte de la
-     * réponse une fois écrite, comme une réponse donnée en direct. Le fil se relit quelques fois par
-     * seconde. Quand la personne peut écrire pendant une réponse, c'est celle à son message qui est
-     * attendue, quoi qu'il se fasse d'autre dans le fil.
+     * Suit le fil où la réponse confiée se fait : chaque étape qu'il dit et le texte à mesure qu'il
+     * s'écrit, puis la fin de la réponse, comme une réponse donnée en direct. Le fil se relit quelques
+     * fois par seconde. Un morceau {@see Text::$fresh} remplace le texte d'avant. Quand la personne
+     * peut écrire pendant une réponse, c'est celle à son message qui est attendue, quoi qu'il se fasse
+     * d'autre dans le fil.
      *
      * @param (\Closure(): void)|null $wait ce qui attend entre deux regards
      *
@@ -1380,13 +1399,15 @@ final readonly class Chat
             usleep(self::FOLLOW_EVERY);
         };
         $shown = null;
+        $since = null;
+        $given = '';
 
         while (true) {
             // Le message d'abord : le fil lu ensuite sait tout ce que sa réponse finie y a laissé.
-            $asked = $this->whileAnswering ? $this->askedBy($request) : null;
+            $asked = $this->askedBy($request);
             $current = $this->conversations->find($request->conversation) ?? throw new AnswerFailed(AnswerFailed::GONE);
 
-            if (null === $asked ? null === $current->doing : !$asked->awaitsAnswer()) {
+            if ($this->whileAnswering && null !== $asked ? !$asked->awaitsAnswer() : null === $current->doing) {
                 break;
             }
 
@@ -1394,10 +1415,20 @@ final readonly class Chat
                 throw new AnswerFailed(AnswerFailed::GONE);
             }
 
+            $text = $asked?->writing() ?? $given;
+            $silent = $text === $given;
+
+            if (!$silent) {
+                yield str_starts_with($text, $given) ? new Text(substr($text, \strlen($given))) : new Text($text, true);
+                $given = $text;
+            }
+
             $doing = $current->doing ?? self::WAITING;
 
-            if ($doing !== $shown) {
+            // Après du texte, la même étape se redit quand elle a recommencé : le texte l'avait remplacée.
+            if ($doing !== $shown || ($silent && '' !== $given && $current->doingSince != $since)) {
                 $shown = $doing;
+                $since = $current->doingSince;
 
                 yield new Step($shown);
             }
@@ -1405,24 +1436,27 @@ final readonly class Chat
             $wait();
         }
 
-        $failure = null === $asked ? $current->failure : $asked->answerFailure();
+        $failure = $this->whileAnswering && null !== $asked ? $asked->answerFailure() : $current->failure;
 
         if (null !== $failure) {
             throw new AnswerFailed($failure);
         }
 
-        return yield from $this->written($current, $this->placeOf($request));
+        return yield from $this->written($current, $this->placeOf($request), $given);
     }
 
     /**
      * La réponse telle que le fil la garde, à partir de sa place : son texte, ses gestes en attente,
      * ses appels d'outils et le tour qui l'a faite.
      *
+     * @param string $given le texte déjà donné pendant qu'elle se faisait : seule sa suite se donne encore, ou le texte entier à sa place s'il a changé
+     *
      * @return \Generator<int, Text, mixed, Answer>
      */
-    private function written(Conversation $conversation, int $from): \Generator
+    private function written(Conversation $conversation, int $from, string $given = ''): \Generator
     {
         $text = '';
+        $said = [];
         $run = null;
         $made = [];
         $last = null;
@@ -1448,11 +1482,12 @@ final readonly class Chat
 
             $readable = MessageCodec::readable($row->role, $row->content);
             $text = '' === trim($readable) ? $text : $readable;
+            $said[] = $readable;
             $run = \is_string($row->content['run'] ?? null) ? $row->content['run'] : $run;
         }
 
         if (null === $paused && null !== $last && MessageRole::Tool === $last->role && \is_string($last->content['result'] ?? null)) {
-            $text = $last->content['result'];
+            $text = $said[] = $last->content['result'];
         }
 
         $ending = match (true) {
@@ -1461,8 +1496,10 @@ final readonly class Chat
             default => Ending::Answered,
         };
 
-        if ('' !== $text) {
-            yield new Text($text);
+        $rest = '' === $given ? $text : self::restOf($said, $given);
+
+        if ('' !== $text && '' !== $rest) {
+            yield null === $rest ? new Text($text, true) : new Text($rest);
         }
 
         return new Answer(
@@ -1475,6 +1512,25 @@ final readonly class Chat
             null === $paused ? [] : PausedAnswer::pending($paused),
             $made,
         );
+    }
+
+    /**
+     * Ce qui suit, dans une réponse, le texte déjà donné ; nul quand elle ne le contient pas. Il peut
+     * commencer à n'importe lequel de ses messages : ceux d'avant un accord étaient déjà là.
+     *
+     * @param list<string> $said le texte de chaque message de la réponse, dans l'ordre
+     */
+    private static function restOf(array $said, string $given): ?string
+    {
+        foreach (array_keys($said) as $first) {
+            $whole = implode('', \array_slice($said, $first));
+
+            if (str_starts_with($whole, $given)) {
+                return substr($whole, \strlen($given));
+            }
+        }
+
+        return null;
     }
 
     private function queueOrFail(): AnswerQueue
@@ -1491,10 +1547,10 @@ final readonly class Chat
                 if (!$underway) {
                     $this->giveUpWaiting($current);
                 }
+            }
 
-                if (null !== $request->message) {
-                    $this->conversations->annotate($request->message, [ConversationMessage::HANDED => ['failure' => null]]);
-                }
+            if (null !== $request->message) {
+                $this->conversations->annotate($request->message, [ConversationMessage::WRITING => null] + ($this->whileAnswering ? [ConversationMessage::HANDED => ['failure' => null]] : []));
             }
 
             return $current->doing($underway ? $current->doing : self::WAITING, $this->clock->now())->failing(null);
@@ -1721,6 +1777,7 @@ final readonly class Chat
         $ended = false;
         $written = '';
         $watched = null;
+        $draft = new LiveDraft($this->conversations, $this->clock, $conversation->id, $away ? ($asked ?? $this->lastAsked($conversation, $from))?->id : null);
 
         try {
             $live = $start($sent, $context, $positions);
@@ -1735,8 +1792,9 @@ final readonly class Chat
                 }
 
                 if ($this->stopAsked($conversation, $event instanceof Step, $watched)) {
-                    $answer = $this->conversations->locked($conversation->id, function () use ($conversation, $from, $written, $messages, $context, $asked): Answer {
+                    $answer = $this->conversations->locked($conversation->id, function () use ($conversation, $from, $written, $messages, $context, $asked, $draft): Answer {
                         $answer = $this->stopped($conversation, $from + $this->shiftOf($asked), $written, new MessageBag(...$messages), $context);
+                        $draft->erase();
                         $this->change($conversation, fn (Conversation $current): Conversation => $this->settled($current, $asked));
 
                         return $answer;
@@ -1747,19 +1805,22 @@ final readonly class Chat
                 }
 
                 if ($event instanceof Step) {
+                    $draft->keep();
                     $this->change($conversation, fn (Conversation $current): Conversation => self::STOPPING === $current->doing ? $current : $current->doing($event->label, $this->clock->now()));
                 } elseif ($event instanceof Text) {
                     $written .= $event->text;
+                    $draft->add($event->text);
                 }
 
                 yield $event;
             }
 
             $answer = $live->getReturn();
-            $this->conversations->locked($conversation->id, function () use ($conversation, $history, $answer, $from, $asked): void {
+            $this->conversations->locked($conversation->id, function () use ($conversation, $history, $answer, $from, $asked, $draft): void {
                 $this->keep($conversation, $history, $answer->messages, $from, $asked);
                 $place = $from + $this->shiftOf($asked);
                 $this->markRun($conversation, $place, $answer->run(), $answer->sources);
+                $draft->erase();
                 $this->change($conversation, fn (Conversation $current): Conversation => $this->settled($current->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $place) : null)->unread($this->clock->now()), $asked));
             });
             $ended = true;

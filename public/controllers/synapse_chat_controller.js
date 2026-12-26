@@ -1,5 +1,5 @@
 import { Controller } from '@hotwired/stimulus';
-import { eventOf, shown } from '../chat_text.js';
+import { eventOf, grown, shown } from '../chat_text.js';
 
 /*
  * La fenêtre de discussion : envoyer, lire la réponse en direct, décider d'un geste, changer de
@@ -10,7 +10,7 @@ import { eventOf, shown } from '../chat_text.js';
  * comportement ne fait que les remplir.
  *
  * La réponse arrive en événements envoyés par le serveur, lus au fil de l'eau : `step` dit ce que
- * l'assistant fait, `text` apporte un morceau du texte, `done` le texte final mis en forme par le
+ * l'assistant fait, `text` apporte un morceau du texte, ou le remplace, `done` le texte final mis en forme par le
  * serveur, les réponses que le tour a écrites avant lui, déjà dessinées, et les gestes qui
  * attendent, `error` la phrase à montrer. Pendant l'arrivée, le texte se
  * met en forme ici ; une fois fini, c'est la mise en forme du serveur qui reste, la même qu'au
@@ -846,7 +846,7 @@ export default class extends Controller {
                 break;
             case 'text':
                 state.bubble ??= this.bubble(this.theirsTemplateTarget, state.asked);
-                state.text += event.data.text;
+                state.text = grown(state.text, event.data);
                 state.bubble.querySelector('[data-slot="text"]').innerHTML = shown(state.text);
                 this.stepTarget.hidden = true;
                 break;

@@ -50,7 +50,8 @@ final class LiveAnswerTest extends TestCase
         $live = (static function () use ($pulse): \Generator {
             yield new Step('Je regarde la fiche', 'look_up');
             $pulse->beat();
-            yield new Text('Voici Paul.');
+            yield new Text('Voici');
+            yield new Text('Voici Paul.', true);
 
             return new Answer(Ending::Answered, new TextResult('Voici Paul.'), new MessageBag(), new MessageBag(), TestPurpose::Chat, new CallContext());
         })();
@@ -62,7 +63,8 @@ final class LiveAnswerTest extends TestCase
         self::assertSame(
             "{\"type\":\"step\",\"label\":\"Je regarde la fiche\",\"tool\":\"look_up\"}\n"
             ."{\"type\":\"ping\"}\n"
-            ."{\"type\":\"text\",\"text\":\"Voici Paul.\"}\n"
+            ."{\"type\":\"text\",\"text\":\"Voici\"}\n"
+            ."{\"type\":\"text\",\"text\":\"Voici Paul.\",\"fresh\":true}\n"
             ."{\"type\":\"done\",\"ending\":\"answered\",\"text\":\"Voici Paul.\",\"pending\":[],\"made\":0,\"conversation\":\"fil-1\"}\n",
             $sent,
         );

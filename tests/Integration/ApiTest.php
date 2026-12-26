@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
+use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\AnswerRequest;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
@@ -418,6 +419,34 @@ final class ApiTest extends TestCase
 
         $done = $this->answerTo(['message' => 'Et demain ?']);
         self::assertSame(['done', 'Tu as **deux** rendez-vous.', 'Deux rendez-vous.'], [$done['type'], $done['answer'], $done['spoken']]);
+    }
+
+    public function testTheTextOfAnAnswerGivenElsewhereIsReadFromTheDatabaseAsItIsWrittenAndLeavesNoTrace(): void
+    {
+        $this->start(['answer_queue' => OwnAnswerQueue::class], [OwnAnswerQueue::class => OwnAnswerQueue::class]);
+        $chat = $this->service('test.chat', Chat::class);
+        $thread = $chat->open(TestPurpose::Chat, 'anne');
+        $request = $chat->sayLater($thread, 'Et demain ?');
+        $chat->changeData($thread, (string) $request->message, ['lieu' => 'Rouen']);
+        $steps = [
+            static fn () => $chat->working($request, 'J\'écris', 'Été : « deux » '),
+            static function () use ($chat, $thread, $request): void {
+                $chat->post($thread, 'Été : « deux » rendez-vous.', during: $request);
+                $chat->answered($request);
+            },
+        ];
+        $texts = [];
+
+        foreach ($chat->follow($request, static function () use (&$steps): void {
+            (array_shift($steps) ?? self::fail('La réponse est finie.'))();
+        }) as $event) {
+            $event instanceof Text && $texts[] = $event->text;
+        }
+
+        self::assertSame(['Été : « deux » ', 'rendez-vous.'], $texts);
+        $asked = $chat->messages($thread)[0];
+        self::assertSame(['Et demain ?', ['lieu' => 'Rouen'], null], [$asked->text, $asked->data(), $asked->writing()]);
+        self::assertArrayNotHasKey(ConversationMessage::WRITING, $asked->content);
     }
 
     public function testAMessageIsAcceptedDuringAnAnswerOnlyWhereTheApplicationSaysSo(): void

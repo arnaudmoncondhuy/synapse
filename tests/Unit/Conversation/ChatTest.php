@@ -93,6 +93,9 @@ final class ChatTest extends TestCase
 
     private MockClock $clock;
 
+    /** @var (\Closure(string): void)|null ce qui se passe juste avant chaque mot d'une réponse en flux */
+    private ?\Closure $beforeWord = null;
+
     protected function setUp(): void
     {
         $this->conversations = new InMemoryConversations();
@@ -557,6 +560,168 @@ final class ChatTest extends TestCase
         self::assertCount(4, $this->conversations->messages($thread->id), 'la réponse et son outil sont dans le fil');
         self::assertNull($this->conversations->find($thread->id)?->doing);
         self::assertNotNull($this->conversations->find($thread->id)?->unreadSince);
+    }
+
+    public function testTheTextOfAnAnswerGivenElsewhereArrivesAsItIsWrittenLikeALiveOneAndIsNeitherDoubledNorCut(): void
+    {
+        $script = [self::calls('look_up', ['name' => 'Paul']), new TextResult('<think>Voyons.</think>Voici la fiche de Paul [look_up] avec son adresse.')];
+        $live = $this->chat($script);
+        $direct = $live->open(TestPurpose::Chat, 'compte-1');
+        $said = $live->say($direct, 'Montre Paul');
+        self::drain($said);
+
+        $chat = $this->chat($script, queue: $queue = new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Montre Paul');
+        $follow = $chat->follow($request, $this->workingAlong($chat, $queue));
+        $events = iterator_to_array($follow, false);
+        $texts = array_values(array_filter($events, static fn (Step|Text $event): bool => $event instanceof Text));
+
+        self::assertGreaterThan(4, \count($texts), 'le texte arrive par morceaux');
+        self::assertInstanceOf(Step::class, $events[0]);
+        self::assertStringNotContainsString('Voyons', implode('', array_map(static fn (Text $text): string => $text->text, $texts)), 'ce que la réponse en direct ne montre pas ne se montre pas davantage');
+        self::assertSame('Voici la fiche de Paul avec son adresse.', self::seen($events), 'la fin nettoyée remplace le texte provisoire');
+        self::assertSame($said->getReturn()->text(), $follow->getReturn()->text());
+        self::assertSame(self::texts($chat, $direct), self::texts($chat, $thread), 'le fil garde la même réponse qu\'en direct');
+        self::assertNull($chat->messages($thread)[0]->writing(), 'le texte provisoire s\'en va avec la fin');
+        self::assertArrayNotHasKey(ConversationMessage::WRITING, $chat->messages($thread)[0]->content);
+    }
+
+    public function testTheEndOfAnAnswerFollowedAsItIsWrittenOnlyAddsWhatWasNotGivenYet(): void
+    {
+        $chat = $this->chat([new TextResult('Un deux trois quatre.')], queue: $queue = new InMemoryAnswerQueue(), whileAnswering: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Compte');
+
+        $texts = array_values(array_filter(iterator_to_array($chat->follow($request, $this->workingAlong($chat, $queue)), false), static fn (Step|Text $event): bool => $event instanceof Text));
+
+        self::assertSame(['Un ', 'deux ', 'trois ', 'quatre.'], array_map(static fn (Text $text): string => $text->text, $texts));
+        self::assertNotContains(true, array_map(static fn (Text $text): bool => $text->fresh, $texts));
+    }
+
+    public function testAnAnswerThatBreaksWhileItsTextArrivesIsToldAndTheOneRedoneStartsFromAnEmptyText(): void
+    {
+        $chat = $this->chat([new TextResult('Une première version, abandonnée.'), new TextResult('La bonne réponse.')], queue: $queue = new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Bonjour');
+        $events = [];
+
+        try {
+            foreach ($chat->follow($request, $this->workingAlong($chat, $queue, 'abandonnée.')) as $event) {
+                $events[] = $event;
+            }
+
+            self::fail('La panne doit se dire.');
+        } catch (AnswerFailed $failure) {
+            self::assertSame('La réponse a manqué.', $failure->getMessage());
+        }
+
+        self::assertSame('Une première version, ', self::seen($events), 'comme en direct, le texte déjà lu reste sous la phrase de l\'échec');
+        self::assertArrayNotHasKey(ConversationMessage::WRITING, $chat->messages($thread)[0]->content);
+
+        $retried = iterator_to_array($chat->follow($chat->retryLater($thread), $this->workingAlong($chat, $queue)), false);
+
+        self::assertSame('La bonne réponse.', self::seen($retried));
+        self::assertStringNotContainsString('première', implode('', array_map(static fn (Step|Text $event): string => $event instanceof Text ? $event->text : '', $retried)));
+        self::assertCount(2, $chat->messages($thread));
+    }
+
+    public function testAnAnswerStartedAgainAfterItsWorkerVanishedReplacesTheTextAlreadyShown(): void
+    {
+        $chat = $this->chat([new TextResult('Une version perdue en route.'), new TextResult('Une autre version, entière.')], queue: $queue = new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Bonjour');
+        $lost = $this->workingAlong($chat, $queue);
+        $again = $this->workingAlong($chat, $queue);
+        $looks = 0;
+
+        $events = iterator_to_array($chat->follow($request, static function () use (&$looks, $lost, $again, $queue, $request): void {
+            if (4 === ++$looks) {
+                $queue->queue($request);
+            }
+
+            $looks < 4 ? $lost() : $again();
+        }), false);
+        $fresh = array_values(array_filter($events, static fn (Step|Text $event): bool => $event instanceof Text && $event->fresh));
+
+        self::assertCount(1, $fresh);
+        self::assertSame('Une autre version, entière.', self::seen($events));
+        self::assertSame(['Bonjour', 'Une autre version, entière.'], self::texts($chat, $thread));
+    }
+
+    public function testAnAnswerRedoneAfterItsWorkerVanishedNeverShowsTheTextItLeft(): void
+    {
+        $chat = $this->chat([new TextResult('Tout neuf.')], queue: $queue = new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $lost = $chat->sayLater($thread, 'Bonjour');
+        $queue->take();
+        $chat->working($lost, 'J\'écris', 'Un vieux morceau');
+        $this->clock->sleep(Chat::GONE_AFTER);
+
+        $events = iterator_to_array($chat->follow($chat->retryLater($thread), $this->workingAlong($chat, $queue)), false);
+
+        self::assertSame('Tout neuf.', self::seen($events));
+        self::assertSame([], array_filter($events, static fn (Step|Text $event): bool => $event instanceof Text && ($event->fresh || str_contains($event->text, 'vieux'))));
+    }
+
+    public function testAnAnswerStoppedWhileItsTextArrivesEndsWithWhatWasWrittenAndTheSentenceThatSaysSo(): void
+    {
+        $chat = $this->chat([new TextResult('Un deux trois quatre cinq six.')], queue: $queue = new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $follow = $chat->follow($chat->sayLater($thread, 'Compte'), $this->workingAlong($chat, $queue));
+        $events = [];
+
+        foreach ($follow as $event) {
+            $events[] = $event;
+
+            if ($event instanceof Text && 'deux ' === $event->text) {
+                $chat->stop($thread);
+            }
+        }
+
+        self::assertSame(Ending::Stopped, $follow->getReturn()->ending);
+        self::assertStringEndsWith('_'.Chat::STOPPED.'_', self::seen($events));
+        self::assertSame($follow->getReturn()->text(), self::seen($events));
+        self::assertStringNotContainsString('six', self::seen($events));
+        self::assertArrayNotHasKey(ConversationMessage::WRITING, $chat->messages($thread)[0]->content);
+    }
+
+    public function testTheAnswerThatFollowsADecisionOnlyShowsItsOwnTextAsItIsWritten(): void
+    {
+        $chat = $this->chat([self::calls('delete_note', ['id' => 42]), new TextResult('La note est supprimée.')], queue: $queue = new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $waiting = $chat->follow($chat->sayLater($thread, 'Supprime la note 42'), $this->workingAlong($chat, $queue));
+        self::assertSame('', self::seen(iterator_to_array($waiting, false)));
+        self::assertSame(Ending::AwaitingApproval, $waiting->getReturn()->ending);
+
+        $events = iterator_to_array($chat->follow($chat->decideLater($thread, [$waiting->getReturn()->pending[0]->id() => true]), $this->workingAlong($chat, $queue)), false);
+
+        self::assertGreaterThan(2, \count(array_filter($events, static fn (Step|Text $event): bool => $event instanceof Text)));
+        self::assertSame('La note est supprimée.', self::seen($events));
+        self::assertSame([42], $this->deleteNote->deleted);
+    }
+
+    public function testAnApplicationThatAnswersItselfShowsItsTextAsItWritesIt(): void
+    {
+        $chat = $this->chat([], queue: new InMemoryAnswerQueue());
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Et demain ?');
+        $steps = [
+            static fn () => $chat->working($request, 'J\'écris', 'Demain, '),
+            static fn () => $chat->working($request, 'J\'écris', 'Demain, deux '),
+            static fn () => $chat->working($request, 'Je relis'),
+            static function () use ($chat, $thread, $request): void {
+                $chat->post($thread, 'Demain, deux rendez-vous.', during: $request);
+                $chat->answered($request);
+            },
+        ];
+
+        $events = iterator_to_array($chat->follow($request, static function () use (&$steps): void {
+            (array_shift($steps) ?? self::fail('La réponse est finie.'))();
+        }), false);
+
+        self::assertSame(['step:'.Chat::WAITING, 'text:Demain, ', 'step:J\'écris', 'text:deux ', 'step:Je relis', 'text:rendez-vous.'], array_map(static fn (Step|Text $event): string => $event instanceof Step ? 'step:'.$event->label : 'text:'.$event->text, $events));
+        self::assertNull($chat->messages($thread)[0]->writing());
     }
 
     public function testAnAnswerGivenElsewhereTakesTheRightsTheAccountLendsAndKnowsItIsAway(): void
@@ -1282,7 +1447,7 @@ final class ChatTest extends TestCase
                 throw $next;
             }
 
-            return true === ($options['stream'] ?? false) ? self::streamed($next) : $next;
+            return true === ($options['stream'] ?? false) ? $this->streamed($next) : $next;
         });
         $platform = new Platform([new Provider('mock', [$this->client], [new MockResultConverter()], new FallbackModelCatalog())], new CatalogBasedModelRouter());
 
@@ -1301,7 +1466,7 @@ final class ChatTest extends TestCase
         return new Chat($assistant, $conversations ?? $this->conversations, $clock, TestPurpose::class, $summarize ? new Summarizer($gateway, TestPurpose::Sorting) : null, queue: $queue, preparation: $preparation, events: $events, whileAnswering: $whileAnswering);
     }
 
-    private static function streamed(ResultInterface $result): StreamResult
+    private function streamed(ResultInterface $result): StreamResult
     {
         $usage = new TokenUsage(promptTokens: 100, completionTokens: 10);
 
@@ -1315,13 +1480,67 @@ final class ChatTest extends TestCase
         $content = $result->getContent();
         $words = preg_split('/(?<= )/', \is_string($content) ? $content : '') ?: [];
 
-        return new StreamResult((static function () use ($words, $usage): \Generator {
+        return new StreamResult((function () use ($words, $usage): \Generator {
             foreach ($words as $word) {
+                null === $this->beforeWord || ($this->beforeWord)($word);
+
                 yield new TextDelta($word);
             }
 
             yield $usage;
         })());
+    }
+
+    /**
+     * Le worker qui avance d'un mot à chaque regard de la page, une demi-seconde après le précédent.
+     *
+     * @param string|null $breaksAt le mot avant lequel le fournisseur tombe en panne
+     */
+    private function workingAlong(Chat $chat, InMemoryAnswerQueue $queue, ?string $breaksAt = null): \Closure
+    {
+        $worker = new \Fiber(static function () use ($chat, $queue): void {
+            $request = $queue->take() ?? throw new \LogicException();
+
+            try {
+                $chat->answerQueued($request);
+            } catch (\RuntimeException) {
+                $chat->failed($request, 'La réponse a manqué.');
+            }
+        });
+
+        return function () use ($worker, $breaksAt): void {
+            $this->clock->sleep(0.5);
+            $this->beforeWord = static function (string $word) use ($breaksAt): void {
+                \Fiber::suspend();
+
+                if ($word === $breaksAt) {
+                    throw new \RuntimeException('panne');
+                }
+            };
+            $worker->isStarted() ? $worker->resume() : $worker->start();
+        };
+    }
+
+    /**
+     * Le texte que montre une page qui a reçu ces événements.
+     *
+     * @param array<Step|Text> $events
+     */
+    private static function seen(array $events): string
+    {
+        return array_reduce($events, static fn (string $seen, Step|Text $event): string => match (true) {
+            $event instanceof Step => $seen,
+            $event->fresh => $event->text,
+            default => $seen.$event->text,
+        }, '');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function texts(Chat $chat, Conversation $thread): array
+    {
+        return array_map(static fn (ConversationMessage $message): string => $message->text, $chat->messages($thread));
     }
 
     /**

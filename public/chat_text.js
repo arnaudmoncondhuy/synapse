@@ -54,6 +54,9 @@ const markdown = new Marked({
 /** La réponse telle qu'elle s'affiche pendant son arrivée. */
 export const shown = (text) => markdown.parse(withoutVoice(text));
 
+/** Le texte reçu jusqu'ici, avec ce morceau : à la suite, ou à la place de tout quand il est `fresh`. */
+export const grown = (text, piece) => (piece.fresh ? piece.text : text + piece.text);
+
 /**
  * Un événement du flux du serveur, `event:` puis `data:` en JSON ; nul quand le bloc n'en est pas
  * un, ou que ses données ne se lisent pas.

@@ -36,6 +36,13 @@ final readonly class ConversationMessage
      */
     public const string HANDED = 'handed';
 
+    /**
+     * La clé que porte un message de la personne pendant que sa réponse se fait hors de la requête :
+     * le texte déjà écrit, vide quand la réponse commence ou recommence. Elle s'en va avec la fin de
+     * la réponse.
+     */
+    public const string WRITING = 'writing';
+
     /** Ce que pèsent au plus, en JSON, les données qu'une application joint à un message. */
     public const int DATA_BYTES = 65_536;
 
@@ -214,6 +221,17 @@ final readonly class ConversationMessage
         $handed = $this->content[self::HANDED] ?? null;
 
         return \is_array($handed) && \is_string($handed['failure'] ?? null) ? $handed['failure'] : null;
+    }
+
+    /**
+     * Le texte déjà écrit de la réponse à ce message, pendant qu'elle se fait hors de la requête ; nul
+     * quand rien ne s'en donne.
+     */
+    public function writing(): ?string
+    {
+        $writing = $this->content[self::WRITING] ?? null;
+
+        return MessageRole::User === $this->role && \is_string($writing) ? $writing : null;
     }
 
     /**

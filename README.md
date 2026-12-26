@@ -919,6 +919,16 @@ La discussion s'ouvre à `/assistant/`.
    déjà dans les réglages gardent le leur : si leurs réponses cherchent sur internet, vérifier que
    `search` y est écrit.
 
+   Là où un worker répond (`synapse.answer_queue`), la personne voit
+   le texte arriver, comme quand la page répond elle-même, dans la fenêtre comme par l'API. Rien à
+   faire pour qui se sert de la fenêtre du paquet ; la page et le worker peuvent changer de version
+   l'un après l'autre.
+   Une application qui lit elle-même les événements ajoute les morceaux de `text`, comme en direct, et
+   regarde en plus `fresh` : ce morceau-là remplace tout le texte reçu. Une application qui l'ignore
+   montre le texte en double jusqu'à `done`, qui porte toujours la réponse finale. Une application qui répond
+   elle-même peut donner son texte à `Chat::working()`, en troisième argument ; sans lui, seule
+   l'étape se montre, comme avant.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1483,10 +1493,18 @@ La fenêtre de discussion et l'API mobile gardent alors le message pendant la re
 réponse (`Chat::sayLater()`, `decideLater()`, `retryLater()`, qui rendent une `AnswerRequest`), et
 suivent le fil jusqu'à ce qu'elle y soit écrite (`Chat::follow()`) : le navigateur et le téléphone
 reçoivent les mêmes événements qu'en direct — l'étape en cours, dont « Votre message attend sa
-réponse » (`Chat::WAITING`), puis le texte entier et `done`. Le bouton « Arrêter » joue aussi
+réponse » (`Chat::WAITING`), le texte à mesure qu'il s'écrit, puis `done`. Le bouton « Arrêter » joue aussi
 avant que le worker ne commence. Dans le worker, `AnswerInBackgroundHandler` appelle
 `Chat::answerQueued()` : la réponse a les droits du compte du fil, tels que l'application les prête
 (`LendsRights`, gestes et accords compris, `CallContext::$away`), et l'écrit dans le fil à mesure.
+
+Pendant qu'il s'écrit, le texte se range sur le message de la personne, deux à trois fois par
+seconde (`ConversationMessage::writing()`), et s'en va quand la réponse est dans le fil. C'est celui
+que la réponse donnée en direct montrerait, sans le brouillon de réflexion du modèle ; la fin,
+nettoyée, le remplace. Un morceau `Text::$fresh` — `"fresh": true` dans l'événement `text` — remplace
+tout le texte reçu avant lui au lieu de s'y ajouter : la réponse a recommencé après la perte de son
+worker, ou sa fin nettoyée diffère de ce qui s'était montré.
+
 Une réponse qui échoue ne se rejoue pas — un outil a pu agir — : le fil garde la phrase à montrer
 (colonne `failure` de `synapse_conversation`), que le suivi rend en `error`, et le message suivant
 l'efface. L'API mobile la donne aussi dans un fil (`failure`), avec l'étape en cours (`doing`).
@@ -1514,7 +1532,9 @@ $chat->keepVoice($fil, $id, $son, during: $demande);
 
 - `working($demande, $etape)` dit l'étape en cours et relance le délai au bout duquel une réponse
   passe pour perdue (`Chat::GONE_AFTER`, dix minutes). Elle n'écrit jamais par-dessus une demande
-  d'arrêt : elle rend alors faux, comme quand la réponse est déjà finie.
+  d'arrêt : elle rend alors faux, comme quand la réponse est déjà finie. Un troisième argument donne le
+  texte écrit jusqu'ici, en entier et déjà nettoyé : la page le voit arriver. Chaque appel écrit en
+  base : le donner deux ou trois fois par seconde, pas à chaque mot.
 - `stopRequested($demande)` dit si la personne a demandé l'arrêt.
 - `answered($demande)` dit la réponse finie ; dite deux fois, elle ne touche à rien. Une réponse
   manquée se dit par `failed($demande, $phrase)`.
@@ -1872,7 +1892,8 @@ part de message »). La démonstration, sur un faux modèle, se lance par
 `demo/bin/start` et s'ouvre sur <http://127.0.0.1:8090> : « L'Atelier du Pont », un réparateur
 d'électroménager inventé, dont la page d'accueil montre chaque possibilité du paquet et où
 l'essayer — ses réparations, leurs fiches, ses créneaux, son aide « devis », son réveil du matin ;
-son banc d'essai est `demo/bench.yaml`. Une ligne `ANTHROPIC_API_KEY=…` dans
+son banc d'essai est `demo/bench.yaml`. `DEMO_WORKER=1 demo/bin/start` y fait répondre la
+discussion hors de la requête, comme dans un worker. Une ligne `ANTHROPIC_API_KEY=…` dans
 `demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace. Deux lignes de plus,
@@ -3144,7 +3165,8 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 | La voix d'une réponse | `GET /fils/<id>/messages/<m>/voix` | le son gardé, ou fait et gardé la première fois (`404` si l'API ne fait pas parler la voix) |
 | Faire dire une phrase | `POST /voix` — `{text}` | `audio/wav` |
 
-Le flux (`application/x-ndjson`) porte une ligne par événement : `step`, `text`, puis `done`
+Le flux (`application/x-ndjson`) porte une ligne par événement : `step`, `text` (un morceau à ajouter,
+ou, avec `"fresh": true`, un texte qui remplace tout ce qui a été reçu), puis `done`
 (`answer`, `spoken`, `conversation`, `title`, `message` — la dernière réponse gardée —, `pending`) ou `error` (`message`, une phrase à
 montrer telle quelle). Pendant un long silence du modèle, une ligne `{"type":"ping"}` part toutes
 les dix secondes. Un refus est un objet `{message}` en français.
