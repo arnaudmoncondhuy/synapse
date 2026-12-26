@@ -71,7 +71,8 @@ final readonly class SettingsEditor
 
     /**
      * Ce qu'il faut savoir des réglages en vigueur sans qu'ils cessent de servir : un modèle
-     * bientôt retiré, ou un modèle de secours qui ne sait pas faire ce que fait celui qu'il remplace.
+     * bientôt retiré, un modèle de secours qui ne sait pas faire ce que fait celui qu'il remplace, ou
+     * un effort de réflexion demandé à un modèle qui ne le règle pas.
      *
      * @return list<string>
      */
@@ -85,7 +86,7 @@ final readonly class SettingsEditor
 
         $document = SettingsSchema::normalize($current->document);
 
-        return [...SettingsFaults::warnings($document, $this->clock->now()), ...FallbackGaps::warnings($document, $this->purposes)];
+        return [...SettingsFaults::warnings($document, $this->clock->now()), ...FallbackGaps::warnings($document, $this->purposes), ...SettingsFaults::thinkingWarnings($document, $this->purposes)];
     }
 
     /**

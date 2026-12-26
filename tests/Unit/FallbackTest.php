@@ -90,6 +90,18 @@ final class FallbackTest extends TestCase
         self::assertSame('rate_limited', $this->log->records()[0]->error);
     }
 
+    public function testTheThinkingOfAPresetIsSaidInTheWordsOfEachFallbackAndLeftOutWhereThereAreNone(): void
+    {
+        $busy = static fn () => throw new RateLimitExceededException();
+        $gateway = $this->gateway(['first' => $busy, 'second' => $busy], ['second' => ['family' => 'claude'], 'third' => ['family' => 'openai']], standard: ['fallbacks' => ['second', 'third'], 'thinking' => 'low']);
+
+        self::assertSame('réponse de third', $gateway->ask(TestPurpose::Chat, 'Bonjour')->getContent());
+        self::assertSame(['first@eu', 'second@eu', 'third@eu'], $this->asked);
+        self::assertSame(['thinkingConfig' => ['thinkingLevel' => 'low']], $this->options[0]['generationConfig'] ?? null);
+        self::assertSame([['type' => 'adaptive'], ['effort' => 'low']], [$this->options[1]['thinking'] ?? null, $this->options[1]['output_config'] ?? null]);
+        self::assertSame(['stream' => false], $this->options[2]);
+    }
+
     public function testAMalformedOrRefusedCallTriesNoFallback(): void
     {
         $gateway = $this->gateway(['first' => static fn () => throw new BadRequestException('Mauvaise demande')]);
@@ -384,8 +396,9 @@ final class FallbackTest extends TestCase
      * @param array<string, array<string, mixed>>                     $models   ce qui change dans la déclaration de chaque modèle
      * @param array{default: string, purposes: array<string, string>} $zones
      * @param array{after?: int, minutes?: list<int>}                 $setAside
+     * @param array<string, mixed>                                    $standard ce que le préréglage courant règle
      */
-    private function gateway(array $failures, array $models = [], array $zones = ['default' => 'eu', 'purposes' => []], ?ModelRests $rests = null, array $setAside = []): Gateway
+    private function gateway(array $failures, array $models = [], array $zones = ['default' => 'eu', 'purposes' => []], ?ModelRests $rests = null, array $setAside = [], array $standard = []): Gateway
     {
         $price = [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 10.0]];
         $store = new InMemorySettingsStore();
@@ -393,12 +406,13 @@ final class FallbackTest extends TestCase
             'zones' => $zones,
             'roles' => [
                 'light' => ['model' => 'first'],
-                'standard' => ['model' => 'first', 'fallbacks' => ['second']],
+                'standard' => $standard + ['model' => 'first', 'fallbacks' => ['second']],
                 'strong' => ['model' => 'first'],
             ],
             'models' => [
                 'first' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['first'] ?? []),
                 'second' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['second'] ?? []),
+                'third' => array_replace(['platform' => 'regional', 'family' => 'gemini', 'region' => 'eu', 'prices' => $price], $models['third'] ?? []),
             ],
             'set_aside' => $setAside,
         ])));
@@ -433,12 +447,16 @@ final class FallbackTest extends TestCase
     /** @var list<mixed> ce que chaque appel a envoyé */
     private array $payloads = [];
 
+    /** @var list<array<string, mixed>> les réglages de chaque appel */
+    private array $options = [];
+
     private function platformFor(string $region): PlatformInterface
     {
         $client = new MockModelClient(function (Model $model, mixed $payload, array $options) use ($region): ResultInterface {
             $name = $model->getName();
             $this->asked[] = $name.'@'.$region;
             $this->payloads[] = $payload;
+            $this->options[] = $options;
 
             if (isset($this->failures[$name])) {
                 ($this->failures[$name])();

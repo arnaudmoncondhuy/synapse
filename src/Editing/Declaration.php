@@ -14,8 +14,8 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
  * Ce que l'application déclare à Synapse, jugé contre son code : le fichier de réglages qu'elle
  * livre — préréglages, préréglage de chaque usage et de chaque étage, limites, outils — doit
  * nommer chaque usage du code et rien d'autre, déclarer chaque préréglage que le code nomme, et
- * s'enregistrer sans faute. Un secours qui sait moins que le modèle qu'il remplace n'est qu'un
- * avertissement.
+ * s'enregistrer sans faute. Un secours qui sait moins que le modèle qu'il remplace, ou un effort de
+ * réflexion qu'un modèle ne règle pas, n'est qu'un avertissement.
  */
 final class Declaration
 {
@@ -67,7 +67,7 @@ final class Declaration
 
         return [
             'faults' => array_values(array_unique($faults)),
-            'warnings' => [...SettingsFaults::warnings($document, $today), ...FallbackGaps::warnings($document, $purposes)],
+            'warnings' => [...SettingsFaults::warnings($document, $today), ...FallbackGaps::warnings($document, $purposes), ...SettingsFaults::thinkingWarnings($document, $purposes)],
         ];
     }
 }

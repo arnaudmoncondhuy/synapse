@@ -18,8 +18,10 @@ use ArnaudMoncondhuy\Synapse\Settings;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Thinking;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
@@ -98,9 +100,37 @@ final class PurposeSettingsTest extends TestCase
 
     public function testAModelOfTheOpenAiFamilyIsNeverAskedForAThinkingLevel(): void
     {
-        $faults = SettingsFaults::of(self::document(['chat' => ['model' => 'open', 'thinking' => 'high']]), TestPurpose::class, ['test.platform']);
+        $this->gateway(new InMemoryCallLog(), ['chat' => ['model' => 'open', 'thinking' => 'high']])->ask(TestPurpose::Chat, new MessageBag(Message::ofUser('Bonjour')));
 
-        self::assertContains('L\'usage « chat » demande une réflexion « high », et son modèle « open » est de la famille openai, qui ne la règle pas : la laisser nulle.', $faults);
+        self::assertSame('openai/gpt-oss-120b-maas', $this->asked[0]['model']);
+        self::assertSame(['stream' => false], $this->asked[0]['options']);
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $purposes
+     */
+    #[TestWith([['chat' => ['model' => 'open', 'thinking' => 'high']], 'La tâche « chat » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.'])]
+    #[TestWith([['chat' => ['model' => 'main', 'fallbacks' => ['claude', 'open'], 'thinking' => 'low']], 'La tâche « chat » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.'])]
+    #[TestWith([['sorting' => ['model' => 'main', 'fallbacks' => ['open', 'other-open'], 'thinking' => 'low']], 'La tâche « sorting » demande un effort de réflexion que les modèles « open » et « other-open » ne savent pas régler : ils répondent sans ce réglage.'])]
+    public function testAThinkingThatAModelCannotSetIsSaidWithoutPreventingTheSave(array $purposes, string $warning): void
+    {
+        $document = self::document($purposes);
+
+        self::assertSame([], SettingsFaults::of($document, TestPurpose::class, ['test.platform']));
+        self::assertSame([$warning], SettingsFaults::thinkingWarnings($document, TestPurpose::class));
+    }
+
+    public function testAThinkingSetOnAPresetOrAStageOrOverAPresetIsSaidToo(): void
+    {
+        $document = self::document(['note_care' => ['stages' => ['effort-2' => ['model' => 'open', 'thinking' => 'low']]], 'chat' => ['thinking' => 'high'], 'wake' => ['thinking' => 'high']]);
+        $document['roles']['strong'] = ['model' => 'main', 'fallbacks' => ['open'], 'thinking' => 'low'];
+        $document['roles']['light'] = ['model' => 'open', 'fallbacks' => [], 'thinking' => null];
+
+        self::assertSame([
+            'Le préréglage « strong » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
+            'La tâche « chat » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
+            'L\'étage « effort-2 » de la tâche « note_care » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
+        ], SettingsFaults::thinkingWarnings($document, StagedTestPurpose::class));
     }
 
     public function testTheUsageOfAnOpenAiCompatibleModelCountsTheCacheInItsInputAndTheThinkingInItsOutput(): void
@@ -220,6 +250,7 @@ final class PurposeSettingsTest extends TestCase
                 'other' => ['model' => 'other-chez-le-fournisseur', 'platform' => 'test.platform', 'family' => 'gemini', 'region' => 'global', 'prices' => $price],
                 'claude' => ['platform' => 'test.platform', 'family' => 'claude', 'region' => 'global', 'prices' => $price],
                 'open' => ['model' => 'openai/gpt-oss-120b-maas', 'platform' => 'test.platform', 'family' => 'openai', 'region' => 'global', 'prices' => $price],
+                'other-open' => ['platform' => 'test.platform', 'family' => 'openai', 'region' => 'global', 'prices' => $price],
             ],
             'ceilings' => ['answer' => 0.1],
             'purposes' => $purposes,

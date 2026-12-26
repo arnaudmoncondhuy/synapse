@@ -579,6 +579,25 @@ final class AdminPagesTest extends TestCase
         self::assertSame([], $this->store()->current()?->document['roles']['standard']['fallbacks'] ?? [], 'aucun secours : le niveau n\'en a plus');
     }
 
+    public function testAThinkingThatTheFallbackCannotSetIsSavedFromTheScreenWithItsWarning(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['open'] = ['platform' => 'test.platform', 'family' => 'openai', 'prices' => $settings['models']['scripted-light']['prices']];
+        $this->boot(settings: $settings);
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'roles' => ['standard' => ['model' => 'scripted-light', 'thinking' => 'low', 'fallback' => 'open']]]);
+        $kept = $this->store()->current()->document['roles']['standard'] ?? [];
+        self::assertSame(['open'], $kept['fallbacks']);
+        self::assertSame('low', $kept['thinking']);
+
+        $this->browser->request('GET', '/ia/reglages');
+        self::assertStringContainsString('Le préréglage « standard » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.', $this->browser->getCrawler()->filter('.app-alert[data-tone="warning"]')->text());
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['chat' => ['model' => 'open', 'thinking' => 'high', 'fallback' => '']]]);
+        $this->browser->request('GET', '/ia/taches');
+        self::assertStringNotContainsString('réflexion poussée', $this->browser->getCrawler()->filter('[data-task="chat"] [data-slot="set-model"]')->text(), 'l\'onglet « Tâches » ne montre pas un effort qui ne part pas');
+    }
+
     public function testThePresetsOfTheApplicationAreShownAndSetLikeTheStartingOnesAndATaskCanBeGivenOne(): void
     {
         $price = ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 1.0, 'output' => 1.0];

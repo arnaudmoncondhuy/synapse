@@ -21,4 +21,12 @@ enum Family: string
      * d'OVH. Ils ne règlent pas leur réflexion et ne cherchent pas sur internet.
      */
     case OpenAi = 'openai';
+
+    /**
+     * Si un niveau de réflexion a une traduction dans cette famille ; sinon il ne lui est pas demandé.
+     */
+    public function setsThinking(): bool
+    {
+        return self::OpenAi !== $this;
+    }
 }

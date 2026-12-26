@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
+use ArnaudMoncondhuy\Synapse\ModelRoute;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
@@ -309,7 +310,7 @@ final readonly class TasksScreen
                 'model' => $at?->model,
                 'model_name' => $at?->name,
                 'own' => null === $level && null === $preset,
-                'thinking' => null === $at?->thinking ? null : AdminScreen::THINKING[$at->thinking->value],
+                'thinking' => self::thinkingOf($at),
             ];
         }
 
@@ -320,11 +321,19 @@ final readonly class TasksScreen
             'model' => $route?->model,
             'model_name' => $route?->name,
             'own' => $ownModel,
-            'thinking' => null === $route?->thinking ? null : AdminScreen::THINKING[$route->thinking->value],
+            'thinking' => self::thinkingOf($route),
             'region' => $route?->region,
             'zone' => null === $settings ? null : $settings->zoneFor($purpose)->value,
             'stages' => $stages,
         ];
+    }
+
+    /**
+     * L'effort de réflexion que ce modèle reçoit, ou nul quand rien ne lui en est dit.
+     */
+    private static function thinkingOf(?ModelRoute $route): ?string
+    {
+        return null === $route?->thinking || !$route->family->setsThinking() ? null : AdminScreen::THINKING[$route->thinking->value];
     }
 
     /**

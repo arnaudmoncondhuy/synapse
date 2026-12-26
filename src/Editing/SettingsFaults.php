@@ -114,7 +114,7 @@ final class SettingsFaults
         }
 
         $faults = [...$faults, ...self::embeddingFaults($purposes, $roles, $own, $models)];
-        $faults = [...$faults, ...self::purposeFaults($purposes, $own, $models), ...self::thinkingFaults($roles, $own, $models)];
+        $faults = [...$faults, ...self::purposeFaults($purposes, $own, $models)];
         $faults = [...$faults, ...self::stageFaults($purposes, $roles, $own, $models)];
         $faults = [...$faults, ...self::zoneFaults($document, $purposes, $roles, $models)];
 
@@ -287,6 +287,63 @@ final class SettingsFaults
             } elseif ($notice >= $retires) {
                 $warnings[] = \sprintf('Le modèle « %s » sera retiré le %s : prévoir son remplaçant.', $name, $retires->format('Y-m-d'));
             }
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * Les efforts de réflexion que les réglages demandent à des modèles dont la famille n'en règle
+     * aucun : ces modèles servent quand même, sans ce réglage.
+     *
+     * @param array<string, mixed>  $document les réglages, tels que leur schéma les a normalisés
+     * @param class-string<Purpose> $purposes
+     *
+     * @return list<string>
+     */
+    public static function thinkingWarnings(array $document, string $purposes): array
+    {
+        /** @var array<string, array{model: string, fallbacks?: list<string>, thinking: ?string}> $roles */
+        $roles = $document['roles'] + ($document['presets'] ?? []);
+        /** @var array<string, array{model: ?string, fallbacks: list<string>, thinking: ?string, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<string>, thinking: ?string}>}> $own */
+        $own = $document['purposes'] ?? [];
+        /** @var array<string, array{family: string}> $models */
+        $models = $document['models'];
+        $asked = [];
+
+        foreach ($roles as $role => $preset) {
+            if (null !== $preset['thinking']) {
+                $asked[\sprintf('Le préréglage « %s »', $role)] = self::chain($preset);
+            }
+        }
+
+        foreach ($purposes::cases() as $case) {
+            $mine = $own[(string) $case->value] ?? null;
+
+            if (null !== ($mine['thinking'] ?? null)) {
+                $asked[\sprintf('La tâche « %s »', $case->value)] = self::chainOf($case, $roles, $own);
+            }
+
+            foreach (self::stageChainsOf($case, $roles, $own) as $stage => $chain) {
+                if (null !== ($mine['stages'][$stage]['thinking'] ?? null)) {
+                    $asked[\sprintf('L\'étage « %s » de la tâche « %s »', $stage, $case->value)] = $chain;
+                }
+            }
+        }
+
+        $warnings = [];
+
+        foreach ($asked as $who => $chain) {
+            $deaf = array_values(array_unique(array_filter($chain, static fn (string $name): bool => false === Family::tryFrom($models[$name]['family'] ?? '')?->setsThinking())));
+
+            if ([] === $deaf) {
+                continue;
+            }
+
+            $last = array_pop($deaf);
+            $warnings[] = [] === $deaf
+                ? \sprintf('%s demande un effort de réflexion que le modèle « %s » ne sait pas régler : il répond sans ce réglage.', $who, $last)
+                : \sprintf('%s demande un effort de réflexion que les modèles « %s » et « %s » ne savent pas régler : ils répondent sans ce réglage.', $who, implode(' », « ', $deaf), $last);
         }
 
         return $warnings;
@@ -521,8 +578,8 @@ final class SettingsFaults
     }
 
     /**
-     * Les modèles qu'un appel de chaque étage de cet usage peut essayer, dans l'ordre, sous le nom
-     * qui le dit : les siens, sinon ceux de son niveau, sinon ceux de l'usage.
+     * Les modèles qu'un appel de chaque étage de cet usage peut essayer, dans l'ordre, par le nom de
+     * l'étage : les siens, sinon ceux de son niveau, sinon ceux de l'usage.
      *
      * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                                          $roles
      * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<string>}>}> $own
@@ -537,9 +594,8 @@ final class SettingsFaults
             $set = $own[(string) $case->value]['stages'][$stage->name] ?? null;
             $code = null !== $stage->preset && isset($roles[$stage->preset]) ? $stage->preset : $stage->role?->value;
             $role = \is_string($set['preset'] ?? null) && isset($roles[$set['preset']]) ? $set['preset'] : (\is_string($set['role'] ?? null) ? $set['role'] : $code);
-            $who = \sprintf('l\'étage « %s » de l\'usage « %s »', $stage->name, $case->value);
 
-            $chains[$who] = match (true) {
+            $chains[$stage->name] = match (true) {
                 null !== ($set['model'] ?? null) && '' !== $set['model'] => self::chain($set),
                 null !== $role => isset($roles[$role]) ? self::chain($roles[$role]) : [],
                 default => self::chainOf($case, $roles, $own),
@@ -556,7 +612,7 @@ final class SettingsFaults
      * @param class-string<Purpose>                                                                                                                                                                     $purposes
      * @param array<string, array{model: string, fallbacks?: list<string>}>                                                                                                                             $roles
      * @param array<string, array{model: ?string, fallbacks: list<string>, stages?: array<string, array{role: ?string, preset?: ?string, model: ?string, fallbacks: list<string>, thinking: ?string}>}> $own
-     * @param array<string, array{family?: string}>                                                                                                                                                     $models
+     * @param array<string, mixed>                                                                                                                                                                      $models
      *
      * @return list<string>
      */
@@ -587,8 +643,6 @@ final class SettingsFaults
                 foreach (array_unique($chain) as $model) {
                     if (!isset($models[$model])) {
                         $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » nomme le modèle « %s », qui n\'est pas déclaré.', $name, $value, $model);
-                    } elseif (null !== $stage['thinking'] && Family::OpenAi->value === ($models[$model]['family'] ?? null)) {
-                        $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande une réflexion « %s », et son modèle « %s » est de la famille openai, qui ne la règle pas : la laisser nulle.', $name, $value, $stage['thinking'], $model);
                     }
                 }
 
@@ -606,46 +660,6 @@ final class SettingsFaults
 
                 if (null !== $role && !isset($roles[$role]) && (null === ($set['model'] ?? null) || '' === $set['model'])) {
                     $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande le préréglage « %s », qu\'aucun modèle ne tient.', $stage->name, $case->value, $role);
-                }
-            }
-        }
-
-        return $faults;
-    }
-
-    /**
-     * Un niveau de réflexion ne se demande pas à un modèle de la famille compatible OpenAI, qui ne
-     * sait pas le régler.
-     *
-     * @param array<string, array{model: string, fallbacks?: list<string>, thinking: ?string}> $roles
-     * @param array<string, array{model: ?string, fallbacks: list<string>, thinking: ?string}> $own
-     * @param array<string, array{family: string}>                                             $models
-     *
-     * @return list<string>
-     */
-    private static function thinkingFaults(array $roles, array $own, array $models): array
-    {
-        $faults = [];
-        $settings = [];
-
-        foreach ($roles as $role => $chain) {
-            $settings['le préréglage « '.$role.' »'] = $chain;
-        }
-
-        foreach ($own as $value => $purpose) {
-            if (null !== $purpose['model'] && '' !== $purpose['model']) {
-                $settings['l\'usage « '.$value.' »'] = $purpose;
-            }
-        }
-
-        foreach ($settings as $who => $chain) {
-            if (null === $chain['thinking']) {
-                continue;
-            }
-
-            foreach (self::chain($chain) as $name) {
-                if (Family::OpenAi->value === ($models[$name]['family'] ?? null)) {
-                    $faults[] = \sprintf('%s demande une réflexion « %s », et son modèle « %s » est de la famille openai, qui ne la règle pas : la laisser nulle.', ucfirst($who), $chain['thinking'], $name);
                 }
             }
         }
@@ -696,8 +710,8 @@ final class SettingsFaults
 
             $chains = [$owner => self::chainOf($case, $roles, $own)];
 
-            foreach (self::stageChainsOf($case, $roles, $own) as $who => $chain) {
-                $chains['de '.$who] = $chain;
+            foreach (self::stageChainsOf($case, $roles, $own) as $stage => $chain) {
+                $chains[\sprintf('de l\'étage « %s » de l\'usage « %s »', $stage, $case->value)] = $chain;
             }
 
             $said = [];
@@ -740,8 +754,8 @@ final class SettingsFaults
             $key = null === self::ownModel($own, $case) ? 'du préréglage « '.$case->role()->value.' »' : 'de l\'usage « '.$case->value.' »';
             $chains[$key] = self::chainOf($case, $roles, $own);
 
-            foreach (self::stageChainsOf($case, $roles, $own) as $who => $chain) {
-                $chains['de '.$who] = $chain;
+            foreach (self::stageChainsOf($case, $roles, $own) as $stage => $chain) {
+                $chains[\sprintf('de l\'étage « %s » de l\'usage « %s »', $stage, $case->value)] = $chain;
             }
         }
 

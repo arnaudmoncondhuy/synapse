@@ -966,6 +966,12 @@ La discussion s'ouvre à `/assistant/`.
    `synapse.toolbox.local` pour cela peut retirer ces deux définitions ; les garder ne casse rien.
    Sans `symfony/ai-bundle`, rien ne change.
 
+   Un modèle de secours peut venir d'une autre famille même quand la réflexion est réglée : chaque
+   modèle la reçoit dans ses mots, et un modèle de la famille `openai`, qui ne la règle pas, répond
+   sans. L'enregistrement n'est plus refusé : les réglages, l'importation, `synapse:declaration:check`
+   et `synapse:doctor` le signalent. Une application qui refaisait elle-même l'appel sur un autre
+   modèle peut nommer ce modèle en secours. Rien à faire pour les autres.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1076,7 +1082,8 @@ La discussion s'ouvre à `/assistant/`.
      `"bge-m3": {"platform": "synapse.platform.ovh", "region": "eu"}`.
      Des réglages tenus en USD (`currency`) demandent aussi le taux de l'euro
      (`"exchange_rates": {"EUR": 1.09}`), sans quoi ces modèles ne s'enregistrent pas.
-     Leur réflexion ne se règle pas : laisser `thinking` nul. OVH héberge ces modèles en France : la
+     Leur réflexion ne se règle pas : un `thinking` écrit pour eux, ou pour le préréglage dont ils
+     sont le secours, ne leur est pas envoyé, et les réglages le signalent. OVH héberge ces modèles en France : la
      région « eu » les garde ouverts aux usages dont les données restent en Europe. `bge-m3` rend des
      empreintes de 1 024 nombres, et d'aucune autre longueur : la mémoire qui s'en sert écrit
      `synapse.memory.dimensions: 1024`, sans quoi elle se cherche par les mots seuls. Il ne lit pas le
