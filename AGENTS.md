@@ -9,7 +9,10 @@ le paquet d'aujourd'hui.
 
 ## Ce qui entre dans le paquet
 
-Une fonction ou une protection n'entre que si une application en a besoin, ou si un défaut réel a
+Une fonction que deux applications au moins demandent entre dans le paquet, au lieu d'être écrite dans
+chacune.
+
+Sinon, une fonction ou une protection n'entre que si une application en a besoin, ou si un défaut réel a
 été montré : un essai qui échoue, pas une supposition. Une idée « au cas où » se note, elle ne se
 code pas. Dans le doute, demander avant d'écrire.
 
