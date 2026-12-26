@@ -531,8 +531,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
    d'une commande de Synapse sans le déclarer redevient un écart (la 0.39 n'en disait plus rien), sauf
    la tâche qui déclare répondre dans la discussion et ce que Synapse appelle de lui-même : des écarts
    peuvent donc paraître, à déclarer une fois (voir « La carte »). Les cas qu'une application marque sur
-   ces déclencheurs paraissent un par un, et une réponse compte pour la tâche qui répond, même quand un
-   réveil du même usage est déclaré avant elle. Ce que l'assistant avait programmé
+   une page de Synapse paraissent un par un, sauf si elle déclare cette page sans cas ; et une réponse
+   compte pour la tâche qui répond, même quand un réveil du même usage est déclaré avant elle. Ce que l'assistant avait programmé
    commence son message par « Programmé : … » au lieu de « Tâche « … » » ; son échec s'écrit au journal
    technique « Ce que l'assistant avait programmé a échoué. », et deux raisons d'échec changent de mots
    au journal des initiatives.
@@ -2205,8 +2205,9 @@ pas :
   d'essai.
 
 L'usage doit tout de même avoir sa tâche déclarée. Une application qui répond par son propre message,
-au lieu de ces pages, le déclare aussi sur les tâches que Synapse appelle pendant la réponse, et déclare
-`synapse:tasks:run` sur celle qui fait ce que l'assistant programme. Le journal ne distingue pas un
+au lieu de ces pages, le déclare aussi sur les tâches que Synapse appelle pendant la réponse ; et, si elle
+lance `synapse:tasks:run` sans régler `tasks.purpose`, elle déclare cette commande sur la tâche qui fait
+ce que l'assistant programme. Le journal ne distingue pas un
 usage que Synapse appelle de lui-même du même usage appelé par un outil de l'application : ce second
 cas ne se signale pas.
 
