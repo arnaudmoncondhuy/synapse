@@ -1,0 +1,307 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
+
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
+use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Tools\SchemaTool;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * Ce que `synapse:doctor` dit du branchement, et ce que les pages de suivi répondent quand il est
+ * incomplet.
+ */
+final class WiringTest extends TestCase
+{
+    private const string CREATE = 'bin/console doctrine:migrations:diff, puis bin/console doctrine:migrations:migrate.';
+
+    private ?SynapseTestKernel $kernel = null;
+
+    protected function tearDown(): void
+    {
+        $this->kernel?->shutdown();
+        new Filesystem()->remove(sys_get_temp_dir().'/synapse-test');
+    }
+
+    public function testTheDoctorNamesTheMissingTablesAndHowToCreateThemInsteadOfAnSqlError(): void
+    {
+        $this->kernel = new SynapseTestKernel();
+        $this->kernel->boot();
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('Le branchement du paquet ne suffit pas', $said);
+        self::assertStringContainsString('synapse_settings_version, synapse_model_call', $said);
+        self::assertStringContainsString(self::CREATE, $said);
+        self::assertStringNotContainsString('SQLSTATE', $said);
+        self::assertStringNotContainsString('Les réglages permettent', $said);
+    }
+
+    public function testTheDoctorFailsWhenTheTableOfTheCallsIsMissingEvenIfTheSettingsAreRight(): void
+    {
+        $this->start(new SynapseTestKernel(), without: ['synapse_model_call']);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('absentes de la base : synapse_model_call. Les créer : '.self::CREATE, $said);
+        self::assertStringContainsString('Les réglages permettent à chaque usage de partir', $said);
+    }
+
+    public function testTheDoctorTriesNoModelWhileSomethingIsMissing(): void
+    {
+        $this->start(new SynapseTestKernel(), without: ['synapse_model_call']);
+
+        [$code, $said] = $this->doctor(['--live' => true]);
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringNotContainsString('répond', $said);
+    }
+
+    public function testTheDoctorOnlyMentionsATableThatServesNoneOfWhatIsWired(): void
+    {
+        $this->start(new SynapseTestKernel(), without: ['synapse_burst', 'synapse_question']);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : des tables du paquet, utiles seulement à une application qui s\'en sert, sont absentes de la base : synapse_burst, synapse_question.', $said);
+    }
+
+    /**
+     * @param array<string, mixed> $synapse
+     */
+    #[TestWith([['common_tools' => ['leave_question']], 'synapse_question'])]
+    #[TestWith([['mcp_server' => true], 'synapse_mcp_agent_address'])]
+    public function testTheDoctorAsksForATableOnceTheConfigurationUsesIt(array $synapse, string $table): void
+    {
+        $this->start(new SynapseTestKernel($synapse), without: [$table]);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('absentes de la base : '.$table.'.', $said);
+    }
+
+    /**
+     * @param array<string, mixed>        $synapse
+     * @param array<string, class-string> $services
+     */
+    #[DataProvider('replacedStores')]
+    public function testTheDoctorAsksForNoTableOfAStoreTheApplicationReplaces(array $synapse, array $services): void
+    {
+        $this->start(new SynapseTestKernel($synapse, services: $services), without: ['synapse_model_call']);
+
+        self::assertSame([Command::SUCCESS, "Les réglages permettent à chaque usage de partir et d'être compté.\n"], $this->doctor());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, array<string, class-string>}>
+     */
+    public static function replacedStores(): iterable
+    {
+        yield 'par la configuration' => [['call_log' => 'app.call_log'], ['app.call_log' => InMemoryCallLog::class]];
+        yield 'par un service de même nom' => [[], [CallLog::class => InMemoryCallLog::class]];
+    }
+
+    public function testTheDoctorAsksForTheChunksOfTheMemoryOnlyWhenTheMemoryIsSearchedInThePackagesTable(): void
+    {
+        $this->start(new SynapseTestKernel(['common_tools' => ['search_memory']]));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('synapse_memory_chunk, est absente de la base, et Doctrine ne la crée pas', $said);
+
+        $this->kernel->shutdown();
+        $this->start(new SynapseTestKernel(['common_tools' => ['search_memory'], 'memory' => ['chunks' => 'app.chunks']], services: ['app.chunks' => InMemoryMemoryChunks::class]));
+
+        self::assertSame(Command::SUCCESS, $this->doctor()[0]);
+    }
+
+    public function testTheDoctorFindsATableTheApplicationHidesFromItsMigrations(): void
+    {
+        $this->start(new SynapseTestKernel());
+        $this->connection()->getConfiguration()->setSchemaAssetsFilter(static fn (): bool => false);
+
+        self::assertSame(Command::SUCCESS, $this->doctor()[0]);
+    }
+
+    public function testTheDoctorSaysInOneSentenceThatTheDatabaseCannotBeRead(): void
+    {
+        $this->kernel = new SynapseTestKernel(database: 'sqlite:////dossier/absent/base.sqlite');
+        $this->kernel->boot();
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('La base de données ne se lit pas ; vérifier DATABASE_URL', $said);
+    }
+
+    public function testAnApplicationThatOnlyAsksQuestionsIsToldNothingIsMissing(): void
+    {
+        $this->start(new SynapseTestKernel());
+
+        self::assertSame([Command::SUCCESS, "Les réglages permettent à chaque usage de partir et d'être compté.\n"], $this->doctor());
+    }
+
+    public function testAnApplicationWithItsPagesAndItsChatWiredIsToldNothingIsMissing(): void
+    {
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], withChat: true));
+
+        self::assertSame([Command::SUCCESS, "Les réglages permettent à chaque usage de partir et d'être compté.\n"], $this->doctor());
+    }
+
+    #[RunInSeparateProcess]
+    public function testTheDoctorOnlyMentionsAChatWiredWithoutAssetMapper(): void
+    {
+        self::hide('Symfony\Component\AssetMapper\\');
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], withChat: true));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : la fenêtre de discussion est branchée sans AssetMapper.', $said);
+        self::assertStringContainsString('composer require symfony/asset-mapper', $said);
+    }
+
+    public function testTheDoctorNamesTheRoutesImportedWithoutWhatTheyAskFor(): void
+    {
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], routes: ['admin.php', 'chat.php', 'oauth.php']));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('Il manque aux pages de suivi de l\'IA symfony/twig-bundle : composer require symfony/twig-bundle', $said);
+        self::assertStringContainsString('sous synapse.chat.setup', $said);
+        self::assertStringContainsString('écrire synapse.mcp_oauth', $said);
+        self::assertStringNotContainsString('AssetMapper', $said);
+    }
+
+    public function testTheDoctorAndThePageSayThatARoleIsAskedWithoutTheSecurityOfSymfony(): void
+    {
+        $this->start(new SynapseTestKernel(withChat: true));
+        $sentence = 'Les pages de suivi de l\'IA demandent le droit « ROLE_ADMIN » (synapse.admin.role), et la sécurité de Symfony n\'est pas branchée : composer require symfony/security-bundle';
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString($sentence, $said);
+
+        $page = $this->kernel->handle(Request::create('/ia/'));
+        self::assertSame(403, $page->getStatusCode());
+        self::assertStringContainsString($sentence, html_entity_decode((string) $page->getContent(), \ENT_QUOTES));
+    }
+
+    #[RunInSeparateProcess]
+    public function testWithoutTheFormTokensTheApplicationStartsAndThePageAndTheDoctorNameThePackageToAdd(): void
+    {
+        self::hide('Symfony\Component\Security\Csrf\\');
+        $sentence = 'Il manque aux pages de suivi de l\'IA symfony/twig-bundle et symfony/security-csrf : composer require symfony/twig-bundle symfony/security-csrf';
+
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], routes: ['admin.php']));
+
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString($sentence, $said);
+
+        $page = $this->kernel->handle(Request::create('/admin/'));
+        self::assertSame(500, $page->getStatusCode());
+        self::assertStringContainsString('symfony/security-csrf : composer require', html_entity_decode((string) $page->getContent(), \ENT_QUOTES));
+    }
+
+    public function testThePagesSayWhichSettingOpensTheFormTokensWhenThePackageIsThere(): void
+    {
+        self::assertStringContainsString('csrf_protection: true', AdminController::missing(true, false));
+    }
+
+    public function testTheDoctorLooksForEveryTableThePackageDescribesToDoctrine(): void
+    {
+        $this->kernel = new SynapseTestKernel(['added_servers' => ['enabled' => true, 'permission' => 'ROLE_USER', 'application' => 'Appli']]);
+        $this->kernel->boot();
+        $said = $this->doctor()[1];
+
+        foreach ($this->manager()->getMetadataFactory()->getAllMetadata() as $entity) {
+            // L'ancienne table des notes ne sert plus.
+            if ('synapse_memory' !== $entity->getTableName()) {
+                self::assertMatchesRegularExpression('/\b'.$entity->getTableName().'\b/', $said);
+            }
+        }
+    }
+
+    /**
+     * Cache les classes d'un paquet, comme dans une application qui ne l'a pas installé.
+     */
+    private static function hide(string $namespace): void
+    {
+        $loaders = spl_autoload_functions();
+        array_map(spl_autoload_unregister(...), $loaders);
+        spl_autoload_register(static function (string $class) use ($loaders, $namespace): void {
+            foreach (str_starts_with($class, $namespace) ? [] : $loaders as $loader) {
+                $loader($class);
+            }
+        });
+    }
+
+    /**
+     * @param list<string> $without les tables à retirer de la base
+     */
+    private function start(SynapseTestKernel $kernel, array $without = []): void
+    {
+        $this->kernel = $kernel;
+        $kernel->boot();
+        $manager = $this->manager();
+        new SchemaTool($manager)->createSchema($manager->getMetadataFactory()->getAllMetadata());
+        $editor = $kernel->getContainer()->get('test.editor');
+        \assert($editor instanceof SettingsEditor);
+        $editor->save(SynapseTestKernel::settings(), 'compte-7');
+
+        foreach ($without as $table) {
+            $this->connection()->executeStatement('DROP TABLE '.$table);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     *
+     * @return array{int, string}
+     */
+    private function doctor(array $input = []): array
+    {
+        \assert(null !== $this->kernel);
+        $tester = new CommandTester(new Application($this->kernel)->find('synapse:doctor'));
+
+        return [$tester->execute($input), $tester->getDisplay(true)];
+    }
+
+    private function connection(): Connection
+    {
+        return $this->manager()->getConnection();
+    }
+
+    private function manager(): EntityManagerInterface
+    {
+        \assert(null !== $this->kernel);
+        $manager = $this->kernel->getContainer()->get('doctrine.orm.entity_manager');
+        \assert($manager instanceof EntityManagerInterface);
+
+        return $manager;
+    }
+}

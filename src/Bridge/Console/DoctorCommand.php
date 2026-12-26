@@ -7,25 +7,30 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
+use Doctrine\DBAL\Exception;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Juge les réglages en vigueur au regard du code d'aujourd'hui, et échoue s'ils laissent un usage
- * sans modèle, un modèle sans prix, une monnaie sans taux, ou des données hors de leur zone. Il
- * signale les modèles bientôt retirés. Avec --live, il pose à chaque modèle nommé une question
- * d'un mot, et échoue si l'un d'eux ne répond pas.
+ * Dit ce qui manque au branchement du paquet, puis juge les réglages en vigueur au regard du code
+ * d'aujourd'hui. Il échoue s'il manque une table ou de quoi ouvrir une page dont la route est
+ * importée, et si les réglages laissent un usage sans modèle, un modèle sans prix, une monnaie sans
+ * taux, ou des données hors de leur zone. Il signale les modèles bientôt retirés, et ne répare rien.
+ * Avec --live, il pose à chaque modèle nommé une question d'un mot, et échoue si l'un d'eux ne
+ * répond pas.
  */
-#[AsCommand(name: 'synapse:doctor', description: 'Vérifie que les réglages de l\'IA permettent à chaque usage de partir et d\'être compté.')]
+#[AsCommand(name: 'synapse:doctor', description: 'Vérifie que le paquet est bien branché, et que les réglages de l\'IA permettent à chaque usage de partir et d\'être compté.')]
 final class DoctorCommand extends Command
 {
     public function __construct(
         private readonly SettingsEditor $editor,
         private readonly ?Gateway $gateway = null,
         private readonly ?SettingsStore $store = null,
+        private readonly ?Wiring $wiring = null,
     ) {
         parent::__construct();
     }
@@ -37,9 +42,34 @@ final class DoctorCommand extends Command
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $faults = $this->editor->faultsOfCurrent();
+        $missing = $this->wiring?->faults() ?? [];
 
-        foreach ($this->editor->warningsOfCurrent() as $warning) {
+        foreach ($this->wiring?->notes() ?? [] as $note) {
+            $output->writeln('<comment>À savoir :</comment> '.OutputFormatter::escape($note));
+        }
+
+        if ([] !== $missing) {
+            $output->writeln('<error>Le branchement du paquet ne suffit pas :</error>');
+
+            foreach ($missing as $fault) {
+                $output->writeln('  - '.OutputFormatter::escape($fault));
+            }
+        }
+
+        try {
+            $faults = $this->editor->faultsOfCurrent();
+            $warnings = $this->editor->warningsOfCurrent();
+        } catch (Exception $failure) {
+            if ([] === $missing) {
+                throw $failure;
+            }
+
+            $output->writeln('Les réglages n\'ont pas pu être lus : relancer synapse:doctor une fois le branchement complété.');
+
+            return Command::FAILURE;
+        }
+
+        foreach ($warnings as $warning) {
             $output->writeln('<comment>À savoir :</comment> '.$warning);
         }
 
@@ -54,6 +84,10 @@ final class DoctorCommand extends Command
         }
 
         $output->writeln('Les réglages permettent à chaque usage de partir et d\'être compté.');
+
+        if ([] !== $missing) {
+            return Command::FAILURE;
+        }
 
         if (!$input->getOption('live')) {
             return Command::SUCCESS;

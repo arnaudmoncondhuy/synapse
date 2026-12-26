@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
+
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
+use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ApiController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\FeaturesController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\InitiativesController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
+use ArnaudMoncondhuy\Synapse\SecretMask;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception;
+use Doctrine\DBAL\Exception\TableNotFoundException;
+use Psr\Container\ContainerInterface;
+use Symfony\Component\Routing\RouterInterface;
+
+/**
+ * Ce qui manque au branchement du paquet dans l'application : ses tables, et ce que demandent les
+ * pages dont les routes sont importées. Une partie du paquet que l'application ne branche pas ne
+ * manque de rien. Chaque manque se dit en une phrase, avec la commande ou la ligne à écrire.
+ */
+final readonly class Wiring
+{
+    /** Les tables sans lesquelles ce que l'application a branché ne marche pas. */
+    public const string NEEDED = 'needed';
+
+    /** Les tables que lit seulement une application qui appelle elle-même leur service. */
+    public const string OPTIONAL = 'optional';
+
+    /** La table des morceaux de la mémoire, que Doctrine ne crée pas. */
+    public const string CHUNKS = 'chunks';
+
+    private const array CHAT = [ChatController::class, ApiController::class, MemoryController::class, FeaturesController::class, InitiativesController::class, UsageController::class];
+
+    private const array OAUTH = [MetadataController::class, RegistrationController::class];
+
+    /**
+     * @param ContainerInterface          $services  les services branchés : les contrôleurs du paquet sous leur classe, `router`, `twig`, `csrf`, `security` et `asset_mapper`
+     * @param ?string                     $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
+     * @param array<string, list<string>> $tables    les tables que lisent les rangements en place, par sorte
+     */
+    public function __construct(
+        private ContainerInterface $services,
+        private ?Connection $connection,
+        private ?string $adminRole,
+        private array $tables = [],
+    ) {
+    }
+
+    /**
+     * @return list<string> ce qui empêche une partie branchée de marcher
+     */
+    public function faults(): array
+    {
+        return [...$this->tableFaults(), ...$this->pageFaults()];
+    }
+
+    /**
+     * @return list<string> ce qui n'est un manque que pour certaines applications
+     */
+    public function notes(): array
+    {
+        $notes = [];
+
+        try {
+            $missing = $this->missing(self::OPTIONAL);
+        } catch (Exception) {
+            $missing = [];
+        }
+
+        if ([] !== $missing) {
+            $notes[] = \sprintf('des tables du paquet, utiles seulement à une application qui s\'en sert, sont absentes de la base : %s. Les créer : bin/console doctrine:migrations:diff, puis bin/console doctrine:migrations:migrate.', implode(', ', $missing));
+        }
+
+        if ($this->routed([ChatController::class]) && $this->services->has(ChatController::class) && !$this->services->has('asset_mapper')) {
+            $notes[] = 'la fenêtre de discussion est branchée sans AssetMapper. Si l\'application ne sert pas ses scripts autrement : composer require symfony/asset-mapper, puis composer require symfony/stimulus-bundle.';
+        }
+
+        return $notes;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function tableFaults(): array
+    {
+        try {
+            $missing = $this->missing(self::NEEDED);
+            $chunks = $this->missing(self::CHUNKS);
+        } catch (Exception $failure) {
+            return [\sprintf('La base de données ne se lit pas ; vérifier DATABASE_URL et que la base existe : %s', SecretMask::hideInFailure($failure->getMessage()))];
+        }
+
+        $faults = [];
+
+        if ([] !== $missing) {
+            $faults[] = \sprintf('Des tables du paquet sont absentes de la base : %s. Les créer : bin/console doctrine:migrations:diff, puis bin/console doctrine:migrations:migrate.', implode(', ', $missing));
+        }
+
+        if ([] !== $chunks) {
+            $faults[] = \sprintf('La table des morceaux de la mémoire, %s, est absente de la base, et Doctrine ne la crée pas : jouer dans une migration ce que rend PostgresMemoryChunks::schema().', implode(', ', $chunks));
+        }
+
+        return $faults;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function pageFaults(): array
+    {
+        $faults = [];
+
+        if ($this->routed([AdminController::class])) {
+            if (!$this->services->has('twig') || !$this->services->has('csrf')) {
+                $faults[] = AdminController::missing($this->services->has('twig'), $this->services->has('csrf'));
+            }
+
+            if (null !== $this->adminRole && !$this->services->has('security')) {
+                $faults[] = AdminController::withoutSecurity($this->adminRole);
+            }
+        }
+
+        if ($this->routed(array_values(array_filter(self::CHAT, fn (string $class): bool => !$this->services->has($class))))) {
+            $faults[] = 'Les routes de la discussion (chat.php ou api.php) sont importées sans que la discussion soit branchée : nommer le service qui implémente ChatSetup sous synapse.chat.setup, dans config/packages/synapse.yaml, ou retirer ces routes.';
+        }
+
+        if ($this->routed(array_values(array_filter(self::OAUTH, fn (string $class): bool => !$this->services->has($class))))) {
+            $faults[] = 'Les routes des connecteurs (oauth.php) sont importées sans que les connecteurs soient branchés : écrire synapse.mcp_oauth dans config/packages/synapse.yaml, ou retirer ces routes.';
+        }
+
+        return $faults;
+    }
+
+    /**
+     * Chaque table se lit, au lieu de se chercher dans la liste des tables : l'application peut en
+     * écarter celles du paquet (`doctrine.dbal.schema_filter`).
+     *
+     * @return list<string>
+     */
+    private function missing(string $kind): array
+    {
+        if (null === $this->connection) {
+            return [];
+        }
+
+        $missing = [];
+
+        foreach ($this->tables[$kind] ?? [] as $table) {
+            try {
+                $this->connection->executeQuery('SELECT 1 FROM '.$table.' WHERE 1 = 0')->free();
+            } catch (TableNotFoundException) {
+                $missing[] = $table;
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
+     * @param list<class-string> $controllers
+     */
+    private function routed(array $controllers): bool
+    {
+        $router = $this->services->has('router') ? $this->services->get('router') : null;
+
+        if ([] === $controllers || !$router instanceof RouterInterface) {
+            return false;
+        }
+
+        foreach ($router->getRouteCollection() as $route) {
+            $controller = $route->getDefault('_controller');
+            $class = \is_array($controller) ? $controller[0] ?? null : $controller;
+
+            if (\is_string($class) && \in_array(explode('::', $class)[0], $controllers, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
