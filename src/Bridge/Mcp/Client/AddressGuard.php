@@ -101,13 +101,12 @@ final readonly class AddressGuard
     }
 
     /**
-     * L'origine et le chemin d'une adresse, sans ce qui la suit : ce qui se montre.
+     * L'origine d'une adresse, sans son chemin ni ses paramètres, qui peuvent porter une clé : ce qui
+     * se garde en clair et se montre. Vide pour ce qui n'est pas une adresse web.
      */
     public static function shown(string $url): string
     {
-        $parts = self::parts($url);
-
-        return null === $parts ? '' : $parts['origin'].('/' === $parts['path'] ? '' : $parts['path']);
+        return self::parts($url)['origin'] ?? '';
     }
 
     /**

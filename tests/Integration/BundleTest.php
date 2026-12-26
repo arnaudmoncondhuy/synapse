@@ -1228,10 +1228,12 @@ final class BundleTest extends TestCase
         $http->service->keys = ['Authorization: Bearer cle'];
 
         $added = $connections->add('anne', 'Maison', 'https://10.0.0.9/mcp');
+        $manager->getConnection()->executeStatement("UPDATE synapse_added_server SET address = 'https://10.0.0.9/s/cl3-du-chemin/mcp'");
         self::assertTrue($connections->useKey('anne', $added->id, 'cle')->works());
 
         $row = $manager->getConnection()->fetchAssociative('SELECT * FROM synapse_added_server');
         self::assertIsArray($row);
+        self::assertSame('https://10.0.0.9', $row['address'], 'une ligne qui se réécrit perd le chemin qu\'elle gardait en clair');
         self::assertStringStartsWith('sceau-de-l-appli:', (string) $row['sealed']);
         self::assertStringNotContainsString('cle"', implode('', array_map(strval(...), $row)));
         self::assertSame(AddedServerState::Connected, $connections->of('anne')[0]->state);

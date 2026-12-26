@@ -16,7 +16,7 @@ final readonly class AddedServer
     /**
      * @param string                  $slug        son nom court, unique pour le compte : minuscules et chiffres
      * @param string                  $title       le nom que la personne lui donne
-     * @param string                  $address     son adresse à montrer, sans ses paramètres
+     * @param string                  $address     l'origine de son adresse, « https://hôte », la seule partie gardée en clair
      * @param \DateTimeImmutable|null $connectedAt la dernière connexion faite
      */
     public function __construct(

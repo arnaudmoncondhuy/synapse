@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 use ArnaudMoncondhuy\Synapse\AddedServer;
 use ArnaudMoncondhuy\Synapse\AddedServers;
 use ArnaudMoncondhuy\Synapse\AddedServerState;
+use ArnaudMoncondhuy\Synapse\Bridge\Mcp\Client\AddressGuard;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 use Symfony\Component\Uid\Uuid;
@@ -74,6 +75,7 @@ final readonly class DoctrineAddedServers implements AddedServers
     public function update(AddedServer $server): void
     {
         $this->connection->update(self::TABLE, [
+            'address' => AddressGuard::shown($server->address),
             'state' => $server->state->value,
             'sealed' => $server->sealed,
             'connected_at' => $server->connectedAt,

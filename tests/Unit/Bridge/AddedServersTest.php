@@ -152,8 +152,30 @@ final class AddedServersTest extends TestCase
             self::assertStringNotContainsString('param3tre', $seen, 'une adresse peut porter une clé');
         }
 
-        self::assertSame(FakeService::ORIGIN.'/mcp', $added->address);
         self::assertSame(AddedServerState::Expired, $this->connections->of('anne')[0]->state, 'une clé qui n\'ouvre plus est à redonner');
+    }
+
+    public function testOnlyTheOriginOfAnAddressIsKeptInClearAndShown(): void
+    {
+        $added = $this->connections->add('anne', 'Maison', FakeService::ORIGIN.'/mcp/s/cl3-du-chemin/mcp');
+
+        self::assertSame(FakeService::ORIGIN, $added->address);
+        self::assertSame(FakeService::ORIGIN, $this->connections->of('anne')[0]->address);
+        self::assertStringNotContainsString('cl3-du-chemin', var_export($this->store->find('anne', $added->id), true));
+        $this->connections->test('anne', $added->id);
+        self::assertSame(FakeService::ORIGIN.'/mcp/s/cl3-du-chemin/mcp', $this->service->requests[0]['url'] ?? null, 'l\'adresse entière sert toujours');
+    }
+
+    public function testALineKeptWithItsWholeAddressNoLongerShowsItsPath(): void
+    {
+        $added = $this->connections->add('anne', 'Maison', FakeService::ORIGIN.'/mcp');
+        $line = $this->store->find('anne', $added->id);
+        self::assertNotNull($line);
+        $this->store->remove('anne', $added->id);
+        $this->store->add(new AddedServer($line->id, 'anne', $line->slug, $line->title, FakeService::ORIGIN.'/s/cl3-du-chemin/mcp', $line->state, $line->sealed, $line->createdAt));
+
+        self::assertSame(FakeService::ORIGIN, $this->connections->of('anne')[0]->address);
+        self::assertSame(FakeService::ORIGIN, $this->connections->test('anne', $added->id)->server->address);
     }
 
     public function testASealMovedToAnotherLineOpensNothing(): void

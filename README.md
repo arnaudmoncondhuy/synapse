@@ -3481,7 +3481,7 @@ $url = $connections->authorize($account, $server->id, $callback);
 // … puis, sur la page de retour ($callback), dans sa session :
 $check = $connections->complete($account, $state, $code, $iss);
 
-$connections->of($account);                   // ses serveurs, sans aucun secret
+$connections->of($account);                   // ses serveurs, sans aucun secret : de l'adresse, « https://hôte »
 $connections->test($account, $server->id);    // l'essaie ; suffit pour un serveur ouvert à tous
 $connections->remove($account, $server->id);  // oublie ses clés et les choix faits pour ses outils
 $connections->removeAll($account);            // à appeler quand un compte disparaît
