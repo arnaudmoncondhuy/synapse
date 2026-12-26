@@ -1562,19 +1562,17 @@ final readonly class Chat
     private function hand(Conversation $conversation, AnswerRequest $request): AnswerRequest
     {
         $this->change($conversation, function (Conversation $current) use ($request): Conversation {
-            $underway = $this->whileAnswering && $this->answeringNow($current);
+            $underway = $this->answeringNow($current);
 
-            if ($this->whileAnswering) {
-                if (!$underway) {
-                    $this->giveUpWaiting($current);
-                }
+            if (!$underway) {
+                $this->giveUpWaiting($current);
             }
 
             if (null !== $request->message) {
                 $this->conversations->annotate($request->message, [ConversationMessage::WRITING => null] + ($this->whileAnswering ? [ConversationMessage::HANDED => ['failure' => null]] : []));
             }
 
-            return $current->doing($underway ? $current->doing : self::WAITING, $this->clock->now())->failing(null);
+            return $current->doing($underway && $this->whileAnswering ? $current->doing : self::WAITING, $this->clock->now())->failing(null);
         });
 
         try {
@@ -1589,13 +1587,20 @@ final readonly class Chat
     }
 
     /**
-     * Les réponses qui attendaient dans un fil où plus rien ne se fait ont perdu leur processus.
+     * Les réponses qui attendaient dans un fil où plus rien ne se fait ont perdu leur processus : le
+     * texte qu'elles y ont laissé s'en va.
      */
     private function giveUpWaiting(Conversation $conversation): void
     {
         foreach ($this->conversations->messages($conversation->id, 0, false) as $row) {
-            if ($row->awaitsAnswer()) {
-                $this->conversations->annotate($row->id, [ConversationMessage::HANDED => ['failure' => AnswerFailed::GONE]]);
+            $marks = null === $row->writing() ? [] : [ConversationMessage::WRITING => null];
+
+            if ($this->whileAnswering && $row->awaitsAnswer()) {
+                $marks[ConversationMessage::HANDED] = ['failure' => AnswerFailed::GONE];
+            }
+
+            if ([] !== $marks) {
+                $this->conversations->annotate($row->id, $marks);
             }
         }
     }
@@ -1855,9 +1860,11 @@ final readonly class Chat
 
             throw $failure;
         } finally {
-            if (!$ended) {
-                // Une réponse confiée qui casse attend encore : l'application dit ensuite pourquoi elle a manqué.
+            if (!$ended && !($away && $broken)) {
                 $this->change($conversation, fn (Conversation $current): Conversation => $this->resting($broken && !$decided ? $current->paused($paused) : $current));
+            } elseif (!$ended && !$decided) {
+                // Une réponse confiée qui casse attend encore : l'application dit ensuite pourquoi elle a manqué.
+                $this->change($conversation, static fn (Conversation $current): Conversation => $current->paused($paused));
             }
         }
 

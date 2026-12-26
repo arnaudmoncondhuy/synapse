@@ -34,6 +34,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMissingReports;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryToolChoices;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardLogs;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestHelper;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\BrokenTool;
@@ -54,7 +55,9 @@ use ArnaudMoncondhuy\Synapse\ToolChoice;
 use ArnaudMoncondhuy\Synapse\ToolChoices;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\WebSource;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\Anthropic\Contract\AnthropicContract;
 use Symfony\AI\Platform\Bridge\Anthropic\ModelCatalog as AnthropicModelCatalog;
@@ -362,6 +365,23 @@ final class AssistantTest extends TestCase
         }, purposes: ['chat' => ['quick' => 'light']]);
 
         self::assertSame('Réponse posée.', $assistant->answer(TestPurpose::Chat, self::question('Salut'))->text());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testTheLogOfAQuickPassThatFailsNeverQuotesWhatTheProviderSaid(bool $withTools): void
+    {
+        $calls = 0;
+        $logs = new HeardLogs();
+        $assistant = $this->assistant(static function () use (&$calls): ResultInterface {
+            return 0 === $calls++ ? throw new \RuntimeException('Refus de « Mon dossier médical »', 400) : new TextResult('Réponse posée.');
+        }, purposes: ['chat' => ['quick' => 'light', 'quick_tools' => $withTools]], logger: $logs);
+
+        self::assertSame('Réponse posée.', $assistant->answer(TestPurpose::Chat, self::question('Mon dossier médical'))->text());
+        self::assertCount(1, $logs->lines);
+        self::assertStringNotContainsString('dossier', $logs->lines[0]);
+        self::assertStringContainsString('RuntimeException', $logs->lines[0]);
+        self::assertStringContainsString('400', $logs->lines[0]);
     }
 
     public function testAToolThePersonMayNotUseIsNeitherShownNorRun(): void
@@ -964,7 +984,7 @@ final class AssistantTest extends TestCase
      * @param list<object>                                                          $extraTools
      * @param array<string, array<string, mixed>>                                   $purposes
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null, ?ToolChoices $choices = null, ?float $dailyCeiling = null): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null, ?ToolChoices $choices = null, ?float $dailyCeiling = null, ?LoggerInterface $logger = null): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -991,7 +1011,7 @@ final class AssistantTest extends TestCase
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
         $tools = new Toolbox([$this->lookUp, $this->deleteNote, new TakeMessageTool(), $this->secret, ...$extraTools]);
 
-        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), found: $found, approvals: $approvals, choices: $choices);
+        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), logger: $logger, found: $found, approvals: $approvals, choices: $choices);
     }
 
     /**

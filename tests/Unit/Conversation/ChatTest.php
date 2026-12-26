@@ -46,6 +46,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -662,6 +663,52 @@ final class ChatTest extends TestCase
 
         self::assertSame('Tout neuf.', self::seen($events));
         self::assertSame([], array_filter($events, static fn (Step|Text $event): bool => $event instanceof Text && ($event->fresh || str_contains($event->text, 'vieux'))));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testTheTextLeftByAVanishedWorkerLeavesItsMessageWhenAnotherAnswerIsHandedOver(bool $whileAnswering): void
+    {
+        $chat = $this->chat([], queue: $queue = new InMemoryAnswerQueue(), whileAnswering: $whileAnswering);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $lost = $chat->sayLater($thread, 'Bonjour');
+        $queue->take();
+        $chat->working($lost, 'J\'écris', 'Un vieux morceau');
+        $this->clock->sleep(Chat::GONE_AFTER);
+
+        $chat->sayLater($thread, 'Toujours là ?');
+
+        self::assertArrayNotHasKey(ConversationMessage::WRITING, $chat->messages($thread)[0]->content);
+        self::assertSame([], $chat->search('compte-1', null, 'vieux morceau'), 'une recherche ne le trouve plus');
+    }
+
+    public function testTheTextOfAnAnswerUnderwayStaysWhenThePersonWritesAgain(): void
+    {
+        $chat = $this->chat([], queue: new InMemoryAnswerQueue(), whileAnswering: true);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $chat->working($chat->sayLater($thread, 'Bonjour'), 'J\'écris', 'Un début');
+
+        $chat->sayLater($thread, 'Et demain ?');
+
+        self::assertSame('Un début', $chat->messages($thread)[0]->writing());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAnAnswerThatBreaksElsewhereAfterAToolIsNeverFollowedAsIfTheToolHadAnswered(bool $whileAnswering): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Paul']), new \RuntimeException('panne')], queue: $queue = new InMemoryAnswerQueue(), whileAnswering: $whileAnswering);
+        $thread = $chat->open(TestPurpose::Chat, 'compte-1');
+        $request = $chat->sayLater($thread, 'Montre Paul');
+
+        try {
+            $chat->answerQueued($queue->take() ?? throw new \LogicException());
+            self::fail('La panne doit remonter.');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame('La réponse a manqué.', self::failureOf($chat->follow($request, static fn () => $chat->failed($request, 'La réponse a manqué.'))), 'le suivi attend la phrase qui dit l\'échec');
+        self::assertNull($this->conversations->find($thread->id)?->doing);
     }
 
     public function testAnAnswerStoppedWhileItsTextArrivesEndsWithWhatWasWrittenAndTheSentenceThatSaysSo(): void

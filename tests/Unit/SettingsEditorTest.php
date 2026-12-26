@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
@@ -48,6 +49,26 @@ final class SettingsEditorTest extends TestCase
 
         self::assertCount(2, $refusal->faults);
         self::assertNull($this->store->current());
+    }
+
+    public function testAModelWithoutAPriceInForceTodayIsRefusedWhenSavedWhileSettingsAlreadyKeptStillRead(): void
+    {
+        $document = self::document();
+        $document['models']['gemini']['prices'][0]['since'] = '2026-12-18';
+
+        $refusal = self::refusalOf(fn () => $this->editor->save($document, 'compte-7'));
+
+        self::assertCount(1, $refusal->faults);
+        self::assertStringStartsWith('Le modèle « gemini » n\'a aucun prix en vigueur aujourd\'hui : le premier commence le 2026-12-18', $refusal->faults[0]);
+
+        $kept = new SettingsVersion('v1', new \DateTimeImmutable(), 'compte-7', null, SettingsSchema::normalize($document));
+        $this->store->add($kept);
+        self::assertSame('gemini', $this->store->current()?->settings()->route(Role::Light)?->model, 'les réglages déjà gardés se lisent');
+        self::assertCount(1, $this->editor->faultsOfCurrent(), 'le contrôle le dit');
+
+        $document['models']['gemini']['prices'][0]['since'] = '2026-12-17';
+        $document['models']['gemini']['prices'][] = ['since' => '2027-01-01'] + $document['models']['gemini']['prices'][0];
+        self::assertCount(2, $this->editor->save($document, 'compte-7')->document['models']['gemini']['prices'], 'un prix à venir s\'ajoute à celui du jour, commencé ce matin compris');
     }
 
     public function testMalformedSettingsAreRefusedWithoutBeingWritten(): void

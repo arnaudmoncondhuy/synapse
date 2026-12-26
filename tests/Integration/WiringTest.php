@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineCallTraces;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
 use ArnaudMoncondhuy\Synapse\CallLog;
+use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\HeldAnswer;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemories;
@@ -235,7 +239,7 @@ final class WiringTest extends TestCase
         [$code, $said] = $this->doctor();
 
         self::assertSame(Command::SUCCESS, $code);
-        self::assertStringContainsString('garde du texte en clair : les traces des appels (synapse.traces.enabled: false les coupe), les notes et les faits retenus.', $said);
+        self::assertStringContainsString('garde du texte en clair : les traces des appels (synapse.traces.enabled: false les coupe, puis bin/console synapse:traces:purge --all les efface), les notes et les faits retenus.', $said);
         self::assertStringContainsString('bin/console synapse:conversations:encrypt', $said, 'une conversation d\'avant reste à chiffrer');
 
         $encrypt = new CommandTester(new Application($this->kernel)->find('synapse:conversations:encrypt'));
@@ -253,6 +257,28 @@ final class WiringTest extends TestCase
 
         self::assertSame(Command::FAILURE, $code);
         self::assertStringContainsString('Le chiffreur des conversations (synapse.conversation_cipher) ne marche pas', $said);
+    }
+
+    public function testTheDoctorNamesTheTracesAndTheHeldAnswersKeptInClearBeforeTheCipher(): void
+    {
+        $this->start(new SynapseTestKernel(['conversation_cipher' => 'app.cipher', 'traces' => ['enabled' => false]], services: ['app.cipher' => AccountCipher::class]));
+        self::assertStringNotContainsString('À savoir', $this->doctor()[1]);
+        $now = new \DateTimeImmutable();
+        new DoctrineCallTraces($this->connection())->record(new CallTrace('0193f3a4-0000-7000-8000-000000000001', $now, null, [['role' => 'user', 'text' => 'Mon vélo grince', 'files' => 0, 'tool' => null]], [], null, [], null, null, null));
+        new DoctrineHeldAnswerStore($this->connection())->hold(new HeldAnswer('devis:1', 'anne', 'chat', ['geste' => 'Envoyer'], $now, $now->modify('+1 day')));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('bin/console synapse:traces:purge --all', $said);
+        self::assertStringContainsString('bin/console synapse:conversations:encrypt', $said);
+
+        $console = new Application($this->kernel);
+        $encrypt = new CommandTester($console->find('synapse:conversations:encrypt'));
+        $encrypt->execute([]);
+        self::assertStringContainsString('1 réponse(s) gardée(s)', $encrypt->getDisplay(true));
+        new CommandTester($console->find('synapse:traces:purge'))->execute(['--all' => true]);
+        self::assertStringNotContainsString('À savoir', $this->doctor()[1]);
     }
 
     public function testACipherThatTheConversationsDoNotUseIsRefusedOrNamedByTheDoctor(): void

@@ -458,22 +458,31 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
      */
     private function keepsClear(string $conversation): bool
     {
-        $paused = $this->connection->fetchOne('SELECT paused FROM '.self::TABLE." WHERE id = ? AND title = '' AND summary IS NULL", [$conversation]);
+        $row = $this->connection->fetchAssociative('SELECT title, summary, doing, failure, paused FROM '.self::TABLE.' WHERE id = ?', [$conversation]);
 
-        return null === $this->sealedFields(\is_string($paused) ? $paused : null)
+        if (false === $row) {
+            return false;
+        }
+
+        $paused = null === $row['paused'] ? null : $this->connection->convertToPHPValue($row['paused'], Types::JSON);
+
+        return !ConversationVault::isSealedThread($paused)
+            || '' !== $row['title'] || null !== $row['summary'] || null !== $row['doing'] || null !== $row['failure']
             || array_any($this->connection->fetchAllAssociative('SELECT content FROM '.self::MESSAGES.' WHERE conversation = ?', [$conversation]), fn (array $row): bool => !$this->sealed($row))
             || false !== $this->connection->fetchOne('SELECT place FROM '.self::ATTACHMENTS.' WHERE conversation = ? AND place >= ?', [$conversation, ConversationMessage::VOICE]);
     }
 
     /**
-     * Si la base garde encore du texte de conversation en clair : un nom, un résumé, un message ou une
-     * pièce jointe.
+     * Si la base garde encore du texte de conversation en clair : un nom, un résumé, une étape, un
+     * échec, un accord en attente, un message ou une pièce jointe.
      */
     public function keepsClearText(): bool
     {
+        $clear = fn (string $column): string => \sprintf("%s NOT LIKE '{\"%s\"%%'", $this->asText($column), ConversationVault::SEALED);
+
         return array_any([
-            'SELECT 1 FROM '.self::TABLE." WHERE title <> '' OR summary IS NOT NULL",
-            'SELECT 1 FROM '.self::MESSAGES." WHERE text IS NULL OR text <> ''",
+            'SELECT 1 FROM '.self::TABLE." WHERE title <> '' OR summary IS NOT NULL OR doing IS NOT NULL OR failure IS NOT NULL OR (paused IS NOT NULL AND (".$clear('paused').' OR '.$this->asText('paused')." LIKE '%\"paused\":{%'))",
+            'SELECT 1 FROM '.self::MESSAGES.' WHERE '.$clear('content'),
             'SELECT 1 FROM '.self::ATTACHMENTS.' WHERE place >= '.ConversationMessage::VOICE,
         ], fn (string $query): bool => false !== $this->connection->fetchOne($this->connection->getDatabasePlatform()->modifyLimitQuery($query, 1)));
     }
@@ -533,7 +542,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             // Le contenu se range en JSON, où une lettre accentuée s'écrit « \u00e9 » : les mots
             // se cherchent sous les deux écritures.
             $escaped = substr((string) json_encode($words, \JSON_PRESERVE_ZERO_FRACTION), 1, -1);
-            $content = \sprintf('LOWER(CAST(m.content AS %s))', $this->connection->getDatabasePlatform() instanceof AbstractMySQLPlatform ? 'CHAR' : 'TEXT');
+            $content = \sprintf('LOWER(%s)', $this->asText('m.content'));
             $inMessages = $this->connection->createQueryBuilder()
                 ->select('1')
                 ->from(self::MESSAGES, 'm')
@@ -1001,6 +1010,14 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
         $sealed = \is_array($kept) ? $kept[ConversationVault::SEALED] ?? null : null;
 
         return \is_array($sealed) ? array_filter(self::map($sealed), \is_string(...)) : null;
+    }
+
+    /**
+     * Une colonne JSON lue comme un texte.
+     */
+    private function asText(string $column): string
+    {
+        return \sprintf('CAST(%s AS %s)', $column, $this->connection->getDatabasePlatform() instanceof AbstractMySQLPlatform ? 'CHAR' : 'TEXT');
     }
 
     /**

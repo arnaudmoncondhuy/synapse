@@ -13,6 +13,8 @@ use ArnaudMoncondhuy\Synapse\Agent\Text;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\ConversationVault;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackground;
+use ArnaudMoncondhuy\Synapse\Bridge\Messenger\AnswerInBackgroundHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
 use ArnaudMoncondhuy\Synapse\Conversation;
 use ArnaudMoncondhuy\Synapse\Conversation\AnswerFailed;
@@ -35,6 +37,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryAnswerQueue;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardLogs;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
@@ -47,7 +50,6 @@ use Doctrine\ORM\ORMSetup;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\AbstractLogger;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Text as TextContent;
@@ -160,7 +162,15 @@ final class EncryptedConversationsTest extends TestCase
 
         self::assertSame([], self::foundIn($this->wholeThread()));
         self::assertFalse($this->kept->keepsClearText());
+        self::assertFalse($this->heldAnswers(new AccountCipher())->keepsClearText());
         self::assertTrue($this->kept->cipherWorks());
+
+        $late = $this->conversations(null);
+        $thread = $late->latest('compte-1')[0];
+        $late->update($thread->paused(['gestures' => [['label' => 'Effacer la note']]]));
+        self::assertTrue($this->kept->keepsClearText());
+        self::assertSame(1, $this->kept->encryptKept());
+        self::assertFalse($this->kept->keepsClearText());
     }
 
     public function testAnEncryptedThreadReadsBackAsItWasWritten(): void
@@ -225,6 +235,49 @@ final class EncryptedConversationsTest extends TestCase
         self::assertSame(base64_encode('ancien contenu'), $messages[0]->files()[1]['data'] ?? null);
         self::assertSame(['Un ancien nom', 'Un ancien résumé'], [$this->kept->find($old->id)?->title, $this->kept->find($old->id)?->summary]);
         self::assertSame('Autre fil', $this->kept->messages($other->id)[0]->text);
+    }
+
+    public function testWhatAProcessStillWithoutTheCipherWroteInAnEncryptedThreadIsSeenAndEncrypted(): void
+    {
+        $thread = $this->oldThread('Mon vélo grince');
+        self::assertFalse($this->kept->keepsClearText());
+        $late = $this->conversations(null);
+        $now = $this->clock->now();
+
+        foreach ([
+            'l\'étape' => static fn (Conversation $read): Conversation => $read->doing('J\'ouvre le carnet', $now),
+            'l\'échec' => static fn (Conversation $read): Conversation => $read->failing('Le garage est fermé'),
+            'l\'accord' => static fn (Conversation $read): Conversation => $read->paused(['gestures' => [['label' => 'Effacer la note du carnet']]]),
+        ] as $what => $written) {
+            $late->update($written($late->find($thread->id) ?? self::fail('le fil se lit')));
+
+            self::assertTrue($this->kept->keepsClearText(), $what);
+            self::assertSame(1, $this->kept->encryptKept(), $what);
+            self::assertFalse($this->kept->keepsClearText(), $what);
+            self::assertDoesNotMatchRegularExpression('/carnet|garage/', $this->rows(), $what);
+        }
+
+        self::assertSame(['Un ancien nom', 'Un ancien résumé'], [$this->kept->find($thread->id)?->title, $this->kept->find($thread->id)?->summary], 'le nom et le résumé chiffrés sont restés');
+
+        $late->replaceFrom($thread->id, 2, [new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => ['id' => 'c', 'name' => 'look_up'], 'result' => 'Fiche du carnet'], $now)]);
+        self::assertTrue($this->kept->keepsClearText(), 'la réponse d\'un outil n\'a pas de texte à plat');
+        self::assertSame(1, $this->kept->encryptKept());
+        self::assertFalse($this->kept->keepsClearText());
+    }
+
+    public function testTheAnswersHeldBeforeTheCipherAreEncryptedByTheCommandToo(): void
+    {
+        $held = new HeldAnswer('devis:1', 'compte-1', 'chat', ['geste' => 'Envoyer à Odette'], $this->clock->now(), $this->clock->now()->modify('+1 day'));
+        $this->heldAnswers(null)->hold($held);
+        $store = $this->heldAnswers(new AccountCipher());
+        self::assertTrue($store->keepsClearText());
+
+        self::assertSame(1, $store->encryptKept());
+        self::assertSame(0, $store->encryptKept());
+
+        self::assertFalse($store->keepsClearText());
+        self::assertStringNotContainsString('Odette', $this->rows());
+        self::assertEquals($held, $store->take('devis:1', 'compte-1', $this->clock->now()));
     }
 
     public function testAConversationWhoseKeyIsLostSaysSoAndLeavesTheOthersReadable(): void
@@ -306,15 +359,7 @@ final class EncryptedConversationsTest extends TestCase
 
     public function testTheLogSaysThatAConversationDoesNotOpenWithoutAnythingItHolds(): void
     {
-        $logger = new class extends AbstractLogger {
-            /** @var list<string> */
-            public array $lines = [];
-
-            public function log($level, string|\Stringable $message, array $context = []): void
-            {
-                $this->lines[] = $message.json_encode($context, \JSON_THROW_ON_ERROR);
-            }
-        };
+        $logger = new HeardLogs();
         $thread = $this->oldThread('Mon vélo grince');
         AccountCipher::$root = 'une autre clé';
 
@@ -333,6 +378,23 @@ final class EncryptedConversationsTest extends TestCase
 
         self::assertSame(Conversation::UNREADABLE_TITLE, $this->kept->find($thread->id)?->title, 'la clé d\'un autre compte n\'ouvre rien');
         self::assertTrue($this->kept->messages($thread->id)[0]->unreadable());
+    }
+
+    public function testAnAnswerWhoseFailureCannotEvenBeWrittenIsNotReplayedByTheTransport(): void
+    {
+        $chat = $this->chat([self::calls('look_up', ['name' => 'Odette']), new TextResult('Voici Odette.')], $queue = new InMemoryAnswerQueue());
+        $chat->sayLater($chat->open(TestPurpose::Chat, 'compte-1'), 'Cherche Odette');
+        $this->beforeWord = static function (): void {
+            AccountCipher::$root = '';
+        };
+        $logs = new HeardLogs();
+
+        new AnswerInBackgroundHandler($chat, $logs)(new AnswerInBackground($queue->take() ?? self::fail('la réponse attend un worker')));
+
+        self::assertCount(2, $this->client->getCalls(), 'ni le modèle ni l\'outil ne repartent');
+        self::assertCount(2, $logs->lines, 'la réponse manquée, puis son échec qui ne s\'écrit pas');
+        self::assertStringContainsString('RuntimeException', $logs->lines[1]);
+        self::assertStringNotContainsString('Odette', implode('', $logs->lines));
     }
 
     #[DataProvider('brokenCiphers')]

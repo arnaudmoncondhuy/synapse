@@ -16,7 +16,8 @@ use Psr\Log\NullLogger;
  *
  * Une réponse qui échoue ne se refait pas d'elle-même — un outil a pu agir avant la panne — : le
  * fil dit la phrase à montrer à la personne, qui peut la refaire d'un bouton. Le message ne lève
- * donc jamais, pour que le transport ne le rejoue pas.
+ * donc jamais, pour que le transport ne le rejoue pas, même quand la phrase ne s'écrit pas : qui
+ * suit le fil apprend alors que la réponse a disparu, une fois {@see Chat::GONE_AFTER} passé.
  */
 final readonly class AnswerInBackgroundHandler
 {
@@ -35,7 +36,16 @@ final readonly class AnswerInBackgroundHandler
                 $this->logger->error('Une réponse faite en arrière-plan a échoué.', ['exception' => $failure::class, 'code' => $failure->getCode()]);
             }
 
-            $this->chat->failed($message->request, LiveAnswer::sentence($failure));
+            $this->tell($message, LiveAnswer::sentence($failure));
+        }
+    }
+
+    private function tell(AnswerInBackground $message, string $sentence): void
+    {
+        try {
+            $this->chat->failed($message->request, $sentence);
+        } catch (\Throwable $failure) {
+            $this->logger->error('L\'échec d\'une réponse faite en arrière-plan n\'a pas pu s\'écrire dans son fil.', ['exception' => $failure::class, 'code' => $failure->getCode()]);
         }
     }
 }

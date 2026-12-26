@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Doctrine;
 use ArnaudMoncondhuy\Synapse\HeldAnswer;
 use ArnaudMoncondhuy\Synapse\HeldAnswerStore;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\TableNotFoundException;
 use Doctrine\DBAL\Types\Types;
 
 /**
@@ -98,6 +99,55 @@ final readonly class DoctrineHeldAnswerStore implements HeldAnswerStore
             ->where('expires_at <= :now')
             ->setParameter('now', $now, Types::DATETIME_IMMUTABLE)
             ->executeStatement();
+    }
+
+    /**
+     * Chiffre les réponses gardées en clair. Une réponse reprise ou gardée à nouveau entre-temps reste
+     * comme elle est.
+     *
+     * @return int le nombre de réponses chiffrées ; aucune quand l'application n'a pas la table
+     *
+     * @throws \LogicException sans chiffreur
+     */
+    public function encryptKept(): int
+    {
+        if (!$this->vault->closes()) {
+            throw new \LogicException('Aucun chiffreur n\'est nommé : réglez synapse.conversation_cipher.');
+        }
+
+        $done = 0;
+
+        foreach ($this->clear() as $row) {
+            $held = $this->heldOf($row);
+
+            if (null !== $held) {
+                $done += (int) $this->connection->update(self::TABLE, ['answer' => $this->vault->sealValue($held->answer, $held->account)], ['answer_key' => $held->key, 'held_at' => $held->heldAt], self::TYPES);
+            }
+        }
+
+        return $done;
+    }
+
+    /**
+     * Si une réponse est encore gardée en clair.
+     */
+    public function keepsClearText(): bool
+    {
+        return [] !== $this->clear();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function clear(): array
+    {
+        try {
+            $rows = $this->connection->fetchAllAssociative('SELECT answer_key, account, purpose, answer, held_at, expires_at FROM '.self::TABLE);
+        } catch (TableNotFoundException) {
+            return [];
+        }
+
+        return array_values(array_filter($rows, fn (array $row): bool => !ConversationVault::isSealed($this->connection->convertToPHPValue($row['answer'], Types::JSON))));
     }
 
     /**

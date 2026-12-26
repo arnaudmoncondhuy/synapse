@@ -106,4 +106,12 @@ final class ConversationVault
     {
         return \is_array($value) && 1 === \count($value) && \is_string($value[self::SEALED] ?? null);
     }
+
+    /**
+     * Si la colonne d'un fil ne garde rien en clair à côté de ce qu'elle garde fermé.
+     */
+    public static function isSealedThread(mixed $value): bool
+    {
+        return \is_array($value) && 1 === \count($value) && \is_array($value[self::SEALED] ?? null);
+    }
 }

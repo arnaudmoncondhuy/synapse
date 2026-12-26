@@ -921,8 +921,8 @@ La discussion s'ouvre à `/assistant/`.
 
    Là où un worker répond (`synapse.answer_queue`), la personne voit
    le texte arriver, comme quand la page répond elle-même, dans la fenêtre comme par l'API. Rien à
-   faire pour qui se sert de la fenêtre du paquet ; la page et le worker peuvent changer de version
-   l'un après l'autre.
+   faire pour qui se sert de la fenêtre du paquet ; tant que le chiffrement des conversations est
+   éteint, la page et le worker peuvent changer de version l'un après l'autre.
    Une application qui lit elle-même les événements ajoute les morceaux de `text`, comme en direct, et
    regarde en plus `fresh` : ce morceau-là remplace tout le texte reçu. Une application qui l'ignore
    montre le texte en double jusqu'à `done`, qui porte toujours la réponse finale. Une application qui répond
@@ -934,12 +934,27 @@ La discussion s'ouvre à `/assistant/`.
    remplacés par une phrase, les autres partent. Un fichier ancien montré par un outil suit la même
    règle. Rien à faire.
 
+   Un modèle dont le premier prix commence plus tard qu'aujourd'hui ne s'enregistre plus : ses appels se
+   comptaient à zéro, hors des plafonds. Les réglages déjà gardés se lisent toujours, et `synapse:doctor`
+   échoue sur ce modèle ; y écrire aussi le prix d'aujourd'hui. Tant que ce n'est pas fait, aucun autre
+   réglage ne s'enregistre, et un `synapse:settings:import` qui a quelque chose à écrire échoue, donc arrête
+   un déploiement qui le lance.
+
+   Une réponse confiée à un worker qui casse après un outil n'est plus suivie comme si l'outil avait
+   répondu, et ne se rejoue plus quand son échec lui-même ne peut pas s'écrire. Une application qui appelle
+   elle-même `Chat::answerQueued()` appelle `Chat::failed()` quand il lève, comme avant : le fil
+   dit travailler jusque-là. Le journal de l'application ne cite plus le message du fournisseur quand un
+   passage rapide échoue, seulement la classe et le code de l'erreur.
+
    Les conversations peuvent se ranger chiffrées, avec le chiffreur et les clés de l'application
    (`synapse.conversation_cipher`, voir « Chiffrer les conversations »). Éteint, ce qui est le
    départ, rien ne change et rien n'est à faire. Allumé, aucune table ne change non plus, la recherche
    par les mots dans les fils se ferme, et ce qui était déjà écrit reste en clair, et lisible, jusqu'à
-   `synapse:conversations:encrypt`. Une fois allumé, il ne s'éteint pas : ce qui a été chiffré ne se
-   lirait plus. Une application qui dessine ses écrans par l'API lit `searchable` dans `GET /reglages`
+   `synapse:conversations:encrypt`. **L'allumer demande un ordre précis** : d'abord mettre en 0.45 tout ce
+   qui touche aux fils (les pages, les workers, les commandes programmées), ensuite seulement écrire le
+   réglage et tout relancer, enfin lancer la commande. Un processus resté en 0.44 efface pour de
+   bon le nom et le résumé des fils chiffrés qu'il touche. Une fois allumé, il ne s'éteint pas et
+   l'application ne revient pas à la 0.44 : ce qui a été chiffré serait illisible, ou perdu. Une application qui dessine ses écrans par l'API lit `searchable` dans `GET /reglages`
    avant de montrer un champ de recherche. Un gabarit de l'application qui remplace
    `threads/page.html.twig` reçoit `closed`, à respecter de même.
 
@@ -1862,7 +1877,7 @@ rend le texte tel quel, arrête l'écriture : rien ne se range en clair à la pl
 
 | Quoi | Comment l'éviter |
 |---|---|
-| Les traces des appels (`synapse_call_trace`) : elles gardent **tout** ce qui part au modèle et en revient | `synapse.traces.enabled: false` ; elles sont coupées d'office hors du mode debug |
+| Les traces des appels (`synapse_call_trace`) : elles gardent **tout** ce qui part au modèle et en revient | `synapse.traces.enabled: false` (elles sont coupées d'office hors du mode debug), puis `synapse:traces:purge --all` pour effacer celles d'avant |
 | Les notes et les faits retenus (`synapse_fact`) | ne pas offrir `remember`, ou un rangement à soi (`synapse.memories`, `synapse.facts.store`) |
 | Les morceaux où cherche la mémoire (`synapse_memory_chunk`) | l'application les écrit elle-même : ne pas y mettre les fils |
 | Ce que l'assistant programme, les questions qu'il laisse, ce qu'il signale lui manquer | ne pas offrir `schedule_task`, `leave_question`, `report_missing`, ou les ranger ailleurs (`synapse.tasks.store`, `synapse.questions.store`, `synapse.missing_reports`) |
@@ -1872,7 +1887,9 @@ rend le texte tel quel, arrête l'écriture : rien ne se range en clair à la pl
 
 Le journal des appels ne garde aucun texte de conversation. L'export d'un fil est un fichier en clair,
 remis à la personne et gardé nulle part. `synapse:doctor` nomme ce qui, parmi les traces et les outils
-offerts, garde du texte en clair.
+offerts, garde du texte en clair, et les traces d'avant qui restent dans la base.
+
+La taille se devine : la longueur d'un message ou d'un fichier chiffré suit celle du texte.
 
 **La recherche se ferme.** La base ne sait pas chercher dans un texte chiffré : la page des fils n'a plus
 son champ, l'API répond `422` à `q`, et `search()`, `findConversations(words:)`,
@@ -1880,9 +1897,24 @@ son champ, l'API répond `422` à `q`, et `search()`, `findConversations(words:)
 `Chat::searchable()` le dit d'avance. Les autres critères marchent, `withData` compris. Aucun outil donné
 au modèle ne cherche dans les fils par leurs mots.
 
+**L'allumer.** Dans cet ordre :
+
+1. mettre en 0.45 tout ce qui touche aux fils : les pages, les workers, les commandes programmées. Un
+   processus resté en 0.44 prend le nom et le résumé chiffrés pour un accord en attente, et les efface
+   pour de bon ;
+2. écrire `conversation_cipher`, puis relancer tout cela, les workers compris : un processus lancé
+   avant écrirait encore en clair ;
+3. lancer `synapse:conversations:encrypt`. `synapse:doctor` dit s'il reste quelque chose en clair.
+
+Ne pas revenir ensuite à la 0.44, ni retirer le réglage.
+
 **Une base qui a déjà des fils.** Ils se lisent comme avant, et ce qui se réécrit se chiffre au passage.
-`synapse:conversations:encrypt` chiffre le reste, pièces jointes comprises ; à lancer à une heure calme,
-et une seconde fois sans risque. Les sauvegardes faites avant gardent, elles, les fils en clair. Une pièce
+`synapse:conversations:encrypt` chiffre le reste, pièces jointes et réponses gardées comprises ; à lancer à
+une heure calme, et une seconde fois sans risque. Les sauvegardes faites avant gardent, elles, les fils en
+clair. Les fichiers de la base et ses journaux de transactions aussi, un temps : après la commande,
+récupérer la place des anciennes lignes (`VACUUM FULL` sur ces tables en PostgreSQL, qui les bloque le
+temps de le faire ; `OPTIMIZE TABLE` en MySQL ; `VACUUM` en SQLite), laisser tourner les journaux, puis effacer les
+vieilles sauvegardes. Une pièce
 jointe chiffrée pèse un tiers de plus avec un chiffreur qui rend du base64.
 
 **Une clé perdue ou changée.** Le message devient « Ce message ne peut plus être lu », le fil « Conversation
@@ -3476,7 +3508,7 @@ services:
 | `synapse:wake` | Fait passer les réveils dont c'est l'heure, simples et à deux étages, puis sonner les mots gardés dont l'heure est venue (`--reveil` pour un seul, `--force` sans attendre son heure, ni la journée, ni l'écart, ni du neuf) ; à lancer chaque minute, ou à intervalle régulier, par le planificateur du serveur. |
 | `synapse:memories:to-facts` | Reprend les notes de l'ancienne table `synapse_memory` dans `synapse_fact`, sous leurs identifiants ; relancée, elle ne refait rien, et l'ancienne table reste. |
 | `synapse:conversations:reindex` | Range à part le texte et les données des messages gardés avant la 0.20, pour que la recherche dans les fils les trouve (`--batch`, 500 par défaut) ; relancée, elle ne refait rien. Présente quand les fils vivent dans la base du paquet. |
-| `synapse:conversations:encrypt` | Chiffre les fils écrits avant `synapse.conversation_cipher`, pièces jointes comprises ; relancée, elle ne reprend que ce qui reste. Présente quand un chiffreur est nommé. |
+| `synapse:conversations:encrypt` | Chiffre les fils et les réponses gardées écrits avant `synapse.conversation_cipher`, pièces jointes comprises ; relancée, elle ne reprend que ce qui reste. Présente quand un chiffreur est nommé. |
 
 Revenir en arrière, c'est exporter une version passée et l'importer de nouveau, ou la reprendre
 depuis la page des versions : l'historique garde les deux.

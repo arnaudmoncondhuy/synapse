@@ -261,7 +261,7 @@ final readonly class Assistant
         } catch (CeilingReached $refusal) {
             throw $refusal;
         } catch (\Throwable $failure) {
-            $this->logger?->warning('Le passage rapide de l\'usage {purpose} n\'a pas répondu : {reason}', ['purpose' => $purpose->value, 'reason' => $failure->getMessage()]);
+            $this->logger?->warning('Le passage rapide de l\'usage {purpose} n\'a pas répondu : {exception}, code {code}.', ['purpose' => $purpose->value, 'exception' => $failure::class, 'code' => $failure->getCode()]);
 
             return null;
         }
@@ -325,7 +325,7 @@ final readonly class Assistant
         } catch (CeilingReached $refusal) {
             throw $refusal;
         } catch (\Throwable $failure) {
-            $this->logger?->warning('Le passage rapide de l\'usage {purpose} n\'a pas répondu : {reason}', ['purpose' => $purpose->value, 'reason' => $failure->getMessage()]);
+            $this->logger?->warning('Le passage rapide de l\'usage {purpose} n\'a pas répondu : {exception}, code {code}.', ['purpose' => $purpose->value, 'exception' => $failure::class, 'code' => $failure->getCode()]);
 
             return ['messages' => self::handedOver($lastRound, $original), 'made' => []];
         }

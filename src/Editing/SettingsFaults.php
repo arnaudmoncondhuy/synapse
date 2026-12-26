@@ -147,6 +147,8 @@ final class SettingsFaults
 
             if ([] === $model['prices']) {
                 $faults[] = \sprintf('Le modèle « %s » n\'a aucun prix : chacun de ses appels serait compté à zéro.%s', $name, CatalogDefaults::adviceOnPrices((string) $name, $model));
+            } elseif (null !== $today && min(array_column($model['prices'], 'since')) > $today->format('Y-m-d')) {
+                $faults[] = \sprintf('Le modèle « %s » n\'a aucun prix en vigueur aujourd\'hui : le premier commence le %s, et chacun de ses appels serait compté à zéro d\'ici là. Écrire aussi le prix d\'aujourd\'hui, ou attendre ce jour pour enregistrer le modèle.', $name, min(array_column($model['prices'], 'since')));
             }
 
             $since = [];

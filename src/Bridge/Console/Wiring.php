@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\RegistrationController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\AdminController;
@@ -51,6 +52,8 @@ final readonly class Wiring
      * @param ?string                     $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
      * @param array<string, list<string>> $tables    les tables que lisent les rangements en place, par sorte
      * @param ?Conversations              $encrypted les conversations, quand l'application a nommé un chiffreur
+     * @param ?DoctrineHeldAnswerStore    $held      les réponses gardées dans la table du paquet, quand l'application a nommé un chiffreur
+     * @param ?string                     $traces    la table des traces, quand elles sont coupées
      * @param list<string>                $clear     ce qui est branché et garde du texte en clair hors des conversations
      */
     public function __construct(
@@ -59,6 +62,8 @@ final readonly class Wiring
         private ?string $adminRole,
         private array $tables = [],
         private ?Conversations $encrypted = null,
+        private ?DoctrineHeldAnswerStore $held = null,
+        private ?string $traces = null,
         private array $clear = [],
     ) {
     }
@@ -126,10 +131,28 @@ final readonly class Wiring
 
         $notes = [] === $this->clear ? [] : [\sprintf('les conversations sont chiffrées, mais ceci, qui est branché, garde du texte en clair : %s.', implode(', ', $this->clear))];
 
+        if ($this->keptBefore(fn (): bool => null !== $this->traces && false !== $this->connection?->fetchOne($this->connection->getDatabasePlatform()->modifyLimitQuery('SELECT 1 FROM '.$this->traces, 1)))) {
+            $notes[] = 'les traces des appels sont coupées, mais celles d\'avant sont encore en clair dans la base, avec ce que les conversations disaient. Les effacer : bin/console synapse:traces:purge --all.';
+        }
+
+        if ($this->keptBefore(fn (): bool => $this->encrypted instanceof DoctrineConversations && $this->encrypted->keepsClearText()) || $this->keptBefore(fn (): bool => true === $this->held?->keepsClearText())) {
+            $notes[] = 'des conversations ou des réponses gardées, écrites sans le chiffreur, sont encore en clair dans la base. Les chiffrer : bin/console synapse:conversations:encrypt.';
+        }
+
+        return $notes;
+    }
+
+    /**
+     * Ce que la base répond ; non quand elle ne se lit pas, ce que le contrôle des tables dit déjà.
+     *
+     * @param \Closure(): bool $asked
+     */
+    private function keptBefore(\Closure $asked): bool
+    {
         try {
-            return $this->encrypted instanceof DoctrineConversations && $this->encrypted->keepsClearText() ? [...$notes, 'des conversations écrites avant le chiffrement sont encore en clair dans la base. Les chiffrer : bin/console synapse:conversations:encrypt.'] : $notes;
+            return $asked();
         } catch (Exception) {
-            return $notes;
+            return false;
         }
     }
 
