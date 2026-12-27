@@ -1215,9 +1215,13 @@ La discussion s'ouvre à `/assistant/`.
    décider. Une application dont l'envoi est gros verra donc des réflexions freinées avant de payer, là
    où elles étaient coupées après avoir payé, avec le plafond pour raison. Une réflexion dont le
    plafond ne laisse la place que d'un appel est freinée aussi, même si cet appel aurait suffi à
-   décider. Un tri dont le message dépasse `triageTokens` peut l'être aussi. Pour les laisser partir :
-   relever le plafond, raccourcir le résumé, ou régler `stepOutput`, sans lequel chaque appel compte
-   tout ce qu'il a le droit d'écrire. À l'inverse, chez Claude, des lectures refusées à tort passent :
+   décider. Un tri dont le message dépasse `triageTokens` peut l'être aussi. Une réflexion qui aboutissait
+   juste sous son plafond est donc freinée : l'estimation compte deux réponses aussi longues que
+   `stepOutput` le permet, même si elles sont d'ordinaire plus courtes. Pour les laisser partir :
+   relever le plafond, et la réserve (`ceilings.reserve`) si elle est taillée au plus juste pour un
+   réveil, raccourcir le résumé, ou régler `stepOutput`, sans lequel chaque appel compte tout ce qu'il
+   a le droit d'écrire. Le texte se compte comme chez Claude, un token pour deux octets : un autre
+   fournisseur en compte d'ordinaire moins, et l'estimation d'avant le premier envoi y est trop haute. À l'inverse, chez Claude, des lectures refusées à tort passent :
    ce qui est en cache se compte au prix du cache, si les réglages du modèle disent `cache_read` et
    `cache_write`.
 
@@ -1226,9 +1230,16 @@ La discussion s'ouvre à `/assistant/`.
    planchers, et `stepTokens` ne compte plus pour le premier envoi. Une application qui les avait
    relevés pour compenser une estimation trop basse peut les retirer.
 
+   `TwoStageWake::instructions()` est maintenant demandée avant de vérifier le plafond, pour mesurer
+   ce qui partirait : elle peut l'être sans qu'aucun appel parte. Une application qui y compte ses
+   appels, ou y change quelque chose, est à reprendre.
+
    Un mot d'un réveil qui porte un numéro, un courriel ou une adresse web n'est plus perdu : il
    revient une fois à la réflexion, qui le redit sans lui, si un appel de plus tient sous les
-   plafonds. Rien à faire dans l'application.
+   plafonds. Au second tour, un contact redit, même déguisé, est retenu, avec la même raison
+   qu'avant, écrite une seule fois ; celui qui se glisse dans `why`, `about`, `leaving` ou `at` est
+   retiré, et `deliver()` peut donc recevoir un `why` vide. `PublicText` ne change pas. Rien à faire
+   dans l'application.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -2899,7 +2910,8 @@ appel, ou s'il échoue, il s'inscrit « Retenu » avec la seule raison de l'appl
 paquet retient lui-même avant la remise (un geste qui n'est plus permis, un mot gardé refusé) ne
 revient pas à la réflexion, ni le mot qui dit ce que les mains ont fait. Seul un mot, une question ou
 un mot gardé qui porte un contact lui revient aussi, une fois, dans les mêmes conditions : elle le
-redit sans lui (`TwoStageWaker::CONTACT_HELD`), et un contact redit, même déguisé, est retenu.
+redit sans lui (`TwoStageWaker::CONTACT_HELD`). Un contact redit, même déguisé, est retenu ; dans la
+raison, les choses dont elle parle, le lieu ou l'heure, il est retiré avant que l'application le voie.
 
 Chaque parole nomme ce dont elle parle (`about`), avant d'être écrite : l'identifiant de chaque chose,
 tel que le résumé ou un outil le donne, ou une étiquette de deux ou trois mots quand elle n'en a pas ;

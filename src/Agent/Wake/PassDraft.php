@@ -10,7 +10,8 @@ use ArnaudMoncondhuy\Synapse\WakeGesture;
 
 /**
  * Ce qu'un passage d'un réveil à deux étages sait de lui-même en avançant : son moment, son tri,
- * le geste choisi, ce que ses mains ont fait, et ce que l'application a retenu d'un premier mot.
+ * le geste choisi, ce que ses mains ont fait, et pourquoi un premier mot a été retenu, par l'application ou
+ * parce qu'il portait un contact.
  * Il devient l'initiative du journal quand il se finit.
  *
  * @internal
@@ -19,7 +20,7 @@ final readonly class PassDraft
 {
     /**
      * @param list<string> $made
-     * @param string|null  $held pourquoi l'application a retenu le premier mot de la réflexion, quand elle décide une seconde fois
+     * @param string|null  $held pourquoi le premier mot de la réflexion a été retenu, par l'application ou pour un contact, quand elle décide une seconde fois
      */
     public function __construct(
         public string $id,
@@ -66,7 +67,7 @@ final readonly class PassDraft
     }
 
     /**
-     * Le même passage, dont l'application a retenu un premier mot pour cette raison.
+     * Le même passage, dont un premier mot a été retenu pour cette raison.
      */
     public function held(string $refusal): self
     {
@@ -82,12 +83,15 @@ final readonly class PassDraft
     }
 
     /**
-     * L'initiative d'un passage que le code retient de parler : ce que l'application a retenu
-     * d'abord, ce qui le retient maintenant, puis pourquoi la réflexion voulait parler.
+     * L'initiative d'un passage que le code retient de parler : ce qui a retenu son premier mot, ce
+     * qui le retient maintenant, puis pourquoi la réflexion voulait parler. Un contact redit ne se
+     * dit qu'une fois.
      */
     public function retained(string $refusal, string $why = ''): Initiative
     {
-        return $this->entry(InitiativeOutcome::Held, null, TwoStageWaker::HELD.self::joined($this->held, $refusal, $why));
+        $first = TwoStageWaker::CONTACT_REFUSED === $refusal && $refusal === $this->held ? null : $this->held;
+
+        return $this->entry(InitiativeOutcome::Held, null, TwoStageWaker::HELD.self::joined($first, $refusal, $why));
     }
 
     private function entry(InitiativeOutcome $outcome, ?string $said, string $reason): Initiative

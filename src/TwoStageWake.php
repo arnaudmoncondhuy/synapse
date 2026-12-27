@@ -52,6 +52,9 @@ interface TwoStageWake
      * Les mots de l'application pour cet étage : qui est l'assistant, pour qui, ce qui vaut la peine
      * d'être dit. Le paquet y ajoute la règle de l'étage.
      *
+     * Ils se demandent avant de vérifier les plafonds, pour mesurer ce qui partirait : ils peuvent
+     * donc être demandés sans qu'aucun appel parte, et les demander ne doit rien changer.
+     *
      * @param string $stage « triage » ou « thinking »
      */
     public function instructions(string $account, string $stage): string;

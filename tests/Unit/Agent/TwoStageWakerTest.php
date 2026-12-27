@@ -773,7 +773,7 @@ final class TwoStageWakerTest extends TestCase
         $held = $waker->run()[0];
 
         self::assertSame(InitiativeOutcome::Held, $contact->outcome);
-        self::assertSame(TwoStageWaker::HELD.TwoStageWaker::CONTACT_REFUSED.' ; '.TwoStageWaker::CONTACT_REFUSED, $contact->reason);
+        self::assertSame(TwoStageWaker::HELD.TwoStageWaker::CONTACT_REFUSED, $contact->reason, 'un contact redit ne s\'écrit qu\'une fois');
         self::assertSame(InitiativeOutcome::Spoke, $said->outcome);
         self::assertSame(InitiativeOutcome::Held, $held->outcome, 'un mot par jour, et il est dit');
         self::assertSame(TwoStageWaker::HELD.'plus de mot permis ; Un autre dossier.', $held->reason);
@@ -821,6 +821,42 @@ final class TwoStageWakerTest extends TestCase
             self::assertCount(3, $this->client->getCalls(), 'une seule seconde décision');
             self::assertSame([], $wake->delivered);
         }
+    }
+
+    public function testAfterARefusedContactNothingAroundTheWordCarriesOneToTheApplication(): void
+    {
+        $id = '01234567-8901-7234-8567-890123456789';
+        $second = function (array $decision, ?string $refusing = null): array {
+            $this->journal = new InMemoryInitiatives();
+            $this->kept = new InMemoryKeptWords();
+            $wake = self::wake();
+            $wake->refusing = $refusing;
+            $pass = $this->waker($wake, [self::triage(true, 'Un devis.'), self::decide(['gesture' => 'say', 'text' => 'Appelle le 06 12 34 56 78.', 'why' => 'Le devis.']), self::decide($decision)])->run()[0];
+
+            return [$pass, $wake];
+        };
+        $why = 'Il attend au 06,12,34,56,78.';
+        $first = \sprintf(TwoStageWaker::FIRST_HELD, TwoStageWaker::CONTACT_REFUSED);
+
+        [$pass, $wake] = $second(['gesture' => 'say', 'text' => 'Le devis attend.', 'why' => $why, 'about' => [$id, 'garage 0612345678', 'devis du garage']]);
+        self::assertSame([InitiativeOutcome::Spoke, $first], [$pass->outcome, $pass->reason], 'le mot part, sans la raison qui portait le numéro');
+        self::assertSame('', $wake->delivered[0]['word']->why);
+        self::assertSame([$id, 'devis du garage'], $wake->delivered[0]['word']->about, 'un identifiant n\'est pas un numéro');
+
+        [$pass] = $second(['gesture' => 'nothing', 'text' => '', 'why' => $why]);
+        self::assertSame([InitiativeOutcome::Silent, $first], [$pass->outcome, $pass->reason]);
+
+        [$pass] = $second(['gesture' => 'say', 'text' => 'Le devis attend.', 'why' => $why], 'déjà dit');
+        self::assertSame(TwoStageWaker::HELD.TwoStageWaker::CONTACT_REFUSED.' ; déjà dit', $pass->reason);
+
+        foreach ([['leaving' => 'exemple . fr'], ['at' => '06 12 34 56 78']] as $when) {
+            [$pass] = $second(['gesture' => 'keep', 'text' => 'Le devis attend.', 'why' => $why, ...$when]);
+            self::assertSame(TwoStageWaker::HELD.TwoStageWaker::CONTACT_REFUSED.' ; un mot gardé dit quand il sonne : une heure, ou le départ d\'un lieu', $pass->reason);
+        }
+
+        [$pass] = $second(['gesture' => 'keep', 'text' => 'Rendez-vous au garage le 30/12/2026 14h.', 'why' => 'Le garage.', 'at' => '2026-12-19 15:00', 'about' => $id]);
+        self::assertSame(InitiativeOutcome::Kept, $pass->outcome, 'une date et son heure ne sont pas un numéro');
+        self::assertSame([$id], $this->kept->waiting('anne')[0]->about);
     }
 
     public function testAWordSaidAtNightWaitsForTheStartOfTheDayAndAQuestionTheApplicationHoldsIsHeld(): void

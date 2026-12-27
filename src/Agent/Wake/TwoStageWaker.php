@@ -73,7 +73,8 @@ use Symfony\Component\Uid\Uuid;
  * réfléchir maintenant ; seulement alors, la réflexion ouvre quelques
  * outils de lecture que la personne prête, se sert des mains que l'application prête, et décide
  * par l'outil « decide » : dire, demander, garder un mot pour plus tard, ou rien. Un mot ou une
- * question que l'application retient lui revient avec la raison, et elle décide une seconde fois.
+ * question que l'application retient, ou une parole qui porte un contact, lui revient avec la
+ * raison, et elle décide une seconde fois.
  *
  * Le paquet borne chaque passage : la nuit, seul un moment qui passe tôt réveille ; chaque étage
  * s'estime avant son appel et s'arrête sous les plafonds ; l'écart entre deux regards, les mots
@@ -831,6 +832,9 @@ final readonly class TwoStageWaker
      */
     private function decide(TwoStageWake $wake, PassDraft $pass, WakeDay $day, array $gestures, ?array $decision, WakeRules $rules, ?\Closure $again = null): Initiative
     {
+        // Une réflexion à qui l'on vient de refuser un contact ne le redit ni déguisé, ni à côté de son mot.
+        $repeats = self::CONTACT_REFUSED === $pass->held;
+        $decision = $repeats && null !== $decision ? HiddenContact::removedAround($decision) : $decision;
         $gesture = \is_string($decision['gesture'] ?? null) ? WakeGesture::tryFrom($decision['gesture']) : null;
         $why = \is_string($decision['why'] ?? null) ? trim($decision['why']) : '';
         $text = \is_string($decision['text'] ?? null) && '' !== trim($decision['text']) ? mb_strimwidth(trim($decision['text']), 0, $rules->textLength, '…') : null;
@@ -860,8 +864,7 @@ final readonly class TwoStageWaker
 
         $spoken = implode("\n", [$text, ...$choices]);
 
-        // Une réflexion à qui l'on vient de refuser un contact ne le redit pas déguisé.
-        if (PublicText::asksToContact($spoken) || (self::CONTACT_REFUSED === $pass->held && PublicText::disguisedContact($spoken)) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text))) {
+        if ($repeats ? HiddenContact::in($spoken) : PublicText::asksToContact($spoken) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text))) {
             return (null === $again ? null : $again(self::CONTACT_REFUSED)) ?? $this->add($pass->retained(self::CONTACT_REFUSED));
         }
 

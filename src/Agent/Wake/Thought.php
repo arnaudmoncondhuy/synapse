@@ -6,8 +6,8 @@ namespace ArnaudMoncondhuy\Synapse\Agent\Wake;
 
 /**
  * Ce que la réflexion d'un réveil a rendu : sa décision, telle que le modèle l'a écrite, ce que
- * les mains prêtées ont fait, et de quoi décider une seconde fois quand l'application retient son
- * mot.
+ * les mains prêtées ont fait, et de quoi décider une seconde fois quand son mot est retenu,
+ * par l'application ou parce qu'il porte un contact.
  *
  * @internal
  */
