@@ -595,6 +595,7 @@ final class AssistantTest extends TestCase
     #[TestWith([['message' => 'Rappeler Anne', 'draft_only ' => true], 'draft_only'])]
     #[TestWith([['message' => 'Rappeler Anne', 'place' => ['town' => 'Dieppe', 'draft_only' => true]], 'place.draft_only'])]
     #[TestWith([['message' => 'Rappeler Anne', 'others' => [['town' => 'Dieppe'], ['town' => 'Rouen', 'draft_only' => true]]], 'others.1.draft_only'])]
+    #[TestWith([['message' => 'Rappeler Anne', 'others' => ['work' => ['town' => 'Rouen', 'draft_only' => true]]], 'others.work.draft_only'])]
     public function testAFieldTheToolWouldIgnoreIsNeverPutToThePerson(array $arguments, string $field): void
     {
         $answer = $this->asked('schedule_call', $arguments);

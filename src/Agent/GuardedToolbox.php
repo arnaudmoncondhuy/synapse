@@ -402,7 +402,7 @@ final class GuardedToolbox implements ToolboxInterface
     {
         $known = \is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
         $closed = false === ($schema['additionalProperties'] ?? null) && !isset($schema['patternProperties']);
-        $items = array_is_list($arguments) && \is_array($schema['items'] ?? null) ? $schema['items'] : null;
+        $items = [] === $known && \is_array($schema['items'] ?? null) ? $schema['items'] : null;
 
         foreach ($arguments as $name => $value) {
             if (null === $items && $closed && !\array_key_exists($name, $known)) {

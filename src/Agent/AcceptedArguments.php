@@ -52,25 +52,25 @@ final class AcceptedArguments
         $cleaned = $read = [];
 
         foreach ($arguments as $name => $value) {
-            $field = Fence::name($within.$name);
+            $path = $within.$name;
 
             if (\is_string($name)) {
                 if (null !== $deceit = Fence::deceit($name)) {
-                    return \sprintf(self::DISGUISED, $deceit, 'le nom du champ « '.$field.' »');
+                    return \sprintf(self::DISGUISED, $deceit, 'le nom du champ « '.Fence::name($path).' »');
                 }
 
                 $name = Fence::undisguised($name);
             }
 
             if (isset($read[$shown = '' === $within ? Fence::name((string) $name) : self::within((string) $name)])) {
-                return \sprintf(self::CONFUSED, $field);
+                return \sprintf(self::CONFUSED, Fence::name($path));
             }
 
             $read[$shown] = true;
 
             if (\is_string($value)) {
                 if (null !== $deceit = Fence::deceit($value)) {
-                    return \sprintf(self::DISGUISED, $deceit, 'le champ « '.$field.' »');
+                    return \sprintf(self::DISGUISED, $deceit, 'le champ « '.Fence::name($path).' »');
                 }
 
                 $value = Fence::undisguised($value);
