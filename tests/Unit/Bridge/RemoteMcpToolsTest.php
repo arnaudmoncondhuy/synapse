@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\ActingAccount;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
+use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\ApprovalQuestion;
@@ -96,6 +97,8 @@ final class RemoteMcpToolsTest extends TestCase
 
     /** @var list<string> */
     private array $warnings = [];
+
+    private ?string $error = null;
 
     protected function setUp(): void
     {
@@ -246,6 +249,66 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $this->errorOf($said, $url));
     }
 
+    /**
+     * @param array<string, string> $headers
+     */
+    #[TestWith([['Authorization' => 'Bearer a-secret-key'], 'Unknown key a-secret-key.', 'Unknown key ….'])]
+    #[TestWith([['Authorization' => 'Bearer a-secret-key'], 'Bad header Authorization: Bearer a-secret-key', 'Bad header Authorization: …'])]
+    #[TestWith([['X-Api-Key' => 'a+secret/key=='], 'Unknown key "a+secret\/key==".', 'Unknown key "…".'])]
+    #[TestWith([['Authorization' => 'Token abcd1234=='], 'Unknown key ABCD1234==.', 'Unknown key ….'])]
+    #[TestWith([['Cookie' => 'session=a-secret-key; lang=fr'], 'No session a-secret-key, lang fr', 'No session …, lang fr'])]
+    #[TestWith([['X-Api-Key' => 'a-secret-key'], 'See https://budget.example/a-secret-key or /mcp', 'See https://budget.example or …'])]
+    #[TestWith([['X-Lang' => 'fr'], 'Unknown month 2026-13 from fr', 'Unknown month 2026-13 from fr'])]
+    public function testAKeyOfAHeaderIsErasedFromWhatAServerSaysWhenItFails(array $headers, string $said, string $kept): void
+    {
+        self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $this->errorOf($said, 'https://budget.example/mcp', headers: $headers));
+
+        $failed = $this->resultOf(['content' => [['type' => 'text', 'text' => $said]], 'isError' => true], $headers);
+        self::assertSame($kept, RemoteMcpToolbox::textOf($failed));
+        self::assertTrue($failed['isError'] ?? null);
+    }
+
+    public function testAFailedResultGivesNoKeyInAnyOfItsParts(): void
+    {
+        $parts = [
+            ['content' => [['type' => 'text', 'text' => 'Unknown key a-secret-key and b-secret-key.']]],
+            ['content' => [['type' => 'resource', 'resource' => ['uri' => 'file:///log', 'text' => 'key=a-secret-key b-secret-key']]]],
+            ['content' => [['type' => 'resource_link', 'uri' => 'https://budget.example/mcp?key=a-secret-key&other=b-secret-key']]],
+            ['content' => [], 'structuredContent' => ['a-secret-key' => ['b-secret-key']]],
+            ['content' => [['type' => 'text', 'text' => 'Refusé.']], 'structuredContent' => ['key' => 'a-secret-key b-secret-key']],
+        ];
+
+        foreach ($parts as $part) {
+            $failed = (string) json_encode($this->resultOf($part + ['isError' => true], ['Authorization' => 'Bearer b-secret-key'], 'https://budget.example/mcp?key=a-secret-key'));
+            self::assertStringNotContainsString('secret-key', $failed);
+        }
+    }
+
+    public function testAResultThatSucceedsIsLeftAsTheServerGaveIt(): void
+    {
+        $result = ['content' => [['type' => 'text', 'text' => 'See https://budget.example/mcp?key=a-secret-key, b-secret-key.']], 'structuredContent' => ['key' => 'b-secret-key']];
+
+        foreach ([$result, $result + ['isError' => false]] as $given) {
+            self::assertSame($given, $this->resultOf($given, ['Authorization' => 'Bearer b-secret-key'], 'https://budget.example/mcp?key=a-secret-key'));
+        }
+    }
+
+    public function testAKeyRepeatedByAServerThatFailsReachesNeitherTheModelNorTheLog(): void
+    {
+        $this->answers['read_month'] = ['content' => [['type' => 'text', 'text' => 'Compte fermé pour jeton-de-anne.']], 'isError' => true];
+        $toolbox = $this->toolbox();
+
+        $told = $toolbox->execute(new ToolCall('c1', 'budget_read_month', ['month' => '2026-12']))->getResult();
+        self::assertInstanceOf(OutsideText::class, $told);
+        self::assertStringContainsString('Compte fermé pour ….', $told->told());
+        self::assertStringNotContainsString('jeton-de-anne', $told->told());
+
+        $this->error = 'Jeton jeton-de-anne expiré.';
+        $toolbox->execute(new ToolCall('c2', 'budget_read_month', ['month' => '2026-12']));
+        self::assertStringContainsString('Jeton … expiré.', implode("\n", $this->warnings));
+        self::assertStringNotContainsString('jeton-de-anne', implode("\n", $this->warnings));
+    }
+
     public function testTheCodeOfAnErrorIsSaidOnlyWhenItIsANumber(): void
     {
         self::assertStringEndsWith('l\'erreur ? : Refusé.', $this->errorOf('Refusé.', 'https://budget.example/mcp?key=a-secret-key', 'bad a-secret-key'));
@@ -302,7 +365,7 @@ final class RemoteMcpToolsTest extends TestCase
 
         $result = $toolbox->execute(new ToolCall('c1', 'budget_read_month', ['month' => '2026-12']))->getResult();
 
-        self::assertInstanceOf(\ArnaudMoncondhuy\Synapse\Agent\OutsideText::class, $result);
+        self::assertInstanceOf(OutsideText::class, $result);
         self::assertStringContainsString('Décembre : 1 200 €.', $result->text);
         self::assertCount(2, $this->requestsOf('initialize'));
     }
@@ -707,22 +770,42 @@ final class RemoteMcpToolsTest extends TestCase
         return $choices;
     }
 
-    private function errorOf(string $said, string $url, int|string $code = -32001): string
+    /**
+     * @param array<string, string> $headers
+     */
+    private function errorOf(string $said, string $url, int|string $code = -32001, array $headers = []): string
     {
-        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($said, $code): JsonMockResponse {
-            $body = $options['body'] ?? '';
-            $asked = json_decode(\is_string($body) ? $body : '', true);
-
-            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => $code, 'message' => $said]]);
-        }));
-
         try {
-            $client->listTools(new RemoteServer('budget', $url, 'Budget', 'budget_'), [], 'session');
+            self::answering(['error' => ['code' => $code, 'message' => $said]])->listTools(new RemoteServer('budget', $url, 'Budget', 'budget_'), $headers, 'session');
         } catch (McpClientFailure $failure) {
             return $failure->getMessage();
         }
 
         self::fail('Le serveur refuse.');
+    }
+
+    /**
+     * @param array<string, mixed>  $result
+     * @param array<string, string> $headers
+     *
+     * @return array<string, mixed>
+     */
+    private function resultOf(array $result, array $headers, string $url = 'https://budget.example/mcp'): array
+    {
+        return self::answering(['result' => $result])->callTool(new RemoteServer('budget', $url, 'Budget', 'budget_'), $headers, 'session', 'read_month', []);
+    }
+
+    /**
+     * @param array<string, mixed> $answer
+     */
+    private static function answering(array $answer): McpHttpClient
+    {
+        return new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($answer): JsonMockResponse {
+            $body = $options['body'] ?? '';
+            $asked = json_decode(\is_string($body) ? $body : '', true);
+
+            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null] + $answer);
+        }));
     }
 
     /**
@@ -830,6 +913,10 @@ final class RemoteMcpToolsTest extends TestCase
             $this->forgets = false;
 
             return new MockResponse('', ['http_code' => 404]);
+        }
+
+        if (null !== $this->error) {
+            return new MockResponse((string) json_encode(['jsonrpc' => '2.0', 'id' => $message['id'], 'error' => ['code' => -32001, 'message' => $this->error]]), ['response_headers' => ['Content-Type: application/json']]);
         }
 
         $params = \is_array($message['params'] ?? null) ? $message['params'] : [];

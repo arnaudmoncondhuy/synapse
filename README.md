@@ -1146,6 +1146,12 @@ La discussion s'ouvre à `/assistant/`.
    Le message d'erreur d'un serveur MCP perd aussi une clé de son adresse que le serveur citerait
    seule, et garde entiers les noms de serveurs.
 
+   La 0.52 ne change aucune table, et ne demande rien à une application.
+
+   Ce qu'un serveur MCP répond quand il échoue, message d'erreur ou résultat d'outil, ne montre plus
+   au modèle ni au journal les valeurs des en-têtes que l'application lui envoie. Un résultat réussi ne
+   change pas.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

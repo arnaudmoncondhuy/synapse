@@ -29,7 +29,7 @@ final class McpHttpClient
     /** Combien de secondes dure, au plus, la lecture de la liste entière. */
     private const float LISTING = 20.0;
 
-    /** À partir de combien de caractères un morceau d'adresse peut être une clé. */
+    /** À partir de combien de caractères un morceau d'adresse ou d'en-tête peut être une clé. */
     private const int KEY_LENGTH = 8;
 
     /** @var array<string, array{id: ?string, protocol: string}> */
@@ -84,7 +84,8 @@ final class McpHttpClient
     }
 
     /**
-     * Ce que l'outil rend : le résultat de `tools/call`, avec son contenu et son drapeau d'erreur.
+     * Ce que l'outil rend : le résultat de `tools/call`, avec son contenu et son drapeau d'erreur. Un
+     * résultat en erreur ne garde que son texte, sans l'adresse appelée ni les clés envoyées.
      *
      * @param array<string, string> $headers
      * @param array<string, mixed>  $arguments
@@ -93,7 +94,13 @@ final class McpHttpClient
      */
     public function callTool(RemoteServer $server, #[\SensitiveParameter] array $headers, string $session, string $tool, array $arguments): array
     {
-        return $this->request($server, $headers, $session, 'tools/call', ['name' => $tool, 'arguments' => [] === $arguments ? new \stdClass() : $arguments]);
+        $result = $this->request($server, $headers, $session, 'tools/call', ['name' => $tool, 'arguments' => [] === $arguments ? new \stdClass() : $arguments]);
+
+        if (true !== ($result['isError'] ?? false)) {
+            return $result;
+        }
+
+        return ['content' => [['type' => 'text', 'text' => self::withoutKeys(RemoteMcpToolbox::textOf($result), $server->url, $headers)]], 'isError' => true];
     }
 
     /**
@@ -157,7 +164,7 @@ final class McpHttpClient
             ],
         ], $until);
 
-        $result = $this->resultOf($response, $id, null, $server->url);
+        $result = $this->resultOf($response, $id, null, $server->url, $headers);
         $session = $response->getHeaders(false)['mcp-session-id'][0] ?? null;
         $opened = [
             'id' => \is_string($session) && '' !== $session ? $session : null,
@@ -167,7 +174,7 @@ final class McpHttpClient
         try {
             $this->post($server, $headers, $opened['id'], $opened['protocol'], ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $until)->getStatusCode();
         } catch (ExceptionInterface $failure) {
-            throw self::unreachable('Le serveur MCP ne répond pas', $failure, $server->url);
+            throw self::unreachable('Le serveur MCP ne répond pas', $failure, $server->url, $headers);
         }
 
         return $opened;
@@ -190,7 +197,7 @@ final class McpHttpClient
             'params' => [] === $params ? new \stdClass() : $params,
         ], $until);
 
-        return $this->resultOf($response, $id, $session['id'], $server->url);
+        return $this->resultOf($response, $id, $session['id'], $server->url, $headers);
     }
 
     /**
@@ -227,31 +234,36 @@ final class McpHttpClient
 
             return null === $server->most ? $response : new BoundedResponse($this->http, $response, $server->most);
         } catch (ExceptionInterface|\JsonException $failure) {
-            throw self::unreachable(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé', $server->name), $failure, $server->url);
+            throw self::unreachable(\sprintf('Le serveur MCP « %s » n\'a pas pu être appelé', $server->name), $failure, $server->url, $headers);
         }
     }
 
     /**
      * La panne d'un serveur qu'on n'a pas pu joindre, sans l'erreur d'origine : une adresse peut
      * porter une clé, et il n'en reste que le nom du serveur.
+     *
+     * @param array<string, string> $headers
      */
-    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure, #[\SensitiveParameter] string $url): McpClientFailure
+    private static function unreachable(string $what, #[\SensitiveParameter] \Throwable $failure, #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers): McpClientFailure
     {
-        return new McpClientFailure($what.' : '.self::withoutAddresses($failure->getMessage(), $url), McpClientFailure::UNREACHABLE);
+        return new McpClientFailure($what.' : '.self::withoutKeys($failure->getMessage(), $url, $headers), McpClientFailure::UNREACHABLE);
     }
 
     /**
      * Un texte dont chaque adresse ne garde que le nom de son serveur, et où rien ne reste du chemin
-     * ni des paramètres de l'adresse appelée, même cités seuls.
+     * ni des paramètres de l'adresse appelée, ni de la valeur d'un en-tête envoyé, même cités seuls.
+     *
+     * @param array<string, string> $headers
      */
-    private static function withoutAddresses(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $url): string
+    private static function withoutKeys(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers): string
     {
         $escaped = static fn (string $part): string => str_replace('/', '\/', $part);
         $server = preg_replace('/\s.*$/s', '', $url) ?? '';
         $text = str_replace([$url, $escaped($url)], $server, $text);
         $text = preg_replace('#(https?://)(?:[^\s<>/?\#]*@)?([^\s"<>/?\#@]*)[^\s<>]*?("?[.,;:)]{0,3})(?=[\s<>]|$)#i', '$1$2$3', $text) ?? '…';
 
-        $parts = self::privateParts($url);
+        $parts = array_unique([...self::privateParts($url), ...self::keysIn(array_values($headers))]);
+        usort($parts, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
 
         if ([] === $parts) {
             return $text;
@@ -269,7 +281,7 @@ final class McpHttpClient
      * Ce qu'une adresse porte en plus du nom de son serveur : son chemin et ses paramètres, ensemble,
      * puis à part, son mot de passe, et chaque morceau assez long pour être une clé.
      *
-     * @return list<string> les plus longs d'abord
+     * @return list<string>
      */
     private static function privateParts(#[\SensitiveParameter] string $url): array
     {
@@ -288,27 +300,36 @@ final class McpHttpClient
 
         $parts = [$after, $path.('' === $query ? '' : '?'.$query), $path, $query, $password, rawurldecode($password)];
 
-        foreach ($values as $value) {
-            $written = [$value, rawurldecode($value), urldecode($value)];
-
-            // Une clé peut suivre un autre mot dans le même morceau : « token:clé », « Bearer clé ».
-            foreach ([...$written, ...preg_split('/[=:;+\s]+/', $written[0].' '.$written[1]) ?: []] as $part) {
-                if (\strlen($part) >= self::KEY_LENGTH) {
-                    $parts[] = $part;
-                }
-            }
-        }
-
-        $parts = array_values(array_unique(array_filter($parts, static fn (string $part): bool => \strlen($part) > 1)));
-        usort($parts, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
-
-        return $parts;
+        return [...array_values(array_filter($parts, static fn (string $part): bool => \strlen($part) > 1)), ...self::keysIn($values)];
     }
 
     /**
+     * Ce qui, dans ces valeurs, est assez long pour être une clé : chacune entière, et chaque mot
+     * qu'elle porte, car une clé peut en suivre un autre (« token:clé », « Bearer clé »).
+     *
+     * @param list<string> $values
+     *
+     * @return list<string>
+     */
+    private static function keysIn(#[\SensitiveParameter] array $values): array
+    {
+        $keys = [];
+
+        foreach ($values as $value) {
+            $decoded = rawurldecode($value);
+            $words = [...preg_split('/[;\s]+/', $value.' '.$decoded) ?: [], ...preg_split('/[=:;+\s]+/', $value.' '.$decoded) ?: []];
+            $keys = [...$keys, trim($value), $decoded, urldecode($value), ...$words];
+        }
+
+        return array_values(array_filter($keys, static fn (string $key): bool => \strlen($key) >= self::KEY_LENGTH));
+    }
+
+    /**
+     * @param array<string, string> $headers
+     *
      * @return array<string, mixed>
      */
-    private function resultOf(ResponseInterface $response, int $id, ?string $session, #[\SensitiveParameter] string $url): array
+    private function resultOf(ResponseInterface $response, int $id, ?string $session, #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers): array
     {
         try {
             $status = $response->getStatusCode();
@@ -328,7 +349,7 @@ final class McpHttpClient
             $type = strtolower($response->getHeaders(false)['content-type'][0] ?? '');
             $body = $response->getContent(false);
         } catch (ExceptionInterface $failure) {
-            throw self::unreachable('Le serveur MCP ne répond pas', $failure, $url);
+            throw self::unreachable('Le serveur MCP ne répond pas', $failure, $url, $headers);
         }
 
         $message = str_contains($type, 'text/event-stream') ? self::fromStream($body, $id) : self::decode($body);
@@ -340,7 +361,7 @@ final class McpHttpClient
         if (\is_array($message['error'] ?? null)) {
             $error = $message['error'];
 
-            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_int($error['code'] ?? null) ? $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutAddresses($error['message'], $url) : '…'));
+            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_int($error['code'] ?? null) ? $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutKeys($error['message'], $url, $headers) : '…'));
         }
 
         if (!\is_array($message['result'] ?? null)) {
