@@ -1212,9 +1212,10 @@ La discussion s'ouvre à `/assistant/`.
 
    La 0.54 ne change aucune table, et ne demande rien. Un réveil à deux étages s'estime sur ce qu'il
    va vraiment envoyer, et sa réflexion ne part que s'il reste de quoi payer son premier envoi, puis
-   décider. Des réflexions qui partaient sont donc freinées, avec le plafond pour raison : celles qui
-   étaient arrêtées en route après avoir payé, et celles dont le plafond ne laissait la place que d'un
-   appel. Un tri dont le message dépasse `triageTokens` peut l'être aussi. Pour les laisser partir :
+   décider. Une application dont l'envoi est gros verra donc des réflexions freinées avant de payer, là
+   où elles étaient coupées après avoir payé, avec le plafond pour raison. Une réflexion dont le
+   plafond ne laisse la place que d'un appel est freinée aussi, même si cet appel aurait suffi à
+   décider. Un tri dont le message dépasse `triageTokens` peut l'être aussi. Pour les laisser partir :
    relever le plafond, raccourcir le résumé, ou régler `stepOutput`, sans lequel chaque appel compte
    tout ce qu'il a le droit d'écrire. À l'inverse, chez Claude, des lectures refusées à tort passent :
    ce qui est en cache se compte au prix du cache, si les réglages du modèle disent `cache_read` et
@@ -2914,7 +2915,7 @@ Le paquet tient les bornes, chacune écrite au journal quand elle joue :
   nul : pas de borne) ; au-delà, le geste n'est plus proposé, et une réflexion qui le choisit quand
   même est retenue.
 - **Le plafond** : chaque étage s'estime avant son appel, sur ce qu'il va vraiment envoyer
-  (consigne, message, définitions des outils, un token pour trois octets) et au prix du modèle qui
+  (consigne, message, définitions des outils, un token pour deux octets) et au prix du modèle qui
   servirait, et ne part que sous les plafonds, ceux de la personne compris. L'application n'a rien à
   déclarer ; `stepOutput` dit ce qu'un appel écrit d'ordinaire au plus, réflexion comprise (sans lui,
   tout ce qu'il a le droit d'écrire). Le tri se compte à `triageTokens` au moins. La réflexion entière

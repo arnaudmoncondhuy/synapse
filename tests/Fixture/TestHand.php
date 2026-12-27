@@ -16,9 +16,13 @@ final class TestHand implements WakeHand
     /** @var list<array{account: string, arguments: array<string, mixed>}> */
     public array $calls = [];
 
+    public function __construct(private readonly string $name = 'write_note')
+    {
+    }
+
     public function name(): string
     {
-        return 'write_note';
+        return $this->name;
     }
 
     public function description(): string

@@ -63,6 +63,7 @@ use Symfony\AI\Platform\Test\MockResultConverter;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -386,7 +387,7 @@ final class TwoStageWakerTest extends TestCase
         $pass = function (float $ceiling): Initiative {
             $this->clock->modify('+30 minutes');
             $wake = self::wake(rules: new WakeRules(stepOutput: 4000));
-            $wake->lines = [$this->clock->now()->format('H:i').str_repeat(' dossier', 22000)];
+            $wake->lines = [$this->clock->now()->format('H:i').str_repeat(' dossier', 14600)];
             $read = new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
             $read->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 3, completionTokens: 500, cacheCreationTokens: 60000, cacheReadTokens: 0));
 
@@ -403,6 +404,24 @@ final class TwoStageWakerTest extends TestCase
 
         self::assertSame([InitiativeOutcome::Silent, 'Rien.'], [$decided->outcome, $decided->reason]);
         self::assertCount(3, $this->client->getCalls());
+    }
+
+    public function testAFirstSendingOfFrenchTextAndToolsIsEstimatedCloseToWhatClaudeCounts(): void
+    {
+        $sentence = 'Le chauffagiste a déjà été prévenu, la pièce arrive à la mi-février et l\'élève a réglé ses frais. ';
+        $wake = self::wake(rules: new WakeRules(stepOutput: 1));
+        $wake->lines = [mb_substr(str_repeat($sentence, 1300), 0, 119000)];
+        $wake->hands = array_map(static fn (int $rank): TestHand => new TestHand('write_note_'.$rank), range(1, 15));
+        $cut = static fn (): never => throw new TransportException('Idle timeout reached for "https://api.anthropic.com/v1/messages".');
+
+        $this->waker($wake, [self::triage(true, 'Un mail.'), $cut], self::claude([]))->run();
+
+        self::assertCount(17, $this->client->getCalls()[1]['options']['tools'] ?? []);
+        $sending = $this->log->records()[1];
+        self::assertSame(Outcome::Interrupted, $sending->outcome, 'un appel coupé s\'écrit au prix où il était estimé');
+        self::assertGreaterThanOrEqual(150_000, $sending->referenceCostMicros);
+        self::assertGreaterThan(60_000, $sending->referenceCostMicros / 2.5, 'Claude compte environ 67 000 tokens pour un envoi de cette taille');
+        self::assertLessThan(80_000, $sending->referenceCostMicros / 2.5);
     }
 
     public function testTheNextStepIsEstimatedAtThePriceOfTheCacheOnlyWhenTheProviderSaysItKeptTheStart(): void
@@ -439,7 +458,7 @@ final class TwoStageWakerTest extends TestCase
     public function testATriageIsEstimatedFromWhatItReallySendsWhenThatIsMoreThanItsRule(): void
     {
         $wake = self::wake();
-        $wake->lines = [str_repeat('dossier ', 22000)];
+        $wake->lines = [str_repeat('dossier ', 14600)];
 
         $pass = $this->waker($wake, [self::triage(false, 'Rien.')], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.08]]]])->run()[0];
 

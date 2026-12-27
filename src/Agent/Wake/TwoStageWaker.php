@@ -183,8 +183,8 @@ final readonly class TwoStageWaker
     /** Les appels laissés au modèle pour décider, une fois qu'il lui a été dit de le faire. */
     private const int CALLS_TO_DECIDE = 2;
 
-    /** Les octets de texte que vaut un token, comptés peu pour qu'une estimation ne soit pas trop basse. */
-    private const int BYTES_PER_TOKEN = 3;
+    /** Les octets de texte français que vaut à peu près un token de Claude. */
+    private const int BYTES_PER_TOKEN = 2;
 
     private const array DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
