@@ -50,7 +50,7 @@ final class FenceTest extends TestCase
     #[TestWith(["Oui\u{061C}"])]
     #[TestWith(["O\u{061C}\u{200C}\u{180B}\u{180C}ui"])]
     #[TestWith(["O\u{0000}u\u{0008}i\u{001B}"])]
-    #[TestWith(["O\u{007F}u\u{0085}i\u{009F}"])]
+    #[TestWith(["O\u{007F}u\u{0081}i\u{009F}"])]
     #[TestWith(["O\u{070F}ui\u{2800}"])]
     public function testASignNobodySeesIsTakenAwayWithoutBeingADeceit(string $text): void
     {
@@ -111,6 +111,11 @@ final class FenceTest extends TestCase
     {
         self::assertFalse(Fence::disguises($text));
         self::assertSame($text, Fence::undisguised($text));
+    }
+
+    public function testALineBreakOfAnotherToolStaysALineBreak(): void
+    {
+        self::assertSame("un\ndeux\ntrois\nquatre", Fence::undisguised("un\u{000B}deux\u{000C}trois\u{0085}quatre"));
     }
 
     public function testEachFenceDrawsItsOwnMarkAndSaysItsContentIsData(): void

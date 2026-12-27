@@ -13,6 +13,9 @@ namespace ArnaudMoncondhuy\Synapse;
  * geste, ou laisser faire un geste sans le demander. Une répétition (le banc d'essai) n'exécute
  * jamais un outil qui laisse une trace, quoi qu'elle dise.
  *
+ * Les arguments sont ceux que le modèle a écrits, signes invisibles compris : une règle qui dépend de
+ * leur valeur les compare à une liste de valeurs permises, et demande l'accord pour toute autre.
+ *
  * Une application en déclare un service sous le nom de cette interface.
  */
 interface Approvals

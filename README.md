@@ -1147,19 +1147,22 @@ La discussion s'ouvre à `/assistant/`.
    seule, et garde entiers les noms de serveurs.
 
    La 0.52 ne change aucune table. Elle demande PCRE 10.40 au moins, que PHP 8.4 embarque ; Composer
-   refuse la mise à jour sur un PHP lié à une version plus ancienne. Rien d'autre à changer.
+   refuse la mise à jour sur un PHP lié à une version plus ancienne, sauf avec `--ignore-platform-reqs`,
+   qui ne vérifie rien. Rien d'autre à changer.
 
    Ce qu'un serveur MCP répond quand il échoue, message d'erreur ou résultat d'outil, ne montre plus
    au modèle ni au journal les clés que l'application lui envoie dans ses en-têtes. Une clé de moins de
    huit caractères, ou que le serveur réécrit, ne se reconnaît pas. Un résultat d'outil en erreur ne
    garde que son texte : la cause et les liens vers d'autres serveurs restent, l'adresse du serveur
-   appelé s'arrête à son origine. Un résultat réussi ne change pas.
+   appelé s'arrête à son origine, sauf quand il la réécrit ou la colle à une autre. Un résultat réussi
+   ne change pas.
 
    Un signe que personne ne voit se retire de ce que la personne lit et accepte : une action et les
    noms de ses champs, une réponse proposée, une question, une note, le nom d'un outil distant.
    L'action faite est celle que la carte montre. Un texte fait pour tromper reste refusé, et le modèle
    apprend dans quel champ ; une action dont une valeur ne s'écrit pas l'est aussi. Les émojis composés
-   et les écritures qui ont besoin de ces signes restent entiers. Une note ou une action déjà gardée ne
+   et les écritures qui ont besoin de ces signes restent entiers, sauf les drapeaux de l'Angleterre, de
+   l'Écosse et du pays de Galles, faits de lettres invisibles, qui font refuser une action. Une note ou une action déjà gardée ne
    change pas.
 
 4. Enregistrer les premiers réglages, puis vérifier :

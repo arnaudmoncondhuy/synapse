@@ -156,11 +156,13 @@ final readonly class Fence
 
     /**
      * Le texte tel qu'une personne le lit, dans le sens où il est écrit, sans les signes qu'elle ne
-     * voit pas.
+     * voit pas ; un saut de ligne ou de page d'un autre outil y devient une fin de ligne.
      */
     public static function undisguised(string $text): string
     {
-        return (string) preg_replace('/'.self::WRITTEN.'(*SKIP)(*FAIL)|'.self::UNSEEN.'/u', '', mb_scrub($text));
+        $text = str_replace(["\u{000B}", "\u{000C}", "\u{0085}"], "\n", mb_scrub($text));
+
+        return (string) preg_replace('/'.self::WRITTEN.'(*SKIP)(*FAIL)|'.self::UNSEEN.'/u', '', $text);
     }
 
     /**

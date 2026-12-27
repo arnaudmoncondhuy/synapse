@@ -409,7 +409,10 @@ final class McpHttpClient
             }
         }
 
-        return self::atLeast(self::KEY_LENGTH, $keys);
+        $keys = self::atLeast(self::KEY_LENGTH, $keys);
+
+        // Un serveur peut citer la clé dans une adresse, où « + » s'écrit « %2B ».
+        return [...$keys, ...array_map(rawurlencode(...), $keys)];
     }
 
     /**

@@ -306,6 +306,13 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertSame($kept, RemoteMcpToolbox::textOf($failed));
     }
 
+    public function testAKeyWrittenForAnAddressIsErasedFromTheLinkOfAnotherServer(): void
+    {
+        $failed = $this->resultOf(['content' => [['type' => 'text', 'text' => 'ouvrir https://auth.example/?token=a%2Bsecret%2Fkey%3D&next=b']], 'isError' => true], ['Authorization' => 'Bearer a+secret/key=']);
+
+        self::assertSame('ouvrir https://auth.example/?token=…&next=b', RemoteMcpToolbox::textOf($failed));
+    }
+
     #[TestWith([1])]
     #[TestWith(['true'])]
     public function testAResultMarkedAsAnErrorInAnotherWayIsAnErrorAllTheSame(int|string $mark): void
