@@ -8,7 +8,9 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Conversation\ConversationRemoved;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
-use ArnaudMoncondhuy\Synapse\FactStatus;
+use ArnaudMoncondhuy\Synapse\Evidence;
+use ArnaudMoncondhuy\Synapse\EvidenceResolver;
+use ArnaudMoncondhuy\Synapse\Fact;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\ThreadState;
@@ -48,9 +50,8 @@ final readonly class AccountEraser
         'DELETE FROM '.DoctrineAddedServers::TABLE.' WHERE account = :account',
         // Sans compte, un geste compterait dans la limite de ce qui se fait au nom de personne.
         'DELETE FROM '.DoctrineGestures::TABLE.' WHERE account = :account',
-        // Un fait de sujet fermé ou écarté ne se lit plus que par celui qui l'a retenu.
-        'DELETE FROM '.DoctrineFacts::TABLE." WHERE account = :account OR (scope = '".MemoryScope::Subject->value."' AND author = :account AND (closed_at IS NOT NULL OR status = '".FactStatus::Rejected->value."'))",
-        'UPDATE '.DoctrineFacts::TABLE." SET author = NULL, reasoning = '' WHERE author = :account",
+        'DELETE FROM '.DoctrineFacts::TABLE.' WHERE account = :account',
+        'UPDATE '.DoctrineFacts::TABLE.' SET author = NULL WHERE author = :account',
         'DELETE FROM synapse_memory WHERE account = :account',
         'UPDATE synapse_memory SET author = NULL WHERE author = :account',
         'DELETE FROM '.DoctrineCallTraces::TABLE.' WHERE call_id IN (SELECT id FROM '.DoctrineCallLog::TABLE.' WHERE account = :account)',
@@ -73,6 +74,8 @@ final readonly class AccountEraser
         private MemoryChunks $chunks,
         private ?ServerConnections $servers = null,
         private ?EventDispatcherInterface $events = null,
+        private ?DoctrineFacts $facts = null,
+        private ?EvidenceResolver $resolver = null,
     ) {
     }
 
@@ -82,11 +85,10 @@ final readonly class AccountEraser
     public function erase(string $account): void
     {
         $this->execute('DELETE FROM '.DoctrineScheduledTasks::TABLE.' WHERE account = :account', $account);
+        $this->whenKept(fn () => $this->settleSharedFacts($account));
         $this->removeThreads($account);
         $this->whenKept(fn () => $this->servers?->removeAll($account));
         $this->whenKept(fn () => $this->chunks->forget($account, array_map(strval(...), array_keys($this->chunks->digests($account)))));
-
-        $this->whenKept(fn () => $this->silenceProofs($account));
 
         foreach (self::STATEMENTS as $statement) {
             $this->execute($statement, $account);
@@ -94,22 +96,36 @@ final readonly class AccountEraser
     }
 
     /**
-     * Ne garde des preuves d'un fait de sujet que leur sorte, qui fait sa fiabilité pour les autres :
-     * leur texte porte les mots du compte.
+     * Un fait de sujet que les autres comptes lisent leur reste, avec la seule sorte de ses preuves,
+     * qui fait sa fiabilité : leur texte porte les mots du compte. Celui qu'ils ne lisent pas s'efface,
+     * car sans son auteur rien ne dirait plus que sa source ne se confie pas.
      */
-    private function silenceProofs(string $account): void
+    private function settleSharedFacts(string $account): void
     {
-        foreach ($this->connection->fetchAllKeyValue('SELECT id, evidence FROM '.DoctrineFacts::TABLE.' WHERE author = :account', ['account' => $account]) as $id => $stored) {
-            $kinds = [];
-
-            foreach ((array) json_decode((string) $stored, true) as $proof) {
-                if (\is_array($proof) && \is_string($proof['kind'] ?? null) && !isset($proof['proved'])) {
-                    $kinds[$proof['kind']] = ['kind' => $proof['kind'], 'text' => ''];
-                }
+        foreach ($this->facts?->ofAccount($account, true) ?? [] as $fact) {
+            if (MemoryScope::Subject !== $fact->scope) {
+                continue;
             }
 
-            $this->connection->update(DoctrineFacts::TABLE, ['evidence' => json_encode(array_values($kinds), \JSON_THROW_ON_ERROR)], ['id' => $id]);
+            if (!$fact->isShown() || $this->withheld($account, $fact)) {
+                $this->connection->delete(DoctrineFacts::TABLE, ['id' => $fact->id]);
+
+                continue;
+            }
+
+            $kinds = [];
+
+            foreach ($fact->shown() as $proof) {
+                $kinds[$proof->kind] = ['kind' => $proof->kind, 'text' => ''];
+            }
+
+            $this->connection->update(DoctrineFacts::TABLE, ['reasoning' => '', 'evidence' => json_encode(array_values($kinds), \JSON_THROW_ON_ERROR), 'author' => null], ['id' => $fact->id]);
         }
+    }
+
+    private function withheld(string $account, Fact $fact): bool
+    {
+        return null !== $this->resolver && array_any($fact->evidence, fn (Evidence $proof): bool => $this->resolver->withholds($account, $proof));
     }
 
     private function removeThreads(string $account): void

@@ -85,8 +85,9 @@ final readonly class FactMemories implements Memories
         }
 
         $now = ($this->now)();
-        $this->facts->save($fact->closed(self::FORGOTTEN, $now));
+        // La note en dernier : un oubli interrompu se recommence.
         $this->forgetMergedInto($fact->id, $account, $now);
+        $this->facts->save($fact->closed(self::FORGOTTEN, $now));
 
         return true;
     }

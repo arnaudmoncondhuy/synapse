@@ -3570,7 +3570,8 @@ une transaction, tout revient, et l'appel se rejoue en entier.
   des réglages, dont l'auteur devient « un compte effacé ».
 - **Une note ou un fait partagé par un sujet** reste à ceux qui le lisent, sans son auteur : plus
   personne ne l'oublie depuis la page des notes. Son raisonnement et le texte de ses preuves, qui
-  citent la personne, s'effacent. Fermé ou écarté, il n'était plus lu que par lui, et s'efface.
+  citent la personne, s'effacent. Celui que les autres ne lisaient pas s'efface : fermé, écarté, encore
+  une piste, ou tiré d'une source qui ne se confie plus (`EvidenceResolver::withholds()`).
 
 Rien d'un autre compte ne change, tant que la base distingue les deux identifiants (une base MySQL qui
 ignore la casse ou les accents prend « rene » et « René » pour un seul). L'appel se rejoue sans dommage, et finit un effacement interrompu ;

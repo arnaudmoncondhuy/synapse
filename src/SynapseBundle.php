@@ -1298,6 +1298,18 @@ final class SynapseBundle extends AbstractBundle
         $services->alias(FactMemories::class, 'synapse.memories.facts');
         $services->alias('synapse.memories.doctrine', 'synapse.memories.facts');
 
+        $services->set(AccountEraser::class)
+            ->public()
+            ->args([
+                service('doctrine.dbal.default_connection'),
+                service(Conversations::class),
+                service(MemoryChunks::class),
+                service(ServerConnections::class)->nullOnInvalid(),
+                service('event_dispatcher')->nullOnInvalid(),
+                service('synapse.facts.doctrine'),
+                $resolver,
+            ]);
+
         $services->set(RevisionBounds::class)
             ->args([$facts['revision']['retained'], $facts['revision']['changes'], $facts['revision']['merged']]);
         $services->set(FactRevision::class)
@@ -1708,15 +1720,6 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.conversations.doctrine', DoctrineConversations::class)
             ->args([service('doctrine.dbal.default_connection'), service('synapse.conversation_vault')]);
         $services->alias(Conversations::class, $config['conversations']);
-        $services->set(AccountEraser::class)
-            ->public()
-            ->args([
-                service('doctrine.dbal.default_connection'),
-                service(Conversations::class),
-                service(MemoryChunks::class),
-                service(ServerConnections::class)->nullOnInvalid(),
-                service('event_dispatcher')->nullOnInvalid(),
-            ]);
 
         if (null !== $config['conversation_cipher']) {
             $services->set('synapse.command.conversations_encrypt', EncryptConversationsCommand::class)

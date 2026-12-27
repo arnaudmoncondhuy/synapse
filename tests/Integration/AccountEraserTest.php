@@ -5,14 +5,21 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\AccountEraser;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFacts;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\ConversationRemoved;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\Evidence;
+use ArnaudMoncondhuy\Synapse\EvidenceKinds;
+use ArnaudMoncondhuy\Synapse\EvidenceReference;
+use ArnaudMoncondhuy\Synapse\EvidenceResolver;
+use ArnaudMoncondhuy\Synapse\Fact;
 use ArnaudMoncondhuy\Synapse\FactCertainty;
 use ArnaudMoncondhuy\Synapse\FactMemories;
+use ArnaudMoncondhuy\Synapse\FactOrigin;
 use ArnaudMoncondhuy\Synapse\Memory;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
@@ -191,6 +198,36 @@ final class AccountEraserTest extends TestCase
         self::assertSame([['', '[{"kind":"said","text":""}]']], $manager->getConnection()->fetchAllNumeric('SELECT reasoning, evidence FROM synapse_fact'), 'sans les mots du compte');
     }
 
+    public function testASharedFactTheOthersCouldNotReadLeavesWithTheErasedAccount(): void
+    {
+        $manager = $this->boot();
+        $facts = new DoctrineFacts($manager->getConnection(), EvidenceKinds::declared(['note' => ['rank' => 'life', 'source' => true]]));
+        $resolver = new class implements EvidenceResolver {
+            public function resolve(string $account, EvidenceReference $reference): ?Evidence
+            {
+                return null;
+            }
+
+            public function withholds(string $account, Evidence $proof): bool
+            {
+                return 'anne' === $account && 'note-secrete' === $proof->source;
+            }
+        };
+        $retain = static function (string $statement, ?string $source, FactCertainty $certainty) use ($facts): void {
+            $facts->save(Fact::retained(Uuid::v7()->toRfc4122(), MemoryScope::Subject, null, 'atelier:1', 'anne', $statement, 'Déduit.', $certainty, [new Evidence('note', 'Mot pour mot.', $source, Reliability::Life)], FactOrigin::Assistant, new \DateTimeImmutable()));
+        };
+        $retain('Le compresseur fuit.', 'note-ouverte', FactCertainty::Probable);
+        $retain('Le code est sous le tapis.', 'note-secrete', FactCertainty::Probable);
+        $retain('Le portail serait à changer.', 'note-ouverte', FactCertainty::Hypothesis);
+        $read = static fn (): array => array_map(static fn (Memory $memory): string => $memory->text, new FactMemories($facts, $resolver)->recall('paul', 'atelier:1'));
+        self::assertSame(['Le compresseur fuit.'], $read());
+
+        new AccountEraser($manager->getConnection(), $this->service('test.conversations', Conversations::class), new InMemoryMemoryChunks(), facts: $facts, resolver: $resolver)->erase('anne');
+
+        self::assertSame(['Le compresseur fuit.'], $read());
+        self::assertSame(['Le compresseur fuit.'], $manager->getConnection()->fetchFirstColumn('SELECT statement FROM synapse_fact'));
+    }
+
     public function testAThreadWhoseListenerFailedIsKeptAndAnnouncedByTheNextCall(): void
     {
         $manager = $this->boot();
@@ -296,11 +333,11 @@ final class AccountEraserTest extends TestCase
 
             foreach (['synapse_fact', 'synapse_memory'] as $table) {
                 $add($gone, $table, ['scope' => 'person', 'account' => $account, 'author' => $account]);
-                $add($kept, $table, ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account]);
+                $add($kept, $table, ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, ...('synapse_fact' === $table ? ['certainty' => 'sure', 'origin' => 'human', 'status' => 'active'] : [])]);
             }
 
             $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'closed_at' => new \DateTimeImmutable('2026-12-01')]);
-            $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'status' => 'rejected']);
+            $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'certainty' => 'sure', 'origin' => 'human', 'status' => 'rejected']);
             $chunks->keep($account, new MemoryChunk('note', 'n-1', 0, new \DateTimeImmutable('2026-12-01'), 'Une note', 'Vidange jeudi.'));
             $chunks->keep($account, new MemoryChunk('note', 'n-1', 1, new \DateTimeImmutable('2026-12-01'), 'Une note', 'Pneus vendredi.'));
         }
