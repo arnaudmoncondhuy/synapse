@@ -1120,18 +1120,28 @@ La discussion s'ouvre à `/assistant/`.
 
    Une application qui supprime des comptes appelle `AccountEraser::erase($account)` à ce moment-là
    (« Un compte qui disparaît », plus bas) : tout ce que le paquet garde de ce compte s'efface, ou
-   perd son nom quand la ligne sert à d'autres. Elle retire alors ses propres requêtes dans les tables
-   du paquet. Pour les comptes déjà supprimés, l'appeler une fois pour chacun : leurs tâches
-   programmées passent encore, et se paient.
+   perd son nom quand la ligne sert à d'autres. L'appel se fait **avant** de supprimer la ligne du
+   compte et sa clé de chiffrement, et dans une transaction. Elle retire alors ses propres requêtes
+   qui effacent un compte dans les tables du paquet ; celles qui effacent par ancienneté restent à
+   elle. Pour les comptes déjà supprimés, l'appeler une fois pour chacun : leurs tâches programmées
+   passent encore, et se paient. Si leurs fils étaient chiffrés par une clé qui n'existe plus, ils
+   s'effacent sans se lire : l'application efface elle-même les fichiers qu'elle rangeait pour eux.
 
    L'adresse d'un serveur ajouté par une personne ne se montre plus que par son origine,
    « https://hôte » (`ServerConnection::$address`) : un écran distingue deux services du même hôte par
-   leur nom (`$title`). Une ligne d'avant perd son chemin en base quand elle se réécrit, à son prochain
-   essai ou à sa prochaine connexion.
+   leur nom (`$title`). Une ligne d'avant perd son chemin en base
+   quand elle se réécrit, à son prochain essai ou à sa prochaine connexion ; pour le retirer tout de
+   suite, une fois, avec PostgreSQL :
+
+   ```sql
+   UPDATE synapse_added_server SET address = substring(address from '^https?://[^/?#]+')
+   WHERE address ~ '^https?://[^/?#]+[/?#]';
+   ```
 
    La recherche dans la mémoire ne rend plus une note que la personne a oubliée, et `FactChunks` n'en
    fait plus de morceau : le rangement suivant retire ceux qui restent. Un fait fermé pour une autre
-   raison se trouve toujours, et se lit comme fermé même avant ce rangement.
+   raison se trouve toujours, et se lit comme fermé même avant ce rangement. Oublier une note oublie
+   aussi celles qui avaient été fondues en elle.
 
    Le message d'erreur d'un serveur MCP perd aussi une clé de son adresse que le serveur citerait
    seule, et garde entiers les noms de serveurs.
@@ -3540,8 +3550,15 @@ Quand l'application supprime un compte, elle le fait oublier au paquet d'un seul
 ```php
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\AccountEraser;
 
-$eraser->erase($account);   // le compte tel que l'application le donne au paquet
+// $account : le compte tel que l'application le donne au paquet
+$connection->transactional(fn () => $eraser->erase($account));
 ```
+
+Dans cet ordre : fermer l'accès au compte, appeler `erase()`, puis supprimer sa ligne et sa clé de
+chiffrement. Un écouteur de `ConversationRemoved` lit les messages du fil pour retrouver ses fichiers :
+sans la clé, ils lui arrivent illisibles. S'il ne lit que ce que la personne connectée a le droit de
+voir, lui faire suivre le compte du fil. Un écouteur qui échoue arrête l'appel et garde son fil : dans
+une transaction, tout revient, et l'appel se rejoue en entier.
 
 - **S'effacent** : ses tâches programmées, qui ne passent donc plus ; ses fils, corbeille comprise,
   avec leurs messages et leurs fichiers (`ConversationRemoved` part pour chacun) ; ses faits, ses
@@ -3552,9 +3569,11 @@ $eraser->erase($account);   // le compte tel que l'application le donne au paque
   signalés, les adresses des agents MCP, les tâches d'un autre qu'il avait arrêtées, et les versions
   des réglages, dont l'auteur devient « un compte effacé ».
 - **Une note ou un fait partagé par un sujet** reste à ceux qui le lisent, sans son auteur : plus
-  personne ne l'oublie depuis la page des notes. Fermé, il n'était plus lu que par lui, et s'efface.
+  personne ne l'oublie depuis la page des notes. Son raisonnement et le texte de ses preuves, qui
+  citent la personne, s'effacent. Fermé ou écarté, il n'était plus lu que par lui, et s'efface.
 
-Rien d'un autre compte ne change. L'appel se rejoue sans dommage, et finit un effacement interrompu ;
+Rien d'un autre compte ne change, tant que la base distingue les deux identifiants (une base MySQL qui
+ignore la casse ou les accents prend « rene » et « René » pour un seul). L'appel se rejoue sans dommage, et finit un effacement interrompu ;
 une table absente ne l'arrête pas. Une réponse en train de se faire peut encore écrire une ligne après
 lui : fermer d'abord le compte, et rejouer l'appel plus tard. Quand l'identifiant de connexion n'est
 pas le compte, l'appeler aussi avec lui : les versions des réglages, les tâches arrêtées depuis les

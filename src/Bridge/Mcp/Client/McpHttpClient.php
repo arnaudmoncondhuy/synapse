@@ -262,7 +262,7 @@ final class McpHttpClient
         $host = preg_replace('#^https?://(?:[^/?\#]*@)?([^/?\#]*).*$#is', '$1', $url) ?? '';
         $kept = '' === $host ? '' : '(?<![\w.-])'.preg_quote($host, '~').'(?![\w-]|\.\w)(*SKIP)(*FAIL)|';
 
-        return preg_replace('~'.$kept.implode('|', array_map($escape, $parts)).'~', '…', $text) ?? '…';
+        return preg_replace('~'.$kept.implode('|', array_map($escape, $parts)).'~i', '…', $text) ?? '…';
     }
 
     /**
@@ -289,8 +289,13 @@ final class McpHttpClient
         $parts = [$after, $path.('' === $query ? '' : '?'.$query), $path, $query, $password, rawurldecode($password)];
 
         foreach ($values as $value) {
-            if (\strlen($value) >= self::KEY_LENGTH) {
-                $parts = [...$parts, $value, rawurldecode($value)];
+            $written = [$value, rawurldecode($value), urldecode($value)];
+
+            // Une clé peut suivre un autre mot dans le même morceau : « token:clé », « Bearer clé ».
+            foreach ([...$written, ...preg_split('/[=:;+\s]+/', $written[0].' '.$written[1]) ?: []] as $part) {
+                if (\strlen($part) >= self::KEY_LENGTH) {
+                    $parts[] = $part;
+                }
             }
         }
 
@@ -335,7 +340,7 @@ final class McpHttpClient
         if (\is_array($message['error'] ?? null)) {
             $error = $message['error'];
 
-            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_scalar($error['code'] ?? null) ? (string) $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutAddresses($error['message'], $url) : '…'));
+            throw new McpClientFailure(\sprintf('Le serveur MCP a répondu par l\'erreur %s : %s', \is_int($error['code'] ?? null) ? $error['code'] : '?', \is_string($error['message'] ?? null) ? self::withoutAddresses($error['message'], $url) : '…'));
         }
 
         if (!\is_array($message['result'] ?? null)) {

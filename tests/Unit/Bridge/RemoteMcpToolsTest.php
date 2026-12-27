@@ -232,6 +232,10 @@ final class RemoteMcpToolsTest extends TestCase
     #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp?key=a-secret-key#top', 'Unknown key ….'])]
     #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp?a-secret-key', 'Unknown key ….'])]
     #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp#a-secret-key', 'Unknown key ….'])]
+    #[TestWith(['Unknown key A-SECRET-KEY.', 'https://budget.example/mcp?key=a-secret-key', 'Unknown key ….'])]
+    #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/token:a-secret-key/mcp', 'Unknown key ….'])]
+    #[TestWith(['Unknown key a-secret-key.', 'https://budget.example/mcp?auth=Bearer%20a-secret-key', 'Unknown key ….'])]
+    #[TestWith(['Unknown key a secret key.', 'https://budget.example/mcp?key=a+secret+key', 'Unknown key ….'])]
     #[TestWith(['Unknown key budget.example.secret.', 'https://budget.example/mcp?key=budget.example.secret', 'Unknown key ….'])]
     #[TestWith(['Not found: /mcp, \/mcp', 'https://budget.example/mcp', 'Not found: …, …'])]
     #[TestWith(['See https://mcp.example.org/mcp or mcp.example.org/mcp', 'https://mcp.example.org/mcp', 'See https://mcp.example.org or mcp.example.org…'])]
@@ -240,6 +244,11 @@ final class RemoteMcpToolsTest extends TestCase
     public function testAKeyOfTheAddressCitedAloneByTheServerIsErasedAndTheNamesOfServersStayWhole(string $said, string $url, string $kept): void
     {
         self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $this->errorOf($said, $url));
+    }
+
+    public function testTheCodeOfAnErrorIsSaidOnlyWhenItIsANumber(): void
+    {
+        self::assertStringEndsWith('l\'erreur ? : Refusé.', $this->errorOf('Refusé.', 'https://budget.example/mcp?key=a-secret-key', 'bad a-secret-key'));
     }
 
     #[TestWith(['Could not resolve host: budget.example for "https://budget.example/mcp?key=a\'secret".', 'https://budget.example/mcp?key=a\'secret'])]
@@ -698,13 +707,13 @@ final class RemoteMcpToolsTest extends TestCase
         return $choices;
     }
 
-    private function errorOf(string $said, string $url): string
+    private function errorOf(string $said, string $url, int|string $code = -32001): string
     {
-        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($said): JsonMockResponse {
+        $client = new McpHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use ($said, $code): JsonMockResponse {
             $body = $options['body'] ?? '';
             $asked = json_decode(\is_string($body) ? $body : '', true);
 
-            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => -32001, 'message' => $said]]);
+            return new JsonMockResponse(['jsonrpc' => '2.0', 'id' => \is_array($asked) ? $asked['id'] ?? null : null, 'error' => ['code' => $code, 'message' => $said]]);
         }));
 
         try {

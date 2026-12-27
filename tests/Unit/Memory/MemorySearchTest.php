@@ -163,6 +163,23 @@ final class MemorySearchTest extends TestCase
         self::assertSame([], $chunks->of($this->facts->get($note->id) ?? self::fail('la note se garde')), 'et elle ne s\'y range plus');
     }
 
+    public function testForgettingANoteForgetsThoseThatWereMergedIntoIt(): void
+    {
+        $at = new \DateTimeImmutable('2026-12-01 09:00');
+        [$kept, $merged, $before, $other] = array_map(fn (int $i): Fact => $this->fact('0193f1a0-0000-7000-8000-00000000020'.$i, 'Habite rue des Lilas, version '.$i.'.', $at), [1, 2, 3, 4]);
+        $facts = [$kept, $merged->closed('Réunis.', $at, $kept->id), $before->closed('Réunis.', $at, $merged->id), $other->closed('A déménagé.', $at)];
+
+        foreach ($facts as $fact) {
+            $this->facts->save($fact);
+        }
+
+        $this->keep('anne', array_merge(...array_map(new FactChunks('Europe/Paris')->of(...), $facts)));
+        self::assertCount(4, $this->search()->search('anne', 'Lilas', bySense: false));
+        self::assertTrue(new FactMemories($this->facts)->forget($kept->id, 'anne'));
+        self::assertSame([$other->id], self::ids($this->search()->search('anne', 'Lilas', bySense: false)));
+        self::assertSame($kept->id, $this->facts->get($merged->id)?->replacedBy);
+    }
+
     public function testTheFormerChunkOfAFactClosedSinceIsToldAsHistoryNeverAsWhatIsKnown(): void
     {
         $at = new \DateTimeImmutable('2026-12-01 09:00');

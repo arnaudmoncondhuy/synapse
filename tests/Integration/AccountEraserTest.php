@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Conversation\Chat;
 use ArnaudMoncondhuy\Synapse\Conversation\ConversationRemoved;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\FactCertainty;
 use ArnaudMoncondhuy\Synapse\FactMemories;
 use ArnaudMoncondhuy\Synapse\Memory;
 use ArnaudMoncondhuy\Synapse\MemoryChunk;
@@ -18,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MemoryOrigin;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\MessageRole;
+use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\HeardEvents;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
@@ -29,6 +31,7 @@ use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Uid\Uuid;
 
@@ -184,6 +187,47 @@ final class AccountEraserTest extends TestCase
         $shared = $notes->recall('paul', 'atelier:1');
         self::assertSame(['Le code du compresseur est au mur.'], array_map(static fn (Memory $memory): string => $memory->text, $shared));
         self::assertNull($shared[0]->author);
+        self::assertSame([FactCertainty::Sure, Reliability::Person], [$shared[0]->certainty, $shared[0]->reliability], 'aussi fiable qu\'avant');
+        self::assertSame([['', '[{"kind":"said","text":""}]']], $manager->getConnection()->fetchAllNumeric('SELECT reasoning, evidence FROM synapse_fact'), 'sans les mots du compte');
+    }
+
+    public function testAThreadWhoseListenerFailedIsKeptAndAnnouncedByTheNextCall(): void
+    {
+        $manager = $this->boot();
+        $thread = $this->service('test.chat', Chat::class)->open(TestPurpose::Chat, 'anne');
+        $listener = new class implements EventDispatcherInterface {
+            /** @var list<string> */
+            public array $told = [];
+
+            public bool $fails = true;
+
+            public function dispatch(object $event): object
+            {
+                if ($this->fails) {
+                    throw new \RuntimeException('Le disque ne répond pas.');
+                }
+
+                if ($event instanceof ConversationRemoved) {
+                    $this->told[] = $event->conversation->id;
+                }
+
+                return $event;
+            }
+        };
+        $eraser = new AccountEraser($manager->getConnection(), $this->service('test.conversations', Conversations::class), new InMemoryMemoryChunks(), events: $listener);
+
+        try {
+            $eraser->erase('anne');
+            self::fail('L\'erreur de l\'écouteur remonte.');
+        } catch (\RuntimeException $failure) {
+            self::assertSame('Le disque ne répond pas.', $failure->getMessage());
+        }
+
+        self::assertSame([$thread->id], $manager->getConnection()->fetchFirstColumn('SELECT id FROM synapse_conversation'));
+        $listener->fails = false;
+        $eraser->erase('anne');
+        self::assertSame([$thread->id], $listener->told);
+        self::assertSame([], $manager->getConnection()->fetchFirstColumn('SELECT id FROM synapse_conversation'));
     }
 
     public function testATableThatIsAbsentStopsNothingAndStartingAgainChangesNothingMore(): void
@@ -256,6 +300,7 @@ final class AccountEraserTest extends TestCase
             }
 
             $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'closed_at' => new \DateTimeImmutable('2026-12-01')]);
+            $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'status' => 'rejected']);
             $chunks->keep($account, new MemoryChunk('note', 'n-1', 0, new \DateTimeImmutable('2026-12-01'), 'Une note', 'Vidange jeudi.'));
             $chunks->keep($account, new MemoryChunk('note', 'n-1', 1, new \DateTimeImmutable('2026-12-01'), 'Une note', 'Pneus vendredi.'));
         }
@@ -280,6 +325,10 @@ final class AccountEraserTest extends TestCase
 
             if (self::KEPT === $fate) {
                 $row = array_map(static fn (mixed $value): mixed => 'anne' === $value ? (DoctrineSettingsStore::TABLE === $table ? AccountEraser::NOBODY : null) : $value, $row);
+
+                if ('synapse_fact' === $table) {
+                    $row['reasoning'] = '';
+                }
             }
 
             self::assertIsArray($found, \sprintf('%s : une ligne à garder est partie.', $table));

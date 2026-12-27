@@ -84,9 +84,30 @@ final readonly class FactMemories implements Memories
             return false;
         }
 
-        $this->facts->save($fact->closed(self::FORGOTTEN, ($this->now)()));
+        $now = ($this->now)();
+        $this->facts->save($fact->closed(self::FORGOTTEN, $now));
+        $this->forgetMergedInto($fact->id, $account, $now);
 
         return true;
+    }
+
+    /**
+     * Oublie aussi les faits fondus dans celui-ci, de proche en proche : ils disent la même chose.
+     */
+    private function forgetMergedInto(string $id, string $account, \DateTimeImmutable $now): void
+    {
+        $closed = array_filter($this->facts->ofAccount($account, true), static fn (Fact $fact): bool => $fact->isClosed());
+        $into = [$id];
+
+        while (null !== $target = array_shift($into)) {
+            foreach ($closed as $key => $fact) {
+                if ($fact->replacedBy === $target) {
+                    unset($closed[$key]);
+                    $this->facts->save($fact->closed(self::FORGOTTEN, $now, $target));
+                    $into[] = $fact->id;
+                }
+            }
+        }
     }
 
     /**

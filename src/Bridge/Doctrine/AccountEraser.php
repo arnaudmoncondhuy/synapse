@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ServerConnections;
 use ArnaudMoncondhuy\Synapse\Conversation\ConversationRemoved;
 use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\Conversations;
+use ArnaudMoncondhuy\Synapse\FactStatus;
 use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MemoryScope;
 use ArnaudMoncondhuy\Synapse\ThreadState;
@@ -22,7 +23,8 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  * Ce qui n'est qu'à lui s'efface : ses tâches programmées d'abord, pour qu'aucune ne passe plus, ses
  * fils avec leurs messages et leurs fichiers ({@see ConversationRemoved} part pour chacun), ses
  * serveurs ajoutés, sa mémoire, ses choix, ses traces. Ce qui sert à d'autres reste sans lui : les
- * relevés gardent leurs lignes et leurs coûts, un fait de sujet reste à ceux qui le lisent.
+ * relevés gardent leurs lignes et leurs coûts, un fait de sujet reste à ceux qui le lisent, sans
+ * les mots qui le prouvaient.
  *
  * Recommencer ne change rien de plus, et finit un effacement interrompu. Une table absente est celle
  * d'une fonction dont l'application ne se sert pas.
@@ -46,9 +48,9 @@ final readonly class AccountEraser
         'DELETE FROM '.DoctrineAddedServers::TABLE.' WHERE account = :account',
         // Sans compte, un geste compterait dans la limite de ce qui se fait au nom de personne.
         'DELETE FROM '.DoctrineGestures::TABLE.' WHERE account = :account',
-        // Un fait de sujet fermé ne se lit plus que par celui qui l'a retenu.
-        'DELETE FROM '.DoctrineFacts::TABLE." WHERE account = :account OR (scope = '".MemoryScope::Subject->value."' AND author = :account AND closed_at IS NOT NULL)",
-        'UPDATE '.DoctrineFacts::TABLE.' SET author = NULL WHERE author = :account',
+        // Un fait de sujet fermé ou écarté ne se lit plus que par celui qui l'a retenu.
+        'DELETE FROM '.DoctrineFacts::TABLE." WHERE account = :account OR (scope = '".MemoryScope::Subject->value."' AND author = :account AND (closed_at IS NOT NULL OR status = '".FactStatus::Rejected->value."'))",
+        'UPDATE '.DoctrineFacts::TABLE." SET author = NULL, reasoning = '' WHERE author = :account",
         'DELETE FROM synapse_memory WHERE account = :account',
         'UPDATE synapse_memory SET author = NULL WHERE author = :account',
         'DELETE FROM '.DoctrineCallTraces::TABLE.' WHERE call_id IN (SELECT id FROM '.DoctrineCallLog::TABLE.' WHERE account = :account)',
@@ -84,8 +86,29 @@ final readonly class AccountEraser
         $this->whenKept(fn () => $this->servers?->removeAll($account));
         $this->whenKept(fn () => $this->chunks->forget($account, array_map(strval(...), array_keys($this->chunks->digests($account)))));
 
+        $this->whenKept(fn () => $this->silenceProofs($account));
+
         foreach (self::STATEMENTS as $statement) {
             $this->execute($statement, $account);
+        }
+    }
+
+    /**
+     * Ne garde des preuves d'un fait de sujet que leur sorte, qui fait sa fiabilité pour les autres :
+     * leur texte porte les mots du compte.
+     */
+    private function silenceProofs(string $account): void
+    {
+        foreach ($this->connection->fetchAllKeyValue('SELECT id, evidence FROM '.DoctrineFacts::TABLE.' WHERE author = :account', ['account' => $account]) as $id => $stored) {
+            $kinds = [];
+
+            foreach ((array) json_decode((string) $stored, true) as $proof) {
+                if (\is_array($proof) && \is_string($proof['kind'] ?? null) && !isset($proof['proved'])) {
+                    $kinds[$proof['kind']] = ['kind' => $proof['kind'], 'text' => ''];
+                }
+            }
+
+            $this->connection->update(DoctrineFacts::TABLE, ['evidence' => json_encode(array_values($kinds), \JSON_THROW_ON_ERROR)], ['id' => $id]);
         }
     }
 
@@ -94,9 +117,12 @@ final readonly class AccountEraser
         $threads = $this->whenKept(fn (): array => $this->conversations->findConversations($account, new ConversationQuery(ThreadState::Any))) ?? [];
 
         foreach ($threads as $thread) {
-            $messages = $this->conversations->messages($thread->id, 0, false);
-            $this->conversations->remove($thread->id);
-            $this->events?->dispatch(new ConversationRemoved($thread, $messages));
+            // Un écouteur qui échoue garde le fil : l'appel suivant l'efface et l'annonce.
+            $this->connection->transactional(function () use ($thread): void {
+                $messages = $this->conversations->messages($thread->id, 0, false);
+                $this->conversations->remove($thread->id);
+                $this->events?->dispatch(new ConversationRemoved($thread, $messages));
+            });
         }
     }
 
