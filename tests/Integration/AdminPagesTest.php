@@ -66,6 +66,9 @@ use Symfony\Component\Uid\Uuid;
 
 final class AdminPagesTest extends TestCase
 {
+    /** Le passage de 0 h 05 est celui du jour même pendant les cinq premières minutes de la journée. */
+    private const string NEXT_NIGHT = '/prochain passage (aujourd\'hui|demain) à 0 h 05/';
+
     private SynapseTestKernel $kernel;
 
     private KernelBrowser $browser;
@@ -1457,9 +1460,10 @@ final class AdminPagesTest extends TestCase
         $rows = $this->browser->getCrawler()->filter('[data-task]');
         self::assertSame(['sorting', 'chat', 'research'], $rows->each(static fn ($row): string => (string) $row->attr('data-task')), 'les tâches déclarées, puis l\'usage qu\'aucune ne déclare');
         $sorting = $rows->eq(0)->text();
-        foreach (['Tri des notes', 'Range chaque note qui arrive.', 'Horloge', 'Chaque jour à 0 h 05', 'prochain passage demain à 0 h 05', 'app:notes:lire', '5 0 * * *', 'Un seul appel', 'modèle propre', 'scripted-strong', '0,25 USD', 'Range cette note dans un thème.'] as $expected) {
+        foreach (['Tri des notes', 'Range chaque note qui arrive.', 'Horloge', 'Chaque jour à 0 h 05', 'app:notes:lire', '5 0 * * *', 'Un seul appel', 'modèle propre', 'scripted-strong', '0,25 USD', 'Range cette note dans un thème.'] as $expected) {
             self::assertStringContainsString($expected, $sorting);
         }
+        self::assertMatchesRegularExpression(self::NEXT_NIGHT, $sorting);
         $chat = $rows->eq(1)->text();
         foreach (['Événement', 'App\\Message\\NoteWritten', 'Quand la personne écrit une note', 'Jusqu\'à 6 appels', 'préréglage courant'] as $expected) {
             self::assertStringContainsString($expected, $chat);
@@ -1495,9 +1499,10 @@ final class AdminPagesTest extends TestCase
         }
 
         $detail = $crawler->filter('[data-task="sorting"] > [data-slot="detail"]')->text();
-        foreach (['Range chaque note qui arrive.', 'Un seul appel', 'Horloge', 'prochain passage demain à 0 h 05', 'app:notes:lire', '5 0 * * *', 'modèle propre', 'scripted-strong', '1 appel', '0,25 USD'] as $expected) {
+        foreach (['Range chaque note qui arrive.', 'Un seul appel', 'Horloge', 'app:notes:lire', '5 0 * * *', 'modèle propre', 'scripted-strong', '1 appel', '0,25 USD'] as $expected) {
             self::assertStringContainsString($expected, $detail);
         }
+        self::assertMatchesRegularExpression(self::NEXT_NIGHT, $detail);
         self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] details.app-accordion > summary:contains("Ce qu\'elle envoie")'), '« Ce qu\'elle envoie » se replie dans le détail');
         self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] a[href*="usage=sorting"]'), 'ses appels s\'ouvrent depuis le repli');
     }
