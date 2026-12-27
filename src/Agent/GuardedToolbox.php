@@ -57,10 +57,10 @@ final class GuardedToolbox implements ToolboxInterface
 
     public const string GESTURE_LIMIT = 'Pas fait : « %s » se fait au plus %d fois %s pour la personne, et c\'est déjà fait. Dis-le-lui ; elle pourra le refaire plus tard.';
 
-    public const string OUTSIDE_GESTURE = '%s (%s). La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.';
+    public const string OUTSIDE_GESTURE = '%s. La réponse a lu un texte venu du dehors : elle ne change rien sans votre accord.%s';
 
     /** Un appel que l'application soumet à l'accord de la personne sans qu'il soit un geste. */
-    public const string ASKED_GESTURE = '%s (%s).';
+    public const string ASKED_GESTURE = '%s.%s';
 
     public const string NAMELESS = 'Pas fait : cette demande est arrivée sans identifiant, et l\'accord de la personne ne peut pas s\'y rattacher. Ne la refais pas : dis-lui que ce n\'est pas fait.';
 
@@ -381,15 +381,24 @@ final class GuardedToolbox implements ToolboxInterface
         return ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
     }
 
+    /**
+     * Un champ par ligne. Un texte se lit entre guillemets : ceux qu'il porte deviennent des guillemets
+     * intérieurs et ses lignes suivantes sont en retrait, pour qu'il n'imite pas un autre champ.
+     */
     private static function readableArguments(ToolCall $toolCall): string
     {
-        $parts = [];
+        $lines = '';
 
         foreach ($toolCall->getArguments() as $name => $value) {
-            $parts[] = $name.' : '.(\is_scalar($value) ? (string) $value : (json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES) ?: '…'));
+            $lines .= "\n– ".Fence::name((string) $name).' : '.match (true) {
+                \is_string($value) => '« '.str_replace(["\r\n", "\r", "\u{2028}", "\u{2029}", "\n"], "\n    ", strtr($value, ['«' => '“', '»' => '”'])).' »',
+                \is_bool($value) => $value ? 'oui' : 'non',
+                null === $value => 'rien',
+                default => json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION) ?: '…',
+            };
         }
 
-        return implode(' ; ', $parts);
+        return $lines;
     }
 
     private static function describeCall(ToolCall $toolCall): string

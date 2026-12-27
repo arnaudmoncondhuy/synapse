@@ -1191,6 +1191,10 @@ La discussion s'ouvre à `/assistant/`.
    les pages de suivi sont branchées sans `symfony/asset`. Une livraison qui s'arrête sur son échec
    peut donc s'arrêter là où elle passait. Il dit ce qui manque avant ce qui est seulement à savoir.
 
+   Une action qui attend un accord, quand son outil ne la décrit pas lui-même, se lit un champ par
+   ligne (`PendingGesture::$description`). Une application qui montre ce texte dans sa propre carte lui
+   garde ses sauts de ligne (`white-space: pre-wrap`). Les accords déjà en attente gardent leur texte.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

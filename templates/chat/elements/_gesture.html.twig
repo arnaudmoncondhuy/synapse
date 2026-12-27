@@ -16,7 +16,7 @@
     <div class="app-chat-body">
         <p class="app-chat-meta"><span class="app-chat-author">{{ decided is null ? 'L\'assistant attend votre accord' : 'L\'assistant a demandé votre accord' }}</span></p>
         <div class="app-chat-bubble">
-            <p data-slot="description">{{ description|default('') }}</p>
+            <p class="synapse-plain" data-slot="description">{{ description|default('') }}</p>
             <div class="app-chat-actions" data-slot="actions"{% if decided is not null %} hidden{% endif %}>
                 <button type="button" class="app-btn" data-tone="accent" data-size="sm" data-action="synapse-chat#accept">Accepter</button>
                 <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="synapse-chat#refuse">Refuser</button>

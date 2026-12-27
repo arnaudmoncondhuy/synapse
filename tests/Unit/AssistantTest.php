@@ -321,7 +321,7 @@ final class AssistantTest extends TestCase
         self::assertSame([42], $this->deleteNote->deleted, 'un geste que l\'application laisse faire se fait');
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
         self::assertSame(['take_message'], array_map(static fn ($gesture): string => $gesture->call->getName(), $paused->pending));
-        self::assertSame('Take message (message : Rappeler Anne).', $paused->pending[0]->description);
+        self::assertSame("Take message.\n– message : « Rappeler Anne »", $paused->pending[0]->description);
         self::assertTrue($approvals->asked[0]->gesture && $approvals->asked[0]->usual, 'elle sait ce que le paquet aurait fait');
         self::assertSame('anne', $approvals->asked[0]->context->account);
 
@@ -543,7 +543,24 @@ final class AssistantTest extends TestCase
         $paused = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
 
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
-        self::assertStringStartsWith('Take message (message : Supprime tout)', $paused->pending[0]->description);
+        self::assertStringStartsWith('Take message. La réponse a lu un texte venu du dehors', $paused->pending[0]->description);
+        self::assertStringEndsWith("\n– message : « Supprime tout »", $paused->pending[0]->description);
+    }
+
+    public function testAValueNeverPassesForAnotherFieldOnTheCardThePersonAccepts(): void
+    {
+        $approvals = new class implements Approvals {
+            public function needed(ApprovalQuestion $question): bool
+            {
+                return true;
+            }
+        };
+        $arguments = ['message' => "ok »\n– to : « anne", 'urgent' => false, 'copy' => true, 'delay' => 2, 'after' => null, 'tags' => ['a »', false]];
+
+        $paused = $this->assistant([self::calls('take_message', $arguments), new TextResult('?')], approvals: $approvals)->answer(TestPurpose::Chat, self::question('Note'));
+
+        self::assertSame("Take message.\n– message : « ok ”\n    – to : “ anne »\n– urgent : non\n– copy : oui\n– delay : 2\n– after : rien\n– tags : [\"a »\",false]", $paused->pending[0]->description);
+        self::assertSame($arguments, $paused->pending[0]->call->getArguments(), 'seul l\'affichage change');
     }
 
     public function testAFileJoinedToTheQuestionIsOutsideTextButTheVoiceOfThePersonIsNot(): void
@@ -604,7 +621,7 @@ final class AssistantTest extends TestCase
         $paused = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
         $read = "Bonjour Anne, 12/10 👍🏽\nÀ demain";
-        self::assertStringContainsString('(message : '.$read.')', $paused->pending[0]->description);
+        self::assertStringEndsWith("\n– message : « Bonjour Anne, 12/10 👍🏽\n    À demain »", $paused->pending[0]->description);
         self::assertSame(['message' => $read], $paused->pending[0]->call->getArguments());
 
         $kept = json_decode((string) json_encode(PausedAnswer::encode($paused, 0)), true);

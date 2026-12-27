@@ -60,7 +60,7 @@ final class RemoteTool
      */
     public static function labelOf(Tool $tool): string
     {
-        $read = static fn (string $key): string => \is_string($value = $tool->getMetadataValue($key)) ? trim(Fence::undisguised($value)) : '';
+        $read = static fn (string $key): string => \is_string($value = $tool->getMetadataValue($key)) ? trim((string) preg_replace('/\s+/u', ' ', Fence::undisguised($value))) : '';
         [$title, $name, $server] = [$read(self::TITLE), $read(self::NAME), $read(self::SERVER_TITLE)];
         $label = '' !== $title ? $title : ucfirst(str_replace(['_', '-'], ' ', '' !== $name ? $name : $tool->getName()));
 

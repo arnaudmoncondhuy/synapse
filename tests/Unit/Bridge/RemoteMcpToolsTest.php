@@ -148,7 +148,7 @@ final class RemoteMcpToolsTest extends TestCase
         $paused = $assistant->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
 
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
-        self::assertSame('Budget : Noter une dépense (amount : 12).', $paused->pending[0]->description);
+        self::assertSame("Budget : Noter une dépense.\n– amount : 12", $paused->pending[0]->description);
         self::assertSame([], $this->requestsOf('tools/call'), 'rien n\'est parti avant l\'accord');
 
         $answer = $assistant->resume($paused, [$paused->pending[0]->id() => true]);
@@ -333,11 +333,15 @@ final class RemoteMcpToolsTest extends TestCase
         $this->tools[1]['title'] = "Noter\u{200B} une \u{202E}dépense";
 
         $paused = $this->assistant([self::calls('budget_record_expense', ['amount' => 12])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
-        self::assertSame('Budget : Noter une dépense (amount : 12).', $paused->pending[0]->description);
+        self::assertSame("Budget : Noter une dépense.\n– amount : 12", $paused->pending[0]->description);
+
+        $this->tools[1]['title'] = "Noter\n– amount : 1";
+        $paused = $this->assistant([self::calls('budget_record_expense', ['amount' => 12])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
+        self::assertSame("Budget : Noter – amount : 1.\n– amount : 12", $paused->pending[0]->description, 'un titre tient sur une ligne : il n\'imite pas un champ');
 
         $this->tools[1]['title'] = "\u{200B}";
         $paused = $this->assistant([self::calls('budget_record_expense', ['amount' => 12])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
-        self::assertSame('Budget : Record expense (amount : 12).', $paused->pending[0]->description, 'un titre vide à la lecture n\'en est pas un');
+        self::assertSame("Budget : Record expense.\n– amount : 12", $paused->pending[0]->description, 'un titre vide à la lecture n\'en est pas un');
     }
 
     public function testAResultThatSucceedsIsLeftAsTheServerGaveIt(): void
