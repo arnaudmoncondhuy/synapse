@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Doctrine\DBAL\Exception;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -19,7 +20,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  * Dit ce qui manque au branchement du paquet, puis juge les réglages en vigueur au regard du code
  * d'aujourd'hui. Il échoue s'il manque une table ou de quoi ouvrir une page dont la route est
  * importée, et si les réglages laissent un usage sans modèle, un modèle sans prix, une monnaie sans
- * taux, ou des données hors de leur zone. Il signale les modèles bientôt retirés, et ne répare rien.
+ * taux, ou des données hors de leur zone. Il signale les modèles bientôt retirés et les protections
+ * coupées, et ne répare rien.
  * Avec --live, il pose à chaque modèle nommé une question d'un mot, et échoue si l'un d'eux ne
  * répond pas.
  */
@@ -31,6 +33,7 @@ final class DoctorCommand extends Command
         private readonly ?Gateway $gateway = null,
         private readonly ?SettingsStore $store = null,
         private readonly ?Wiring $wiring = null,
+        private readonly ?Protections $protections = null,
     ) {
         parent::__construct();
     }
@@ -54,7 +57,7 @@ final class DoctorCommand extends Command
 
         try {
             $faults = $this->editor->faultsOfCurrent();
-            $warnings = $this->editor->warningsOfCurrent();
+            $warnings = [...$this->editor->warningsOfCurrent(), ...$this->protectionsOff()];
         } catch (Exception $failure) {
             if ([] === $missing) {
                 throw $failure;
@@ -106,6 +109,16 @@ final class DoctorCommand extends Command
         foreach ($warnings as $warning) {
             $output->writeln('<comment>À savoir :</comment> '.$warning);
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function protectionsOff(): array
+    {
+        $off = $this->protections?->off() ?? [];
+
+        return [] === $off ? [] : [\sprintf('ces protections sont coupées dans les réglages : %s.', OutputFormatter::escape(implode(', ', $off)))];
     }
 
     private function tryModels(OutputInterface $output): int

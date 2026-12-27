@@ -11,6 +11,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\GestureReason;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
+use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
@@ -71,6 +72,7 @@ use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\Planned;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\Role;
@@ -398,6 +400,115 @@ final class BundleTest extends TestCase
         file_put_contents($file, '{"roles": {}}');
         self::assertSame(Command::FAILURE, $import->execute(['file' => $file]));
         self::assertStringContainsString('demande le préréglage', $import->getDisplay());
+    }
+
+    public function testAnApplicationDeclaresItsOwnProtectionAndAsksWhetherItIsActive(): void
+    {
+        $this->boot(new SynapseTestKernel(['protections' => ['search_after_mail' => ['label' => 'Recherche après un mail', 'description' => 'Plus de recherche après un mail.']]]));
+        $protections = $this->service('test.protections', Protections::class);
+
+        self::assertTrue($protections->active('search_after_mail'), 'active avant tout réglage');
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        self::assertTrue($protections->active('search_after_mail'), 'et quand les réglages ne la nomment pas');
+        $this->editor()->save(['protections' => ['search_after_mail' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+        self::assertFalse($protections->active('search_after_mail'));
+
+        try {
+            $this->editor()->save(['protections' => ['search_after_email' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+            self::fail('un nom que personne ne déclare est refusé');
+        } catch (SettingsRejected $refused) {
+            self::assertStringContainsString('la protection « search_after_email », que ni le paquet ni l\'application ne déclarent (connues : private_search, outside_approval, contacts, safeguards, search_after_mail)', $refused->getMessage());
+        }
+
+        self::assertFalse($protections->active('search_after_mail'), 'le document refusé n\'a rien changé');
+    }
+
+    /**
+     * @param array<string, mixed> $protections
+     */
+    #[TestWith([['contacts' => ['label' => 'La mienne', 'description' => 'x']], 'ne reprend pas le nom d\'une protection du paquet'])]
+    #[TestWith([['Search-Mail' => ['label' => 'La mienne', 'description' => 'x']], 's\'écrit en minuscules'])]
+    #[TestWith([['search_after_mail' => ['label' => 'La mienne']], 'description'])]
+    public function testAProtectionOfTheApplicationNeedsItsOwnNameAndItsExplanation(array $protections, string $refusal): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessageIsOrContains($refusal);
+
+        $this->boot(new SynapseTestKernel(['protections' => $protections]));
+    }
+
+    public function testTheDoctorNamesTheProtectionsSwitchedOffWithoutCallingThemAFault(): void
+    {
+        $this->boot();
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        $doctor = $this->command('synapse:doctor');
+        self::assertSame(Command::SUCCESS, $doctor->execute([]));
+        self::assertStringNotContainsString('protections', $doctor->getDisplay());
+
+        $this->editor()->save(['protections' => ['contacts' => 'off', 'safeguards' => 'on']] + SynapseTestKernel::settings(), 'compte-7');
+        self::assertSame(Command::SUCCESS, $doctor->execute([]), 'une information, pas une faute');
+        self::assertStringContainsString('ces protections sont coupées dans les réglages : « Aucun moyen de contact » (contacts).', $doctor->getDisplay());
+    }
+
+    public function testTheProtectionsLeaveAndComeBackWithTheSettings(): void
+    {
+        $this->boot();
+        $file = SynapseTestKernel::folder().'/settings.json';
+        file_put_contents($file, json_encode(['protections' => ['private_search' => 'off']] + SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
+        self::assertSame(Command::SUCCESS, $this->command('synapse:settings:import')->execute(['file' => $file]));
+
+        $export = $this->command('synapse:settings:export');
+        $export->execute([]);
+        $exported = json_decode($export->getDisplay(), true, 64, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($exported);
+        self::assertSame(['private_search' => 'off'], $exported['protections'] ?? null);
+    }
+
+    public function testOnlyTheProtectionsSwitchedOffAreKeptInTheSettings(): void
+    {
+        $this->boot();
+        $kept = fn (array $more): mixed => $this->editor()->save($more + SynapseTestKernel::settings(), 'compte-7')->document['protections'] ?? 'aucune clé';
+
+        self::assertSame('aucune clé', $kept([]));
+        self::assertSame('aucune clé', $kept(['protections' => []]));
+        self::assertSame('aucune clé', $kept(['protections' => ['contacts' => 'on']]));
+        self::assertSame(['contacts' => 'off'], $kept(['protections' => ['contacts' => 'off', 'safeguards' => 'on']]));
+
+        $this->expectException(SettingsRejected::class);
+        $kept(['protections' => ['inconnue' => 'on']]);
+    }
+
+    public function testAddingWhatIsMissingNeverRecordsAnActiveProtection(): void
+    {
+        $this->boot();
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        $file = SynapseTestKernel::folder().'/settings.json';
+        $import = $this->command('synapse:settings:import');
+
+        foreach ([[], ['contacts' => 'on']] as $protections) {
+            file_put_contents($file, json_encode(['protections' => $protections] + SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
+            self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]));
+            self::assertStringContainsString('Rien ne manque', $import->getDisplay());
+        }
+    }
+
+    public function testAnImportNamesTheProtectionsItsFileSwitchesOff(): void
+    {
+        $this->boot();
+        $file = SynapseTestKernel::folder().'/settings.json';
+        $write = static fn (array $more) => file_put_contents($file, json_encode($more + SynapseTestKernel::settings(), \JSON_THROW_ON_ERROR));
+        $import = $this->command('synapse:settings:import');
+
+        $write([]);
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file]));
+        self::assertStringNotContainsString('protections', $import->getDisplay());
+
+        $write(['protections' => ['contacts' => 'off', 'safeguards' => 'on']]);
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file, '--add-missing' => true]));
+        self::assertStringContainsString('ce fichier coupe ces protections, pour toute l\'application : « Aucun moyen de contact » (contacts).', $import->getDisplay());
+
+        self::assertSame(Command::SUCCESS, $import->execute(['file' => $file]), 'un import entier les nomme à chaque fois');
+        self::assertStringContainsString('« Aucun moyen de contact » (contacts).', $import->getDisplay());
     }
 
     public function testAnImportSaysWhichFamilyAndPricesItTookFromTheCatalogue(): void
@@ -984,6 +1095,19 @@ final class BundleTest extends TestCase
         $this->kernel->boot();
 
         self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_memory', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+    }
+
+    public function testTheSearchToolOfTheApplicationFollowsTheSettings(): void
+    {
+        $this->boot(new SynapseTestKernel(['research_purpose' => 'research', 'common_tools' => ['search_web']]));
+        $toolbox = $this->service('test.toolbox', ToolboxInterface::class);
+        $description = static fn (): string => implode('', array_map(static fn (Tool $tool): string => WebResearch::TOOL === $tool->getName() ? $tool->getDescription() : '', $toolbox->getTools()));
+
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-7');
+        self::assertStringEndsWith(WebResearch::PUBLIC_WORDS, $description());
+
+        $this->editor()->save(['protections' => ['private_search' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+        self::assertStringEndsWith(WebResearch::PRIVATE_WORDS, $description(), 'dès le prochain appel');
     }
 
     public function testTheMcpServerReceivesTheAssistantsToolsOnlyWhenTheApplicationAsks(): void

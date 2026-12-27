@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Agent\SearchWordingToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\ToolConsents;
 use ArnaudMoncondhuy\Synapse\Agent\Transcriber;
@@ -288,9 +289,28 @@ final class SynapseBundle extends AbstractBundle
                     ->end()
                 ->end()
                 ->scalarNode('safeguards')
-                    ->info('Les protections ajoutées à la fin de chaque consigne qui part. Un autre texte les remplace ; rien ne les retire.')
+                    ->info('Les protections ajoutées à la fin de chaque consigne qui part. Un autre texte les remplace ; seuls les réglages les coupent (protections.safeguards).')
                     ->defaultValue(Safeguards::BLOCK)
                     ->cannotBeEmpty()
+                ->end()
+                ->arrayNode('protections')
+                    ->info('Les protections de l\'application, par leur nom : elles se coupent dans les réglages, à côté de celles du paquet (Protection), et le service Protections dit si l\'une d\'elles est active. Actives par défaut.')
+                    ->useAttributeAsKey('name')
+                    ->normalizeKeys(false)
+                    ->validate()
+                        ->ifTrue(static fn (array $own): bool => array_any(array_keys($own), static fn (int|string $name): bool => 1 !== preg_match('/^[a-z][a-z0-9_]*$/D', (string) $name)))
+                        ->thenInvalid('Le nom d\'une protection s\'écrit en minuscules, chiffres et tirets bas, et commence par une lettre : %s')
+                    ->end()
+                    ->validate()
+                        ->ifTrue(static fn (array $own): bool => array_any(array_keys($own), static fn (int|string $name): bool => null !== Protection::tryFrom((string) $name)))
+                        ->thenInvalid('Une protection de l\'application ne reprend pas le nom d\'une protection du paquet : %s')
+                    ->end()
+                    ->arrayPrototype()
+                        ->children()
+                            ->scalarNode('label')->info('Ce que lit l\'administrateur : « Recherche après un mail ».')->isRequired()->cannotBeEmpty()->end()
+                            ->scalarNode('description')->info('En une phrase simple : ce qu\'elle protège, et ce que l\'on risque à la couper.')->isRequired()->cannotBeEmpty()->end()
+                        ->end()
+                    ->end()
                 ->end()
                 ->scalarNode('call_log')
                     ->info('Le service du journal. Par défaut, la table du paquet, par la connexion Doctrine par défaut.')
@@ -796,7 +816,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -896,10 +916,11 @@ final class SynapseBundle extends AbstractBundle
             },
         ))]);
 
+        $services->set(Protections::class)->args([service(SettingsStore::class), $config['protections']]);
         $services->set(PurposeNames::class)->args([$config['purposes']]);
 
         $services->set(SettingsEditor::class)
-            ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional]);
+            ->args([service(SettingsStore::class), $config['purposes'], $platforms, $clock, $regional, array_keys($config['protections'])]);
 
         $services->set('synapse.ceilings', Ceilings::class)
             ->args([service(CallLog::class), $clock, service(SettingsStore::class)]);
@@ -925,6 +946,7 @@ final class SynapseBundle extends AbstractBundle
             ->arg('$brief', service(Brief::class))
             ->arg('$slots', service(CallSlots::class))
             ->arg('$stops', service(StopRequests::class))
+            ->arg('$protections', service(Protections::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
         $services->set(StopRequests::class);
         $services->set(CallSlots::class)->args([service('cache.app')->nullOnInvalid()]);
@@ -959,7 +981,8 @@ final class SynapseBundle extends AbstractBundle
         $services->set(WebResearch::class)
             ->public()
             ->args([service(Gateway::class), service(PrivateNames::class)->nullOnInvalid(), $config['web_research']['manner'], service(ActingAccount::class)->nullOnInvalid()])
-            ->arg('$brief', service(Brief::class));
+            ->arg('$brief', service(Brief::class))
+            ->arg('$protections', service(Protections::class));
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
@@ -981,11 +1004,11 @@ final class SynapseBundle extends AbstractBundle
         $this->loadAdmin($config['admin'], $config['purposes'], $config['gesture_names'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true), array_values(array_filter([$config['image_purpose'], $config['research_purpose'], $config['summary_purpose'], $config['memory']['purpose']])), $config['tasks']['purpose']);
 
         $services->set('synapse.command.declaration_check', CheckDeclarationCommand::class)
-            ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox.local')->nullOnInvalid()])
+            ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox.local')->nullOnInvalid(), array_keys($config['protections'])])
             ->tag('console.command');
 
         $services->set('synapse.command.import', ImportSettingsCommand::class)
-            ->args([service(SettingsEditor::class), service(SettingsStore::class)])
+            ->args([service(SettingsEditor::class), service(SettingsStore::class), service(Protections::class)])
             ->tag('console.command');
 
         $services->set('synapse.command.export', ExportSettingsCommand::class)
@@ -1049,6 +1072,7 @@ final class SynapseBundle extends AbstractBundle
                 service(CallLog::class),
             ])
             ->arg('$brief', service(Brief::class))
+            ->arg('$protections', service(Protections::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
 
         $services->set('synapse.command.wake', WakeCommand::class)
@@ -1093,7 +1117,7 @@ final class SynapseBundle extends AbstractBundle
             ->arg('$settings', service(SettingsStore::class))
             ->arg('$layouts', ['admin' => $config['admin']['layout'], 'chat' => $config['chat']['layout']]);
         $services->set('synapse.command.doctor', DoctorCommand::class)
-            ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring')])
+            ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring'), service(Protections::class)])
             ->tag('console.command');
     }
 
@@ -1633,6 +1657,7 @@ final class SynapseBundle extends AbstractBundle
                 service(ToolChoices::class),
             ])
             ->arg('$brief', service(Brief::class))
+            ->arg('$protections', service(Protections::class))
             ->tag('monolog.logger', ['channel' => 'synapse']);
         $services->set(ToolConsents::class)
             ->args([
@@ -1693,9 +1718,13 @@ final class SynapseBundle extends AbstractBundle
                     inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['research_purpose']]),
                     service(RunScope::class),
                     service('logger')->nullOnInvalid(),
+                    service(Protections::class),
                 ])
                 ->tag(self::TOOL_TAG)
                 ->tag('monolog.logger', ['channel' => 'synapse']);
+            $services->set('synapse.toolbox.search_wording', SearchWordingToolbox::class)
+                ->decorate('synapse.toolbox')
+                ->args([service('.inner'), service(Protections::class)]);
         }
 
         if (isset($offered['generate_image']) && null !== $config['image_purpose']) {
@@ -1813,6 +1842,7 @@ final class SynapseBundle extends AbstractBundle
                     $config['safeguards'],
                     isset($offered['read_guide']) && null !== $config['guides'] ? inline_service(\Closure::class)->factory([\Closure::class, 'fromCallable'])->args([[service('synapse.guides'), 'index']]) : null,
                     service(ServerWording::class)->nullOnInvalid(),
+                    service(Protections::class),
                 ]);
         }
     }
@@ -2133,6 +2163,7 @@ final class SynapseBundle extends AbstractBundle
                 tagged_iterator(self::MCP_TOOLBOX_TAG),
                 '%synapse.traces_days%',
                 '%synapse.platforms%',
+                service(Protections::class),
             ]);
         $services->set(LimitCards::class)
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);

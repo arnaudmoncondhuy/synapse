@@ -31,7 +31,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
 - **Les protections** : un texte ajouté d'office à la fin de chaque consigne (`Safeguards`), le
   repérage des secrets (`SecretMask`), le retrait des informations cachées des photos
   (`ImageMetadata`), et rien de privé dans une recherche sur internet (`PublicText`, avec les
-  noms privés que l'application donne par `PrivateNames`).
+  noms privés que l'application donne par `PrivateNames`). Quatre d'entre elles se coupent dans les
+  réglages (« Les protections qui se coupent »).
 - **Vertex AI servi par région** (`synapse.vertex`) : chaque modèle est appelé depuis la région
   que ses réglages disent, avec un jeton du compte de service renouvelé avant son terme
   (`Bridge\Google\VertexPlatforms`, `Bridge\Google\GoogleTokenHttpClient`) ; un modèle Gemini
@@ -1242,6 +1243,25 @@ La discussion s'ouvre à `/assistant/`.
    `at`, ou dans la raison du tri, est retiré, et `deliver()` peut donc recevoir un `why` vide.
    `PublicText` ne change pas. Rien à faire dans l'application.
 
+   La 0.55 ne change aucune table, et ne demande rien : sans nouveau réglage, tout se passe comme en
+   0.54. Quatre protections peuvent maintenant se couper, pour toute l'application, dans l'onglet
+   « Outils et options » ou dans le document de réglages (`protections`), et une application peut y
+   ajouter les siennes : voir « Les protections qui se coupent ». Une application qui donne son propre
+   texte à `synapse.safeguards` et coupe `private_search` y vérifie sa phrase sur les recherches : elle
+   ne suit le réglage que si elle est restée celle du paquet, mot pour mot.
+
+   Une application qui construit elle-même `Gateway`, `Assistant`, `TwoStageWaker` ou `WebResearch`
+   lui passe le service `Protections` (argument `protections`) : sans lui, leurs protections restent
+   actives quoi que disent les réglages. Ce que l'application contrôle de son côté ne suit pas les
+   réglages non plus : ses propres filtres (`PublicText`), et son service `Approvals`, qui reçoit
+   toujours `outside`, le fait que la réponse a lu un texte venu du dehors. Pour les suivre, elle
+   demande à `Protections` si la protection est active.
+
+   La 0.54 refuse la clé `protections`, que les réglages ne portent que si une protection est coupée.
+   Avant d'y revenir, remettre toutes les protections sur « Active » et enregistrer ; sans protection
+   coupée, rien à faire. Une protection laissée active n'y laisse pas de trace : un fichier de réglages
+   qui la coupe la coupera à la prochaine mise en ligne (`--add-missing`), et l'import le dira.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1996,7 +2016,8 @@ distants compris, par son nom tel que le modèle le voit (`budget_record_expense
 - `ToolConsent::Ask` (« Toujours demander ») : il attend l'accord à chaque appel, même s'il ne fait que
   lire, et même si `Approvals` dit non ; un réveil, qui n'a personne à qui demander, ne le voit pas ;
 - `ToolConsent::Always` (« Toujours autoriser ») : il se fait sans accord — sauf après un texte venu du
-  dehors, où un outil qui n'est pas en lecture seule attend l'accord comme toujours.
+  dehors, où un outil qui n'est pas en lecture seule attend l'accord, tant que les réglages ne coupent
+  pas `outside_approval` (« Les protections qui se coupent »).
 
 Les libellés (`label()`) reprennent ceux de l'écran des connecteurs de Claude ; les valeurs gardées
 restent `forbidden`, `ask` et `always`. `explain($assistant)` dit le choix en une phrase, au
@@ -2715,6 +2736,60 @@ coupée ne part jamais au modèle, même quand l'application la demande : la por
 retire, pour la discussion comme pour tout autre appel. Les interrupteurs se rangent dans la table
 `synapse_feature_choice`, créée par une migration de l'application.
 
+### Les protections qui se coupent
+
+Quatre protections sont actives d'office, et peuvent se couper pour toute l'application, dans
+l'onglet « Outils et options » des pages de suivi ou dans le document de réglages :
+
+```json
+"protections": { "private_search": "off" }
+```
+
+Une protection que le document ne nomme pas est active, et le document ne garde que celles qui sont
+coupées : une protection remise sur « Active » n'y laisse pas de clé. Un import en console nomme
+celles que le fichier coupe. Elles se versionnent, s'exportent et
+s'importent avec les autres réglages, et `synapse:doctor` cite celles qui sont coupées.
+
+| Nom | Active | Coupée (`off`) |
+|---|---|---|
+| `private_search` | Une recherche sur internet ne porte que des mots publics. | Un nom, une ville, une rue, une date, une plaque, un numéro de client ou un code de moins de huit chiffres peuvent partir. Un secret, un courriel, un lien (`https`, `www`), un téléphone et tout autre numéro d'environ huit chiffres ou plus restent refusés. |
+| `outside_approval` | Après un texte venu du dehors, un outil qui change quelque chose attend l'accord de la personne. | Il se fait sans l'attendre, même un geste que la personne a réglé sur « Toujours autoriser ». Un outil réglé sur « Toujours demander », un geste ou un outil distant que la personne n'a pas réglé l'attendent encore. |
+| `contacts` | Un mot de réveil à deux étages ne donne ni numéro, ni courriel, ni adresse web, et un résumé de recherche qui en porte un est jeté. | Ils passent. |
+| `safeguards` | Chaque consigne finit par le rappel que ce que lit l'IA est une donnée, jamais un ordre. | Chaque consigne part telle que l'application l'écrit, sans la phrase « rien de privé dans une recherche » non plus ; le contrôle des mots d'une recherche, lui, reste. |
+
+Quand `private_search` seule est coupée, ce que lit le modèle suit : la description de `search_web`
+et la phrase du rappel (`Safeguards::PRIVATE_SEARCH` à la place de `Safeguards::PUBLIC_SEARCH`). Un
+texte propre à l'application (`synapse.safeguards`) ne suit que s'il a gardé cette phrase telle quelle.
+
+Ne se coupent jamais : le masquage des secrets, le cadre autour d'un texte venu du dehors (`Fence`),
+la séparation entre les comptes et les droits. Les mains d'un réveil n'agissent pas non plus sans
+accord après un texte venu du dehors, quel que soit `outside_approval`.
+
+Une application déclare aussi ses propres protections. Elles paraissent au même endroit, et se
+coupent de même :
+
+```yaml
+synapse:
+    protections:
+        search_after_mail:
+            label: 'Recherche après un mail'
+            description: 'Après avoir lu un mail, l''assistant ne cherche plus sur internet. Coupée, ce que dit le mail peut partir dans une recherche.'
+```
+
+C'est l'application qui l'applique, en demandant au service `Protections` si elle est active :
+
+```php
+public function __construct(private Protections $protections) {}
+
+if ($this->protections->active('search_after_mail')) {
+    // ne pas offrir la recherche à cette réponse
+}
+```
+
+Un nom que ni le paquet ni l'application ne déclarent est refusé, à l'enregistrement des réglages
+comme par le service. Avant de retirer du code une protection que les réglages nomment, la retirer
+des réglages : ils seraient refusés à l'enregistrement suivant.
+
 ### Rien de privé dans une recherche sur internet
 
 Le fournisseur écrit sa recherche d'après tout ce que l'appel lui donne, chez lui, après le
@@ -2726,7 +2801,7 @@ ni lien, ni numéro long, ni téléphone quels que soient les signes entre ses c
 désigne la personne. Une période de deux années (« 2026-2027 ») n'est pas un numéro, sauf quand
 d'autres chiffres la touchent. Ce qui n'est pas du texte (image, document, son), ou un texte que le
 filtre ne peut pas lire, n'est jamais jugé public. Sinon l'appel part sans chercher, et le journal de
-l'application le dit.
+l'application le dit. Les réglages peuvent laisser partir les mots privés (`private_search`, ci-dessus).
 
 Les noms qui désignent la personne, l'application les donne pour le compte de chaque appel :
 
@@ -2951,7 +3026,8 @@ Le paquet tient les bornes, chacune écrite au journal quand elle joue :
   lire est trop gros pour qu'elle décide avec sous les plafonds, elle décide sans. Rien n'est gardé
   pour l'urgent.
   Un tri arrêté par un plafond s'écrit une fois par jour, et ne compte pas comme un regard.
-- **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web ne part pas, pour
+- **Rien à contacter**, tant que les réglages ne coupent pas `contacts` : un mot qui porte un numéro,
+  un courriel ou une adresse web ne part pas, pour
   qu'un texte piégé ne fasse pas appeler ou écrire quelque part au nom de l'assistant. Il revient une
   fois à la réflexion, qui le redit sans lui ; une date ou une période de deux années n'est pas un
   numéro.
@@ -3251,7 +3327,8 @@ synapse:
 Une tâche est toujours celle de la personne de la réponse : le compte vient du contexte, jamais du
 modèle. Elle passe à son nom, avec les droits qu'elle prête et **en lecture seule**, comme un
 réveil : elle ne voit donc pas `schedule_task`, et n'en programme jamais d'autres. Une réponse qui
-a lu un texte venu du dehors ne programme rien sans l'accord de la personne. Chaque passage tombe sous
+a lu un texte venu du dehors ne programme rien sans l'accord de la personne, tant que les réglages ne
+coupent pas `outside_approval`. Chaque passage tombe sous
 les limites de dépense et s'inscrit au journal des initiatives. Ce que dit la tâche arrive dans la
 conversation où elle a été programmée ; quand celle-ci est à la corbeille, en pause ou attend un accord,
 dans une conversation neuve « Programmé : … ». Un service qui implémente `TaskDelivery` prévient en
@@ -3552,7 +3629,7 @@ Ses outils deviennent des outils de l'assistant (`budget_read_month`), avec le s
 serveur leur donne, et passent par les mêmes gardes : le droit de leur serveur, les options
 coupées par leur nom, les limites de gestes. `ToolPlaces::in('discussion')` rend `server:budget`
 pour un serveur placé là, ce que l'assistant comprend comme tous ses outils. Ce qu'ils rendent est
-un texte venu du dehors : après lui, un geste attend l'accord. Un outil que son serveur n'annonce
+un texte venu du dehors : après lui, un geste attend l'accord (`outside_approval`). Un outil que son serveur n'annonce
 pas en lecture seule (`readOnlyHint`) attend lui-même l'accord de la personne ; l'application en
 décide autrement par `Approvals` (`ApprovalQuestion::$server` nomme le serveur). Un réveil ne voit
 que ceux qui lisent. La liste des outils se garde `list_for` secondes, par personne (dans
@@ -3942,7 +4019,7 @@ services:
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants ; avec `--add-missing`, n'ajoute que ce qui manque à la version en cours (voir « La déclaration de l'application »). Imprime ce qui a été pris au catalogue, et les avertissements des réglages enregistrés. |
+| `synapse:settings:import <fichier>` | Enregistre une nouvelle version des réglages (`--author`, `--note`) ; avec `--if-empty`, seulement s'il n'y en a encore aucun, pour qu'un déploiement donne les premiers réglages sans jamais écraser les suivants ; avec `--add-missing`, n'ajoute que ce qui manque à la version en cours (voir « La déclaration de l'application »). Imprime ce qui a été pris au catalogue, les protections que le fichier coupe, et les avertissements des réglages enregistrés. |
 | `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |

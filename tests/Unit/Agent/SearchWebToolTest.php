@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Agent;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\RunScope;
+use ArnaudMoncondhuy\Synapse\Agent\SearchWordingToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
 use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
@@ -18,6 +19,7 @@ use ArnaudMoncondhuy\Synapse\FeatureChoice;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\Schedule\DueTasks;
 use ArnaudMoncondhuy\Synapse\Schedule\TaskBook;
 use ArnaudMoncondhuy\Synapse\Schedule\Timing;
@@ -131,6 +133,33 @@ final class SearchWebToolTest extends TestCase
 
         self::assertCount(2, $this->calls, 'aucun appel ne cherche');
         self::assertStringContainsString('Recherche refusée : La question porte des mots qui ne sont pas publics', (string) json_encode($this->calls[1]['payload'], \JSON_UNESCAPED_UNICODE));
+    }
+
+    public function testTheSearchToolAsksForPublicWordsUnlessTheSettingsLetPrivateWordsLeave(): void
+    {
+        $said = function (array $protections): string {
+            $before = \count($this->calls);
+            $this->settings = ['protections' => $protections];
+            $assistant = $this->assistant([
+                self::calls(['question' => 'Qui appelle', 'query' => '06 12 34 56 78']),
+                new TextResult('Je ne sais pas.'),
+            ]);
+            $assistant->answer(TestPurpose::Chat, new MessageBag(Message::ofUser('Qui m\'appelle ?')), new CallContext(account: 'anne'), [Capability::WebSearch]);
+            $sent = \array_slice($this->calls, $before);
+            self::assertCount(2, $sent, 'un numéro ne part jamais');
+
+            return (string) json_encode($sent, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+        };
+
+        $public = $said([]);
+        self::assertStringContainsString(WebResearch::PUBLIC_WORDS, $public);
+        self::assertStringNotContainsString(WebResearch::PRIVATE_WORDS, $public);
+        self::assertStringContainsString('Reformule-la avec des mots publics seulement', $public);
+
+        $private = $said(['private_search' => 'off']);
+        self::assertStringContainsString(WebResearch::PRIVATE_WORDS, $private);
+        self::assertStringNotContainsString(WebResearch::PUBLIC_WORDS, $private);
+        self::assertStringNotContainsString('mots publics', $private, 'rien ne lui demande plus des mots publics');
     }
 
     public function testAnAnswerThatMayNotSearchIsNotOfferedTheSearchTool(): void
@@ -288,12 +317,13 @@ final class SearchWebToolTest extends TestCase
         $log = new InMemoryCallLog();
         $features = new Features($store, $this->features);
         $names = new FixedPrivateNames(['Anne Martin']);
+        $protections = new Protections($store);
         $this->ceilings = new Ceilings($log, $this->clock, $store);
-        $this->gateway = $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $this->ceilings, $log, $this->clock, features: $features, privateNames: $names);
+        $this->gateway = $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), $this->ceilings, $log, $this->clock, features: $features, privateNames: $names, protections: $protections);
         $scope = new RunScope();
-        $tools = new Toolbox([new LookUpTool(), new ReadInboxTool(), ...($this->withSearch ? [new SearchWebTool(new WebResearch($gateway, $names), TestPurpose::Research, $scope)] : [])]);
+        $tools = new Toolbox([new LookUpTool(), new ReadInboxTool(), ...($this->withSearch ? [new SearchWebTool(new WebResearch($gateway, $names, protections: $protections), TestPurpose::Research, $scope, protections: $protections)] : [])]);
 
-        return new Assistant($gateway, $tools, new PermissionToolAccess(), $store, $log, $scope, features: $features, choices: $this->choices);
+        return new Assistant($gateway, new SearchWordingToolbox($tools, $protections), new PermissionToolAccess(), $store, $log, $scope, features: $features, choices: $this->choices, protections: $protections);
     }
 
     /**

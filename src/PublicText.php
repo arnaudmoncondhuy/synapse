@@ -46,6 +46,29 @@ final class PublicText
     /** Un numéro de cinq chiffres ou plus, ou de huit chiffres séparés. */
     private const string NUMBER = '/\d{5,}|\d(?:[\s.-]?\d){7,}/u';
 
+    /** Un numéro de huit chiffres ou plus, collés ou séparés. */
+    private const string LONG_NUMBER = '/\d(?:[\s.-]?\d){7,}/u';
+
+    /** Une suite entière de chiffres, jusqu'à trois signes entre deux : « 0475/123456 », « (555) 123-4567 ». */
+    private const string LOOSE_RUN = '~\+?\d(?:[\s./():_-]{0,3}+\d)*+~u';
+
+    /** Une heure écrite avec un h : « 18h », « 18 h 30 ». */
+    private const string HOUR = '~(?<![\d:])([01]?\d|2[0-3])\s?h\s?([0-5]\d)?(?![\d\p{L}])~iu';
+
+    /** Une heure à deux points, qu'aucun autre chiffre ne prolonge : « 08:30 ». */
+    private const string CLOCK = '(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?!\d|:\d)';
+
+    /** Une date, un mois et son année, une année ou une période de deux années. */
+    private const string DAY = '(?:(?:0?[1-9]|[12]\d|3[01])(?:/(?:0?[1-9]|1[0-2])/|\.(?:0?[1-9]|1[0-2])\.|-(?:0?[1-9]|1[0-2])-)(?:19|20)\d{2}'
+        .'|(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|1[0-2])/(?:19|20)\d{2}|(?:19|20)\d{2}(?:-(?:19|20)\d{2})?)(?!\d)';
+
+    /** Des dates et des heures, et rien d'autre : « 30/12/2026 18:30 », « 13:30 16:10 19:00 ». */
+    private const string MOMENTS = '~^(?:'.self::CLOCK.'|'.self::DAY.')(?:(?:\s?[()-]{1,2}\s?|\s/\s|\s)(?:'.self::CLOCK.'|'.self::DAY.'))*$~Du';
+
+    /** Des dates et des heures qu'un petit nombre précède ou suit (« 30/12/2026 2 personnes »), ou des milliers (« 10 000 - 15 000 »). */
+    private const string PLAIN_FIGURES = '~^(?:(?:[1-9]\d?\s)?(?:'.self::CLOCK.'|'.self::DAY.')(?:(?:\s?[()-]{1,2}\s?|\s/\s|\s)(?:'.self::CLOCK.'|'.self::DAY.'))*(?:\)?\s[1-9]\d?)?'
+        .'|[1-9]\d{0,2}[\s.]\d{3}(?:\s?[/-]\s?[1-9]\d{0,2}[\s.]\d{3})*)$~Du';
+
     /**
      * Un téléphone, quels que soient les signes entre ses chiffres : « 06 - 12 - 34 - 56 - 78 »,
      * « 06,12,34,56,78 », « 0475/12 34 56 », « 02/123 45 67 », « +33 6 – 12 – 34 – 56 – 78 ». Des
@@ -116,6 +139,75 @@ final class PublicText
     }
 
     /**
+     * Si le texte peut partir vers un moteur de recherche quand les réglages y laissent les mots
+     * privés ({@see Protection::PrivateSearch}) : un nom, un lieu, une rue ou une date passent ; un
+     * secret, un courriel, un lien ou un numéro de téléphone, jamais.
+     *
+     * Un numéro de téléphone se reconnaît dans ses écritures courantes ({@see self::readsAsPhone()}). Le nom d'un site sans « https » ni « www » n'est pas un lien.
+     */
+    public static function allowsPrivateWords(string $text): bool
+    {
+        $text = trim($text);
+
+        if ('' === $text || SecretMask::contains($text)) {
+            return false;
+        }
+
+        foreach ([$text, self::composed($text)] as $read) {
+            $read = preg_replace('/\s+/u', ' ', $read);
+
+            if (null === $read || self::finds(self::CONTACT, $read) || self::finds(self::PHONE, $read) || self::readsAsPhone($read)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Si une suite de chiffres peut être un numéro de téléphone : huit chiffres ou plus collés ou
+     * reliés par un seul signe, neuf ou plus reliés par jusqu'à trois, huit quand le premier est un
+     * zéro. Des dates, des heures et des milliers n'en sont pas un.
+     */
+    private static function readsAsPhone(string $text): bool
+    {
+        $text = preg_replace(['/\p{Pd}/u', '~[⁄∕]~u'], ['-', '/'], $text);
+        $text = null === $text ? null : preg_replace_callback(self::HOUR, static fn (array $hour): string => $hour[1].':'.($hour[2] ?? '00'), $text);
+
+        if (null === $text || false === preg_match_all(self::LOOSE_RUN, $text, $runs)) {
+            return true;
+        }
+
+        foreach ($runs[0] as $run) {
+            if (1 === preg_match(self::MOMENTS, $run)) {
+                continue;
+            }
+
+            if (1 === preg_match('/^(?:0|(?:00)?33)[1-9]\d{8}$/D', self::digits($run))) {
+                return true;
+            }
+
+            if (1 === preg_match(self::PLAIN_FIGURES, $run)) {
+                continue;
+            }
+
+            $timeless = preg_replace('~'.self::CLOCK.'~u', '', $run) ?? $run;
+            $digits = self::digits($timeless);
+
+            if (self::finds(self::LONG_NUMBER, $run) || \strlen($digits) >= (str_starts_with($digits, '0') ? 8 : 9)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function digits(string $run): string
+    {
+        return preg_replace('/\D+/', '', $run) ?? $run;
+    }
+
+    /**
      * Un texte trouvé sur internet qui ferait appeler, écrire ou aller quelque part : un numéro, un
      * courriel ou une adresse web. Il ne se montre pas au nom de l'assistant.
      *
@@ -125,7 +217,7 @@ final class PublicText
     public static function asksToContact(string $text): bool
     {
         return self::finds('/@|https?:|www\.|\b[\p{L}\d-]+\.(?:fr|com|net|org|eu|io|info|biz)\b/iu', $text)
-            || self::finds('/\d(?:[\s.-]?\d){7,}/u', self::withoutDates($text));
+            || self::finds(self::LONG_NUMBER, self::withoutDates($text));
     }
 
     /**

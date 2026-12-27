@@ -13,6 +13,8 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\ModelUnavailable;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
+use ArnaudMoncondhuy\Synapse\Protection;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ResearchFinding;
@@ -35,7 +37,9 @@ use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
  * ({@see PrivateNames}) : un mot qui n'est pas public refuse la recherche, avec sa raison, avant
  * que rien ne parte. Le résumé ne garde que ce que les pages disent ; il est jeté quand il ferait
  * appeler, écrire ou aller quelque part, et quand le moteur n'a rendu aucune page. Seules des
- * pages que le moteur a vraiment rendues restent.
+ * pages que le moteur a vraiment rendues restent. Les réglages peuvent laisser partir les mots privés
+ * ({@see Protection::PrivateSearch}), jamais un secret, un courriel, un lien ni un téléphone, et
+ * garder un résumé qui porte un contact ({@see Protection::Contacts}).
  *
  * L'application peut ajouter à la consigne une phrase sur la façon de s'adresser à la personne
  * (`synapse.web_research.manner`) ; l'appelant d'une recherche, jamais.
@@ -60,6 +64,14 @@ final readonly class WebResearch
 
     public const string REFUSED_PRIVATE = '%s porte des mots qui ne sont pas publics (un nom qui désigne la personne, une adresse, un numéro, un lien, une date complète ou un secret) : rien n\'est parti.';
 
+    public const string REFUSED_CONTACT = '%s porte un secret, un courriel, un lien ou un numéro de téléphone : rien n\'est parti.';
+
+    /** Ce que l'outil de recherche dit au modèle des mots à chercher, dans sa description. */
+    public const string PUBLIC_WORDS = 'n\'y mets jamais le nom de la personne ni de ses proches, son adresse, un numéro, un lien, une date complète ni rien de privé, seulement des mots publics.';
+
+    /** Ce qu'il en dit quand les réglages laissent les mots privés dans une recherche. */
+    public const string PRIVATE_WORDS = 'ils peuvent porter un nom, un lieu ou une date, jamais un secret, un courriel, un lien ni un numéro de téléphone.';
+
     private const array SCHEMA = [
         'type' => 'object',
         'properties' => [
@@ -76,6 +88,7 @@ final readonly class WebResearch
         private ?string $manner = null,
         private ?ActingAccount $acting = null,
         private Brief $brief = new Brief(),
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -102,11 +115,12 @@ final readonly class WebResearch
             return ResearchFinding::refused(\sprintf('La question tient en %d caractères au plus, la recherche en %d.', self::QUESTION_LENGTH, self::QUERY_LENGTH));
         }
 
-        $private = $this->privateNames?->of($context) ?? [];
+        $publicOnly = $this->protections?->active(Protection::PrivateSearch) ?? true;
+        $private = $publicOnly ? $this->privateNames?->of($context) ?? [] : [];
 
         foreach (['La question' => $question, 'La recherche' => $query] as $what => $text) {
-            if (!PublicText::allows($text, $private)) {
-                return ResearchFinding::refused(\sprintf(self::REFUSED_PRIVATE, $what));
+            if (!($publicOnly ? PublicText::allows($text, $private) : PublicText::allowsPrivateWords($text))) {
+                return ResearchFinding::refused(\sprintf($publicOnly ? self::REFUSED_PRIVATE : self::REFUSED_CONTACT, $what));
             }
         }
 
@@ -129,9 +143,10 @@ final readonly class WebResearch
         $summary = \is_string($answer['summary'] ?? null) ? self::oneLine($answer['summary']) : '';
         $usage = $metadata->get('token_usage');
         $model = $metadata->get(Gateway::ANSWERED_BY);
+        $thrownAway = ($this->protections?->active(Protection::Contacts) ?? true) && PublicText::asksToContact($summary);
 
         return new ResearchFinding(
-            '' === $summary || [] === $found || PublicText::asksToContact($summary) ? null : self::shortened($summary),
+            '' === $summary || [] === $found || $thrownAway ? null : self::shortened($summary),
             self::cited($answer['sources'] ?? null, $found),
             $searched,
             \is_string($model) ? $model : '',

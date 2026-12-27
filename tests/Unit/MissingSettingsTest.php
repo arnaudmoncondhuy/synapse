@@ -48,6 +48,21 @@ final class MissingSettingsTest extends TestCase
         self::assertSame([], $merged['added']);
     }
 
+    public function testACutTheFileAddsArrivesWhileAProtectionSwitchedBackOnByHandStaysOn(): void
+    {
+        $file = ['protections' => ['contacts' => 'off', 'private_search' => 'off']];
+        $history = [
+            self::version('2', 'compte-7', []),
+            self::version('1', 'compte-7', ['protections' => ['contacts' => 'off']]),
+        ];
+
+        $merged = MissingSettings::merge($file, [], $history);
+
+        self::assertSame(['protections' => ['private_search' => 'off']], $merged['document']);
+        self::assertSame(['protections.private_search'], $merged['added']);
+        self::assertSame([], MissingSettings::merge(['protections' => ['contacts' => 'off']], [], $history)['document']);
+    }
+
     public function testTheFallbacksOfAPresetGrowOnlyWhenNobodyChangedThemByHand(): void
     {
         $first = self::version('v1', 'console:deploy', self::file());

@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
+use ArnaudMoncondhuy\Synapse\Protection;
 use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\Settings;
@@ -39,6 +40,29 @@ final class SettingsSchema
     {
         /* @var array<string, mixed> */
         return new Processor()->process(self::tree(), [$raw]);
+    }
+
+    /**
+     * Le document sans les protections qu'il dit actives, ni la clé `protections` quand elle n'en coupe
+     * aucune : une protection qu'il ne nomme pas est active.
+     *
+     * @param array<array-key, mixed> $document
+     *
+     * @return array<array-key, mixed>
+     */
+    public static function withoutActiveProtections(array $document): array
+    {
+        if (!\is_array($document['protections'] ?? null)) {
+            return $document;
+        }
+
+        $document['protections'] = array_filter($document['protections'], static fn (mixed $mode): bool => FeatureMode::On->value !== $mode);
+
+        if ([] === $document['protections']) {
+            unset($document['protections']);
+        }
+
+        return $document;
     }
 
     private static function tree(): NodeInterface
@@ -307,6 +331,14 @@ final class SettingsSchema
         $root
             ->arrayNode('tools')
                 ->info('Les outils que l\'assistant peut employer, par nom : « off », coupé pour tout le monde ; « on », proposé. Un outil que ce réglage ne nomme pas est proposé.')
+                ->useAttributeAsKey('name')
+                ->normalizeKeys(false)
+                ->enumPrototype()->values([FeatureMode::Off->value, FeatureMode::On->value])->end()
+            ->end();
+
+        $root
+            ->arrayNode('protections')
+                ->info('Les protections qui peuvent se couper, par nom : « off », coupée pour toute l\'application ; « on », active. Une protection que ce réglage ne nomme pas est active, et seules les protections coupées se gardent. Celles du paquet : '.implode(', ', array_map(static fn (Protection $protection): string => $protection->value, Protection::cases())).' ; s\'y ajoutent celles que l\'application déclare sous synapse.protections. Tout autre nom est refusé.')
                 ->useAttributeAsKey('name')
                 ->normalizeKeys(false)
                 ->enumPrototype()->values([FeatureMode::Off->value, FeatureMode::On->value])->end()

@@ -21,7 +21,8 @@ final readonly class ApprovalQuestion
      * @param string|null          $server    le serveur MCP distant qui sert l'outil ; nul pour un outil de l'application
      * @param ToolConsent|null     $consent   ce que la personne a choisi pour l'outil ; nul sans choix. « Toujours demander »
      *                                        attend l'accord quoi que dise l'application, et « Toujours autoriser » ne lève
-     *                                        jamais l'accord dû après un texte venu du dehors
+     *                                        jamais l'accord dû après un texte venu du dehors, tant que les
+     *                                        réglages le demandent ({@see Protection::OutsideApproval})
      */
     public function __construct(
         public string $tool,

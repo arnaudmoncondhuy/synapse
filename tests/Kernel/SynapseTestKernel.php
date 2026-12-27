@@ -36,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\SynapseBundle;
@@ -283,6 +284,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.editor', SettingsEditor::class)->public();
         $services->alias('test.assistant', Assistant::class)->public();
         $services->alias('test.features', Features::class)->public();
+        $services->alias('test.protections', Protections::class)->public();
         $services->alias('test.tool_consents', ToolConsents::class)->public();
         $services->alias('test.held_answers', HeldAnswers::class)->public();
         $services->alias('test.toolbox', 'synapse.toolbox')->public();

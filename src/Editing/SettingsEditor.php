@@ -22,8 +22,9 @@ final readonly class SettingsEditor
 {
     /**
      * @param class-string<Purpose> $purposes
-     * @param list<string>          $platforms les plateformes que l'application a branchées
-     * @param list<string>          $regional  celles d'entre elles qui appellent chaque modèle dans sa région
+     * @param list<string>          $platforms   les plateformes que l'application a branchées
+     * @param list<string>          $regional    celles d'entre elles qui appellent chaque modèle dans sa région
+     * @param list<string>          $protections les protections que l'application déclare, par leur nom
      */
     public function __construct(
         private SettingsStore $store,
@@ -31,6 +32,7 @@ final readonly class SettingsEditor
         private array $platforms,
         private ClockInterface $clock,
         private array $regional = [],
+        private array $protections = [],
     ) {
     }
 
@@ -67,7 +69,7 @@ final readonly class SettingsEditor
             return [NoSettings::yet()->getMessage()];
         }
 
-        return SettingsFaults::of(SettingsSchema::normalize($current->document), $this->purposes, $this->platforms, $this->regional, $this->clock->now());
+        return SettingsFaults::of(SettingsSchema::normalize($current->document), $this->purposes, $this->platforms, $this->regional, $this->clock->now(), $this->protections);
     }
 
     /**
@@ -105,13 +107,16 @@ final readonly class SettingsEditor
             throw SettingsRejected::of([self::told($malformed->getMessage())]);
         }
 
-        $faults = SettingsFaults::of($normalized, $this->purposes, $this->platforms, $this->regional, $this->clock->now());
+        $faults = SettingsFaults::of($normalized, $this->purposes, $this->platforms, $this->regional, $this->clock->now(), $this->protections);
 
         if ([] !== $faults) {
             throw SettingsRejected::of($faults);
         }
 
-        return $normalized;
+        /** @var array<string, mixed> $kept */
+        $kept = SettingsSchema::withoutActiveProtections($normalized);
+
+        return $kept;
     }
 
     /**

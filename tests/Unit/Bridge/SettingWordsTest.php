@@ -15,7 +15,7 @@ final class SettingWordsTest extends TestCase
     #[DataProvider('settings')]
     public function testEachSettingReadsByANameAndAValueInWords(string $path, mixed $value, ?string $name, string $shown): void
     {
-        $words = new SettingWords(new PurposeNames(StagedTestPurpose::class), ['write_note' => 'Écrire une note']);
+        $words = new SettingWords(new PurposeNames(StagedTestPurpose::class), ['write_note' => 'Écrire une note'], ['search_after_mail' => 'Recherche après un mail']);
         $keys = explode('.', $path);
 
         self::assertSame($name, $words->name($keys));
@@ -35,6 +35,8 @@ final class SettingWordsTest extends TestCase
         yield 'un étage' => ['purposes.chat.stages.quick.role', 'strong', 'Tâche « Répondre dans la discussion », étage « Répondre vite » : préréglage', 'puissant'];
         yield 'une zone' => ['zones.default', 'eu', 'Où les données sont traitées', 'en Europe'];
         yield 'un outil' => ['tools.write_note', 'off', 'Outil « Écrire une note »', 'désactivé'];
+        yield 'une protection du paquet' => ['protections.contacts', 'off', 'Protection « Aucun moyen de contact »', 'coupée'];
+        yield 'une protection de l\'application' => ['protections.search_after_mail', 'on', 'Protection « Recherche après un mail »', 'active'];
         yield 'un prix' => ['models.claude.prices.0.input', 0.25, 'Modèle « claude » : prix, envoi', '0,25'];
         yield 'une région' => ['models.claude.region', 'global', 'Modèle « claude » : région', 'monde entier'];
         yield 'un réglage inconnu garde son chemin' => ['autre.chose', true, null, 'oui'];

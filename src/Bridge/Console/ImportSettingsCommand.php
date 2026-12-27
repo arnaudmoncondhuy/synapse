@@ -7,10 +7,12 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 use ArnaudMoncondhuy\Synapse\Editing\CatalogDefaults;
 use ArnaudMoncondhuy\Synapse\Editing\MissingSettings;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -33,6 +35,7 @@ final class ImportSettingsCommand extends Command
     public function __construct(
         private readonly SettingsEditor $editor,
         private readonly ?SettingsStore $store = null,
+        private readonly ?Protections $protections = null,
     ) {
         parent::__construct();
     }
@@ -84,6 +87,7 @@ final class ImportSettingsCommand extends Command
         /** @var ?string $note */
         $note = $input->getOption('note');
         $current = $this->store?->current();
+        $offBefore = $this->protections?->off() ?? [];
 
         if ($input->getOption('add-missing') && null !== $current) {
             /** @var array<string, mixed> $document */
@@ -121,6 +125,13 @@ final class ImportSettingsCommand extends Command
 
         foreach (CatalogDefaults::told($document) as $taken) {
             $output->writeln('  '.$taken);
+        }
+
+        $off = $this->protections?->off() ?? [];
+        $off = $input->getOption('add-missing') ? array_diff_key($off, $offBefore) : $off;
+
+        if ([] !== $off) {
+            $output->writeln('<comment>Attention : ce fichier coupe ces protections, pour toute l\'application : '.OutputFormatter::escape(implode(', ', $off)).'.</comment>');
         }
 
         foreach ($this->editor->warningsOfCurrent() as $warning) {

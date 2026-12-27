@@ -11,6 +11,8 @@ use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\LendsRights;
+use ArnaudMoncondhuy\Synapse\Protection;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolChoices;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
@@ -45,6 +47,8 @@ use Symfony\AI\Platform\Tool\Tool;
  * sur demande, il attend son accord à chaque appel, et un réveil, qui n'a personne à qui demander,
  * ne le voit pas ; tout le temps, il se fait sans accord, sauf après un texte venu du dehors s'il
  * n'est pas en lecture seule. L'application peut être plus prudente que la personne, jamais moins.
+ * Les réglages peuvent couper cette attente après un texte venu du dehors
+ * ({@see Protection::OutsideApproval}) : restent la règle de l'outil et le choix de la personne.
  */
 final class GuardedToolbox implements ToolboxInterface
 {
@@ -106,6 +110,7 @@ final class GuardedToolbox implements ToolboxInterface
         private readonly ?GestureQuota $quota = null,
         private readonly ?Approvals $approvals = null,
         private readonly ?ToolChoices $choices = null,
+        private readonly ?Protections $protections = null,
     ) {
     }
 
@@ -207,7 +212,7 @@ final class GuardedToolbox implements ToolboxInterface
         $server = RemoteTool::serverOf($tool);
         $gesture = is_subclass_of($class, Gesture::class);
         $readOnly = $tool->isReadOnly();
-        $outsideAsks = $this->outside && !$readOnly && !is_subclass_of($class, LeavesNoTrace::class);
+        $outsideAsks = $this->outside && !$readOnly && !is_subclass_of($class, LeavesNoTrace::class) && ($this->protections?->active(Protection::OutsideApproval) ?? true);
         $consent = $this->consentOf($toolCall->getName());
         $usual = $gesture || (null !== $server && !$readOnly);
         $asks = match ($consent) {
@@ -299,7 +304,7 @@ final class GuardedToolbox implements ToolboxInterface
 
     /**
      * La réponse a lu un texte venu du dehors : un outil qui n'est pas en lecture seule attend
-     * désormais l'accord de la personne, comme un geste.
+     * désormais l'accord de la personne, comme un geste, tant que les réglages le veulent.
      */
     public function readOutside(): void
     {

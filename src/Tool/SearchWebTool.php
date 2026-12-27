@@ -13,6 +13,8 @@ use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\Protection;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\WebSource;
@@ -24,10 +26,10 @@ use Symfony\AI\Platform\Tool\ToolEffectHints;
 /**
  * Demande une recherche sur internet pendant une réponse : seuls la question et les mots à chercher
  * partent, par un appel à part ({@see WebResearch}), jamais le fil ni ce que la réponse sait de la
- * personne. Une recherche dont les mots ne sont pas publics est refusée, et le modèle lit pourquoi.
+ * personne. Une recherche dont les mots ne peuvent pas partir est refusée, et le modèle lit pourquoi.
  */
 #[ToolPermission(ToolPermission::ANYONE)]
-#[AsTool(WebResearch::TOOL, 'Cherche sur internet une information publique (un tarif, un horaire, une démarche, une actualité, une définition) et rend ce que disent les pages, avec leurs adresses. `question` : ce qu\'il faut trouver, en une phrase ; `query` : les mots à donner au moteur. Seuls ces deux textes partent : n\'y mets jamais le nom de la personne ni de ses proches, son adresse, un numéro, un lien, une date complète ni rien de privé, seulement des mots publics.', effectHints: new ToolEffectHints(readOnlyHint: true, destructiveHint: false, openWorldHint: true))]
+#[AsTool(WebResearch::TOOL, 'Cherche sur internet une information publique (un tarif, un horaire, une démarche, une actualité, une définition) et rend ce que disent les pages, avec leurs adresses. `question` : ce qu\'il faut trouver, en une phrase ; `query` : les mots à donner au moteur. Seuls ces deux textes partent : '.WebResearch::PUBLIC_WORDS, effectHints: new ToolEffectHints(readOnlyHint: true, destructiveHint: false, openWorldHint: true))]
 final readonly class SearchWebTool implements LeavesNoTrace, Labeled, NeedsFeature
 {
     public static function label(): string
@@ -45,6 +47,7 @@ final readonly class SearchWebTool implements LeavesNoTrace, Labeled, NeedsFeatu
         private Purpose $purpose,
         private RunScope $scope,
         private LoggerInterface $logger = new NullLogger(),
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -65,7 +68,7 @@ final readonly class SearchWebTool implements LeavesNoTrace, Labeled, NeedsFeatu
         }
 
         if ($finding->isRefused()) {
-            return 'Recherche refusée : '.$finding->refusal.' Reformule-la avec des mots publics seulement, ou réponds sans.';
+            return 'Recherche refusée : '.$finding->refusal.($this->protections?->active(Protection::PrivateSearch) ?? true ? ' Reformule-la avec des mots publics seulement, ou réponds sans.' : ' Reformule-la sans cela, ou réponds sans.');
         }
 
         if (!$finding->found()) {

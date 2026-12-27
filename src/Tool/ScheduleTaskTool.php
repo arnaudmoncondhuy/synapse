@@ -26,7 +26,7 @@ use Symfony\Component\Uid\Uuid;
  * du modèle —, et elle passera avec ses droits, en lecture seule. Elle reste bornée : au plus tant
  * de tâches posées par personne sur vingt-quatre heures, au plus tant en cours, pas plus souvent
  * que l'intervalle le plus court, pas plus loin qu'un an ; et chaque passage tombe sous les limites
- * de dépense. Une réponse qui a lu un texte venu du dehors ne pose rien sans l'accord de la
+ * de dépense. Une réponse qui a lu un texte venu du dehors ne pose rien, tant que les réglages le veulent, sans l'accord de la
  * personne, comme tout outil qui écrit.
  */
 #[ToolPermission(ToolPermission::ANYONE)]

@@ -32,6 +32,8 @@ use ArnaudMoncondhuy\Synapse\KeptWord;
 use ArnaudMoncondhuy\Synapse\KeptWords;
 use ArnaudMoncondhuy\Synapse\LendsHands;
 use ArnaudMoncondhuy\Synapse\Money;
+use ArnaudMoncondhuy\Synapse\Protection;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\StagedPurpose;
@@ -79,7 +81,8 @@ use Symfony\Component\Uid\Uuid;
  * Le paquet borne chaque passage : la nuit, seul un moment qui passe tôt réveille ; chaque étage
  * s'estime avant son appel et s'arrête sous les plafonds ; l'écart entre deux regards, les mots
  * du jour et les mots gardés ne sont bornés que si l'application le demande ; rien de ce que
- * l'assistant dit de lui-même n'invite à appeler, écrire ou visiter. Ce que la première lecture a
+ * l'assistant dit de lui-même n'invite à appeler, écrire ou visiter, sauf quand les réglages le
+ * permettent ({@see Protection::Contacts}). Ce que la première lecture a
  * vu n'est qu'un point de départ, jamais un ordre, et un texte venu du dehors ne fait plus agir
  * aucune main sans accord. Chaque passage s'inscrit au journal des
  * initiatives, avec son moment, son tri, son geste et l'empreinte de ce qu'il a vu.
@@ -228,6 +231,7 @@ final readonly class TwoStageWaker
         private ?LoggerInterface $logger = null,
         private ?CallLog $log = null,
         private Brief $brief = new Brief(),
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -833,7 +837,8 @@ final readonly class TwoStageWaker
     private function decide(TwoStageWake $wake, PassDraft $pass, WakeDay $day, array $gestures, ?array $decision, WakeRules $rules, ?\Closure $again = null): Initiative
     {
         // Une réflexion à qui l'on vient de refuser un contact ne le redit ni déguisé, ni à côté de son mot.
-        $repeats = self::CONTACT_REFUSED === $pass->held;
+        $withoutContact = $this->protections?->active(Protection::Contacts) ?? true;
+        $repeats = $withoutContact && self::CONTACT_REFUSED === $pass->held;
         $decision = $repeats && null !== $decision ? HiddenContact::removedAround($decision) : $decision;
         $gesture = \is_string($decision['gesture'] ?? null) ? WakeGesture::tryFrom($decision['gesture']) : null;
         $why = \is_string($decision['why'] ?? null) ? trim($decision['why']) : '';
@@ -864,7 +869,7 @@ final readonly class TwoStageWaker
 
         $spoken = implode("\n", [$text, ...$choices]);
 
-        if ($repeats ? HiddenContact::in($spoken) : PublicText::asksToContact($spoken) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text))) {
+        if ($withoutContact && ($repeats ? HiddenContact::in($spoken) : PublicText::asksToContact($spoken) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text)))) {
             return (null === $again ? null : $again(self::CONTACT_REFUSED)) ?? $this->add($pass->retained(self::CONTACT_REFUSED));
         }
 

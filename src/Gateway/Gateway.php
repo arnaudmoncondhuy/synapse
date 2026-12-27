@@ -34,6 +34,8 @@ use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Origins;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
+use ArnaudMoncondhuy\Synapse\Protection;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\PublicText;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -222,6 +224,7 @@ final readonly class Gateway implements ModelProbe
         private ?Brief $brief = null,
         private ?CallSlots $slots = null,
         private ?StopRequests $stops = null,
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -1318,7 +1321,9 @@ final readonly class Gateway implements ModelProbe
      * Les réglages d'un appel qui peut chercher sur internet, sans la recherche quand ce qu'il porte
      * n'est pas fait que de mots publics ({@see PublicText}) : le fournisseur écrit sa recherche
      * d'après tout ce qu'il reçoit, après le dernier passage par la porte. L'appel part sans
-     * chercher, et le journal de l'application le dit.
+     * chercher, et le journal de l'application le dit. Quand les réglages laissent les mots privés
+     * dans une recherche ({@see Protection::PrivateSearch}), seuls un secret, un courriel, un lien,
+     * un téléphone ou ce qui ne se lit pas la retirent.
      *
      * @param array<mixed>|string|object $input
      * @param array<string, mixed>       $final
@@ -1336,7 +1341,9 @@ final readonly class Gateway implements ModelProbe
 
         $text = self::textOf($input);
 
-        if (null !== $text && PublicText::allows($text, $this->privateNames?->of($call->context) ?? [])) {
+        $publicOnly = $this->protections?->active(Protection::PrivateSearch) ?? true;
+
+        if (null !== $text && ($publicOnly ? PublicText::allows($text, $this->privateNames?->of($call->context) ?? []) : PublicText::allowsPrivateWords($text))) {
             return $final;
         }
 
@@ -1348,7 +1355,7 @@ final readonly class Gateway implements ModelProbe
             $final['server_tools'] = $tools;
         }
 
-        $this->logger->warning('L\'usage {purpose} part sans chercher sur internet : ce que porte l\'appel n\'est pas fait que de mots publics.', ['purpose' => $call->purpose->value]);
+        $this->logger->warning('L\'usage {purpose} part sans chercher sur internet : ce que porte l\'appel '.($publicOnly ? 'n\'est pas fait que de mots publics.' : 'contient un secret, un courriel, un lien, un numéro de téléphone ou un fichier.'), ['purpose' => $call->purpose->value]);
 
         return $final;
     }
@@ -1481,7 +1488,8 @@ final readonly class Gateway implements ModelProbe
 
     /**
      * Une conversation part avec sa consigne suivie des protections : une consigne réécrite sans
-     * elles, ou une conversation sans consigne, les reçoit quand même. Chaque image y part telle que
+     * elles, ou une conversation sans consigne, les reçoit quand même, tant que les réglages ne les
+     * coupent pas. Chaque image y part telle que
      * {@see SendableImage} la rend. Un fichier que la famille ne prend pas dans la réponse d'un outil
      * y est remplacé par une phrase qui le dit. Un texte à lire à voix haute part seul, sans consigne ni
      * protections : un modèle qui parle n'en suit aucune, et le fournisseur les refuse. Une autre
@@ -1509,9 +1517,10 @@ final readonly class Gateway implements ModelProbe
 
         $messages = array_map(static fn (MessageInterface $message): MessageInterface => self::withCarriedFiles(self::withCleanImages($message), $family), $input->getMessages());
 
-        return new MessageBag(...$messages)
-            ->withId($input->getId())
-            ->withSystemMessage(new SystemMessage(Safeguards::onto($content ?? '', $this->safeguards)));
+        $prepared = new MessageBag(...$messages)->withId($input->getId());
+        $instructions = Safeguards::onto($content ?? '', $this->safeguards, $this->protections);
+
+        return '' === $instructions ? $prepared->withoutSystemMessage() : $prepared->withSystemMessage(new SystemMessage($instructions));
     }
 
     /**

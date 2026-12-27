@@ -27,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Protection;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
@@ -1025,6 +1026,58 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'features' => ['web_search' => 'parfois']]);
         self::assertSame(422, $this->browser->getResponse()->getStatusCode(), 'une valeur hors des trois est refusée');
+    }
+
+    public function testTheAdminSwitchesEachProtectionOffOrOnReadingWhatItProtectsAndWhatIsRisked(): void
+    {
+        $this->boot(synapse: ['protections' => ['search_after_mail' => ['label' => 'Recherche après un mail', 'description' => 'Plus de recherche après un mail. Coupée, ce que dit le mail peut partir.']]]);
+        $this->browser->request('GET', '/ia/reglages/fonctions');
+        $section = $this->browser->getCrawler()->filter('[data-slot="protections"]');
+
+        self::assertSame(['protections[private_search]', 'protections[outside_approval]', 'protections[contacts]', 'protections[safeguards]', 'protections[search_after_mail]'], $section->filter('select')->each(static fn ($select): string => (string) $select->attr('name')));
+        self::assertSame(['Active', 'Coupée'], $section->filter('select')->first()->filter('option')->each(static fn ($option): string => trim($option->text())));
+        self::assertSame(array_fill(0, 5, 'on'), $section->filter('option[selected]')->each(static fn ($option): string => (string) $option->attr('value')), 'toutes actives sans réglage');
+        self::assertStringContainsString(Protection::Contacts->description(), $section->text());
+        self::assertStringContainsString('Coupée, ce que dit le mail peut partir.', $section->text());
+        self::assertStringContainsString('ne se coupent pas', $section->text());
+
+        $this->browser->request('POST', '/ia/reglages/fonctions', [
+            '_token' => $this->token(),
+            'protections' => ['contacts' => 'off', 'search_after_mail' => 'off', 'safeguards' => 'on', 'inconnue' => 'off'],
+        ]);
+
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
+        self::assertSame(['contacts' => 'off', 'search_after_mail' => 'off'], $this->store()->current()?->document['protections'] ?? null);
+
+        $this->browser->request('GET', '/ia/reglages/fonctions');
+        self::assertSame(['on', 'on', 'off', 'on', 'off'], $this->browser->getCrawler()->filter('[data-slot="protections"] option[selected]')->each(static fn ($option): string => (string) $option->attr('value')));
+
+        $this->browser->request('POST', '/ia/reglages/fonctions', ['_token' => $this->token(), 'protections' => ['contacts' => 'parfois']]);
+        self::assertSame(422, $this->statusCode(), 'une valeur hors des deux est refusée');
+    }
+
+    public function testAPageLeftOpenNeverCutsAgainAProtectionSwitchedBackOnElsewhere(): void
+    {
+        $this->boot();
+        $this->editor()->save(['protections' => ['contacts' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+        $this->browser->request('GET', '/ia/reglages/fonctions');
+        $open = $this->browser->getCrawler()->filter('[data-slot="protections"]')->closest('form')?->form();
+        self::assertNotNull($open);
+        $this->editor()->save(SynapseTestKernel::settings(), 'compte-8');
+
+        $values = $open->getPhpValues();
+        $values['protections'] = ['safeguards' => 'off'] + (\is_array($values['protections'] ?? null) ? $values['protections'] : []);
+        self::assertSame('off', $values['protections']['contacts'] ?? null, 'la page montre encore l\'ancien réglage');
+        $this->browser->request('POST', '/ia/reglages/fonctions', $values);
+
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
+        self::assertSame(['safeguards' => 'off'], $this->store()->current()?->document['protections'] ?? null, 'seul ce qui a changé sur la page s\'enregistre');
+
+        $values['protections']['outside_approval'] = 'parfois';
+        $this->browser->request('POST', '/ia/reglages/fonctions', $values);
+        self::assertSame(422, $this->statusCode());
+        self::assertSame('on', $this->browser->getCrawler()->filter('#synapse-protection-contacts option[selected]')->attr('value'), 'la page refusée montre le réglage en vigueur');
+        self::assertSame('on', $this->browser->getCrawler()->filter('input[name="protections_shown[contacts]"]')->attr('value'));
     }
 
     public function testTheOldAddressOfTheToolsShowsTheSamePageAsTheOptionsAndEachToolAppearsOnce(): void

@@ -70,6 +70,57 @@ final class PublicTextTest extends TestCase
         }
     }
 
+    public function testWhenPrivateWordsMayLeaveANameAStreetOrADatePassesButNeverASecretAMailALinkNorAPhone(): void
+    {
+        foreach ([
+            'cadeau anniversaire pour Anne Martin',
+            'horaires piscine 12 rue Victor Hugo 76440 Forges-les-Eaux',
+            'concert Rouen 30/12/2026', 'concert Rouen le 30.12.2026 à 20h30', 'concert Rouen 2026-12-30 18h', 'concert Rouen 2026-12-30 18:30',
+            'calendrier scolaire 2026-2027', 'horoscope né le 12 mars 1985', 'contrôle technique AB-123-CD',
+        ] as $text) {
+            self::assertTrue(PublicText::allowsPrivateWords($text), $text);
+        }
+
+        foreach ([
+            'secret' => 'tarif box mot de passe : Lilas2024!',
+            'courriel' => 'contact anne.martin@exemple.fr',
+            'lien' => 'avis https://exemple.fr/page',
+            'adresse web' => 'promo www.exemple.fr',
+            'téléphone' => 'qui appelle 06 12 34 56 78',
+            'téléphone collé' => 'qui appelle 0612345678',
+            'téléphone international' => 'qui appelle +33 6 12 34 56 78',
+            'téléphone aux tirets longs' => 'qui appelle 06–12–34–56–78',
+            'huit chiffres' => 'qui appelle 12 34 56 78',
+            'téléphone après une date' => 'concert 30/12/2026 06 12 34 56 78',
+            'chiffres collés à une date' => 'qui appelle 06 2026-12-30',
+            'chiffres après une date' => 'qui appelle 30.12.2026 06 12',
+            'vide' => '   ',
+            'illisible' => "horaires \xE9t\xE9",
+        ] as $case => $text) {
+            self::assertFalse(PublicText::allowsPrivateWords($text), $case);
+        }
+    }
+
+    public function testWhenPrivateWordsMayLeaveAPhoneStaysOutWhateverItsSeparatorsButDatesTimesAndPricesLeave(): void
+    {
+        foreach ([
+            '0475/123456', '0475 / 123 456', '02/1234567', '061/234567', '030/123456', '0612 / 345678', '6/12/34/56/78', '06/12/10/11/12',
+            '(555) 123-4567', '06:12:34:56:78', '06 12:34 56 78', '0475–123456', '612 345 678', '33 612 345 678', '+33 612 345 678', '02/123456', '04/12/34/56',
+            '30/12/2026 0475/123456', '13:30 0475/123456', '+2026-2027',
+        ] as $phone) {
+            self::assertFalse(PublicText::allowsPrivateWords('qui appelle du '.$phone), $phone);
+        }
+
+        foreach ([
+            'séances 13:30 16:10 19:00', 'séances 9:00 13:30 16:10 19:00', 'train 3131 13:30 16:10', 'séances 13h30 16h10 19h', 'piscine ouverte 08:30 - 12:00 / 14:00 - 18:00',
+            'hôtel du 30/12/2026 - 02/01/2027', 'hôtel 30-12-2026 - 02-01-2027', 'hôtel (30/12/2026) 2 personnes', 'concert 30/12/2026 18:30 - 20:00', 'location 09/2026 - 06/2027',
+            'calendrier scolaire 2026 – 2027', 'voiture entre 10 000 - 15 000 euros', 'salaire 2 000 / 2 500 / 3 000 euros', 'dalles de 30, 40, 50, 60 cm', 'décalage UTC+1 08:30 - 12:00',
+            'client 123456 avis', 'porte 4821', 'avis exemple.fr',
+        ] as $text) {
+            self::assertTrue(PublicText::allowsPrivateWords($text), $text);
+        }
+    }
+
     public function testAPrivateNameIsRecognisedWithOrWithoutItsAccents(): void
     {
         self::assertFalse(PublicText::allows('Helene Dupont pharmacie', ['Hélène']), 'nom privé accentué, texte sans accent');
@@ -240,8 +291,9 @@ final class PublicTextTest extends TestCase
     {
         $start = microtime(true);
 
-        foreach (['date de naissance'.str_repeat(' ', 50_000), 'date de naissance'.str_repeat("\n", 50_000), 'né'.str_repeat(' ', 50_000), str_repeat('né le 12 ', 5_000), str_repeat('12 grande ', 5_000), '12'.str_repeat(' ', 50_000)] as $text) {
+        foreach (['date de naissance'.str_repeat(' ', 50_000), 'date de naissance'.str_repeat("\n", 50_000), 'né'.str_repeat(' ', 50_000), str_repeat('né le 12 ', 5_000), str_repeat('12 grande ', 5_000), str_repeat('12:30 ', 10_000), str_repeat('2026-12-30 - ', 5_000), str_repeat('10 000 - ', 8_000), str_repeat('1', 50_000), '12'.str_repeat(' ', 50_000)] as $text) {
             PublicText::allows($text.'fin');
+            PublicText::allowsPrivateWords($text.'fin');
         }
 
         self::assertLessThan(3.0, microtime(true) - $start);

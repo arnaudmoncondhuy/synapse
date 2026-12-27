@@ -567,6 +567,14 @@ final readonly class Settings
         return !isset($this->offTools[$name]);
     }
 
+    /**
+     * Si les réglages laissent cette protection active, par son nom.
+     */
+    public function protectionOn(string $name): bool
+    {
+        return FeatureMode::Off->value !== ($this->document['protections'][$name] ?? null);
+    }
+
     public function zoneFor(Purpose $purpose): DataZone
     {
         return $this->zones[(string) $purpose->value] ?? $this->zone;

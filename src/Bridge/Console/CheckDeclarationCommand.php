@@ -27,6 +27,7 @@ final class CheckDeclarationCommand extends Command
      * @param class-string<Purpose> $purposes
      * @param list<string>          $platforms
      * @param list<string>          $regional
+     * @param list<string>          $protections les protections que l'application déclare, par leur nom
      */
     public function __construct(
         private readonly string $purposes,
@@ -35,6 +36,7 @@ final class CheckDeclarationCommand extends Command
         private readonly array $regional = [],
         private readonly ?string $declaration = null,
         private readonly ?ToolboxInterface $toolbox = null,
+        private readonly array $protections = [],
     ) {
         parent::__construct();
     }
@@ -79,7 +81,7 @@ final class CheckDeclarationCommand extends Command
 
         $tools = null === $this->toolbox ? null : array_values(array_map(static fn (Tool $tool): string => $tool->getName(), $this->toolbox->getTools()));
         /** @var array<string, mixed> $document */
-        $judged = Declaration::check($document, $this->purposes, $this->platforms, $this->regional, $this->clock->now(), $tools);
+        $judged = Declaration::check($document, $this->purposes, $this->platforms, $this->regional, $this->clock->now(), $tools, $this->protections);
 
         foreach ($judged['warnings'] as $warning) {
             $output->writeln('<comment>Attention : '.$warning.'</comment>');

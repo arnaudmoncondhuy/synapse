@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\Safeguards;
 use ArnaudMoncondhuy\Synapse\ServerWording;
 use Mcp\Server\Builder;
@@ -11,7 +12,7 @@ use Mcp\Server\Builder;
 /**
  * Les consignes que lit un agent en se connectant au serveur MCP : le texte de l'application,
  * puis la liste des fiches de méthode avec ce qui dit quand les ouvrir, la précision de
- * l'application, puis les protections. Les mots que l'application remplace
+ * l'application, puis les protections, telles que les réglages les laissent. Les mots que l'application remplace
  * ({@see ServerWording}) le sont dans son texte comme dans la liste.
  *
  * L'application fait passer la fabrique de son serveur par {@see fit()}.
@@ -28,6 +29,7 @@ final readonly class ServerInstructions
         private string $safeguards,
         private ?\Closure $guides = null,
         private ?ServerWording $wording = null,
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -43,7 +45,7 @@ final readonly class ServerInstructions
 
         $parts[] = trim($this->wording?->addendum() ?? '');
 
-        return Safeguards::onto(implode("\n\n", array_filter($parts, static fn (string $part): bool => '' !== $part)), $this->safeguards);
+        return Safeguards::onto(implode("\n\n", array_filter($parts, static fn (string $part): bool => '' !== $part)), $this->safeguards, $this->protections);
     }
 
     public function fit(Builder $builder): Builder

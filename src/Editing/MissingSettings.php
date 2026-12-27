@@ -36,7 +36,13 @@ final class MissingSettings
     {
         $added = [];
         $versions = array_reverse($history);
-        $document = self::walk($file, $current, [], $versions, $added);
+        // La clé absente veut dire que toutes sont actives : chaque protection se regarde par son nom.
+        $current['protections'] ??= [];
+        $document = self::walk(SettingsSchema::withoutActiveProtections($file), $current, [], $versions, $added);
+
+        if ([] === $document['protections']) {
+            unset($document['protections']);
+        }
 
         return ['document' => $document, 'added' => $added];
     }

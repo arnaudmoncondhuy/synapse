@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Pace;
 use ArnaudMoncondhuy\Synapse\PresetPurpose;
+use ArnaudMoncondhuy\Synapse\Protection;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\QuotaRetry;
 use ArnaudMoncondhuy\Synapse\Role;
@@ -29,15 +30,16 @@ final class SettingsFaults
     public const int RETIREMENT_NOTICE_DAYS = 30;
 
     /**
-     * @param array<string, mixed>  $document  les réglages, tels que leur schéma les a normalisés
-     * @param class-string<Purpose> $purposes  l'énumération des usages de l'application
-     * @param list<string>          $platforms les plateformes que l'application a branchées
-     * @param list<string>          $regional  celles d'entre elles qui appellent chaque modèle dans sa région
-     * @param ?\DateTimeImmutable   $today     le jour du jugement ; nul : les retraits ne se jugent pas
+     * @param array<string, mixed>  $document    les réglages, tels que leur schéma les a normalisés
+     * @param class-string<Purpose> $purposes    l'énumération des usages de l'application
+     * @param list<string>          $platforms   les plateformes que l'application a branchées
+     * @param list<string>          $regional    celles d'entre elles qui appellent chaque modèle dans sa région
+     * @param ?\DateTimeImmutable   $today       le jour du jugement ; nul : les retraits ne se jugent pas
+     * @param list<string>          $protections les protections que l'application déclare, par leur nom
      *
      * @return list<string>
      */
-    public static function of(array $document, string $purposes, array $platforms, array $regional = [], ?\DateTimeImmutable $today = null): array
+    public static function of(array $document, string $purposes, array $platforms, array $regional = [], ?\DateTimeImmutable $today = null, array $protections = []): array
     {
         /** @var array<string, array{model: string, fallbacks?: list<string>, thinking: ?string}> $builtIn */
         $builtIn = $document['roles'];
@@ -198,7 +200,26 @@ final class SettingsFaults
             }
         }
 
-        return [...$faults, ...self::reserveFaults($document, $purposes)];
+        return [...$faults, ...self::reserveFaults($document, $purposes), ...self::protectionFaults($document, $protections)];
+    }
+
+    /**
+     * Les réglages ne nomment que des protections du paquet ou de l'application.
+     *
+     * @param array<string, mixed> $document
+     * @param list<string>         $own
+     *
+     * @return list<string>
+     */
+    private static function protectionFaults(array $document, array $own): array
+    {
+        $known = [...array_map(static fn (Protection $protection): string => $protection->value, Protection::cases()), ...$own];
+        $named = \is_array($document['protections'] ?? null) ? array_map(strval(...), array_keys($document['protections'])) : [];
+
+        return array_values(array_map(
+            static fn (string $name): string => \sprintf('Les réglages nomment la protection « %s », que ni le paquet ni l\'application ne déclarent (connues : %s).', $name, implode(', ', $known)),
+            array_diff($named, $known),
+        ));
     }
 
     /**

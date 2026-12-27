@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\OutputGuard;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
@@ -107,6 +108,7 @@ final readonly class Assistant
         private ?ToolChoices $choices = null,
         private bool $quick = true,
         private Brief $brief = new Brief(),
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -125,7 +127,7 @@ final readonly class Assistant
     public function concluding(Purpose $purpose, MessageBag $messages, CallContext $context, int $reads, ?array $tools = null): array
     {
         $conclusion = new Conclusion($this->tools, $this->access, $reads);
-        $answer = new self($this->gateway, $conclusion, $conclusion, $this->settings, $this->log, $this->scope, $this->logger, $this->features, $this->guard, $this->found, $this->quota, $this->approvals, $this->choices, false)
+        $answer = new self($this->gateway, $conclusion, $conclusion, $this->settings, $this->log, $this->scope, $this->logger, $this->features, $this->guard, $this->found, $this->quota, $this->approvals, $this->choices, false, protections: $this->protections)
             ->answer(
                 $purpose,
                 $messages,
@@ -376,7 +378,7 @@ final readonly class Assistant
             }
         }
 
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota, $this->approvals, $this->choices);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($paused->capabilities, $paused->tools), $this->features, $paused->context, $this->quota, $this->approvals, $this->choices, $this->protections);
         $executor = new FaultTolerantToolbox(new ReadableFailuresToolbox($toolbox, $this->logger));
         $converter = new ToolResultConverter();
         $messages = $paused->messages;
@@ -532,7 +534,7 @@ final readonly class Assistant
     private function run(Answer $request, bool $live, int $silences = 0): \Generator
     {
         $settings = $this->settings->current()?->settings() ?? throw NoSettings::yet();
-        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota, $this->approvals, $this->choices);
+        $toolbox = new GuardedToolbox($this->tools, $this->access, $this->toolsFor($request->capabilities, $request->tools), $this->features, $request->context, $this->quota, $this->approvals, $this->choices, $this->protections);
 
         if ($this->readOutside($request)) {
             $toolbox->readOutside();

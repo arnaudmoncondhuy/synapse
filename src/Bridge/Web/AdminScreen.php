@@ -35,6 +35,7 @@ use ArnaudMoncondhuy\Synapse\Money;
 use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\PresetPurpose;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
@@ -140,6 +141,7 @@ final readonly class AdminScreen
         private iterable $mcpToolboxes = [],
         private ?int $traceDays = null,
         private array $platforms = [],
+        private ?Protections $protections = null,
     ) {
     }
 
@@ -976,6 +978,12 @@ final readonly class AdminScreen
                 'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
                 'tools' => $this->toolsOfFeature($feature),
             ], $this->features?->offered() ?? Feature::cases()),
+            'protections' => array_map(static fn (array $protection): array => [
+                'label' => $protection['label'],
+                'description' => $protection['description'],
+                'mode' => ($protection['active'] ? FeatureMode::On : FeatureMode::Off)->value,
+            ], $this->protections?->all() ?? []),
+            'protection_modes' => [FeatureMode::On->value => 'Active', FeatureMode::Off->value => 'Coupée'],
             'tools' => $this->tools(),
             'tool_modes' => [FeatureMode::On->value => 'Proposé', FeatureMode::Off->value => 'Désactivé'],
             'modes' => array_combine(
@@ -990,7 +998,9 @@ final readonly class AdminScreen
 
     /**
      * Le document en vigueur, complété par le formulaire rapide : le modèle et la réflexion de
-     * chaque rôle et de chaque usage, les deux plafonds, et le réglage de chaque option.
+     * chaque rôle et de chaque usage, les deux plafonds, et le réglage de chaque option et de chaque
+     * protection. Une protection que le formulaire laisse telle qu'il l'a montrée (`protections_shown`)
+     * garde le réglage en vigueur : une page restée ouverte ne défait pas ce qui a changé depuis.
      *
      * @param array<string, mixed> $form
      *
@@ -1118,6 +1128,15 @@ final readonly class AdminScreen
             }
         }
 
+        $protections = $this->protections?->all() ?? [];
+        $shown = \is_array($form['protections_shown'] ?? null) ? $form['protections_shown'] : [];
+
+        foreach (\is_array($form['protections'] ?? null) ? $form['protections'] : [] as $protection => $mode) {
+            if (isset($protections[$protection]) && \is_string($mode) && $mode !== ($shown[$protection] ?? null)) {
+                $document['protections'][$protection] = $mode;
+            }
+        }
+
         $own = $this->toolsWithoutFeature();
 
         foreach (\is_array($form['tools'] ?? null) ? $form['tools'] : [] as $tool => $mode) {
@@ -1200,7 +1219,7 @@ final readonly class AdminScreen
     public function changesTo(array $to): array
     {
         $changes = self::changes($this->currentDocument() ?? [], $to);
-        $words = new SettingWords($this->names, $this->toolNamesFor($changes));
+        $words = new SettingWords($this->names, $this->toolNamesFor($changes), array_map(static fn (array $protection): string => $protection['label'], $this->protections?->all() ?? []));
 
         return array_map(static function (array $change) use ($words): array {
             $path = explode(self::PATH_SEPARATOR, $change['path']);

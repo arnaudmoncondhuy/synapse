@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
 use ArnaudMoncondhuy\Synapse\Testing\InMemorySettingsStore;
@@ -122,7 +123,44 @@ final class WebResearchTest extends TestCase
         self::assertSame([], $unfounded->searches);
     }
 
-    private function research(JsonMockResponse $response, ?FixedPrivateNames $names = null, ?string $manner = null): WebResearch
+    public function testWithThePrivateSearchProtectionOffPrivateWordsLeaveButASecretAMailALinkOrAPhoneNeverDo(): void
+    {
+        $names = new FixedPrivateNames(['Anne Martin']);
+        $answer = self::claude('{"summary": "Ouverte ce soir.", "sources": ["https://tarifs.exemple.fr/hc/"]}');
+        $finding = $this->research($answer, $names, protections: ['private_search' => 'off'])
+            ->find(TestPurpose::Research, 'La pharmacie la plus proche de chez Anne Martin', 'pharmacie de garde 12 rue des Lilas Dieppe 30/12/2026');
+
+        self::assertSame('Ouverte ce soir.', $finding->summary);
+        self::assertSame([], $names->asked, 'les noms privés ne se demandent même plus');
+        $body = json_decode($this->sent[0]['body'], true);
+        self::assertIsArray($body);
+        self::assertSame(3, $body['tools'][0]['max_uses'] ?? null, 'la porte laisse l\'appel chercher');
+
+        $this->sent = [];
+
+        foreach (['mot de passe : Zx9!kLm2', 'anne.martin@exemple.fr', 'https://exemple.fr/page', '06 12 34 56 78'] as $query) {
+            $refused = $this->research($answer, $names, protections: ['private_search' => 'off'])->find(TestPurpose::Research, 'La question', $query);
+
+            self::assertSame(\sprintf(WebResearch::REFUSED_CONTACT, 'La recherche'), $refused->refusal, $query);
+        }
+
+        self::assertSame([], $this->sent, 'rien n\'est parti');
+    }
+
+    public function testASummaryKeepsAContactOnlyWhenTheContactsProtectionIsOff(): void
+    {
+        $summary = fn (array $protections): ?string => $this->research(self::claude('{"summary": "Appelez le 02 35 90 12 34.", "sources": ["https://tarifs.exemple.fr/hc/"]}'), protections: $protections)
+            ->find(TestPurpose::Research, 'Le prix du kWh', 'tarif kWh')->summary;
+
+        self::assertNull($summary([]));
+        self::assertNull($summary(['contacts' => 'on', 'private_search' => 'off']));
+        self::assertSame('Appelez le 02 35 90 12 34.', $summary(['contacts' => 'off']));
+    }
+
+    /**
+     * @param array<string, string> $protections
+     */
+    private function research(JsonMockResponse $response, ?FixedPrivateNames $names = null, ?string $manner = null, array $protections = []): WebResearch
     {
         $http = new MockHttpClient(function (string $method, string $url, array $options) use ($response): JsonMockResponse {
             $this->sent[] = ['url' => $url, 'body' => (string) ($options['body'] ?? '')];
@@ -137,6 +175,7 @@ final class WebResearchTest extends TestCase
             'zones' => ['default' => 'any'],
             'roles' => ['strong' => ['model' => 'claude']],
             'models' => ['claude' => ['model' => 'claude-haiku-4-5', 'platform' => 'anthropic', 'family' => 'claude', 'prices' => $price]],
+            'protections' => $protections,
         ])));
         $gateway = new Gateway(
             $store,
@@ -146,9 +185,10 @@ final class WebResearchTest extends TestCase
             $clock,
             new NullLogger(),
             privateNames: $names,
+            protections: new Protections($store),
         );
 
-        return new WebResearch($gateway, $names, $manner);
+        return new WebResearch($gateway, $names, $manner, protections: new Protections($store));
     }
 
     private static function claude(string $answer, bool $withSearch = true): JsonMockResponse

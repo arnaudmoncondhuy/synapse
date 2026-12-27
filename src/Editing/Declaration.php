@@ -20,15 +20,16 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 final class Declaration
 {
     /**
-     * @param array<string, mixed>  $file      la déclaration, telle que le fichier l'écrit
-     * @param class-string<Purpose> $purposes  l'énumération des usages de l'application
-     * @param list<string>          $platforms les plateformes que l'application a branchées
-     * @param list<string>          $regional  celles d'entre elles qui appellent chaque modèle dans sa région
-     * @param list<string>|null     $tools     les outils de l'application, par leur nom ; nul : ils ne se jugent pas
+     * @param array<string, mixed>  $file        la déclaration, telle que le fichier l'écrit
+     * @param class-string<Purpose> $purposes    l'énumération des usages de l'application
+     * @param list<string>          $platforms   les plateformes que l'application a branchées
+     * @param list<string>          $regional    celles d'entre elles qui appellent chaque modèle dans sa région
+     * @param list<string>|null     $tools       les outils de l'application, par leur nom ; nul : ils ne se jugent pas
+     * @param list<string>          $protections les protections que l'application déclare, par leur nom
      *
      * @return array{faults: list<string>, warnings: list<string>}
      */
-    public static function check(array $file, string $purposes, array $platforms, array $regional, \DateTimeImmutable $today, ?array $tools = null): array
+    public static function check(array $file, string $purposes, array $platforms, array $regional, \DateTimeImmutable $today, ?array $tools = null, array $protections = []): array
     {
         try {
             $document = SettingsSchema::normalize(CatalogDefaults::complete($file));
@@ -36,7 +37,7 @@ final class Declaration
             return ['faults' => [$malformed->getMessage()], 'warnings' => []];
         }
 
-        $faults = SettingsFaults::of($document, $purposes, $platforms, $regional, $today);
+        $faults = SettingsFaults::of($document, $purposes, $platforms, $regional, $today, $protections);
         $presets = array_keys(\is_array($document['presets'] ?? null) ? $document['presets'] : []);
         $known = static fn (string $preset): bool => \in_array($preset, $presets, true) || null !== Role::tryFrom($preset);
         $declared = \is_array($file['purposes'] ?? null) ? array_map(strval(...), array_keys($file['purposes'])) : [];

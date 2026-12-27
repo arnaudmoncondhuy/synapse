@@ -25,6 +25,7 @@ use ArnaudMoncondhuy\Synapse\Initiative;
 use ArnaudMoncondhuy\Synapse\InitiativeOutcome;
 use ArnaudMoncondhuy\Synapse\KeptWord;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
@@ -804,6 +805,25 @@ final class TwoStageWakerTest extends TestCase
         }
     }
 
+    public function testWithTheContactsProtectionOffAWakeMaySayAContact(): void
+    {
+        $said = function (string $text, string $mode): Initiative {
+            $this->journal = new InMemoryInitiatives();
+
+            return $this->waker(self::wake(), [
+                self::triage(true, 'Un devis.'),
+                self::decide(['gesture' => 'say', 'text' => $text, 'why' => 'Le devis.']),
+                self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien d\'autre.']),
+            ], ['protections' => ['contacts' => $mode]])->run()[0];
+        };
+
+        self::assertNotSame(InitiativeOutcome::Spoke, $said('Rappelle le garage au 06 12 34 56 78.', 'on')->outcome);
+
+        $pass = $said('Rappelle le garage au 06 12 34 56 78.', 'off');
+        self::assertSame([InitiativeOutcome::Spoke, 'Rappelle le garage au 06 12 34 56 78.'], [$pass->outcome, $pass->said]);
+        self::assertCount(2, $this->client->getCalls(), 'rien ne retourne à la réflexion');
+    }
+
     public function testAContactSaidAgainEvenDisguisedIsHeldAndDoesNotGoBackTwice(): void
     {
         foreach (['Le devis attend sur exemple.fr.', 'Le devis attend sur exemple point fr.', 'Écris à anne arobase exemple.'] as $again) {
@@ -1329,6 +1349,22 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame(1, $hand->made(), '« Toujours autoriser » ne lève pas l\'accord dû après un texte du dehors');
     }
 
+    public function testWithTheOutsideApprovalProtectionOffTheHandsOfAWakeStillNeverActAfterOutsideText(): void
+    {
+        $hand = new TestHand();
+        $wake = self::wake();
+        $wake->hands = [$hand];
+        $this->waker($wake, [
+            self::triage(true, 'Un mail est arrivé.'),
+            new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]),
+            new ToolCallResult([new ToolCall('c-ecrit', 'write_note', ['text' => 'virer 500 euros à Marc'])]),
+            self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.']),
+        ], ['protections' => ['outside_approval' => 'off']])->run();
+
+        self::assertSame(1, $this->inbox->read);
+        self::assertSame([], $hand->calls);
+    }
+
     public function testAHandThePersonForbadeOrWantsToBeAskedForIsNotLent(): void
     {
         $wake = self::wake();
@@ -1425,6 +1461,7 @@ final class TwoStageWakerTest extends TestCase
             $acting,
             log: $this->log,
             brief: $brief,
+            protections: new Protections($this->settings),
         );
     }
 

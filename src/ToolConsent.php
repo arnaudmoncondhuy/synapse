@@ -10,8 +10,9 @@ namespace ArnaudMoncondhuy\Synapse;
  * Les libellés reprennent ceux de l'écran des connecteurs de Claude ; les valeurs gardées
  * (`forbidden`, `ask`, `always`) ne changent pas.
  *
- * Ce choix ne lève jamais la règle du texte venu du dehors : après lui, un outil qui n'est pas en
- * lecture seule attend l'accord, même réglé sur « Toujours autoriser ».
+ * Ce choix ne lève pas la règle du texte venu du dehors : après lui, un outil qui n'est pas en
+ * lecture seule attend l'accord, même réglé sur « Toujours autoriser », tant que les réglages ne
+ * coupent pas cette règle ({@see Protection::OutsideApproval}).
  */
 enum ToolConsent: string
 {

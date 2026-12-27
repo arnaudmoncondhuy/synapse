@@ -62,7 +62,7 @@
     </dialog>
 {% endmacro %}
 
-{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant sait faire, et de quoi il se sert : les options, puis chaque outil, avec son réglage. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les préréglages de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
+{% block synapse_intro %}<p class="app-muted">{% if section == 'limits' %}Jusqu'où l'IA peut dépenser, et combien de demandes une personne peut faire. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% elseif section == 'features' %}Ce que l'assistant sait faire, et de quoi il se sert : les options, les protections, puis chaque outil, avec son réglage. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% else %}Quel modèle fait quoi : les préréglages de texte, l'image, la voix, les empreintes, et chaque tâche de l'application qui veut le sien. Chaque enregistrement crée une version, avec son auteur ; il sert dès le prochain appel.{% endif %}</p>{% endblock %}
 
 {% block synapse_admin %}
     {% set posted = form ?? null %}
@@ -290,6 +290,29 @@
                 {% endfor %}
             </div>
         </section>
+
+        {% if protections is not empty %}
+        <section class="app-card" data-slot="protections">
+            <div>
+                <h2 class="app-card-title">Les protections</h2>
+                <p class="app-card-meta">Ce qui empêche l'assistant de trop en dire ou d'en faire trop. Toutes sont actives au départ ; une protection coupée l'est pour tout le monde. Le masquage des secrets, le cadre autour des textes venus du dehors, la séparation entre les comptes et les droits de chacun ne se coupent pas.</p>
+            </div>
+            <div class="app-grid" data-cols="2">
+                {% for name, protection in protections %}
+                    {% set chosen = posted ? (posted.protections[name] ?? null) : null %}
+                    {% set mode = chosen is not null and chosen != (posted.protections_shown[name] ?? null) ? chosen : protection.mode %}
+                    <div class="app-field synapse-short">
+                        <label class="app-field-label" for="synapse-protection-{{ name }}">{{ protection.label }}</label>
+                        <input type="hidden" name="protections_shown[{{ name }}]" value="{{ protection.mode }}">
+                        <select id="synapse-protection-{{ name }}" name="protections[{{ name }}]" aria-describedby="synapse-protection-{{ name }}-hint">
+                            {% for value, label in protection_modes %}<option value="{{ value }}"{% if value == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                        <span class="app-field-hint" id="synapse-protection-{{ name }}-hint">{{ protection.description }}</span>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
 
         {% if tools is not empty %}
         {% set alerted = tools|filter(tool => tool.alerts is not empty)|length %}

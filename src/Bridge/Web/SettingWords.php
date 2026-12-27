@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\FeatureMode;
+use ArnaudMoncondhuy\Synapse\Protection;
 use ArnaudMoncondhuy\Synapse\PurposeNames;
 
 /**
@@ -70,11 +71,13 @@ final readonly class SettingWords
     ];
 
     /**
-     * @param array<string, string> $tools le nom lisible des outils, par nom technique
+     * @param array<string, string> $tools       le nom lisible des outils, par nom technique
+     * @param array<string, string> $protections celui des protections de l'application, par leur nom
      */
     public function __construct(
         private PurposeNames $names,
         private array $tools = [],
+        private array $protections = [],
     ) {
     }
 
@@ -96,6 +99,7 @@ final readonly class SettingWords
             'zones' === $first && null !== $third => self::named($this->task($third), 'où ses données sont traitées'),
             'features' === $first => null === ($feature = Feature::tryFrom($second)) ? null : \sprintf('Option « %s »', $feature->label()),
             'tools' === $first => \sprintf('Outil « %s »', $this->tools[$second] ?? $second),
+            'protections' === $first => \sprintf('Protection « %s »', Protection::tryFrom($second)?->label() ?? $this->protections[$second] ?? $second),
             'set_aside' === $first && null !== $third => self::nth('Pause d\'un modèle mis de côté, en minutes', $third),
             'ceilings' === $first => $this->ceiling([$second, ...\array_slice($path, 2)]),
             'purposes' === $first && 'stages' === $third && null !== $fourth => self::named(\sprintf('%s, étage « %s »', $this->task($second), $this->names->stage($second, $fourth)), self::choice(\array_slice($path, 4))),
@@ -125,6 +129,7 @@ final readonly class SettingWords
             'zones' === $path[0] => ['eu' => 'en Europe', 'any' => 'partout dans le monde'][$value] ?? $value,
             'features' === $path[0] => mb_strtolower(FeatureMode::tryFrom($value)?->label() ?? $value),
             'tools' === $path[0] => ['on' => 'proposé', 'off' => 'désactivé'][$value] ?? $value,
+            'protections' === $path[0] => ['on' => 'active', 'off' => 'coupée'][$value] ?? $value,
             default => $value,
         };
     }

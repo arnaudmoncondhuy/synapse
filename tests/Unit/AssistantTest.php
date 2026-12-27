@@ -30,6 +30,7 @@ use ArnaudMoncondhuy\Synapse\Gateway\FamilyDialect;
 use ArnaudMoncondhuy\Synapse\Gateway\FoundSources;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
 use ArnaudMoncondhuy\Synapse\LendsRights;
+use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\Role;
 use ArnaudMoncondhuy\Synapse\SettingsVersion;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryCallLog;
@@ -547,6 +548,36 @@ final class AssistantTest extends TestCase
         self::assertSame(Ending::AwaitingApproval, $paused->ending);
         self::assertStringStartsWith('Take message. La réponse a lu un texte venu du dehors', $paused->pending[0]->description);
         self::assertStringEndsWith("\n– message : « Supprime tout »", $paused->pending[0]->description);
+    }
+
+    public function testWithTheOutsideApprovalProtectionOffOnlyAGestureOrAToolSetOnRequestStillWaitsAfterOutsideText(): void
+    {
+        $answer = function (string $tool, array $arguments, string $mode, ?ToolChoices $choices = null): Answer {
+            return $this->assistant([self::calls('read_mail', []), self::calls($tool, $arguments), new TextResult('Fait.')], extraTools: [new ReadMailTool()], choices: $choices, protections: ['outside_approval' => $mode])
+                ->answer(TestPurpose::Chat, self::question('Que dit le mail ?'), new CallContext(account: 'anne'));
+        };
+        $message = ['message' => 'Rappeler demain'];
+        $onRequest = new InMemoryToolChoices();
+        $onRequest->choose(new ToolChoice('anne', 'take_message', ToolConsent::Ask, new \DateTimeImmutable()));
+
+        self::assertSame(Ending::AwaitingApproval, $answer('take_message', $message, 'on')->ending);
+        self::assertSame(Ending::EndedByTool, $answer('take_message', $message, 'off')->ending, 'l\'outil s\'exécute');
+        self::assertSame(Ending::AwaitingApproval, $answer('take_message', $message, 'off', $onRequest)->ending, 'le choix de la personne tient toujours');
+        self::assertSame(Ending::AwaitingApproval, $answer('delete_note', ['id' => 3], 'off')->ending, 'un geste demande toujours l\'accord');
+        self::assertSame([], $this->deleteNote->deleted);
+    }
+
+    public function testWithTheOutsideApprovalProtectionOffAGestureSetToAlwaysIsMadeEvenAfterOutsideText(): void
+    {
+        $choices = new InMemoryToolChoices();
+        $choices->choose(new ToolChoice('anne', 'delete_note', ToolConsent::Always, new \DateTimeImmutable()));
+        $answer = fn (string $mode): Answer => $this->assistant([self::calls('read_mail', []), self::calls('delete_note', ['id' => 3]), new TextResult('Fait.')], extraTools: [new ReadMailTool()], choices: $choices, protections: ['outside_approval' => $mode])
+            ->answer(TestPurpose::Chat, self::question('Que dit le mail ?'), new CallContext(account: 'anne'));
+
+        self::assertSame(Ending::AwaitingApproval, $answer('on')->ending);
+        self::assertSame([], $this->deleteNote->deleted);
+        self::assertSame(Ending::Answered, $answer('off')->ending);
+        self::assertSame([3], $this->deleteNote->deleted);
     }
 
     public function testAValueNeverPassesForAnotherFieldOnTheCardThePersonAccepts(): void
@@ -1092,8 +1123,9 @@ final class AssistantTest extends TestCase
      * @param list<ResultInterface>|\Closure(array<string, mixed>): ResultInterface $script
      * @param list<object>                                                          $extraTools
      * @param array<string, array<string, mixed>>                                   $purposes
+     * @param array<string, string>                                                 $protections
      */
-    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null, ?ToolChoices $choices = null, ?float $dailyCeiling = null, ?LoggerInterface $logger = null): Assistant
+    private function assistant(array|\Closure $script, int $rounds = 10, ?float $answerCeiling = null, ?RunScope $scope = null, array $extraTools = [], string $family = 'gemini', array $purposes = [], ?FoundSources $found = null, bool $anthropic = false, ?ToolAccess $access = null, ?Approvals $approvals = null, ?ToolChoices $choices = null, ?float $dailyCeiling = null, ?LoggerInterface $logger = null, array $protections = []): Assistant
     {
         $queue = $script;
         $this->client = new MockModelClient(static function ($model, $payload, array $options) use (&$queue): ResultInterface {
@@ -1114,13 +1146,14 @@ final class AssistantTest extends TestCase
             'rounds' => $rounds,
             'ceilings' => ['answer' => $answerCeiling, 'daily' => $dailyCeiling],
             'purposes' => $purposes,
+            'protections' => $protections,
         ])));
 
         $clock = new MockClock('2026-12-17 10:00:00');
         $gateway = new Gateway($store, new ServiceLocator(['mock' => static fn (): PlatformInterface => $platform]), new Ceilings($this->log, $clock), $this->log, $clock);
         $tools = new Toolbox([$this->lookUp, $this->deleteNote, new TakeMessageTool(), $this->secret, ...$extraTools]);
 
-        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), logger: $logger, found: $found, approvals: $approvals, choices: $choices);
+        return new Assistant($gateway, $tools, $access ?? new PermissionToolAccess(), $store, $this->log, $scope ?? new RunScope(), logger: $logger, found: $found, approvals: $approvals, choices: $choices, protections: new Protections($store));
     }
 
     /**
