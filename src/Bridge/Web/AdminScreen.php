@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
+use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use ArnaudMoncondhuy\Synapse\Agent\Labeled;
 use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
@@ -682,7 +683,8 @@ final readonly class AdminScreen
     private function toolRow(Tool $tool, bool $mcpOnly = false): array
     {
         $class = $tool->getReference()->getClass();
-        $parameters = $tool->getParameters() ?? [];
+        // Le modèle ne voit pas les paramètres remplis par le contexte : la page ne les montre ni ne les juge.
+        $parameters = ContextArguments::hidden($tool)->getParameters() ?? [];
         /** @var array<string, array<string, mixed>> $properties */
         $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
         /** @var list<string> $required */

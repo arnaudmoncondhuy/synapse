@@ -1499,6 +1499,19 @@ final class AdminPagesTest extends TestCase
         self::assertSame($first, $reviewed, 'les outils à revoir passent en tête');
     }
 
+    public function testTheToolsPageNeitherShowsNorBlamesAParameterTheContextFills(): void
+    {
+        $this->boot(synapse: ['common_tools' => ['schedule_task']]);
+
+        $this->browser->request('GET', '/ia/outils');
+
+        $row = $this->browser->getCrawler()->filter('[data-tool="schedule_task"]');
+        self::assertCount(1, $row);
+        self::assertStringNotContainsString('à revoir', $row->text(), 'le modèle ne voit pas le compte, le sujet ni le fil : rien à lui expliquer');
+        self::assertStringContainsString('quelques mots qui disent de quoi il s\'agit', $row->text(), 'ce que le modèle remplit reste montré');
+        self::assertStringNotContainsString('conversation', $row->filter('table')->text());
+    }
+
     public function testAToolServedOnlyToTheMcpServerIsShownAsReservedToConnectedServices(): void
     {
         $this->boot(services: ['app.mcp_tools' => OwnMcpToolbox::class]);
