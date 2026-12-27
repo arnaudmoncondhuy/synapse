@@ -12,12 +12,13 @@ export default class extends Controller {
 
     static values = { planned: String, more: String };
 
-    refresh() {
+    refresh({ target } = {}) {
         const shown = (select) => select.selectedOptions[0]?.dataset.shown ?? select.selectedOptions[0]?.textContent.trim() ?? '';
 
         this.modelTarget.textContent = shown(this.modelChoiceTarget);
 
-        if (this.hasThinkingTarget) {
+        // Un secours changé ne touche pas à la réflexion : ce qui s'affiche est ce que le modèle fait vraiment.
+        if (this.hasThinkingTarget && !this.fallbackChoiceTargets.includes(target)) {
             this.thinkingTarget.textContent = shown(this.thinkingChoiceTarget);
         }
 

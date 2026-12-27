@@ -794,8 +794,13 @@ final readonly class AdminScreen
 
         $groups = array_filter($groups);
 
+        if ([] !== $mine) {
+            $rest = [] === $groups ? 'Les outils' : 'Autres outils';
+            $groups[$rest] = [...$groups[$rest] ?? [], ...array_values($mine)];
+        }
+
         return [
-            'groups' => $groups + ([] === $mine ? [] : [[] === $groups ? 'Les outils' : 'Autres outils' => array_values($mine)]),
+            'groups' => $groups,
             'by_option' => array_values(array_filter($tools, static fn (array $tool): bool => null === $tool['mode'] && !$tool['mcp_only'])),
             'mcp_only' => array_values(array_filter($tools, static fn (array $tool): bool => $tool['mcp_only'])),
         ];
@@ -958,8 +963,8 @@ final readonly class AdminScreen
             'version' => null === $current ? null : self::versionRow($current, $current),
             'currency' => $currency,
             'levels' => [
-                ...array_map(fn (string $role): array => $this->levelRow('roles', $role, $roles[$role] ?? [], $gaps, $resting, $choices['followed'][$role] ?? []), $shownRoles),
-                ...array_map(fn (string $name, array $preset): array => $this->levelRow('presets', $name, $preset, $gaps, $resting, $choices['followed'][$name] ?? []), array_map(strval(...), array_keys($presets)), $presets),
+                ...array_map(fn (string $role): array => $this->levelRow($document, 'roles', $role, $roles[$role] ?? [], $gaps, $resting, $choices['followed'][$role] ?? []), $shownRoles),
+                ...array_map(fn (string $name, array $preset): array => $this->levelRow($document, 'presets', $name, $preset, $gaps, $resting, $choices['followed'][$name] ?? []), array_map(strval(...), array_keys($presets)), $presets),
             ],
             'apart' => array_map(fn (array $task): array => $this->apartRow($task, $document, $shown, $resting), $choices['apart']),
             'free' => array_map(fn (array $task): array => ['key' => $task['key'], 'label' => $this->taskName($task['purpose'], $task['stage'])], $choices['free']),
@@ -1034,7 +1039,7 @@ final readonly class AdminScreen
             /** @var array<string, mixed> $kept */
             $kept = self::withFallback($document['presets'][$preset], $fields, $text($fields['model']), $text);
 
-            $document['presets'][$preset] = ['model' => $text($fields['model']), 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
+            $document['presets'][$preset] = ['model' => $text($fields['model']), 'thinking' => $text(\array_key_exists('thinking', $fields) ? $fields['thinking'] : $kept['thinking'] ?? null)] + $kept;
         }
 
         foreach (\is_array($form['purposes'] ?? null) ? $form['purposes'] : [] as $purpose => $fields) {
@@ -1060,11 +1065,11 @@ final readonly class AdminScreen
 
                 /** @var array<string, mixed> $was */
                 $was = \is_array($own['stages'][$stage] ?? null) ? $own['stages'][$stage] : [];
-                $stageModel = $text($at['model'] ?? null);
+                $stageModel = $text(\array_key_exists('model', $at) ? $at['model'] : $was['model'] ?? null);
                 $was = self::withFallback($was, $at, $stageModel, $text);
-                $level = $text($at['role'] ?? null);
+                $level = $text(\array_key_exists('role', $at) ? $at['role'] : $was['preset'] ?? $was['role'] ?? null);
                 $starting = null === $level || null !== Role::tryFrom($level);
-                $entry = ['role' => $starting ? $level : null, 'preset' => $starting ? null : $level, 'model' => $stageModel, 'thinking' => $text($at['thinking'] ?? null)] + $was;
+                $entry = ['role' => $starting ? $level : null, 'preset' => $starting ? null : $level, 'model' => $stageModel, 'thinking' => $text(\array_key_exists('thinking', $at) ? $at['thinking'] : $was['thinking'] ?? null)] + $was;
 
                 if (null === $entry['role'] && null === $entry['preset'] && null === $entry['model'] && null === $entry['thinking'] && [] === ($entry['fallbacks'] ?? [])) {
                     unset($own['stages'][$stage]);
@@ -1480,6 +1485,7 @@ final readonly class AdminScreen
     /**
      * Un niveau, ou un type de modèle, tel que l'onglet « Modèles » le montre et le règle.
      *
+     * @param array<string, mixed>                             $document
      * @param array<string, mixed>                             $level
      * @param array<string, array<string, list<string>>>       $gaps
      * @param array<string, string>                            $resting
@@ -1487,7 +1493,7 @@ final readonly class AdminScreen
      *
      * @return array<string, mixed>
      */
-    private function levelRow(string $root, string $name, array $level, array $gaps, array $resting, array $followed): array
+    private function levelRow(array $document, string $root, string $name, array $level, array $gaps, array $resting, array $followed): array
     {
         $fallbacks = array_values(array_filter(\is_array($level['fallbacks'] ?? null) ? $level['fallbacks'] : [], \is_string(...)));
         $kind = 'presets' === $root ? KnownModel::TEXT : self::kindOfRole($name);
@@ -1514,6 +1520,7 @@ final readonly class AdminScreen
             'model' => $model,
             'fallbacks' => $fallbacks,
             'thinking' => \is_string($level['thinking'] ?? null) ? $level['thinking'] : null,
+            'served_thinking' => self::thinkingWords($document, $model, \is_string($level['thinking'] ?? null) ? $level['thinking'] : null),
             'planned' => null,
             'gaps' => array_merge(...array_map(static fn (string $fallback): array => $gaps[$name][$fallback] ?? [], $fallbacks)),
             'resting' => self::restingAmong($resting, [$model, ...$fallbacks]),
@@ -1560,6 +1567,7 @@ final readonly class AdminScreen
             'model' => $text('model'),
             'fallbacks' => null === $text('model') ? [] : $task['fallbacks'],
             'thinking' => $text('thinking'),
+            'served_thinking' => self::thinkingWords($document, $task['model'], $task['thinking']),
             'planned' => [
                 'model' => $name($task['planned_model']),
                 'fallbacks' => array_map($name, $task['planned_fallbacks']),

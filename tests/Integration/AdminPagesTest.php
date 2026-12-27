@@ -769,6 +769,55 @@ final class AdminPagesTest extends TestCase
         self::assertArrayNotHasKey('wake', $this->store()->current()?->document['purposes'] ?? [], 'rien d\'autre à elle : elle quitte les réglages');
     }
 
+    public function testTheEnterKeySavesTheModelsPageAndGivesNoTaskBackToItsLevel(): void
+    {
+        $this->boot();
+        $this->editor()->save(['purposes' => ['sorting' => ['model' => 'scripted-strong', 'thinking' => 'high']]] + SynapseTestKernel::settings(), 'compte-7');
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        $buttons = $crawler->filter('form.app-stack')->filter('button:not([type="button"]), input[type="submit"], input[type="image"]');
+
+        self::assertCount(1, $crawler->filter('button[name="release"][value="sorting"]'));
+        self::assertNull($buttons->first()->attr('name'), 'la touche Entrée joue le premier bouton d\'envoi du formulaire');
+
+        $this->browser->submit($buttons->first()->form(), ['note' => 'une raison']);
+        self::assertSame('scripted-strong', $this->store()->current()?->document['purposes']['sorting']['model'] ?? null);
+        self::assertSame('high', $this->store()->current()->document['purposes']['sorting']['thinking'] ?? null);
+    }
+
+    public function testAFormThatSendsOnlyAPartOfALineErasesNothingElseOfIt(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+        $this->editor()->save([
+            'presets' => ['econome' => ['label' => 'Économe', 'model' => 'scripted-light', 'thinking' => 'low']],
+            'purposes' => ['chat' => ['stages' => ['quick' => ['role' => 'strong', 'thinking' => 'low'], 'tools' => ['preset' => 'econome']]]],
+        ] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(),
+            'presets' => ['econome' => ['model' => 'scripted-strong']],
+            'purposes' => ['chat' => ['stages' => ['quick' => ['thinking' => 'high'], 'tools' => ['thinking' => 'medium']]]],
+        ]);
+        $document = $this->store()->current()->document ?? [];
+
+        self::assertSame('scripted-strong', $document['presets']['econome']['model'] ?? null);
+        self::assertSame('low', $document['presets']['econome']['thinking'] ?? null);
+        self::assertSame('strong', $document['purposes']['chat']['stages']['quick']['role'] ?? null);
+        self::assertSame('high', $document['purposes']['chat']['stages']['quick']['thinking'] ?? null);
+        self::assertSame('econome', $document['purposes']['chat']['stages']['tools']['preset'] ?? null);
+    }
+
+    public function testALineSaysTheThinkingTheModelReallyDoesNotTheOneAsked(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['ouvert'] = ['family' => 'openai'] + $settings['models']['scripted-light'];
+        $settings['roles']['strong'] = ['model' => 'ouvert', 'thinking' => 'high'];
+        $this->boot(settings: $settings);
+        $this->browser->request('GET', '/ia/reglages');
+
+        self::assertStringContainsString('au choix du modèle', $this->browser->getCrawler()->filter('[data-choice="strong"] .synapse-choice-state')->text(), 'la réflexion de cette famille ne se règle pas');
+        self::assertStringContainsString('légère', $this->browser->getCrawler()->filter('[data-choice="light"] .synapse-choice-state')->text());
+    }
+
     public function testALineSaysWhatServesBeforeItIsOpenedFallbacksIncluded(): void
     {
         $settings = SynapseTestKernel::settings();
@@ -1311,6 +1360,16 @@ final class AdminPagesTest extends TestCase
 
         self::assertSame(['Fiches', 'Autres outils'], $titles, 'un groupe sans outil ne se montre pas');
         self::assertSame(['look_up'], $sections->first()->filter('[data-tool]')->each(static fn ($row): string => (string) $row->attr('data-tool')));
+    }
+
+    public function testAGroupNamedLikeTheRemainingToolsLosesNone(): void
+    {
+        $this->boot(synapse: ['tool_groups' => ['Autres outils' => ['look_up']]]);
+        $this->browser->request('GET', '/ia/outils');
+        $shown = $this->browser->getCrawler()->filter('section.synapse-choices [data-tool]')->each(static fn ($row): string => (string) $row->attr('data-tool'));
+
+        self::assertContains('look_up', $shown);
+        self::assertContains('delete_note', $shown);
     }
 
     public function testTheAdminSwitchesOffAToolOnTheFeaturesTabAndTheToolsPageSaysSo(): void

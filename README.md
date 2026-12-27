@@ -1341,10 +1341,15 @@ La discussion s'ouvre à `/assistant/`.
    Une application qui remplace `admin/catalog.html.twig` ajoute au formulaire de l'interrupteur le champ
    caché `name` (`row.alias`) ; sans lui, il agit comme en 0.57.
 
-   La 0.59 ne change aucune table, et ne demande rien : ni clé à ajouter, ni réglage à refaire. Elle
+   La 0.59 ne change aucune table, et ne demande ni clé à ajouter, ni réglage à refaire. Elle
    refait deux pages de réglages. « Modèles » montre chaque niveau sur une ligne, avec les tâches qui le
    suivent, et n'a de ligne à part que pour une tâche réglée autrement ; le second modèle de secours s'y
    choisit. « Outils et options » se lit en trois parties : Options, Protections, Outils.
+
+   `/reglages/fonctions` n'ouvre donc plus que les options : les protections sont à
+   `?partie=protections`, les outils à `?partie=outils` (`/outils` y mène toujours). Un lien, ou un test,
+   qui les cherchait à la première adresse en change. La page des outils ne montre plus les paramètres
+   que le contexte remplit.
 
    Ce qui se lisait « préréglage » se lit « niveau » partout, messages des commandes compris ; le code et
    les réglages gardent `Preset` et `presets`.

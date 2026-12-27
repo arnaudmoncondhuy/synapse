@@ -49,7 +49,7 @@
             </span>
             <span class="synapse-choice-state">
                 <strong data-synapse-choice-target="model">{{ model ? (words.shown_models[model] ?? model) : (row.planned.model ?? 'Aucun modèle') }}</strong>
-                {% if thinks %}<span>Réflexion : <span data-synapse-choice-target="thinking">{{ thinking ? (words.thinking[thinking] ?? thinking) : (row.planned.thinking ?? 'au choix du modèle') }}</span></span>{% endif %}
+                {% if thinks %}<span>Réflexion : <span data-synapse-choice-target="thinking">{{ sent is null ? row.served_thinking : (thinking ? (words.thinking[thinking] ?? thinking) : (row.planned.thinking ?? 'au choix du modèle')) }}</span></span>{% endif %}
                 <span class="synapse-choice-note" data-synapse-choice-target="fallbacks">{{ served is empty ? 'Aucun secours' : 'Secours : ' ~ served|join(', puis ') }}</span>
                 {% for gap in row.gaps %}<span class="synapse-choice-note" data-slot="gap">{{ gap }}</span>{% endfor %}
             </span>
@@ -196,6 +196,8 @@
         <p class="app-alert" data-tone="warning" hidden data-unsaved-target="notice">Des réglages ont changé et ne sont pas encore enregistrés.</p>
 
         {% if section == 'models' %}
+        {# Entrée, dans un champ, joue le premier bouton d'envoi du formulaire : celui-ci enregistre, et rien d'autre. #}
+        <button type="submit" hidden data-slot="default-submit">Enregistrer</button>
         {% set words = {model_groups: model_groups, shown_models: shown_models, thinking: thinking, ability_labels: ability_labels, ability_icons: ability_icons} %}
         <section class="synapse-choices" data-slot="levels">
             <div>
