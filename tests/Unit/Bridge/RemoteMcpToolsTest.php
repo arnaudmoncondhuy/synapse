@@ -351,6 +351,17 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertSame("Budget : Noter une dépense.\n– amount : 12\n– « to » : « anne »\n– « urgent : oui » : rien\n– « draft » : oui", $paused->pending[0]->description);
     }
 
+    public function testAFieldThatTakesAnObjectOrAListIsPutToThePersonInBothForms(): void
+    {
+        $this->tools[1]['inputSchema'] = ['type' => 'object', 'properties' => ['split' => ['type' => ['object', 'array'], 'properties' => ['amount' => ['type' => 'integer']], 'items' => ['type' => 'integer'], 'additionalProperties' => false]], 'additionalProperties' => false];
+
+        foreach ([[7, 5], ['amount' => 12]] as $split) {
+            $paused = $this->assistant([self::calls('budget_record_expense', ['split' => $split])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
+
+            self::assertSame($split, ($paused->pending[0] ?? null)?->call->getArguments()['split'] ?? null);
+        }
+    }
+
     public function testAResultThatSucceedsIsLeftAsTheServerGaveIt(): void
     {
         $result = ['content' => [['type' => 'text', 'text' => 'See https://budget.example/mcp?key=a-secret-key, b-secret-key.']], 'structuredContent' => ['key' => 'b-secret-key']];
