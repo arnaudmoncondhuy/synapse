@@ -128,6 +128,9 @@ final readonly class TwoStageWaker
     /** Ce que lit le modèle, en résultat de « decide », quand l'application retient son mot : la raison y entre telle quelle. */
     public const string WORD_HELD = 'Ce mot n\'est pas parti : %s. Si tu as autre chose à dire, qui ne soit pas cela, décide de nouveau ; sinon décide « nothing ».';
 
+    /** Ce que lit le modèle, en résultat de « decide », quand son mot porte de quoi joindre quelqu'un. */
+    public const string CONTACT_HELD = 'Ce mot n\'est pas parti : il porte un numéro, un courriel ou une adresse web, que tu ne donnes jamais de ton propre chef. Redis la même chose sans lui, même déguisé : nomme la personne, le service ou le site par son nom seul. Si le mot n\'a plus de sens ainsi, décide « nothing ».';
+
     /** Ce qui précède la raison d'un passage que le code a retenu de parler. */
     public const string HELD = 'retenu par le code : ';
 
@@ -595,7 +598,7 @@ final readonly class TwoStageWaker
      * au modèle que derrière les outils qu'elle suivait. Quand il ne reste qu'à décider, le dernier
      * résultat d'outil le dit, et plus rien ne s'ouvre.
      *
-     * Ce qu'elle rend sait décider une seconde fois, quand l'application retient son mot : le refus
+     * Ce qu'elle rend sait décider une seconde fois, quand son mot est retenu : le refus
      * lui revient en résultat de « decide », après ce que chaque autre outil du même tour a rendu.
      * Cet appel ne part que sous les plafonds, et seul « decide » compte dans sa réponse.
      *
@@ -694,7 +697,7 @@ final readonly class TwoStageWaker
                     $messages = $messages->with(Message::ofAssistant($result));
 
                     foreach ($calls as $rank => $call) {
-                        $messages = $messages->with(Message::ofToolCall($call, 'decide' === $call->getName() ? \sprintf(self::WORD_HELD, $refusal) : $told[$rank]));
+                        $messages = $messages->with(Message::ofToolCall($call, 'decide' === $call->getName() ? (self::CONTACT_REFUSED === $refusal ? self::CONTACT_HELD : \sprintf(self::WORD_HELD, $refusal)) : $told[$rank]));
                     }
 
                     $answer = $ask($messages, $estimate);
@@ -824,7 +827,7 @@ final readonly class TwoStageWaker
      *
      * @param list<WakeGesture>                          $gestures
      * @param array<mixed>|null                          $decision
-     * @param (\Closure(string): (Initiative|null))|null $again    ce que devient le passage quand l'application retient le mot de la réflexion, pour cette raison : l'issue de sa seconde décision, ou nul quand elle n'a pas pu la prendre
+     * @param (\Closure(string): (Initiative|null))|null $again    ce que devient le passage quand le mot de la réflexion est retenu, par l'application ou parce qu'il porte un contact, pour cette raison : l'issue de sa seconde décision, ou nul quand elle n'a pas pu la prendre
      */
     private function decide(TwoStageWake $wake, PassDraft $pass, WakeDay $day, array $gestures, ?array $decision, WakeRules $rules, ?\Closure $again = null): Initiative
     {
@@ -855,8 +858,11 @@ final readonly class TwoStageWaker
             [$gesture, $text, $why, $choices, $again] = [WakeGesture::Say, mb_strimwidth($told, 0, $rules->textLength, '…'), self::HANDS_TOLD, [], null];
         }
 
-        if (PublicText::asksToContact(implode("\n", [$text, ...$choices])) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text))) {
-            return $this->add($pass->retained(self::CONTACT_REFUSED));
+        $spoken = implode("\n", [$text, ...$choices]);
+
+        // Une réflexion à qui l'on vient de refuser un contact ne le redit pas déguisé.
+        if (PublicText::asksToContact($spoken) || (self::CONTACT_REFUSED === $pass->held && PublicText::disguisedContact($spoken)) || (WakeGesture::Keep === $gesture && PublicText::disguisedContact($text))) {
+            return (null === $again ? null : $again(self::CONTACT_REFUSED)) ?? $this->add($pass->retained(self::CONTACT_REFUSED));
         }
 
         return match ($gesture) {

@@ -759,6 +759,7 @@ final class TwoStageWakerTest extends TestCase
         $wake = self::wake(rules: new WakeRules(words: 1));
         $waker = $this->waker($wake, [
             self::triage(true, 'Un.'), self::decide(['gesture' => 'say', 'text' => 'Appelle le 06 12 34 56 78 pour ton dossier.', 'why' => 'Le dossier.']),
+            self::decide(['gesture' => 'say', 'text' => 'Écris à dossier@exemple.fr.', 'why' => 'Le dossier.']),
             self::triage(true, 'Deux.'), self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Le dossier.']),
             self::triage(true, 'Trois.'), self::decide(['gesture' => 'say', 'text' => 'Encore un mot.', 'why' => 'Un autre dossier.']),
         ]);
@@ -772,13 +773,54 @@ final class TwoStageWakerTest extends TestCase
         $held = $waker->run()[0];
 
         self::assertSame(InitiativeOutcome::Held, $contact->outcome);
-        self::assertSame(TwoStageWaker::HELD.TwoStageWaker::CONTACT_REFUSED, $contact->reason);
+        self::assertSame(TwoStageWaker::HELD.TwoStageWaker::CONTACT_REFUSED.' ; '.TwoStageWaker::CONTACT_REFUSED, $contact->reason);
         self::assertSame(InitiativeOutcome::Spoke, $said->outcome);
         self::assertSame(InitiativeOutcome::Held, $held->outcome, 'un mot par jour, et il est dit');
         self::assertSame(TwoStageWaker::HELD.'plus de mot permis ; Un autre dossier.', $held->reason);
         self::assertSame(WakeGesture::Say, $held->gesture, 'le journal garde ce que la réflexion voulait');
-        self::assertStringContainsString('Gestes permis : ask, nothing.', self::sent($this->client, 4));
+        self::assertStringContainsString('Gestes permis : ask, nothing.', self::sent($this->client, 5));
         self::assertCount(1, $wake->delivered);
+    }
+
+    public function testAWordThatCarriesAContactGoesBackToTheReflectionWhichSaysItWithoutIt(): void
+    {
+        foreach ([
+            ['gesture' => 'say', 'text' => 'Le devis attend sur exemple.fr depuis lundi.'],
+            ['gesture' => 'ask', 'text' => 'Quel devis garder ?', 'choices' => ['Celui de lundi', 'Celui de exemple.fr']],
+            ['gesture' => 'keep', 'text' => 'Relance le 06/12/34/56/78.', 'at' => '18:00'],
+        ] as $first) {
+            $this->journal = new InMemoryInitiatives();
+            $wake = self::wake();
+            $first = self::decide([...$first, 'why' => 'Le devis.']);
+            $pass = $this->waker($wake, [self::triage(true, 'Un devis.'), $first, self::decide(['gesture' => 'say', 'text' => 'Le devis attend sur Exemple depuis lundi.', 'why' => 'Le devis attend.'])])->run()[0];
+
+            self::assertSame(InitiativeOutcome::Spoke, $pass->outcome);
+            self::assertSame('Le devis attend sur Exemple depuis lundi.', $pass->said);
+            self::assertSame(\sprintf(TwoStageWaker::FIRST_HELD, TwoStageWaker::CONTACT_REFUSED).' ; Le devis attend.', $pass->reason);
+            self::assertSame([self::decided($first) => TwoStageWaker::CONTACT_HELD], $this->toolResults(2), 'elle apprend qu\'il faut redire la même chose sans le contact');
+            self::assertSame([], $wake->refused, 'l\'application ne voit jamais le mot qui portait le contact');
+            self::assertCount(1, $wake->delivered);
+            self::assertSame([$pass], $this->journal->since('anne', $this->clock->now()->setTime(0, 0)));
+        }
+    }
+
+    public function testAContactSaidAgainEvenDisguisedIsHeldAndDoesNotGoBackTwice(): void
+    {
+        foreach (['Le devis attend sur exemple.fr.', 'Le devis attend sur exemple point fr.', 'Écris à anne arobase exemple.'] as $again) {
+            $this->journal = new InMemoryInitiatives();
+            $wake = self::wake();
+            $pass = $this->waker($wake, [
+                self::triage(true, 'Un devis.'),
+                self::decide(['gesture' => 'say', 'text' => 'Le devis attend sur exemple.fr.', 'why' => 'Le devis.']),
+                self::decide(['gesture' => 'say', 'text' => $again, 'why' => 'Le devis.']),
+                self::decide(['gesture' => 'say', 'text' => 'Le devis attend.', 'why' => 'Le devis.']),
+            ])->run()[0];
+
+            self::assertSame(InitiativeOutcome::Held, $pass->outcome, $again);
+            self::assertNull($pass->said);
+            self::assertCount(3, $this->client->getCalls(), 'une seule seconde décision');
+            self::assertSame([], $wake->delivered);
+        }
     }
 
     public function testAWordSaidAtNightWaitsForTheStartOfTheDayAndAQuestionTheApplicationHoldsIsHeld(): void

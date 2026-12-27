@@ -1226,6 +1226,10 @@ La discussion s'ouvre à `/assistant/`.
    planchers, et `stepTokens` ne compte plus pour le premier envoi. Une application qui les avait
    relevés pour compenser une estimation trop basse peut les retirer.
 
+   Un mot d'un réveil qui porte un numéro, un courriel ou une adresse web n'est plus perdu : il
+   revient une fois à la réflexion, qui le redit sans lui, si un appel de plus tient sous les
+   plafonds. Rien à faire dans l'application.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2892,8 +2896,10 @@ pour son issue, et son coût compte les deux décisions. Quand la seconde abouti
 commence par « un premier mot retenu (…) » (`TwoStageWaker::FIRST_HELD`). Retenue à son tour, le
 passage s'inscrit « Retenu » avec les deux raisons, la première d'abord ; sans de quoi payer cet
 appel, ou s'il échoue, il s'inscrit « Retenu » avec la seule raison de l'application. Ce que le
-paquet retient lui-même avant la remise (un geste qui n'est plus permis, un contact, un mot gardé
-refusé) ne revient pas à la réflexion, ni le mot qui dit ce que les mains ont fait.
+paquet retient lui-même avant la remise (un geste qui n'est plus permis, un mot gardé refusé) ne
+revient pas à la réflexion, ni le mot qui dit ce que les mains ont fait. Seul un mot, une question ou
+un mot gardé qui porte un contact lui revient aussi, une fois, dans les mêmes conditions : elle le
+redit sans lui (`TwoStageWaker::CONTACT_HELD`), et un contact redit, même déguisé, est retenu.
 
 Chaque parole nomme ce dont elle parle (`about`), avant d'être écrite : l'identifiant de chaque chose,
 tel que le résumé ou un outil le donne, ou une étiquette de deux ou trois mots quand elle n'en a pas ;
@@ -2931,8 +2937,10 @@ Le paquet tient les bornes, chacune écrite au journal quand elle joue :
   lire est trop gros pour qu'elle décide avec sous les plafonds, elle décide sans. Rien n'est gardé
   pour l'urgent.
   Un tri arrêté par un plafond s'écrit une fois par jour, et ne compte pas comme un regard.
-- **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web est retenu ; une
-  date ou une période de deux années n'est pas un numéro.
+- **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web ne part pas, pour
+  qu'un texte piégé ne fasse pas appeler ou écrire quelque part au nom de l'assistant. Il revient une
+  fois à la réflexion, qui le redit sans lui ; une date ou une période de deux années n'est pas un
+  numéro.
 
 Le réveil peut **prêter des mains** à la réflexion en implémentant aussi `LendsHands` : des
 `WakeHand`, des gestes qui agissent (écrire une note), présentés comme des outils. Chaque main sert
