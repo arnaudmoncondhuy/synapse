@@ -3557,7 +3557,9 @@ $connection->transactional(fn () => $eraser->erase($account));
 Dans cet ordre : fermer l'accès au compte, appeler `erase()`, puis supprimer sa ligne et sa clé de
 chiffrement. Un écouteur de `ConversationRemoved` lit les messages du fil pour retrouver ses fichiers :
 sans la clé, ils lui arrivent illisibles. S'il ne lit que ce que la personne connectée a le droit de
-voir, lui faire suivre le compte du fil. Un écouteur qui échoue arrête l'appel et garde son fil : dans
+voir, lui faire suivre le compte du fil. De même, si l'`EvidenceResolver` de l'application ne répond
+que pour le compte connecté, appeler `erase()` en agissant pour ce compte : ce qu'il retient s'efface.
+Un écouteur qui échoue arrête l'appel et garde son fil : dans
 une transaction, tout revient, et l'appel se rejoue en entier.
 
 - **S'effacent** : ses tâches programmées, qui ne passent donc plus ; ses fils, corbeille comprise,

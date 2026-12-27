@@ -336,6 +336,7 @@ final class AccountEraserTest extends TestCase
                 $add($kept, $table, ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, ...('synapse_fact' === $table ? ['certainty' => 'sure', 'origin' => 'human', 'status' => 'active'] : [])]);
             }
 
+            $add($kept, 'synapse_fact', ['scope' => 'person', 'account' => 'zoe', 'author' => $account]);
             $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'closed_at' => new \DateTimeImmutable('2026-12-01')]);
             $add($gone, 'synapse_fact', ['scope' => 'subject', 'subject' => 'atelier:1', 'author' => $account, 'certainty' => 'sure', 'origin' => 'human', 'status' => 'rejected']);
             $chunks->keep($account, new MemoryChunk('note', 'n-1', 0, new \DateTimeImmutable('2026-12-01'), 'Une note', 'Vidange jeudi.'));
@@ -363,7 +364,7 @@ final class AccountEraserTest extends TestCase
             if (self::KEPT === $fate) {
                 $row = array_map(static fn (mixed $value): mixed => 'anne' === $value ? (DoctrineSettingsStore::TABLE === $table ? AccountEraser::NOBODY : null) : $value, $row);
 
-                if ('synapse_fact' === $table) {
+                if ('synapse_fact' === $table && 'subject' === $row['scope']) {
                     $row['reasoning'] = '';
                 }
             }
