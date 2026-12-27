@@ -44,10 +44,6 @@ final class DoctorCommand extends Command
     {
         $missing = $this->wiring?->faults() ?? [];
 
-        foreach ($this->wiring?->notes() ?? [] as $note) {
-            $output->writeln('<comment>À savoir :</comment> '.OutputFormatter::escape($note));
-        }
-
         if ([] !== $missing) {
             $output->writeln('<error>Le branchement du paquet ne suffit pas :</error>');
 
@@ -65,12 +61,9 @@ final class DoctorCommand extends Command
             }
 
             $output->writeln('Les réglages n\'ont pas pu être lus : relancer synapse:doctor une fois le branchement complété.');
+            $this->mention($output);
 
             return Command::FAILURE;
-        }
-
-        foreach ($warnings as $warning) {
-            $output->writeln('<comment>À savoir :</comment> '.$warning);
         }
 
         if ([] !== $faults) {
@@ -80,9 +73,12 @@ final class DoctorCommand extends Command
                 $output->writeln('  - '.$fault);
             }
 
+            $this->mention($output, $warnings);
+
             return Command::FAILURE;
         }
 
+        $this->mention($output, $warnings);
         $output->writeln('Les réglages permettent à chaque usage de partir et d\'être compté.');
 
         if ([] !== $missing) {
@@ -94,6 +90,22 @@ final class DoctorCommand extends Command
         }
 
         return $this->tryModels($output);
+    }
+
+    /**
+     * Ce qui n'empêche rien se dit après ce qui manque.
+     *
+     * @param list<string> $warnings ce qu'il faut savoir des réglages en vigueur
+     */
+    private function mention(OutputInterface $output, array $warnings = []): void
+    {
+        foreach ($this->wiring?->notes() ?? [] as $note) {
+            $output->writeln('<comment>À savoir :</comment> '.OutputFormatter::escape($note));
+        }
+
+        foreach ($warnings as $warning) {
+            $output->writeln('<comment>À savoir :</comment> '.$warning);
+        }
     }
 
     private function tryModels(OutputInterface $output): int

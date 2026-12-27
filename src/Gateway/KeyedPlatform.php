@@ -7,12 +7,12 @@ namespace ArnaudMoncondhuy\Synapse\Gateway;
 use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 
 /**
- * Une plateforme dont l'application donne la clé au moment de l'appel.
+ * Une plateforme qui dit, sans appeler son fournisseur, si ce que l'application lui donne peut servir.
  */
 interface KeyedPlatform
 {
     /**
-     * Demande la clé et la vérifie, sans appeler le fournisseur.
+     * Vérifie la clé, ou ce qui désigne le compte qui paie.
      *
      * @throws MissingProviderKey quand elle manque ou ne peut pas servir
      */

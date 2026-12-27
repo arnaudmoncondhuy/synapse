@@ -122,17 +122,16 @@ Le plus petit chemin dans une application Symfony 8.1, avec un faux modèle : ni
 `bin/console synapse:doctor` dit à tout moment ce qui manque au branchement, et quoi écrire.
 
 **Une première question.** Le paquet et le design system s'installent depuis GitHub, et le design
-system ne démarre pas sans Twig :
+system ne démarre pas sans Twig. Dire d'abord où les prendre :
 
 ```bash
 composer config minimum-stability beta
 composer config prefer-stable true
 composer config repositories.design-system '{"type":"vcs","url":"https://github.com/arnaudmoncondhuy/design-system","no-api":true}'
 composer config repositories.synapse '{"type":"vcs","url":"https://github.com/arnaudmoncondhuy/synapse","no-api":true}'
-composer require symfony/orm-pack symfony/twig-bundle
 ```
 
-Trois fichiers s'écrivent avant d'installer le paquet, qui ne démarre pas sans eux :
+Trois fichiers s'écrivent avant l'installation, car le paquet ne démarre pas sans eux :
 
 ```php
 <?php
@@ -217,21 +216,42 @@ sont des réglages, rangés en base. Les premiers viennent d'un fichier :
 }
 ```
 
-Une fois ce fichier écrit sous `reglages.json`, et `DATABASE_URL` réglée dans `.env` (pour un essai
-sans serveur : `sqlite:///%kernel.project_dir%/var/data.db`) :
+Une fois ce fichier écrit sous `reglages.json` :
 
 ```bash
-composer require arnaudmoncondhuy/synapse
+composer require symfony/orm-pack symfony/twig-bundle arnaudmoncondhuy/synapse
+```
+
+Régler alors `DATABASE_URL` dans `.env` (pour un essai sans serveur de base de données :
+`sqlite:///%kernel.project_dir%/var/data.db`), puis :
+
+```bash
 bin/console doctrine:migrations:diff
 bin/console doctrine:migrations:migrate
 bin/console synapse:settings:import reglages.json
 bin/console synapse:doctor --live
+php -S 127.0.0.1:8000 -t public
 ```
 
-La page `/diagnostic` répond. Un vrai modèle se branche ensuite par `vertex`, `ovh` ou `platforms`
-(étape 2 ci-dessous) et par les réglages (étape 4) ; le code ne change pas. Avec une clé d'OVH
-(`synapse.ovh.api_key`), les réglages tiennent en ceci, puisque le catalogue du paquet connaît la
-famille et les prix du modèle :
+La page `http://127.0.0.1:8000/diagnostic` répond. La migration crée toutes les tables du paquet :
+celles des fonctions éteintes restent vides.
+
+**Un vrai modèle.** Il se branche par `ovh`, `vertex` ou `platforms` (étape 2 ci-dessous) et par les
+réglages (étape 4) ; le code ne change pas. Avec OVH, il faut un paquet, la clé dans `.env.local`
+(`OVH_AI_API_KEY=…`), et deux lignes :
+
+```bash
+composer require symfony/ai-generic-platform
+```
+
+```yaml
+# config/packages/synapse.yaml, sous synapse:
+    ovh:
+        api_key: '%env(OVH_AI_API_KEY)%'
+```
+
+Les réglages, importés comme les premiers, tiennent en ceci, puisque le catalogue du paquet connaît
+la famille et les prix du modèle :
 
 ```json
 {
@@ -1164,6 +1184,12 @@ La discussion s'ouvre à `/assistant/`.
    et les écritures qui ont besoin de ces signes restent entiers, sauf les drapeaux de l'Angleterre, de
    l'Écosse et du pays de Galles, faits de lettres invisibles, qui font refuser une action. Une note ou une action déjà gardée ne
    change pas.
+
+   La 0.53 ne change aucune table, et ne demande rien. `synapse:doctor` contrôle aussi
+   `synapse.ovh.api_key` et `synapse.vertex.project_id` : une valeur vide, ou une variable
+   d'environnement absente, le fait échouer quand un modèle choisi en a besoin. Il échoue aussi quand
+   les pages de suivi sont branchées sans `symfony/asset`. Une livraison qui s'arrête sur son échec
+   peut donc s'arrêter là où elle passait. Il dit ce qui manque avant ce qui est seulement à savoir.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

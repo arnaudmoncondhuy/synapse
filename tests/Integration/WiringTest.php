@@ -80,6 +80,30 @@ final class WiringTest extends TestCase
         self::assertStringNotContainsString('Les réglages permettent', $said);
     }
 
+    public function testTheDoctorSaysWhatIsMissingBeforeWhatIsOnlyGoodToKnow(): void
+    {
+        $this->start(new SynapseTestKernel(), without: ['synapse_model_call', 'synapse_burst', 'synapse_question']);
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertMatchesRegularExpression('/absentes de la base : synapse_model_call\..*À savoir : 2 autres tables du paquet/s', $said);
+        self::assertStringNotContainsString('synapse_burst', $said, 'la même migration les crée : leur nombre suffit');
+    }
+
+    public function testTheDoctorSaysHowToImportTheFirstSettings(): void
+    {
+        $this->kernel = new SynapseTestKernel();
+        $this->kernel->boot();
+        $manager = $this->manager();
+        new SchemaTool($manager)->createSchema($manager->getMetadataFactory()->getAllMetadata());
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('en importer avec la commande synapse:settings:import', $said);
+    }
+
     public function testTheDoctorFailsWhenTheTableOfTheCallsIsMissingEvenIfTheSettingsAreRight(): void
     {
         $this->start(new SynapseTestKernel(), without: ['synapse_model_call']);
@@ -341,6 +365,50 @@ final class WiringTest extends TestCase
         self::assertSame([Command::SUCCESS, "Les réglages permettent à chaque usage de partir et d'être compté.\n"], $this->doctor());
     }
 
+    /**
+     * @param array<string, mixed> $synapse
+     */
+    #[TestWith([['ovh' => ['api_key' => '%env(SYNAPSE_TEST_KEY)%']], 'synapse.platform.ovh', 'synapse.ovh.api_key'])]
+    #[TestWith([['vertex' => ['project_id' => '%env(SYNAPSE_TEST_KEY)%']], 'synapse.platform.vertexai', 'synapse.vertex.project_id'])]
+    public function testTheDoctorSaysThatAValueOfTheConfigurationIsAbsentOrEmptyAndFailsOnlyWhenAModelNeedsIt(array $synapse, string $platform, string $setting): void
+    {
+        unset($_SERVER['SYNAPSE_TEST_KEY'], $_ENV['SYNAPSE_TEST_KEY']);
+        $this->start(new SynapseTestKernel($synapse));
+
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : Il manque à « '.$platform.' » une variable d\'environnement', $said);
+
+        $settings = SynapseTestKernel::settings();
+        $settings['models']['spare'] = ['platform' => $platform, 'family' => 'gemini', 'region' => 'eu'] + $settings['models']['scripted-light'];
+        $settings['roles']['standard']['fallbacks'] = ['spare'];
+        $editor = $this->kernel->getContainer()->get('test.editor');
+        \assert($editor instanceof SettingsEditor);
+        $editor->save($settings, 'compte-7');
+
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('SYNAPSE_TEST_KEY', $said);
+
+        try {
+            foreach (['' => Command::FAILURE, 'valeur-reconnaissable' => Command::SUCCESS] as $value => $expected) {
+                $_SERVER['SYNAPSE_TEST_KEY'] = $value;
+                $this->kernel->shutdown();
+                $this->start(new SynapseTestKernel($synapse));
+                $editor = $this->kernel->getContainer()->get('test.editor');
+                \assert($editor instanceof SettingsEditor);
+                $editor->save($settings, 'compte-7');
+
+                [$code, $said] = $this->doctor();
+                self::assertSame($expected, $code);
+                self::assertSame('' === $value, str_contains($said, $setting.' est vide.'));
+                self::assertStringNotContainsString('valeur-reconnaissable', $said);
+            }
+        } finally {
+            unset($_SERVER['SYNAPSE_TEST_KEY']);
+        }
+    }
+
     public function testAnApplicationThatOnlyAsksQuestionsIsToldNothingIsMissing(): void
     {
         $this->start(new SynapseTestKernel());
@@ -366,6 +434,30 @@ final class WiringTest extends TestCase
         self::assertSame(Command::SUCCESS, $code);
         self::assertStringContainsString('À savoir : la fenêtre de discussion est branchée sans AssetMapper.', $said);
         self::assertStringContainsString('composer require symfony/asset-mapper', $said);
+    }
+
+    #[RunInSeparateProcess]
+    public function testTheDoctorNamesThePackageThatGivesThePagesTheirStyleSheets(): void
+    {
+        self::hide('Symfony\Component\Asset\\', 'Symfony\Component\AssetMapper\\');
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], withChat: true));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::FAILURE, $code);
+        self::assertStringContainsString('Il manque aux pages de suivi de l\'IA symfony/asset : composer require symfony/asset', $said);
+    }
+
+    #[RunInSeparateProcess]
+    public function testTheDoctorOnlyMentionsPagesWiredWithoutTheTranslations(): void
+    {
+        self::hide('Symfony\Component\Translation\\');
+        $this->start(new SynapseTestKernel(['admin' => ['role' => null]], withChat: true));
+
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('composer require symfony/translation', $said);
     }
 
     public function testTheDoctorNamesTheRoutesImportedWithoutWhatTheyAskFor(): void
@@ -422,7 +514,7 @@ final class WiringTest extends TestCase
 
         $router = $this->createStub(RouterInterface::class);
         $router->method('getRouteCollection')->willReturn($routes);
-        $services = array_fill_keys([...$routed, 'csrf', 'asset_mapper'], static fn (): \stdClass => new \stdClass());
+        $services = array_fill_keys([...$routed, 'csrf', 'assets', 'translator', 'asset_mapper'], static fn (): \stdClass => new \stdClass());
         $services += ['router' => static fn (): RouterInterface => $router, 'twig' => static fn (): Environment => new Environment(new ArrayLoader())];
 
         $wiring = new Wiring(new ServiceLocator($services), null, null, layouts: ['admin' => 'absent.html.twig', 'chat' => 'absent.html.twig']);
@@ -476,6 +568,14 @@ final class WiringTest extends TestCase
         $said = $this->doctor()[1];
 
         foreach ($this->manager()->getMetadataFactory()->getAllMetadata() as $entity) {
+            if (str_contains($said, $entity->getTableName())) {
+                new SchemaTool($this->manager())->createSchema([$entity]);
+            }
+        }
+
+        $said .= $this->doctor()[1];
+
+        foreach ($this->manager()->getMetadataFactory()->getAllMetadata() as $entity) {
             // L'ancienne table des notes ne sert plus.
             if ('synapse_memory' !== $entity->getTableName()) {
                 self::assertMatchesRegularExpression('/\b'.$entity->getTableName().'\b/', $said);
@@ -484,14 +584,14 @@ final class WiringTest extends TestCase
     }
 
     /**
-     * Cache les classes d'un paquet, comme dans une application qui ne l'a pas installé.
+     * Cache les classes de ces paquets, comme dans une application qui ne les a pas installés.
      */
-    private static function hide(string $namespace): void
+    private static function hide(string ...$namespaces): void
     {
         $loaders = spl_autoload_functions();
         array_map(spl_autoload_unregister(...), $loaders);
-        spl_autoload_register(static function (string $class) use ($loaders, $namespace): void {
-            foreach (str_starts_with($class, $namespace) ? [] : $loaders as $loader) {
+        spl_autoload_register(static function (string $class) use ($loaders, $namespaces): void {
+            foreach (array_any($namespaces, static fn (string $hidden): bool => str_starts_with($class, $hidden)) ? [] : $loaders as $loader) {
                 $loader($class);
             }
         });

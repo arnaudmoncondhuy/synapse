@@ -127,7 +127,7 @@ final class SettingsEditorTest extends TestCase
 
     public function testTheDoctorJudgesTheCurrentSettingsAgainstTodaysCode(): void
     {
-        self::assertSame(['Aucun réglage n\'est encore enregistré.'], $this->editor->faultsOfCurrent());
+        self::assertSame(['Aucun réglage de l\'IA n\'est encore enregistré : en importer avec la commande synapse:settings:import.'], $this->editor->faultsOfCurrent());
 
         $this->editor->save(self::document(), 'compte-7');
         self::assertSame([], $this->editor->faultsOfCurrent());

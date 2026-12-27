@@ -1068,6 +1068,8 @@ final class SynapseBundle extends AbstractBundle
                     'twig' => service('twig')->ignoreOnInvalid(),
                     'csrf' => service('security.csrf.token_manager')->ignoreOnInvalid(),
                     'security' => service('security.authorization_checker')->ignoreOnInvalid(),
+                    'assets' => service('assets.packages')->ignoreOnInvalid(),
+                    'translator' => service('translator.default')->ignoreOnInvalid(),
                     'asset_mapper' => service('asset_mapper')->ignoreOnInvalid(),
                 ]),
                 service('doctrine.dbal.default_connection')->nullOnInvalid(),
@@ -1084,10 +1086,10 @@ final class SynapseBundle extends AbstractBundle
                 'les questions laissées à la personne' => \in_array(QuestionQueue::GESTURE, $config['common_tools'], true),
                 'ce que l\'assistant signale lui manquer' => \in_array('report_missing', $config['common_tools'], true),
             ])))
-            ->arg('$keyed', array_filter([
-                self::OVH_PLATFORM => isset($config['ovh']['keys']) ? service(self::OVH_PLATFORM) : null,
-                self::VERTEX_PLATFORM => isset($config['vertex']['keys']) ? service(self::VERTEX_PLATFORM) : null,
-            ]))
+            ->arg('$keyed', service_locator(array_filter([
+                self::OVH_PLATFORM => isset($config['ovh']) ? service(self::OVH_PLATFORM) : null,
+                self::VERTEX_PLATFORM => isset($config['vertex']) ? service(self::VERTEX_PLATFORM) : null,
+            ])))
             ->arg('$settings', service(SettingsStore::class))
             ->arg('$layouts', ['admin' => $config['admin']['layout'], 'chat' => $config['chat']['layout']]);
         $services->set('synapse.command.doctor', DoctorCommand::class)

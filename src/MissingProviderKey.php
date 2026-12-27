@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse;
 
 /**
- * La clé d'un fournisseur, que l'application donne par {@see ProviderKeys}, manque ou ne peut pas
- * servir : aucune demande n'est partie. Son message ne porte rien de la clé, ni de l'erreur que
- * l'application a levée.
+ * La clé d'un fournisseur, que l'application donne par {@see ProviderKeys} ou par sa configuration,
+ * manque ou ne peut pas servir : aucune demande n'est partie. Son message ne porte rien de la clé,
+ * ni de l'erreur que l'application a levée.
  */
 final class MissingProviderKey extends \RuntimeException
 {
@@ -19,6 +19,14 @@ final class MissingProviderKey extends \RuntimeException
     public static function none(string $platform): self
     {
         return new self($platform, \sprintf('La clé de « %s » manque : l\'application n\'en a pas enregistré.', $platform));
+    }
+
+    /**
+     * @param string $setting la clé de configuration qui ne donne qu'un texte vide
+     */
+    public static function blank(string $platform, string $setting): self
+    {
+        return new self($platform, \sprintf('« %s » ne peut pas servir : %s est vide.', $platform, $setting));
     }
 
     /**

@@ -13,6 +13,7 @@ use ArnaudMoncondhuy\Synapse\Outcome;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\Asset\Packages;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -99,16 +100,22 @@ final readonly class AdminController
      *
      * @param bool $twig   si Twig est branché
      * @param bool $tokens si la protection des formulaires est branchée
+     * @param bool $assets si les feuilles de style des pages trouvent leur adresse
      */
-    public static function missing(bool $twig, bool $tokens): string
+    public static function missing(bool $twig, bool $tokens, bool $assets = true): string
     {
         $packages = array_keys(array_filter([
             'symfony/twig-bundle' => !$twig,
             'symfony/security-csrf' => !$tokens && !interface_exists(CsrfTokenManagerInterface::class),
+            'symfony/asset' => !$assets && !class_exists(Packages::class),
         ]));
 
         if ([] !== $packages) {
             return \sprintf('Il manque aux pages de suivi de l\'IA %1$s : composer require %2$s', implode(' et ', $packages), implode(' ', $packages));
+        }
+
+        if ($tokens) {
+            return 'Les pages de suivi de l\'IA demandent les adresses de leurs feuilles de style : écrire assets: true sous framework, dans config/packages/framework.yaml.';
         }
 
         return 'Les pages de suivi de l\'IA demandent la protection des formulaires : écrire csrf_protection: true et session: true sous framework, dans config/packages/framework.yaml.';

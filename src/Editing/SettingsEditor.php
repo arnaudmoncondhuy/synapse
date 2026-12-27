@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Editing;
 
+use ArnaudMoncondhuy\Synapse\NoSettings;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -63,7 +64,7 @@ final readonly class SettingsEditor
         $current = $this->store->current();
 
         if (null === $current) {
-            return ['Aucun réglage n\'est encore enregistré.'];
+            return [NoSettings::yet()->getMessage()];
         }
 
         return SettingsFaults::of(SettingsSchema::normalize($current->document), $this->purposes, $this->platforms, $this->regional, $this->clock->now());

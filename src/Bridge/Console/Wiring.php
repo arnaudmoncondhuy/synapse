@@ -25,7 +25,9 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception;
 use Doctrine\DBAL\Exception\TableNotFoundException;
 use Psr\Container\ContainerInterface;
+use Symfony\Component\DependencyInjection\Exception\EnvNotFoundException;
 use Symfony\Component\Routing\RouterInterface;
+use Symfony\Contracts\Service\ServiceProviderInterface;
 use Twig\Environment;
 
 /**
@@ -52,16 +54,16 @@ final readonly class Wiring
     private const array OAUTH = [MetadataController::class, RegistrationController::class];
 
     /**
-     * @param ContainerInterface           $services  les services branchés : les contrôleurs du paquet sous leur classe, `router`, `twig`, `csrf`, `security` et `asset_mapper`
-     * @param ?string                      $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
-     * @param array<string, list<string>>  $tables    les tables que lisent les rangements en place, par sorte
-     * @param ?Conversations               $encrypted les conversations, quand l'application a nommé un chiffreur
-     * @param ?DoctrineHeldAnswerStore     $held      les réponses gardées dans la table du paquet, quand l'application a nommé un chiffreur
-     * @param ?string                      $traces    la table des traces, quand elles sont coupées
-     * @param list<string>                 $clear     ce qui est branché et garde du texte en clair hors des conversations
-     * @param array<string, string>        $layouts   les gabarits de l'application que les pages étendent : `admin` pour le suivi, `chat` pour la discussion et les connecteurs
-     * @param array<string, KeyedPlatform> $keyed     les plateformes dont l'application donne la clé, sous le nom que les réglages leur donnent
-     * @param ?SettingsStore               $settings  les réglages, qui disent quelles plateformes servent
+     * @param ContainerInterface               $services  les services branchés : les contrôleurs du paquet sous leur classe, `router`, `twig`, `csrf`, `security`, `assets`, `translator` et `asset_mapper`
+     * @param ?string                          $adminRole le droit qui ouvre les pages de suivi, ou nul quand l'application garde l'adresse
+     * @param array<string, list<string>>      $tables    les tables que lisent les rangements en place, par sorte
+     * @param ?Conversations                   $encrypted les conversations, quand l'application a nommé un chiffreur
+     * @param ?DoctrineHeldAnswerStore         $held      les réponses gardées dans la table du paquet, quand l'application a nommé un chiffreur
+     * @param ?string                          $traces    la table des traces, quand elles sont coupées
+     * @param list<string>                     $clear     ce qui est branché et garde du texte en clair hors des conversations
+     * @param array<string, string>            $layouts   les gabarits de l'application que les pages étendent : `admin` pour le suivi, `chat` pour la discussion et les connecteurs
+     * @param ?ServiceProviderInterface<mixed> $keyed     les plateformes que le paquet sert avec la clé de l'application, sous le nom que les réglages leur donnent
+     * @param ?SettingsStore                   $settings  les réglages, qui disent quelles plateformes servent
      */
     public function __construct(
         private ContainerInterface $services,
@@ -73,7 +75,7 @@ final readonly class Wiring
         private ?string $traces = null,
         private array $clear = [],
         private array $layouts = [],
-        private array $keyed = [],
+        private ?ServiceProviderInterface $keyed = null,
         private ?SettingsStore $settings = null,
     ) {
     }
@@ -95,16 +97,23 @@ final readonly class Wiring
 
         try {
             $missing = [...$this->pagesRouted() ? [] : $this->missing(self::PAGES), ...$this->missing(self::OPTIONAL)];
+            $needed = $this->missingInUse();
         } catch (Exception) {
-            $missing = [];
+            $missing = $needed = [];
         }
 
-        if ([] !== $missing) {
+        if ([] !== $missing && [] !== $needed) {
+            $notes[] = \sprintf('%d autres tables du paquet, utiles seulement à une application qui s\'en sert, sont absentes aussi : la même migration les crée, et elles restent vides tant que rien ne les lit.', \count($missing));
+        } elseif ([] !== $missing) {
             $notes[] = \sprintf('des tables du paquet, utiles seulement à une application qui s\'en sert, sont absentes de la base : %s. Les créer : bin/console doctrine:migrations:diff, puis bin/console doctrine:migrations:migrate.', implode(', ', $missing));
         }
 
         if ($this->routed([ChatController::class]) && $this->services->has(ChatController::class) && !$this->services->has('asset_mapper')) {
             $notes[] = 'la fenêtre de discussion est branchée sans AssetMapper. Si l\'application ne sert pas ses scripts autrement : composer require symfony/asset-mapper, puis composer require symfony/stimulus-bundle.';
+        }
+
+        if ($this->pagesRouted() && !$this->services->has('translator')) {
+            $notes[] = 'les pages de suivi sont branchées sans les traductions de Symfony : le gabarit du design system y montre le nom de ses textes (« skip.content ») à leur place. Si les pages l\'étendent : composer require symfony/translation.';
         }
 
         $pages = array_values(array_filter(self::CHAT, fn (string $class): bool => ApiController::class !== $class && $this->services->has($class)));
@@ -117,8 +126,8 @@ final readonly class Wiring
     }
 
     /**
-     * Les clés que l'application ne donne pas, ou qui ne peuvent pas servir, demandées sans appeler
-     * aucun fournisseur.
+     * Les clés que l'application ne donne pas, par son service ou par sa configuration, ou qui ne
+     * peuvent pas servir, demandées sans appeler aucun fournisseur.
      *
      * @param bool $used celles des plateformes que les réglages font servir, ou les autres
      *
@@ -128,19 +137,38 @@ final readonly class Wiring
     {
         $faults = [];
 
-        foreach ($this->keyed as $name => $platform) {
-            if ($used !== $this->serves($name)) {
-                continue;
-            }
+        foreach (array_keys($this->keyed?->getProvidedServices() ?? []) as $name) {
+            $fault = $used === $this->serves($name) ? $this->keyFault($name) : null;
 
-            try {
-                $platform->checkKey();
-            } catch (MissingProviderKey $missing) {
-                $faults[] = $missing->getMessage().($used ? ' Un modèle des réglages en a besoin : l\'enregistrer là où l\'application la garde.' : ' Aucun modèle choisi n\'en a besoin pour l\'instant.');
+            if (null !== $fault) {
+                $faults[] = $fault.($used ? ' Un modèle des réglages en a besoin : lui donner sa valeur là où l\'application la garde.' : ' Aucun modèle choisi n\'en a besoin pour l\'instant.');
             }
         }
 
         return $faults;
+    }
+
+    /**
+     * Une variable d'environnement absente ou mal écrite empêche la plateforme de se construire. Son
+     * message ne se répète que s'il ne peut porter qu'un nom.
+     */
+    private function keyFault(string $name): ?string
+    {
+        try {
+            $platform = $this->keyed?->get($name);
+
+            if ($platform instanceof KeyedPlatform) {
+                $platform->checkKey();
+            }
+        } catch (MissingProviderKey $missing) {
+            return $missing->getMessage();
+        } catch (EnvNotFoundException $absent) {
+            return \sprintf('Il manque à « %s » une variable d\'environnement (%s).', $name, rtrim($absent->getMessage(), '.'));
+        } catch (\Throwable $failure) {
+            return \sprintf('« %s » ne se construit pas (%s) : vérifier ce que la configuration de synapse lui donne.', $name, new \ReflectionClass($failure)->getShortName());
+        }
+
+        return null;
     }
 
     /**
@@ -220,7 +248,7 @@ final readonly class Wiring
     private function tableFaults(): array
     {
         try {
-            $missing = [...$this->missing(self::NEEDED), ...$this->pagesRouted() ? $this->missing(self::PAGES) : []];
+            $missing = $this->missingInUse();
             $chunks = $this->missing(self::CHUNKS);
         } catch (Exception $failure) {
             return [\sprintf('La base de données ne se lit pas ; vérifier DATABASE_URL et que la base existe : %s', SecretMask::hideInFailure($failure->getMessage()))];
@@ -247,8 +275,8 @@ final readonly class Wiring
         $faults = [];
 
         if ($this->pagesRouted()) {
-            if (!$this->services->has('twig') || !$this->services->has('csrf')) {
-                $faults[] = AdminController::missing($this->services->has('twig'), $this->services->has('csrf'));
+            if (!$this->services->has('twig') || !$this->services->has('csrf') || !$this->services->has('assets')) {
+                $faults[] = AdminController::missing($this->services->has('twig'), $this->services->has('csrf'), $this->services->has('assets'));
             }
 
             if (null !== $this->adminRole && !$this->services->has('security')) {
@@ -297,6 +325,14 @@ final readonly class Wiring
         $twig = $this->services->has('twig') ? $this->services->get('twig') : null;
 
         return $twig instanceof Environment && isset($this->layouts[$part]) && !$twig->getLoader()->exists($this->layouts[$part]);
+    }
+
+    /**
+     * @return list<string> les tables absentes que lit une partie branchée
+     */
+    private function missingInUse(): array
+    {
+        return [...$this->missing(self::NEEDED), ...$this->pagesRouted() ? $this->missing(self::PAGES) : []];
     }
 
     /**

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Google;
 
 use ArnaudMoncondhuy\Synapse\Gateway\BatchesEmbeddings;
+use ArnaudMoncondhuy\Synapse\Gateway\KeyedPlatform;
 use ArnaudMoncondhuy\Synapse\Gateway\RegionalPlatform;
+use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use Symfony\AI\Platform\Bridge\Generic\Factory as OpenFactory;
 use Symfony\AI\Platform\Bridge\VertexAi\Factory;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
@@ -26,7 +28,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * d'empreintes passent par `batchEmbedContents` ({@see VertexEmbeddings}), {@see VertexEmbeddings::BATCH}
  * textes au plus par appel.
  */
-final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings
+final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings, KeyedPlatform
 {
     /** Une région : « eu », « global », « europe-west4 ». Elle fait partie de l'adresse appelée. */
     public const string REGION = '/^[a-z]+(?:-[a-z]+\d+)?$/D';
@@ -64,6 +66,13 @@ final class VertexPlatforms implements RegionalPlatform, BatchesEmbeddings
     public function embeddingBatch(string $model): int
     {
         return VertexEmbeddings::BATCH;
+    }
+
+    public function checkKey(): void
+    {
+        if ('' === trim($this->projectId)) {
+            throw MissingProviderKey::blank('synapse.platform.vertexai', 'synapse.vertex.project_id');
+        }
     }
 
     /**

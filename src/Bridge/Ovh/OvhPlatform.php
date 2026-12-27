@@ -6,6 +6,8 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Ovh;
 
 use ArnaudMoncondhuy\Synapse\Gateway\BatchesEmbeddings;
 use ArnaudMoncondhuy\Synapse\Gateway\Gateway;
+use ArnaudMoncondhuy\Synapse\Gateway\KeyedPlatform;
+use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use Symfony\AI\Platform\Bridge\Generic\Factory;
 use Symfony\AI\Platform\Contract;
 use Symfony\AI\Platform\Model;
@@ -22,7 +24,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * tâche d'une empreinte, ni les titres des morceaux ne partent chez OVH. La longueur des empreintes
  * n'y est pas réglable : en demander une autre que celle du modèle est refusé avant le départ.
  */
-final readonly class OvhPlatform implements PlatformInterface, BatchesEmbeddings
+final readonly class OvhPlatform implements PlatformInterface, BatchesEmbeddings, KeyedPlatform
 {
     public const string ADDRESS = 'https://oai.endpoints.kepler.ai.cloud.ovh.net';
 
@@ -33,11 +35,14 @@ final readonly class OvhPlatform implements PlatformInterface, BatchesEmbeddings
 
     private PlatformInterface $platform;
 
+    private bool $keyless;
+
     public function __construct(
         #[\SensitiveParameter] string $apiKey,
         HttpClientInterface $httpClient,
         ?EventDispatcherInterface $events = null,
     ) {
+        $this->keyless = '' === trim($apiKey);
         $this->platform = Factory::createPlatform(
             baseUrl: self::ADDRESS,
             apiKey: $apiKey,
@@ -66,5 +71,12 @@ final readonly class OvhPlatform implements PlatformInterface, BatchesEmbeddings
     public function embeddingBatch(string $model): int
     {
         return self::BATCH;
+    }
+
+    public function checkKey(): void
+    {
+        if ($this->keyless) {
+            throw MissingProviderKey::blank('synapse.platform.ovh', 'synapse.ovh.api_key');
+        }
     }
 }
