@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Conversation;
 
 use ArnaudMoncondhuy\Synapse\Agent\ComputedResult;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
+use ArnaudMoncondhuy\Synapse\Agent\ReadPage;
 use ArnaudMoncondhuy\Synapse\Agent\ReadText;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
 use ArnaudMoncondhuy\Synapse\Fence;
@@ -74,9 +75,9 @@ final class MessageCodec
 
     /**
      * Les fichiers qu'un calcul a produits, écrits comme des pièces jointes : ils se rouvrent, et le
-     * modèle qui relit le fil ne les reçoit pas.
+     * modèle qui relit le fil ne les reçoit pas. Pour une page lue, son image, et à côté les étapes, l'adresse et le titre.
      *
-     * @return array{parts?: list<array<string, mixed>>}
+     * @return array{parts?: list<array<string, mixed>>, page?: array<mixed>}
      */
     private static function produced(ToolCallMessage $message): array
     {
@@ -89,7 +90,9 @@ final class MessageCodec
             }
         }
 
-        return [] === $parts ? [] : ['parts' => $parts];
+        $page = $message->getMetadata()->get(ReadPage::DETAILS);
+
+        return ([] === $parts ? [] : ['parts' => $parts]) + (\is_array($page) ? [ConversationMessage::PAGE => $page] : []);
     }
 
     /**

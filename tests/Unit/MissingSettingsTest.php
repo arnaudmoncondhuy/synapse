@@ -74,6 +74,17 @@ final class MissingSettingsTest extends TestCase
         self::assertSame($current, MissingSettings::merge(['features' => ['run_code' => 'on']], $current, [$version($current)])['document']);
     }
 
+    public function testTheOptionToReadPagesCutInTheFileArrivesUnlessItWasSwitchedBackOnByHand(): void
+    {
+        $file = ['features' => ['browse_web' => 'off']];
+        $current = ['features' => ['voice' => 'on']];
+        $version = static fn (array $document): SettingsVersion => new SettingsVersion('1', new \DateTimeImmutable('2026-12-21'), 'compte-7', null, $document);
+
+        self::assertSame(['features.browse_web'], MissingSettings::merge($file, $current, [$version($current)])['added']);
+        self::assertSame($current, MissingSettings::merge($file, $current, [$version($current), $version($file)])['document']);
+        self::assertSame($current, MissingSettings::merge(['features' => ['browse_web' => 'on']], $current, [$version($current)])['document']);
+    }
+
     public function testTheFallbacksOfAPresetGrowOnlyWhenNobodyChangedThemByHand(): void
     {
         $first = self::version('v1', 'console:deploy', self::file());

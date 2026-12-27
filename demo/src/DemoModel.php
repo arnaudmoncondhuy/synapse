@@ -16,6 +16,7 @@ use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Result\VectorResult;
 use Symfony\AI\Platform\Test\MockModelClient;
 use Symfony\AI\Platform\Test\MockResultConverter;
@@ -29,7 +30,8 @@ use Symfony\AI\Platform\Vector\Vector;
  *
  * Il suit un petit scénario : un message qui parle d'une réparation la lui fait lire, et un
  * message qui demande de la classer lui fait proposer le geste ; un message qui demande un calcul
- * lui fait écrire un programme, sur le tableau CSV joint quand il y en a un ; tout autre message reçoit une
+ * lui fait écrire un programme, sur le tableau CSV joint quand il y en a un ; un message qui porte une
+ * adresse web la lui fait lire, et il joue aussi l'assistant de lecture ; tout autre message reçoit une
  * réponse qui montre la mise en forme.
  */
 final class DemoModel
@@ -132,7 +134,7 @@ final class DemoModel
             }
 
             if (true !== ($options['stream'] ?? false)) {
-                $result = new TextResult(\is_string($text) ? $text : '');
+                $result = $text instanceof ToolCall ? new ToolCallResult([$text]) : new TextResult($text);
                 $result->getMetadata()->add('token_usage', $usage);
 
                 return $result;
@@ -250,6 +252,22 @@ final class DemoModel
     }
 
     /**
+     * La première phrase un peu longue de la page affichée.
+     */
+    private static function sentence(string $page): string
+    {
+        $text = (string) preg_replace('/⟦[^⟧]*⟧/u', '', (string) json_decode($page));
+
+        foreach (explode("\n", substr($text, (int) strrpos($text, 'Adresse : '))) as $line) {
+            if (1 === preg_match('/^.{80,}?\.(?= |$)/u', trim($line), $found)) {
+                return (string) preg_replace('/\s+/u', ' ', $found[0]);
+            }
+        }
+
+        return 'rien de lisible';
+    }
+
+    /**
      * @param array<mixed> $payload
      */
     private static function answer(array $payload): string|ToolCall
@@ -276,7 +294,15 @@ final class DemoModel
         preg_match('/r-\d{4}-\d{3}/', $said, $found);
         $reference = strtoupper($found[0] ?? 'R-2026-031');
 
+        if (str_starts_with($written, '"Question : ')) {
+            return '' === $after ? new ToolCall('call-'.bin2hex(random_bytes(4)), 'scroll', ['direction' => 'down']) : 'La page dit : « '.self::sentence($written).' »';
+        }
+
         return match (true) {
+            str_contains($after, 'Page lue : ') => 'J\'ai ouvert la page. '.(1 === preg_match('/La page dit : « .*? »/u', stripslashes($after), $read) ? $read[0] : 'Rien n\'y répond.'),
+            str_contains($after, 'refuse les visites automatiques') => 'Ce site refuse les visites automatiques. Vous pouvez ouvrir la page vous-même, sous cette réponse.',
+            str_contains($after, 'browse_web') => 'Je n\'ai pas pu ouvrir cette page : le navigateur ne répond pas, ou l\'adresse est introuvable.',
+            1 === preg_match('~https?://[^\s"\\\\]+~', stripslashes($written), $page) => new ToolCall('call-'.bin2hex(random_bytes(4)), 'browse_web', ['address' => $page[0], 'question' => 'Que dit cette page ?']),
             str_contains($after, 'Affiché :') && str_contains($after, 'recettes.png') => 'Vos recettes du trimestre font **7 040,30 €**, soit 2 346,77 € par mois en moyenne. Le graphique et le tableau sont joints à cette réponse.',
             str_contains($after, 'Affiché :') => "Voici ce que donne votre tableau :\n\n- ".implode("\n- ", self::displayed($after)),
             str_contains($after, 'run_code') => 'Je n\'ai pas pu faire ce calcul : le bac à sable ne répond pas, ou le programme a échoué.',

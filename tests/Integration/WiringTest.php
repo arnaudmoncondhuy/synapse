@@ -24,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemories;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeBrowser;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeSandbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StoredKeys;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTaskRunner;
@@ -631,6 +632,43 @@ final class WiringTest extends TestCase
 
         self::assertSame(Command::SUCCESS, $code);
         self::assertStringContainsString('À savoir : l\'outil run_code est demandé sans l\'adresse du bac à sable', $said);
+    }
+
+    public function testTheDoctorAsksTheBrowserWhetherItIsReadyWhileItsOptionIsOn(): void
+    {
+        $browser = new FakeBrowser();
+        $browser->will(['error' => 'Une adresse commence par https:// ou http://.']);
+
+        try {
+            $this->start(new SynapseTestKernel(['common_tools' => ['browse_web'], 'browsing_purpose' => 'research', 'browser' => $browser->socket]));
+            [$code, $said] = $this->doctor();
+            self::assertSame(Command::SUCCESS, $code, $said);
+            self::assertStringNotContainsString('browse_web', $said);
+
+            $browser->will(['error' => 'Le relais ne répond pas.', 'closed' => true]);
+            [$code] = $this->doctor();
+            self::assertSame(Command::FAILURE, $code, 'un navigateur sans son relais n\'ouvre rien');
+        } finally {
+            $browser->stop();
+        }
+
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::FAILURE, $code, 'le service arrêté se dit');
+        self::assertStringContainsString('Le navigateur de l\'outil browse_web ne répond pas', $said);
+
+        $editor = $this->kernel->getContainer()->get('test.editor');
+        \assert($editor instanceof SettingsEditor);
+        $editor->save(['features' => ['browse_web' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+        self::assertSame(Command::SUCCESS, $this->doctor()[0], 'une option coupée ne demande rien');
+    }
+
+    public function testTheDoctorSaysThatTheToolThatReadsPagesWaitsForItsAddress(): void
+    {
+        $this->start(new SynapseTestKernel(['common_tools' => ['browse_web'], 'browsing_purpose' => 'research']));
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : l\'outil browse_web est demandé sans l\'adresse du navigateur', $said);
     }
 
     /**

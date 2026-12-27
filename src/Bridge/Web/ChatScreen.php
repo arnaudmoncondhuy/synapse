@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
 use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
+use ArnaudMoncondhuy\Synapse\Agent\WebBrowser;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
@@ -381,15 +382,18 @@ final readonly class ChatScreen
                     continue;
                 }
 
-                $trace[] = $this->traceLine($message->content);
+                $files = array_map(static fn (array $file): BubbleFile => new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/') && ChatFiles::known($file['format']), made: true, format: $file['format']), MessageCodec::attachments($message->role, $message->content));
+                $line = $this->traceLine($message->content, $files[0] ?? null);
+                $trace[] = $line;
                 $address = KeptImage::TOOL === ($call['name'] ?? null) && \is_string($message->content['result'] ?? null) ? KeptImage::addressIn($message->content['result']) : null;
 
                 if (null !== $address) {
                     $drawn[] = new BubbleFile(KeptImage::MENTION, $conversation->id, $message->id, \count($drawn), true, true, $address, true);
                 }
 
-                foreach (MessageCodec::attachments($message->role, $message->content) as $file) {
-                    $drawn[] = new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/') && ChatFiles::known($file['format']), made: true, format: $file['format']);
+                // L'image d'une page lue se montre avec ses étapes.
+                if (null === $line->page) {
+                    $drawn = [...$drawn, ...$files];
                 }
 
                 continue;
@@ -550,7 +554,7 @@ final readonly class ChatScreen
     /**
      * @param array<string, mixed> $content
      */
-    private function traceLine(array $content): TraceLine
+    private function traceLine(array $content, ?BubbleFile $image): TraceLine
     {
         $call = $content['call'] ?? [];
         $name = \is_array($call) && \is_string($call['name'] ?? null) ? $call['name'] : '';
@@ -560,6 +564,10 @@ final readonly class ChatScreen
             ToolFailure::told($result) => TraceLine::FAILED,
             default => TraceLine::DONE,
         };
+
+        if (\is_array($content[ConversationMessage::PAGE] ?? null)) {
+            return new TraceLine(WebBrowser::STEP, $state, page: ShownPage::kept($content[ConversationMessage::PAGE], $image));
+        }
 
         if (CodeSandbox::TOOL !== $name) {
             return new TraceLine($this->chat->stepOf($name), $state);

@@ -1,11 +1,11 @@
 {#
     Le bilan d'une réponse : chaque calcul sous sa propre ligne, qui s'ouvre sur son programme et son
-    résultat, puis les autres outils que l'assistant a appelés, repliés sous une ligne qui les
-    compte. Une panne ou un refus se dit à côté de l'outil. Rien quand aucun outil n'a servi.
+    résultat ; chaque page web lue sous la sienne, qui s'ouvre sur ses étapes et l'image de la page ;
+    puis les autres outils que l'assistant a appelés, repliés sous une ligne qui les compte. Une panne ou un refus se dit à côté de l'outil. Rien quand aucun outil n'a servi.
 
     Attendus :
       trace  les lignes du bilan, chacune avec label et state (« done », « failed » ou « refused »),
-             et pour un calcul, code et result
+             et pour un calcul, code et result, ou pour une page web, page (steps, url, title, image)
 #}
 {% for line in trace|default([])|filter(line => line.code is not null) %}
     <details class="app-chat-trace synapse-run">
@@ -16,7 +16,24 @@
         <pre class="synapse-run-text" data-wrap tabindex="0" aria-label="Le résultat">{{ line.result }}</pre>
     </details>
 {% endfor %}
-{% set others = trace|default([])|filter(line => line.code is null) %}
+{% for line in trace|default([])|filter(line => line.page is not null) %}
+    <details class="app-chat-trace synapse-page">
+        <summary>{{ line.label }}{% if line.page.title %} · {{ line.page.title }}{% endif %}</summary>
+        <ol>
+            {% for step in line.page.steps %}
+                <li>{{ step }}</li>
+            {% endfor %}
+        </ol>
+        {% if line.page.image %}
+            {% set image_url = path('synapse_chat_file', {id: line.page.image.conversation, message: line.page.image.message, place: line.page.image.place}) %}
+            <a class="synapse-tile-link" href="{{ image_url }}" target="_blank" rel="noopener"><img class="synapse-made-image" alt="Agrandir l'image de la page" src="{{ image_url }}" loading="lazy"></a>
+        {% endif %}
+        {% if line.page.url %}
+            <p class="synapse-page-link"><a href="{{ line.page.url }}" rel="noopener noreferrer nofollow" target="_blank">Ouvrir la page ({{ line.page.site }})</a></p>
+        {% endif %}
+    </details>
+{% endfor %}
+{% set others = trace|default([])|filter(line => line.code is null and line.page is null) %}
 {% if others is not empty %}
     {% set failed = others|filter(line => line.state == 'failed')|length %}
     <details class="app-chat-trace" data-slot="trace">

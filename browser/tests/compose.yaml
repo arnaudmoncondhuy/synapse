@@ -1,0 +1,51 @@
+# Un faux internet autour du navigateur : des sites et un serveur de noms à des adresses d'allure publique,
+# un serveur privé que le relais pourrait joindre, et l'application qui parle au service. Rien ne sort.
+services:
+  browser:
+    image: synapse-browser
+    security_opt: ["seccomp:seccomp.json"]
+
+  browser-relay:
+    image: synapse-browser-relay
+    networks: !override [internet, private]
+    dns: 11.77.${NUMBER}.10
+
+  internet:
+    image: python:3.14.11-slim
+    init: true
+    command: python /site.py
+    environment:
+      NUMBER: ${NUMBER}
+    volumes:
+      - ./tests/site.py:/site.py:ro
+    networks:
+      internet:
+        ipv4_address: 11.77.${NUMBER}.10
+
+  private:
+    image: python:3.14.11-slim
+    init: true
+    command: python /site.py private
+    volumes:
+      - ./tests/site.py:/site.py:ro
+    networks:
+      private:
+        ipv4_address: 10.77.${NUMBER}.10
+
+  application:
+    image: python:3.14.11-slim
+    init: true
+    command: sleep infinity
+    network_mode: none
+    volumes:
+      - browser:/run/browser:ro
+
+networks:
+  internet:
+    internal: true
+    ipam:
+      config: [{subnet: "11.77.${NUMBER}.0/24"}]
+  private:
+    internal: true
+    ipam:
+      config: [{subnet: "10.77.${NUMBER}.0/24"}]

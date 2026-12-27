@@ -35,7 +35,6 @@ use Symfony\AI\Agent\Toolbox\ToolResultConverter;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
-use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Text as TextContent;
 use Symfony\AI\Platform\Message\Content\Text as TextPart;
 use Symfony\AI\Platform\Message\Content\Thinking;
@@ -456,7 +455,8 @@ final readonly class Assistant
     }
 
     /**
-     * Les outils permis à la réponse : l'outil de recherche seulement quand elle peut chercher.
+     * Les outils permis à la réponse : ceux qui vont sur internet, chercher ou lire une page, seulement
+     * quand elle peut chercher.
      *
      * @param list<Capability>  $capabilities
      * @param list<string>|null $tools
@@ -465,17 +465,14 @@ final readonly class Assistant
      */
     private function toolsFor(array $capabilities, ?array $tools): ?array
     {
-        if (!$this->searchesByTool()) {
-            return $tools;
-        }
-
         if (\in_array(Capability::WebSearch, $capabilities, true)) {
-            return null === $tools ? null : array_values(array_unique([...$tools, WebResearch::TOOL]));
+            return null === $tools || !$this->searchesByTool() ? $tools : array_values(array_unique([...$tools, WebResearch::TOOL]));
         }
 
-        $all = $tools ?? array_map(static fn (Tool $tool): string => $tool->getName(), $this->tools->getTools());
+        $all = array_map(static fn (Tool $tool): string => $tool->getName(), $this->tools->getTools());
+        $online = [WebResearch::TOOL, WebBrowser::TOOL];
 
-        return array_values(array_diff($all, [WebResearch::TOOL]));
+        return [] === array_intersect($all, $online) ? $tools : array_values(array_diff($tools ?? $all, $online));
     }
 
     /**
@@ -576,10 +573,16 @@ final readonly class Assistant
                     yield $shown;
                 }
 
+                $advance = static function () use ($updates): void {
+                    $updates->next();
+                };
+
                 try {
-                    $this->scope->during($request->purpose, $request->context, static function () use ($updates): void {
-                        $updates->next();
-                    });
+                    if ($current instanceof Progress && Progress::STAGE_TOOL_CALL === $current->getStage() && $current->getPayload() instanceof ToolCall && WebBrowser::TOOL === $current->getPayload()->getName()) {
+                        yield from $this->scope->stepping($request->purpose, $request->context, $advance);
+                    } else {
+                        $this->scope->during($request->purpose, $request->context, $advance);
+                    }
                 } catch (\Throwable $failure) {
                     // Le tour d'outils qui précède la panne est fait : il se garde avant qu'elle ne
                     // remonte.
@@ -853,10 +856,11 @@ final readonly class Assistant
     }
 
     /**
-     * Range les fichiers qu'un calcul a produits dans les métadonnées du message de son outil, où le
-     * modèle ne les lit pas ({@see ComputedResult::FILES}).
+     * Range ce qu'un outil a produit pour la personne, comme les fichiers d'un calcul ou les étapes d'une
+     * lecture, dans les métadonnées de son message, où le modèle ne le lit pas
+     * ({@see ComputedResult::FILES}, {@see ReadPage::DETAILS}).
      *
-     * @param array<string, list<File>> $produced par l'identifiant de l'appel, le dernier qui le porte
+     * @param array<string, array<string, mixed>> $produced par l'identifiant de l'appel, le dernier qui le porte
      */
     private static function keepProduced(MessageBag $messages, array $produced): void
     {
@@ -868,7 +872,7 @@ final readonly class Assistant
             $id = $message instanceof ToolCallMessage ? $message->getToolCall()->getId() : null;
 
             if (null !== $id && isset($produced[$id])) {
-                $message->getMetadata()->set([ComputedResult::FILES => $produced[$id]] + $message->getMetadata()->all());
+                $message->getMetadata()->set($produced[$id] + $message->getMetadata()->all());
                 unset($produced[$id]);
             }
         }

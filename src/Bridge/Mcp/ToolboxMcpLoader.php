@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\EndsAnswer;
 use ArnaudMoncondhuy\Synapse\Agent\Gesture;
 use ArnaudMoncondhuy\Synapse\Agent\RemoteTool;
+use ArnaudMoncondhuy\Synapse\Agent\WebBrowser;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\McpCallAccount;
@@ -37,7 +38,8 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
  * encore à chaque appel. Un outil qui clôt une
  * réponse n'a pas de sens hors d'une réponse, et n'est pas servi. Un geste est annoncé comme tel,
  * pour que l'application cliente demande l'accord de la personne avant de l'appeler. Un outil
- * d'un serveur MCP distant n'est jamais redonné : il reste à l'assistant de l'application.
+ * d'un serveur MCP distant n'est jamais redonné : il reste à l'assistant de l'application. Celui qui
+ * fait lire une page web non plus : il n'ouvre que les adresses d'une conversation d'ici.
  */
 final readonly class ToolboxMcpLoader implements LoaderInterface
 {
@@ -65,7 +67,7 @@ final readonly class ToolboxMcpLoader implements LoaderInterface
         foreach ($this->tools->getTools() as $tool) {
             $class = $tool->getReference()->getClass();
 
-            if (RemoteTool::class === $class || is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class) || false === $this->features?->toolOn($tool->getName())) {
+            if (RemoteTool::class === $class || WebBrowser::TOOL === $tool->getName() || is_subclass_of($class, EndsAnswer::class) || !$this->places->offers($tool->getName(), ToolPlaces::MCP) || !$this->access->allows($tool->getName(), $class) || false === $this->features?->toolOn($tool->getName())) {
                 continue;
             }
 

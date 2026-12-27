@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
 use ArnaudMoncondhuy\Synapse\Agent\CodeNotRun;
 use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
+use ArnaudMoncondhuy\Synapse\Agent\WebBrowser;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
@@ -72,6 +73,7 @@ final readonly class Wiring
      * @param ?ServiceProviderInterface<mixed> $keyed     les plateformes que le paquet sert avec la clé de l'application, sous le nom que les réglages leur donnent
      * @param ?SettingsStore                   $settings  les réglages, qui disent quelles plateformes servent
      * @param ?CodeSandbox                     $sandbox   le bac à sable, quand l'application demande l'outil qui s'en sert
+     * @param ?WebBrowser                      $browser   le navigateur, quand l'application demande l'outil qui s'en sert
      */
     public function __construct(
         private ContainerInterface $services,
@@ -87,6 +89,7 @@ final readonly class Wiring
         private ?SettingsStore $settings = null,
         private ?CodeSandbox $sandbox = null,
         private ?Features $features = null,
+        private ?WebBrowser $browser = null,
     ) {
     }
 
@@ -95,7 +98,7 @@ final readonly class Wiring
      */
     public function faults(): array
     {
-        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults(), ...$this->keyFaults(true), ...$this->sandboxFaults()];
+        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults(), ...$this->keyFaults(true), ...$this->sandboxFaults(), ...$this->browserFaults()];
     }
 
     /**
@@ -136,27 +139,22 @@ final readonly class Wiring
             $notes[] = 'l\'outil run_code est demandé sans l\'adresse du bac à sable : il ne se présente pas. Écrire celle-ci sous synapse.code_sandbox (« /run/code-sandbox/socket ») là où le service est posé.';
         }
 
+        if (false === $this->browser?->placed()) {
+            $notes[] = 'l\'outil browse_web est demandé sans l\'adresse du navigateur : il ne se présente pas. Écrire celle-ci sous synapse.browser (« /run/browser/socket ») là où le service est posé.';
+        }
+
         return [...$notes, ...$this->cipherNotes(), ...$this->keyFaults(false)];
     }
 
     /**
-     * Si le bac à sable exécute un programme, là où l'outil qui s'en sert se présente. Des réglages
-     * qui manquent ou ne se lisent pas laissent croire que l'option est active.
+     * Si le bac à sable exécute un programme, là où l'outil qui s'en sert se présente.
      *
      * @return list<string>
      */
     private function sandboxFaults(): array
     {
-        if (null === $this->sandbox || !$this->sandbox->placed()) {
+        if (null === $this->sandbox || !$this->sandbox->placed() || !$this->presents(Feature::RunCode, CodeSandbox::TOOL)) {
             return [];
-        }
-
-        try {
-            if (FeatureMode::Off === $this->features?->modeOf(Feature::RunCode) || false === $this->features?->toolOn(CodeSandbox::TOOL)) {
-                return [];
-            }
-        } catch (\Throwable) {
-            // Les réglages se jugent ailleurs.
         }
 
         try {
@@ -166,6 +164,33 @@ final readonly class Wiring
         }
 
         return '42' === trim($run->stdout ?? '') ? [] : ['Le bac à sable de l\'outil run_code n\'exécute rien à l\'adresse que donne synapse.code_sandbox. Vérifier que le service code-sandbox tourne, que ce processus reçoit son volume (sandbox/compose.yaml le montre), et qu\'il a le droit d\'écrire dans la prise.'];
+    }
+
+    /**
+     * Si le navigateur est prêt à ouvrir une page, là où l'outil qui s'en sert se présente.
+     *
+     * @return list<string>
+     */
+    private function browserFaults(): array
+    {
+        if (null === $this->browser || !$this->browser->placed() || !$this->presents(Feature::BrowseWeb, WebBrowser::TOOL) || $this->browser->answers()) {
+            return [];
+        }
+
+        return ['Le navigateur de l\'outil browse_web ne répond pas à l\'adresse que donne synapse.browser, ou n\'a pas de quoi sortir vers internet. Vérifier que les services browser et browser-relay tournent, que ce processus reçoit leur volume (browser/compose.yaml le montre), et qu\'il a le droit d\'écrire dans la prise.'];
+    }
+
+    /**
+     * Si les réglages laissent cet outil se présenter. Des réglages qui manquent ou ne se lisent pas
+     * laissent croire que l'option est active : ils se jugent ailleurs.
+     */
+    private function presents(Feature $feature, string $tool): bool
+    {
+        try {
+            return FeatureMode::Off !== $this->features?->modeOf($feature) && false !== $this->features?->toolOn($tool);
+        } catch (\Throwable) {
+            return true;
+        }
     }
 
     /**

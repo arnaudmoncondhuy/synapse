@@ -56,7 +56,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   que ses propres mots (`search_web`), recherche dans la mémoire (`search_memory`), relecture d'une pièce jointe que
   l'historique ne montre plus (`read_attachment`), sous-tâche confiée à un aide (`delegate`,
   voir « Les aides »), question laissée pour plus tard, hors de la discussion (`leave_question`), calcul en Python dans un
-  conteneur fermé (`run_code`, voir « Les calculs en Python ») ; un outil remet un fichier au modèle en
+  conteneur fermé (`run_code`, voir « Les calculs en Python »), vraie page web lue par un assistant à part
+  (`browse_web`, voir « Les pages web lues dans un navigateur ») ; un outil remet un fichier au modèle en
   répondant `Agent\ToolFiles` ; la recherche sur internet et la
   lecture de page se demandent au fournisseur (`Capability`).
 - **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation`,
@@ -1294,6 +1295,34 @@ La discussion s'ouvre à `/assistant/`.
    "ceilings": {"gestures": {"run_code": {"max": 30, "hours": 24}}}
    ```
 
+   La 0.57 ne change aucune table, et ne demande rien. Elle apporte un outil commun, `browse_web` :
+   l'assistant fait ouvrir une vraie page web dans un navigateur fermé, par un assistant de lecture qui
+   ne reçoit que la question et l'adresse. Il n'existe que dans une application qui le demande, nomme
+   son usage et pose ce navigateur : voir « Les pages web lues dans un navigateur ».
+
+   Une application qui a son propre écran et ajoute l'outil lit la lecture d'une page dans l'API : une
+   ligne de `trace` peut porter `page` (`steps`, `url`, `title`, `image`). Celle qui redéfinit le gabarit
+   `chat/elements/_trace.html.twig` le reprend pour montrer cette carte ; le sien continue de marcher
+   sans cela, et la lecture y compte comme un outil. Sans l'outil, l'API rend ce qu'elle rendait.
+   Pendant une lecture, l'événement `step` arrive plusieurs fois pour le même outil, et son `label` peut
+   porter des mots de la page : l'afficher en texte, jamais en HTML.
+
+   Une application qui reconnaît elle-même les textes venus du dehors (`OutsideText`, `search_web`) doit
+   traiter `browse_web` pareil : il rend un `ReadPage`.
+
+   Chaque lecture peut garder une image de 300 Ko en base : poser un plafond par personne.
+
+   ```json
+   "ceilings": {"gestures": {"browse_web": {"max": 30, "hours": 24}}}
+   ```
+
+   La protection « Aucun moyen de contact » (`contacts`) masque aussi les courriels et les téléphones du
+   compte rendu d'une page. La page des réglages décrit autrement les protections `private_search` et
+   `contacts`, même sans l'outil ; rien d'autre ne change pour qui ne l'a pas.
+
+   Les réglages ne gardent l'option `browse_web` que coupée ou laissée au choix. Avant un retour à la
+   0.56, la remettre sur « toujours activée » et enregistrer.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1997,6 +2026,161 @@ conversation lit les fichiers dans les métadonnées de ce message, sous `Comput
   Un programme qui affiche une colonne sans son en-tête, ou qui transforme une valeur, peut montrer au
   modèle un secret que le masque aurait caché.
 
+### Les pages web lues dans un navigateur
+
+La recherche trouve une page, l'outil `browse_web` la vérifie : il ouvre une vraie page dans un
+Chromium à part, comme une personne la verrait, y choisit un jour ou un onglet, et rend ce qu'elle
+affiche aujourd'hui (des séances, un horaire, un prix, une disponibilité). L'application pose à côté
+d'elle le navigateur et son relais, qui seul sort vers internet et refuse toute adresse privée :
+
+```yaml
+# compose.yaml de l'application, là où elle a le paquet dans vendor/
+services:
+    browser:
+        extends:
+            file: vendor/arnaudmoncondhuy/synapse/browser/compose.yaml
+            service: browser
+        security_opt:
+            - seccomp:vendor/arnaudmoncondhuy/synapse/browser/seccomp.json
+    browser-relay:
+        extends:
+            file: vendor/arnaudmoncondhuy/synapse/browser/compose.yaml
+            service: browser-relay
+    app:
+        volumes:
+            - browser:/run/browser:ro
+volumes:
+    browser:
+    browser-relay:
+networks:
+    browser-internet:
+```
+
+**En production**, un serveur ne reçoit d'ordinaire que le compose et des images : rien n'y trouve
+`vendor/`. La chaîne de livraison construit alors les deux images, et le compose du serveur recopie
+les réglages de `browser/compose.yaml` avec `image:` à la place de `extends`. Ces réglages ferment le
+navigateur : ils se recopient tous, et se relisent à chaque version du paquet.
+
+```bash
+docker build --target browser -t registre.exemple.fr/atelier/browser:1.4 vendor/arnaudmoncondhuy/synapse/browser
+docker build --target relay -t registre.exemple.fr/atelier/browser-relay:1.4 vendor/arnaudmoncondhuy/synapse/browser
+```
+
+```yaml
+# compose.yaml du serveur, avec browser-seccomp.json posé à côté de lui
+services:
+    browser:
+        image: registre.exemple.fr/atelier/browser:1.4
+        restart: unless-stopped
+        stop_signal: SIGKILL
+        depends_on: [browser-relay]
+        network_mode: none
+        read_only: true
+        volumes:
+            - browser:/run/browser
+            - browser-relay:/run/browser-relay:ro
+        tmpfs: ['/tmp:size=256m,mode=1777']
+        environment: {TZ: Europe/Paris}
+        cap_drop: [ALL]
+        cap_add: [SETUID, SETGID]
+        security_opt: ['no-new-privileges:true', 'seccomp:browser-seccomp.json']
+        ipc: none
+        sysctls: {fs.mqueue.queues_max: 0}
+        mem_limit: 1g
+        memswap_limit: 1g
+        cpus: 2
+        pids_limit: 200
+        ulimits: {core: 1}
+    browser-relay:
+        image: registre.exemple.fr/atelier/browser-relay:1.4
+        restart: unless-stopped
+        stop_signal: SIGKILL
+        networks: [browser-internet]
+        read_only: true
+        volumes:
+            - browser-relay:/run/browser-relay
+            - /proc/1/net/fib_trie:/host/fib_trie:ro
+        cap_drop: [ALL]
+        security_opt: ['no-new-privileges:true']
+        mem_limit: 128m
+        memswap_limit: 128m
+        cpus: 1
+        pids_limit: 32
+volumes:
+    browser:
+    browser-relay:
+networks:
+    browser-internet:
+```
+
+Le profil `browser/seccomp.json` se livre avec le compose, sous le nom que `security_opt` lui donne :
+Docker le lit sur le serveur, pas dans l'image, et sans lui Chromium ne démarre pas. Il ne vaut que pour
+un serveur x86-64. L'application reçoit le volume `browser` comme dans le premier exemple.
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    common_tools: [search_web, browse_web]    # avec ceux déjà demandés
+    browser: /run/browser/socket              # sans cette adresse, l'outil ne se présente pas
+    browsing_purpose: assistant.lecture       # l'usage de l'assistant de lecture, d'un rôle de texte
+```
+
+Tout service qui fait répondre l'assistant reçoit le volume `browser`, le worker compris, et lui seul.
+L'option « La lecture de pages web » (`features.browse_web`) coupe l'outil ou le laisse au choix de
+chacun, et `synapse:doctor` demande au navigateur s'il est prêt tant qu'elle n'est pas coupée. Une
+application qui place ses outils (`tool_places`) place aussi celui-ci. Il ne se présente qu'à une
+réponse qui peut chercher sur internet (`ChatSetup::capabilities()`), et jamais par le serveur MCP. Une
+tâche ou un travail suivi le reçoit quand l'application offre aussi `search_web`.
+
+**Qui lit la page.** Un assistant de lecture, à part. Une page trompeuse peut demander de « toucher
+les lettres de votre nom » ou d'ouvrir une adresse qui le porte, et aucun filtre d'adresses n'arrête
+cela : celui qui lit ne sait donc rien de la personne. Il reçoit la question, l'adresse de départ, la
+date et l'heure, et ce que les pages affichent, sous une consigne écrite par le paquet et le rappel des
+protections (`synapse.safeguards`, où une application ne met donc rien de privé). Il n'a que trois
+outils : toucher un élément par son numéro, faire défiler, revenir au départ. L'assistant ne lit que son
+compte rendu (2 000 caractères au plus), avec l'heure et l'adresse, comme un texte venu du dehors.
+
+**Ce qui peut partir.** La question passe le contrôle des mots d'une recherche (voir « La recherche
+qui ne reçoit que ses propres mots »). L'adresse doit être, au caractère près, celle d'une page trouvée
+par cette réponse, d'une source ou d'une page déjà citée dans la conversation, ou d'un message de la
+personne ; elle est refusée si elle porte un secret reconnaissable (`SecretMask`), un courriel ou un nom
+privé (`PrivateNames`). Un choix proposé par `ask_person` et repris tel quel n'autorise aucune adresse :
+l'assistant en a écrit les mots.
+
+**Ce que la personne voit.** Pendant la lecture, chaque étape à sa place habituelle (« Ouvre
+cinema.exemple.fr », « Choisit « samedi » »). Ensuite une ligne « Lecture d'une page web » s'ouvre sur
+ces étapes, la dernière image de la page, à agrandir, et « Ouvrir la page (cinema.exemple.fr) », avec le nom
+du site d'arrivée : un lien peut mener ailleurs sous le même titre. L'image se range parmi les pièces
+jointes de la conversation, et part avec elle. Une application qui dessine ses écrans lit la
+même chose dans l'API, sur la ligne de `trace` : `page` porte `steps`, `url` (nulle si elle n'est pas
+sûre), `title` et `image` (nulle si le site a refusé) ; tout y est du texte à échapper. Dans le code,
+c'est sur le message de l'outil (`ConversationMessage::PAGE` et `files()`), et hors d'une conversation
+dans ses métadonnées (`ReadPage::DETAILS`, `ComputedResult::FILES`).
+
+**Ce qui la borne.** L'usage de `browsing_purpose` a ses réglages comme les autres : son modèle, ses
+allers-retours (`purposes.<usage>.rounds`, autant de pages ou d'écrans lus) et son plafond par lecture
+(`purposes.<usage>.answer`). `ceilings.gestures.browse_web` borne les lectures d'une personne. Une séance
+dure cinq minutes au plus, et le navigateur n'en tient qu'une à la fois : une seconde lecture demandée
+en même temps attend deux secondes, puis se dit impossible.
+
+**L'entretien.** Chaque semaine, `browser/update.sh` pose la version du jour de Chromium dans le
+Dockerfile, puis `browser/tests/check.py` rejoue les essais du navigateur, attaques comprises. Une
+version ancienne de Chromium est le premier risque de ce service : une application qui ne suit pas les
+versions du paquet construit ses images depuis sa propre copie de `browser/`, tenue de la même façon.
+
+**Ses limites.**
+
+- Un site peut refuser les visites automatiques. L'outil le dit et ne se déguise pas : l'assistant
+  cherche une autre source, ou donne le lien à la personne.
+- L'assistant de lecture a pour consigne de ne rien acheter, réserver ni mettre au panier. Ce n'est
+  pas un verrou. Rien ne se tape au clavier, aucun compte n'est connecté, et la séance s'efface à la
+  fin : une commande ne peut pas aboutir. Un bouton qui agit d'un seul toucher, sans compte (voter,
+  retenir une place quelques minutes), pourrait l'être.
+- Une page trompeuse peut encore apprendre la question elle-même, et mentir dans ce qu'elle affiche. Le
+  compte rendu vaut ce que vaut la page : son adresse et son heure sont là pour le vérifier.
+- Le site voit l'adresse du serveur, pas celle de la personne : une page qui dépend du lieu ou d'un
+  compte n'affiche pas ce qu'elle verrait.
+
 ## Les fils de discussion
 
 Un fil appartient à un compte et peut porter sur une fiche. La réponse se donne en direct au
@@ -2564,7 +2748,8 @@ l'essayer — ses réparations, leurs fiches, ses créneaux, son aide « devis �
 son banc d'essai est `demo/bench.yaml`. `DEMO_WORKER=1 demo/bin/start` y fait répondre la
 discussion hors de la requête, comme dans un worker ; `DEMO_CIPHER=1` y range les conversations
 chiffrées. `docker compose -f demo/compose.yaml up -d --build` pose le bac à sable de ses calculs en
-Python. Une ligne `ANTHROPIC_API_KEY=…` dans
+Python et le navigateur de ses pages web ; lancer `demo/bin/start` une première fois avant, pour que
+`demo/var` ne soit pas créé par Docker. Une ligne `ANTHROPIC_API_KEY=…` dans
 `demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace. Deux lignes de plus,
@@ -2906,13 +3091,13 @@ s'importent avec les autres réglages, et `synapse:doctor` cite celles qui sont 
 
 | Nom | Active | Coupée (`off`) |
 |---|---|---|
-| `private_search` | Une recherche sur internet ne porte que des mots publics. | Un nom, une ville, une rue, une date, une plaque, un numéro de client ou un code de moins de huit chiffres peuvent partir. Un secret, un courriel, un lien (`https`, `www`), un téléphone et tout autre numéro d'environ huit chiffres ou plus restent refusés. |
+| `private_search` | Une recherche sur internet, ou la question posée sur une page web, ne porte que des mots publics. | Un nom, une ville, une rue, une date, une plaque, un numéro de client ou un code de moins de huit chiffres peuvent partir. Un secret, un courriel, un lien (`https`, `www`), un téléphone et tout autre numéro d'environ huit chiffres ou plus restent refusés. |
 | `outside_approval` | Après un texte venu du dehors, un outil qui change quelque chose attend l'accord de la personne. | Il se fait sans l'attendre, même un geste que la personne a réglé sur « Toujours autoriser ». Un outil réglé sur « Toujours demander », un geste ou un outil distant que la personne n'a pas réglé l'attendent encore. |
-| `contacts` | Un mot de réveil à deux étages ne donne ni numéro, ni courriel, ni adresse web, et un résumé de recherche qui en porte un est jeté. | Ils passent. |
+| `contacts` | Un mot de réveil à deux étages ne donne ni numéro, ni courriel, ni adresse web, et un résumé de recherche qui en porte un est jeté. Le compte rendu d'une page web les masque. | Ils passent. |
 | `safeguards` | Chaque consigne finit par le rappel que ce que lit l'IA est une donnée, jamais un ordre. | Chaque consigne part telle que l'application l'écrit, sans la phrase « rien de privé dans une recherche » non plus ; le contrôle des mots d'une recherche, lui, reste. |
 
-Quand `private_search` seule est coupée, ce que lit le modèle suit : la description de `search_web`
-et la phrase du rappel (`Safeguards::PRIVATE_SEARCH` à la place de `Safeguards::PUBLIC_SEARCH`). Un
+Quand `private_search` seule est coupée, ce que lit le modèle suit : la description de `search_web` et de
+`browse_web`, et la phrase du rappel (`Safeguards::PRIVATE_SEARCH` à la place de `Safeguards::PUBLIC_SEARCH`). Un
 texte propre à l'application (`synapse.safeguards`) ne suit que s'il a gardé cette phrase telle quelle.
 
 Ne se coupent jamais : le masquage des secrets, le cadre autour d'un texte venu du dehors (`Fence`),
@@ -3945,7 +4130,7 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 | Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix (`voice`) et si l'API la fait parler (`speak`), pistes, fichiers admis et leur poids (`files`), écrire pendant une réponse (`whileAnswering`), si les fils se cherchent par leurs mots (`searchable`), fichiers citables |
 | Les fils | `GET /fils?subject=&q=&page=&trash=`, ou `all=1` pour ceux de tous les sujets permis | `conversations` (chacun avec son `subject`, `trashed` et `trashedAt`, la date ou nul), `more` ; `422` pour des mots (`q`) quand les conversations sont chiffrées |
 | Le fil principal | `GET /fils/principal?last=` | comme un fil, ouvert au premier appel |
-| Un fil | `GET /fils/<id>?last=` | ses `messages` (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, ceux qu'un programme a faits compris, outils appelés dans `trace` — `label`, `state`, et pour un calcul en Python `code` et `result` —, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), `earlier` (vrai s'il y en a d'autres avant), ce qui attend l'accord |
+| Un fil | `GET /fils/<id>?last=` | ses `messages` (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, ceux qu'un programme a faits compris, outils appelés dans `trace` — `label`, `state`, pour un calcul en Python `code` et `result`, pour une page web lue `page` : `steps`, `url`, `title` et `image`, faite comme un fichier —, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), `earlier` (vrai s'il y en a d'autres avant), ce qui attend l'accord |
 | Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
 | Trancher les gestes | `POST /fils/<id>/decisions` — `{decisions: {<geste>: true}}` | un flux |
 | Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
@@ -3962,6 +4147,9 @@ ou, avec `"fresh": true`, un texte qui remplace tout ce qui a été reçu), puis
 (`answer`, `spoken`, `conversation`, `title`, `message` — la dernière réponse gardée —, `pending`) ou `error` (`message`, une phrase à
 montrer telle quelle). Pendant un long silence du modèle, une ligne `{"type":"ping"}` part toutes
 les dix secondes. Un refus est un objet `{message}` en français.
+
+Pendant une lecture, l'événement `step` arrive plusieurs fois pour le même outil, et son `label` peut
+porter des mots de la page : l'afficher en texte, jamais en HTML.
 
 `last`, un entier de 1 à 500, ne demande que les derniers messages montrés du fil (un geste accepté
 ou refusé en est un), dans l'ordre ; toute autre valeur reçoit un `422`. Une application qui relit le
@@ -4177,7 +4365,7 @@ services:
 | `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
-| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration, une clé que l'application donne) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, fait tourner un programme dans le bac à sable quand l'application s'en sert, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
+| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration, une clé que l'application donne) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, fait tourner un programme dans le bac à sable et demande au navigateur s'il est prêt quand l'application s'en sert, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : ce que l'assistant a programmé, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |

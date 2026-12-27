@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit\Bridge;
 
 use ArnaudMoncondhuy\Synapse\Agent\GuardedToolbox;
+use ArnaudMoncondhuy\Synapse\Agent\WebBrowser;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\McpToolHandler;
 use ArnaudMoncondhuy\Synapse\Bridge\Mcp\ToolboxMcpLoader;
 use ArnaudMoncondhuy\Synapse\Bridge\Security\PermissionToolAccess;
@@ -30,6 +31,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\TakeMessageTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\UndeclaredTool;
 use ArnaudMoncondhuy\Synapse\Tool\AskPersonTool;
+use ArnaudMoncondhuy\Synapse\Tool\BrowseWebTool;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use Mcp\Capability\Registry;
 use Mcp\Capability\Registry\ReferenceHandler;
@@ -38,6 +40,9 @@ use Mcp\Server\Session\InMemorySessionStore;
 use Mcp\Server\Session\Session;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Platform\Tool\ExecutionReference;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
@@ -108,6 +113,18 @@ final class ToolAccessTest extends TestCase
 
         self::assertSame(['delete_note', 'look_up'], array_keys($offered), 'ni l\'outil interdit, ni celui qui clôt une réponse');
         self::assertTrue($offered['delete_note'], 'le geste est annoncé comme tel');
+    }
+
+    public function testTheMcpServerNeverOffersTheToolThatReadsAPage(): void
+    {
+        $registry = new Registry();
+        $reads = new Tool(new ExecutionReference(BrowseWebTool::class), WebBrowser::TOOL, 'Lit une page.');
+        $toolbox = self::createStub(ToolboxInterface::class);
+        $toolbox->method('getTools')->willReturn([$reads]);
+
+        new ToolboxMcpLoader($toolbox, new PermissionToolAccess())->load($registry);
+
+        self::assertSame([], $registry->getTools()->references, 'il n\'ouvre que les adresses d\'une conversation');
     }
 
     public function testWhenTheApplicationPlacesItsToolsTheMcpServerOffersOnlyThosePlacedThere(): void

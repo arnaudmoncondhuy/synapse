@@ -135,6 +135,16 @@ final class SettingsEditorTest extends TestCase
         }
     }
 
+    public function testTheOptionToReadPagesIsKeptOnlyWhenCutOrLeftToEachPerson(): void
+    {
+        self::assertArrayNotHasKey('browse_web', $this->editor->save(self::document(), 'compte-7')->document['features']);
+        self::assertArrayNotHasKey('browse_web', $this->editor->save([...self::document(), 'features' => ['browse_web' => 'on']], 'compte-7')->document['features']);
+
+        foreach (['off', 'choice'] as $mode) {
+            self::assertSame($mode, $this->editor->save([...self::document(), 'features' => ['browse_web' => $mode]], 'compte-7')->document['features']['browse_web']);
+        }
+    }
+
     public function testTheDoctorJudgesTheCurrentSettingsAgainstTodaysCode(): void
     {
         self::assertSame(['Aucun réglage de l\'IA n\'est encore enregistré : en importer avec la commande synapse:settings:import.'], $this->editor->faultsOfCurrent());

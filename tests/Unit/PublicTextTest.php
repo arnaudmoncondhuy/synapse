@@ -48,6 +48,30 @@ final class PublicTextTest extends TestCase
         self::assertFalse(PublicText::allows('cadeau anniversaire pour Jean', ['Jean']), 'un nom donné par l\'application le désigne');
     }
 
+    public function testAPageOpensUnlessItsAddressCarriesASecretAMailOrThePersonsName(): void
+    {
+        $private = ['Jean Dupont', 'Anne'];
+
+        foreach ([
+            'https://exemple.fr/suivi?client=dupont+jean',
+            'https://exemple.fr/profil/%41nne',
+            'https://exemple.fr/?mail=paul%40exemple.fr',
+            'https://exemple.fr/?api_key=sk-ant-api03-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGH',
+        ] as $address) {
+            self::assertFalse(PublicText::allowsAddress($address, $private), $address);
+        }
+
+        foreach ([
+            'https://exemple.fr/seance/salle_gen_csalle=P0757.html',
+            'https://exemple.fr/actu/2026/12/27/article-6123456789.html',
+            'https://exemple.fr/magasins/76440-forges/12-rue-de-la-republique',
+        ] as $address) {
+            self::assertTrue(PublicText::allowsAddress($address, $private), $address);
+        }
+
+        self::assertTrue(PublicText::allowsAddress('https://exemple.fr/profil/anne'), 'quand les réglages laissent partir les mots privés');
+    }
+
     public function testAStreetNamedByItsLooksAndABirthDateInWordsStayOutOfAWebSearch(): void
     {
         foreach ([

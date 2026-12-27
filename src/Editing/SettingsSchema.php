@@ -44,7 +44,8 @@ final class SettingsSchema
 
     /**
      * Le document sans ce qu'il n'a pas besoin de dire : les protections actives, avec la clé
-     * `protections` quand elle n'en coupe aucune, et l'option `run_code` quand elle est toujours activée.
+     * `protections` quand elle n'en coupe aucune, et les options `run_code` et `browse_web` quand elles sont
+     * toujours activées.
      *
      * @param array<array-key, mixed> $document
      *
@@ -60,8 +61,10 @@ final class SettingsSchema
             }
         }
 
-        if (\is_array($document['features'] ?? null) && FeatureMode::On->value === ($document['features'][Feature::RunCode->value] ?? null)) {
-            unset($document['features'][Feature::RunCode->value]);
+        foreach ([Feature::RunCode->value, Feature::BrowseWeb->value] as $option) {
+            if (\is_array($document['features'] ?? null) && FeatureMode::On->value === ($document['features'][$option] ?? null)) {
+                unset($document['features'][$option]);
+            }
         }
 
         return $document;

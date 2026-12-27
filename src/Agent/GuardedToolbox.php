@@ -21,7 +21,6 @@ use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
-use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\Tool;
 
@@ -95,7 +94,7 @@ final class GuardedToolbox implements ToolboxInterface
     /** @var array<string, list<ContentInterface>> */
     private array $files = [];
 
-    /** @var array<string, list<File>> */
+    /** @var array<string, array<string, mixed>> */
     private array $produced = [];
 
     /** @var array<string, ToolConsent>|null */
@@ -287,8 +286,13 @@ final class GuardedToolbox implements ToolboxInterface
         $this->quota?->record($toolCall->getName(), $this->context?->account);
 
         if ($result->getResult() instanceof ComputedResult) {
-            $this->produced[$toolCall->getId()] = $result->getResult()->files;
+            $this->produced[$toolCall->getId()] = $result->getResult()->kept();
             $result = new ToolResult($toolCall, $result->getResult()->told($this->outside), $result->getSources());
+        }
+
+        if ($result->getResult() instanceof ReadPage) {
+            $this->produced[$toolCall->getId()] = $result->getResult()->kept();
+            $result = new ToolResult($toolCall, $result->getResult()->told(), $result->getSources());
         }
 
         if ($result->getResult() instanceof OutsideText) {
@@ -346,9 +350,10 @@ final class GuardedToolbox implements ToolboxInterface
     }
 
     /**
-     * Les fichiers que des calculs ont produits, par l'identifiant de leur appel.
+     * Ce que des outils ont produit pour la personne, sans que le modèle le lise, par l'identifiant de
+     * leur appel.
      *
-     * @return array<string, list<File>>
+     * @return array<string, array<string, mixed>>
      */
     public function takeProduced(): array
     {

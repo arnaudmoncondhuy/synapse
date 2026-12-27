@@ -5,7 +5,7 @@ declare(strict_types=1);
 // Un faux bac à sable, sur la prise donnée en argument. Le code reçu dit quoi répondre : un objet
 // JSON est rendu tel quel, un mot joue une panne, « files » redit les fichiers reçus.
 
-$server = stream_socket_server('unix://'.$argv[1]) ?: exit(1);
+$server = stream_socket_server('unix://'.$_SERVER['argv'][1]) ?: exit(1);
 $silent = [];
 
 while ($connection = stream_socket_accept($server, -1)) {

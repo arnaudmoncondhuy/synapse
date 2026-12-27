@@ -1,8 +1,9 @@
-# Le bac à sable de la démo, pour ses calculs en Python :
+# Les services fermés de la démo : le bac à sable de ses calculs en Python, et le navigateur qui lit
+# des pages, avec son relais vers internet.
 #
 #     docker compose -f demo/compose.yaml up -d --build
 #
-# La démo tourne sur l'hôte : la prise se pose dans son dossier var, que Docker crée lui-même.
+# La démo tourne sur l'hôte : les prises se posent dans son dossier var, que Docker crée lui-même.
 name: synapse-demo
 services:
   code-sandbox:
@@ -12,3 +13,23 @@ services:
     security_opt: ["seccomp:../sandbox/seccomp.json"]
     volumes:
       - ./var/sandbox:/run/code-sandbox
+
+  browser:
+    extends:
+      file: ../browser/compose.yaml
+      service: browser
+    security_opt:
+      - seccomp:../browser/seccomp.json
+    volumes:
+      - ./var/browser:/run/browser
+
+  browser-relay:
+    extends:
+      file: ../browser/compose.yaml
+      service: browser-relay
+
+volumes:
+  browser-relay:
+
+networks:
+  browser-internet:

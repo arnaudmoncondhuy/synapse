@@ -37,6 +37,16 @@ final readonly class ComputedResult
     }
 
     /**
+     * Ce que le message de l'outil garde sans que le modèle le lise.
+     *
+     * @return array<string, mixed>
+     */
+    public function kept(): array
+    {
+        return [] === $this->files ? [] : [self::FILES => $this->files];
+    }
+
+    /**
      * @param bool $outside vrai quand la réponse a déjà lu un texte venu du dehors
      */
     public function told(bool $outside = false): string

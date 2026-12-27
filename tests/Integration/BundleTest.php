@@ -1108,10 +1108,10 @@ final class BundleTest extends TestCase
         self::assertSame(['look_up'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
 
         $this->kernel->shutdown();
-        $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'research_purpose' => 'chat', 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
+        $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'research_purpose' => 'chat', 'browsing_purpose' => 'chat', 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_memory', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)), 'run_code attend l\'adresse du bac à sable');
+        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_memory', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)), 'run_code attend l\'adresse du bac à sable, et browse_web celle du navigateur');
     }
 
     public function testTheToolThatRunsCodeAndItsOptionAppearOnlyInAnApplicationThatAsksForThem(): void
@@ -1131,6 +1131,44 @@ final class BundleTest extends TestCase
         $this->kernel?->shutdown();
         $this->boot(new SynapseTestKernel(['common_tools' => ['run_code'], 'code_sandbox' => '%env(default::SYNAPSE_TEST_NO_SANDBOX)%']));
         self::assertNotContains('run_code', $tools(), 'une adresse vide ne présente pas l\'outil, et n\'empêche pas l\'application de démarrer');
+    }
+
+    public function testTheToolThatReadsPagesAndItsOptionAppearOnlyInAnApplicationThatAsksForThem(): void
+    {
+        $options = fn (): array => $this->service('test.features', Features::class)->offered();
+        $tools = fn (): array => self::toolNames($this->service('test.toolbox', ToolboxInterface::class));
+
+        $this->boot(new SynapseTestKernel(['browser' => '/run/browser/socket', 'browsing_purpose' => 'research']));
+        self::assertNotContains('browse_web', $tools());
+        self::assertNotContains(Feature::BrowseWeb, $options());
+
+        $this->kernel?->shutdown();
+        $this->boot(new SynapseTestKernel(['common_tools' => ['browse_web'], 'browser' => '/run/browser/socket', 'browsing_purpose' => 'research']));
+        self::assertContains('browse_web', $tools());
+        self::assertContains(Feature::BrowseWeb, $options());
+
+        $this->kernel?->shutdown();
+        $this->boot(new SynapseTestKernel(['common_tools' => ['browse_web'], 'browser' => '%env(default::SYNAPSE_TEST_NO_BROWSER)%', 'browsing_purpose' => 'research']));
+        self::assertNotContains('browse_web', $tools(), 'une adresse vide ne présente pas l\'outil, et n\'empêche pas l\'application de démarrer');
+    }
+
+    public function testTheToolThatReadsPagesNamesThePurposeOfItsReader(): void
+    {
+        try {
+            $this->boot(new SynapseTestKernel(['common_tools' => ['browse_web']]));
+            self::fail('Sans usage, l\'outil ne peut pas lire.');
+        } catch (InvalidConfigurationException $refusal) {
+            self::assertStringContainsString('synapse.browsing_purpose doit le nommer', $refusal->getMessage());
+        }
+
+        $this->kernel?->shutdown();
+
+        try {
+            $this->boot(new SynapseTestKernel(['common_tools' => ['browse_web'], 'browsing_purpose' => 'inconnu']));
+            self::fail('Un usage inconnu ne peut pas lire.');
+        } catch (InvalidConfigurationException $refusal) {
+            self::assertStringContainsString('synapse.browsing_purpose nomme l\'usage « inconnu »', $refusal->getMessage());
+        }
     }
 
     public function testTheSearchToolOfTheApplicationFollowsTheSettings(): void

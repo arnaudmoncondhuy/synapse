@@ -124,18 +124,28 @@ final class PublicText
             return false;
         }
 
+        return !self::designates($text, $private);
+    }
+
+    /**
+     * Si tous les mots d'un de ces noms sont dans le texte.
+     *
+     * @param list<string> $names
+     */
+    private static function designates(string $text, array $names): bool
+    {
         // Un signe invisible peut couper un mot comme en coller deux : les deux lectures comptent.
         $words = [...self::words($text), ...self::words((string) preg_replace('/\p{Cf}+/u', ' ', $text))];
 
-        foreach ($private as $name) {
+        foreach ($names as $name) {
             $name = self::words($name);
 
             if ([] !== $name && [] === array_diff($name, $words)) {
-                return false;
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /**
@@ -162,6 +172,23 @@ final class PublicText
         }
 
         return true;
+    }
+
+    /**
+     * Si l'adresse d'une page peut s'ouvrir : elle ne porte ni secret, ni courriel, ni nom qui désigne la
+     * personne. Une adresse nomme une page publique : un numéro, une date ou une rue y passent.
+     *
+     * @param list<string> $private les noms qui désignent la personne ; vide quand les réglages laissent les mots privés dans une recherche
+     */
+    public static function allowsAddress(string $address, array $private = []): bool
+    {
+        $read = rawurldecode($address);
+
+        if (SecretMask::contains($address) || SecretMask::contains($read) || self::finds('/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+\.\p{L}/u', $read)) {
+            return false;
+        }
+
+        return !self::designates($read, $private);
     }
 
     /**

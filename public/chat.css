@@ -211,6 +211,28 @@
     font-size: var(--app-text-xs);
 }
 
+/* La lecture d'une page web : l'image de la page sous ses étapes, puis son lien. */
+.synapse-page > .synapse-tile-link {
+    display: block;
+    max-width: calc(var(--app-touch) * 9);
+    margin-top: var(--app-space-xs);
+}
+
+.synapse-page li,
+.synapse-page > summary,
+.synapse-page-link {
+    overflow-wrap: anywhere;
+}
+
+.synapse-page-link {
+    margin: 0;
+}
+
+.synapse-page-link > a {
+    display: inline-block;
+    padding-block: var(--app-space-xs);
+}
+
 /* Un calcul : son programme et son résultat, chacun dans un cadre qui défile. */
 .synapse-run-title {
     margin: var(--app-space-xs) 0 var(--app-space-2xs);

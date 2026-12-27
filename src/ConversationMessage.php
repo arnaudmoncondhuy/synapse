@@ -43,6 +43,13 @@ final readonly class ConversationMessage
      */
     public const string WRITING = 'writing';
 
+    /**
+     * La clé que porte la réponse d'un outil qui a lu une page web : les étapes de la lecture (`steps`),
+     * l'adresse et le titre de la dernière page (`url`, `title`). L'image de la page est parmi ses
+     * fichiers.
+     */
+    public const string PAGE = 'page';
+
     /** Ce que montre un message chiffré qui ne se déchiffre pas. */
     public const string UNREADABLE = 'Ce message ne peut plus être lu : il est chiffré, et l\'application n\'a plus de quoi l\'ouvrir.';
 

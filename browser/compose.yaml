@@ -1,0 +1,94 @@
+# Le navigateur, à poser à côté d'une application :
+#
+#     services:
+#       browser:
+#         extends:
+#           file: vendor/arnaudmoncondhuy/synapse/browser/compose.yaml
+#           service: browser
+#         security_opt:
+#           - seccomp:vendor/arnaudmoncondhuy/synapse/browser/seccomp.json
+#       browser-relay:
+#         extends:
+#           file: vendor/arnaudmoncondhuy/synapse/browser/compose.yaml
+#           service: browser-relay
+#       app:
+#         volumes:
+#           - browser:/run/browser:ro
+#     volumes:
+#       browser:
+#       browser-relay:
+#     networks:
+#       browser-internet:
+#
+# Le profil seccomp se nomme là-bas : Docker Compose cherche ce fichier depuis le dossier de l'application.
+# C'est celui de Docker, avec de quoi créer les espaces de noms où Chromium enferme les pages : sans lui,
+# Chromium ne démarre pas. Un programme y est administrateur d'un réseau à lui ; le profil retire donc ce qui
+# mènerait au pare-feu du noyau (prises netlink, IPv6 et brutes, réglages iptables). Il retire aussi la mémoire
+# partagée, les files de messages, et le changement de la limite « core ».
+#
+# L'application est seule à recevoir le volume « browser » : qui l'a peut ouvrir des pages. Le format des
+# demandes et des réponses est en tête de service.py. Le réseau « browser-internet » n'est qu'au relais : ni
+# l'application, ni sa base, ni un autre service ne le rejoint.
+services:
+  browser:
+    build:
+      context: .
+      target: browser
+    restart: unless-stopped
+    # Le service est PID 1 : seul un signal venu du dehors du conteneur, et celui-ci, l'arrête.
+    stop_signal: SIGKILL
+    depends_on: [browser-relay]
+
+    # Aucun réseau : ni l'hôte, ni un conteneur, ni un serveur de noms. Les sites passent par le relais.
+    network_mode: none
+    read_only: true
+    volumes:
+      - browser:/run/browser
+      - browser-relay:/run/browser-relay:ro
+    # Le seul endroit où Chromium écrit : en mémoire, vidé après chaque séance.
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      TZ: Europe/Paris
+
+    # Le service garde de quoi changer d'utilisateur, et rien d'autre ; Chromium n'a aucun droit.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    ipc: none
+    sysctls:
+      fs.mqueue.queues_max: 0
+
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
+    pids_limit: 200
+    # 1 et non 0 : le noyau remet quand même un programme planté au collecteur de l'hôte à 0.
+    ulimits:
+      core: 1
+
+  browser-relay:
+    build:
+      context: .
+      target: relay
+    restart: unless-stopped
+    stop_signal: SIGKILL
+    networks: [browser-internet]
+    read_only: true
+    volumes:
+      - browser-relay:/run/browser-relay
+      # Les adresses de l'hôte, pour les refuser même quand elles sont publiques.
+      - /proc/1/net/fib_trie:/host/fib_trie:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 1
+    pids_limit: 32
+
+volumes:
+  browser:
+  browser-relay:
+
+networks:
+  browser-internet:

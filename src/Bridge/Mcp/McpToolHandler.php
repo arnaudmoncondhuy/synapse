@@ -9,6 +9,7 @@ use ArnaudMoncondhuy\Synapse\Agent\ComputedResult;
 use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
+use ArnaudMoncondhuy\Synapse\Agent\ReadPage;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\Features;
@@ -119,7 +120,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
             $outcome = McpCall::DONE;
             $this->quota?->record($this->name, $this->account());
 
-            if ($result instanceof OutsideText || $result instanceof ComputedResult) {
+            if ($result instanceof OutsideText || $result instanceof ComputedResult || $result instanceof ReadPage) {
                 return $result->told();
             }
 

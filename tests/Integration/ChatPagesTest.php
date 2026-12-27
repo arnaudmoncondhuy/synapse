@@ -8,6 +8,7 @@ use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
 use ArnaudMoncondhuy\Synapse\Agent\ComputedResult;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
+use ArnaudMoncondhuy\Synapse\Agent\WebBrowser;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Bubble;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\ChatExtension;
@@ -44,6 +45,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -689,6 +691,51 @@ final class ChatPagesTest extends TestCase
         self::assertSame([['graphique.png', true], ['dessin.svg', false], ['page.html', false]], array_map(static fn (array $one): array => [$one['name'], $one['image']], $said['files']));
         $this->browser->request('GET', $said['files'][0]['url'], server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
         self::assertSame("\x89PNG", $this->content());
+    }
+
+    public function testAReadPageShowsItsStepsItsImageAndItsLinkOnTheScreenAndInTheApi(): void
+    {
+        $thread = $this->thread('anne', 'Des horaires');
+        $at = new \DateTimeImmutable();
+        $kept = function (string $url, array $parts) use ($thread, $at): void {
+            $call = ['id' => 'c1', 'name' => WebBrowser::TOOL, 'arguments' => [], 'signature' => null];
+            $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+                new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Ouvert ?']]], $at),
+                new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => '', 'calls' => [$call]], $at),
+                new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, ['call' => $call, 'result' => 'Lu.', 'parts' => $parts, 'page' => ['steps' => ['Ouvre atelier.exemple.fr', 'Choisit « <img src=x onerror=alert(1)> »'], 'url' => $url, 'title' => 'Horaires <script>alert(1)</script>']], $at),
+                new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 3, MessageRole::Assistant, ['text' => 'Ouvert.', 'calls' => []], $at),
+            ]);
+        };
+        $turn = function () use ($thread): Crawler {
+            $this->browser->request('GET', '/assistant/fil', ['conversation' => $thread->id]);
+
+            return $this->browser->getCrawler()->filter('.app-chat-turn[data-role="assistant"]')->reduce(static fn ($one): bool => str_contains($one->text(), 'Ouvert.'));
+        };
+        $kept('https://atelier.exemple.fr/horaires', [['type' => 'image', 'format' => 'image/jpeg', 'name' => 'atelier.exemple.fr.jpg', 'data' => base64_encode("\xFF\xD8\xFF")]]);
+        $shown = $turn();
+
+        self::assertSame('Lecture d\'une page web · Horaires alert(1)', trim($shown->filter('.synapse-page > summary')->text()));
+        self::assertSame(['Ouvre atelier.exemple.fr', 'Choisit « <img src=x onerror=alert(1)> »'], $shown->filter('.synapse-page li')->each(static fn ($step): string => $step->text()), 'les mots de la page se lisent en texte, rien ne s\'y exécute');
+        self::assertCount(1, $shown->filter('img'), 'l\'image est dans la carte, et n\'est pas répétée sous la réponse');
+        self::assertCount(0, $shown->filter('.app-chat-trace:not(.synapse-page)'));
+        $link = $shown->filter('.synapse-page-link a');
+        self::assertSame(['Ouvrir la page (atelier.exemple.fr)', 'https://atelier.exemple.fr/horaires', 'noopener noreferrer nofollow'], [$link->text(), $link->attr('href'), $link->attr('rel')]);
+        self::assertSame($shown->filter('.synapse-page img')->attr('src'), $shown->filter('.synapse-page .synapse-tile-link')->attr('href'), 'l\'image s\'agrandit');
+        $this->browser->request('GET', (string) $shown->filter('.synapse-page img')->attr('src'));
+        self::assertStringStartsWith("\xFF\xD8\xFF", $this->content());
+
+        $this->browser->request('GET', '/api/assistant/fils/'.$thread->id, server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
+        $said = json_decode($this->content(), true)['messages'][1];
+        self::assertSame([], $said['files']);
+        self::assertSame(['label' => WebBrowser::STEP, 'state' => 'done'], array_diff_key($said['trace'][0], ['page' => true]));
+        self::assertSame([['Ouvre atelier.exemple.fr', 'Choisit « <img src=x onerror=alert(1)> »'], 'https://atelier.exemple.fr/horaires', 'Horaires alert(1)'], [$said['trace'][0]['page']['steps'], $said['trace'][0]['page']['url'], $said['trace'][0]['page']['title']], 'une application qui dessine ses écrans lit la même chose');
+        $this->browser->request('GET', $said['trace'][0]['page']['image']['url'], server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
+        self::assertSame("\xFF\xD8\xFF", $this->content());
+
+        $kept('javascript:alert(1)', []);
+        $shown = $turn();
+        self::assertCount(1, $shown->filter('.synapse-page'));
+        self::assertCount(0, $shown->filter('.synapse-page a, .synapse-page img'), 'une adresse qui n\'est pas celle d\'une page publique ne s\'ouvre pas');
     }
 
     public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void

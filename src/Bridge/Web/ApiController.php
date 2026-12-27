@@ -607,22 +607,32 @@ final readonly class ApiController
             'role' => $bubble->role,
             'text' => Bubble::THEIRS === $bubble->role ? VoiceLine::removedFrom($bubble->text) : $bubble->text,
             'at' => $bubble->at->format(\DATE_ATOM),
-            'files' => array_map(fn (BubbleFile $file): array => [
-                'name' => $file->name,
-                'image' => $file->image,
-                'format' => $file->format,
-                'read' => $file->read,
-                'url' => $file->url ?? $this->urls->generate('synapse_api_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]),
-            ], $bubble->files),
+            'files' => array_map($this->described(...), $bubble->files),
             'spoken' => $bubble->spoken,
             'voice' => null === $bubble->spoken || null === $bubble->id || !($this->speaks || $bubble->voiced) ? null : $this->urls->generate('synapse_api_voice', ['id' => $conversation->id, 'message' => $bubble->id]),
             'posted' => $bubble->posted,
             'dictated' => $bubble->dictated,
             'data' => [] === $data ? null : $data,
-            'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state] + (null === $line->code ? [] : ['code' => $line->code, 'result' => $line->result]), $bubble->trace),
+            'trace' => array_map(fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state]
+                + (null === $line->code ? [] : ['code' => $line->code, 'result' => $line->result])
+                + (null === $line->page ? [] : ['page' => ['steps' => $line->page->steps, 'url' => $line->page->url, 'title' => $line->page->title, 'image' => null === $line->page->image ? null : $this->described($line->page->image)]]), $bubble->trace),
             'sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $bubble->sources),
             'choices' => $bubble->choices,
             'decided' => $bubble->decided,
+        ];
+    }
+
+    /**
+     * @return array{name: string, image: bool, format: string, read: ?string, url: string}
+     */
+    private function described(BubbleFile $file): array
+    {
+        return [
+            'name' => $file->name,
+            'image' => $file->image,
+            'format' => $file->format,
+            'read' => $file->read,
+            'url' => $file->url ?? $this->urls->generate('synapse_api_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]),
         ];
     }
 
