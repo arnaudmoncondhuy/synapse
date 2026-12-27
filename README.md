@@ -1210,6 +1210,21 @@ La discussion s'ouvre à `/assistant/`.
    outil distant dont le schéma admet d'autres champs. Un test qui compare le texte d'une action en
    attente est à reprendre.
 
+   La 0.54 ne change aucune table, et ne demande rien. Un réveil à deux étages s'estime sur ce qu'il
+   va vraiment envoyer, et sa réflexion ne part que s'il reste de quoi payer son premier envoi, puis
+   décider. Des réflexions qui partaient sont donc freinées, avec le plafond pour raison : celles qui
+   étaient arrêtées en route après avoir payé, et celles dont le plafond ne laissait la place que d'un
+   appel. Un tri dont le message dépasse `triageTokens` peut l'être aussi. Pour les laisser partir :
+   relever le plafond, raccourcir le résumé, ou régler `stepOutput`, sans lequel chaque appel compte
+   tout ce qu'il a le droit d'écrire. À l'inverse, chez Claude, des lectures refusées à tort passent :
+   ce qui est en cache se compte au prix du cache, si les réglages du modèle disent `cache_read` et
+   `cache_write`.
+
+   `thinkTokens`, `stepTokens` et `triageTokens` restent acceptés. `thinkTokens` ne plafonne plus
+   l'estimation quand partir et décider coûte plus ; `stepTokens` et `triageTokens` sont des
+   planchers, et `stepTokens` ne compte plus pour le premier envoi. Une application qui les avait
+   relevés pour compenser une estimation trop basse peut les retirer.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2898,16 +2913,21 @@ Le paquet tient les bornes, chacune écrite au journal quand elle joue :
 - **Les mots du jour** : au plus `WakeRules::$words` mots dits ou gardés par jour (3 au départ ;
   nul : pas de borne) ; au-delà, le geste n'est plus proposé, et une réflexion qui le choisit quand
   même est retenue.
-- **Le plafond** : chaque étage s'estime avant son appel (`triageTokens`, `stepTokens`,
-  `thinkTokens`, et `stepOutput` pour ce qu'un appel écrit d'ordinaire au plus, réflexion comprise ;
-  sans lui, tout ce qu'il a le droit d'écrire) au prix du modèle qui servirait, et ne part que sous
-  les plafonds, ceux de la personne compris. La réflexion entière s'estime à la plus chère des sept
-  derniers jours pour ce réveil et cette personne, au moins une étape, au plus le pire
-  (`thinkTokens`) ; sans réflexion connue, le pire. Ses lectures épuisées, le dernier résultat
+- **Le plafond** : chaque étage s'estime avant son appel, sur ce qu'il va vraiment envoyer
+  (consigne, message, définitions des outils, un token pour trois octets) et au prix du modèle qui
+  servirait, et ne part que sous les plafonds, ceux de la personne compris. L'application n'a rien à
+  déclarer ; `stepOutput` dit ce qu'un appel écrit d'ordinaire au plus, réflexion comprise (sans lui,
+  tout ce qu'il a le droit d'écrire). Le tri se compte à `triageTokens` au moins. La réflexion entière
+  s'estime à la plus chère des sept derniers jours pour ce réveil et cette personne, au plus à
+  `thinkTokens` ; sans réflexion connue, à `thinkTokens` ; et jamais à moins que son premier envoi et
+  l'étape qui décide ensuite. L'étape suivante se compte à `stepTokens` au moins ; chez Claude, ce
+  qu'il dit avoir gardé en cache s'y compte au prix du cache, si les réglages le donnent, et le reste
+  au prix de l'écriture en cache ; ailleurs, au plein tarif. Ses lectures épuisées, le dernier résultat
   d'outil lui dit de décider, plus rien ne s'ouvre, et elle a deux appels pour le faire. Ses outils
   restent offerts jusqu'au bout, sans quoi ses réflexions ne repartiraient pas au modèle. Une
   lecture de plus ne part que s'il reste, sous les plafonds, de quoi décider après elle : sinon le
-  dernier résultat d'outil dit à la réflexion de décider avec ce qu'elle a lu. Rien n'est gardé
+  dernier résultat d'outil dit à la réflexion de décider avec ce qu'elle a lu. Si ce qu'elle vient de
+  lire est trop gros pour qu'elle décide avec sous les plafonds, elle décide sans. Rien n'est gardé
   pour l'urgent.
   Un tri arrêté par un plafond s'écrit une fois par jour, et ne compte pas comme un regard.
 - **Rien à contacter** : un mot qui porte un numéro, un courriel ou une adresse web est retenu ; une

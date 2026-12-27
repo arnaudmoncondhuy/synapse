@@ -343,42 +343,108 @@ final class TwoStageWakerTest extends TestCase
         $this->clock->modify('+30 minutes');
         $wake = self::wake(rules: new WakeRules(stepOutput: 90000));
         $wake->lines = ['Encore un mail.'];
-        self::assertSame(InitiativeOutcome::Silent, $this->waker($wake, $script(), ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.09]]]])->run()[0]->outcome, 'jamais plus que ce qu\'elle a le droit d\'écrire');
+        self::assertSame(InitiativeOutcome::Silent, $this->waker($wake, $script(), ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.11]]]])->run()[0]->outcome, 'jamais plus que ce qu\'elle a le droit d\'écrire');
 
         $this->expectException(\InvalidArgumentException::class);
         new WakeRules(stepOutput: 0);
     }
 
-    public function testAReflectionIsEstimatedFromTheCostliestOfTheLastSevenDaysAtLeastAStepAndAtMostTheWorst(): void
+    public function testAReflectionIsEstimatedFromTheCostliestOfTheLastSevenDaysAndNeverBelowItsFirstSendingAndItsDecision(): void
     {
         $leaves = function (float $ceiling): bool {
             $this->clock->modify('+30 minutes');
-            $wake = self::wake();
+            $wake = self::wake(rules: new WakeRules(stepOutput: 1000));
             $wake->lines = [$this->clock->now()->format('H:i')];
             $pass = $this->waker($wake, [self::triage(true, 'Un mail.'), self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => $ceiling]]]])->run()[0];
 
             return InitiativeOutcome::Silent === $pass->outcome;
         };
 
-        self::assertFalse($leaves(0.07), 'sans réflexion connue, le pire (0,08)');
+        self::assertFalse($leaves(0.047), 'sans réflexion connue, la borne du réveil (0,05)');
 
-        $this->thought(0.06, wake: 'autre');
-        $this->thought(0.06, account: 'bruno');
-        $this->thought(0.06, days: 8);
-        $this->thought(0.06, stage: TwoStageWake::TRIAGE);
-        self::assertFalse($leaves(0.07), 'ni celle d\'un autre réveil, d\'une autre personne ou d\'il y a huit jours, ni un tri');
+        $this->thought(0.04, wake: 'autre');
+        $this->thought(0.04, account: 'bruno');
+        $this->thought(0.04, days: 8);
+        $this->thought(0.04, stage: TwoStageWake::TRIAGE);
+        self::assertFalse($leaves(0.047), 'ni celle d\'un autre réveil, d\'une autre personne ou d\'il y a huit jours, ni un tri');
 
         $this->thought(0.001);
-        self::assertFalse($leaves(0.052), 'au moins une étape (0,055)');
-        self::assertTrue($leaves(0.058));
+        self::assertFalse($leaves(0.035), 'au moins son premier envoi (0,012) et sa décision (0,025)');
+        self::assertTrue($leaves(0.039));
 
-        $this->thought(0.03, 0.035);
-        self::assertFalse($leaves(0.062), 'tous les appels de la plus chère (0,065)');
-        self::assertTrue($leaves(0.07));
+        $this->thought(0.02, 0.022);
+        self::assertFalse($leaves(0.041), 'tous les appels de la plus chère (0,042)');
+        self::assertTrue($leaves(0.045));
 
         $this->thought(0.5);
-        self::assertFalse($leaves(0.078));
-        self::assertTrue($leaves(0.082), 'au plus le pire (0,08)');
+        self::assertFalse($leaves(0.047));
+        self::assertTrue($leaves(0.052), 'au plus la borne du réveil (0,05) : une réflexion hors norme n\'arrête pas les suivantes');
+    }
+
+    public function testAReflectionLeavesOnlyWithEnoughForWhatItReallySendsAndForItsDecision(): void
+    {
+        $pass = function (float $ceiling): Initiative {
+            $this->clock->modify('+30 minutes');
+            $wake = self::wake(rules: new WakeRules(stepOutput: 4000));
+            $wake->lines = [$this->clock->now()->format('H:i').str_repeat(' dossier', 22000)];
+            $read = new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
+            $read->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 3, completionTokens: 500, cacheCreationTokens: 60000, cacheReadTokens: 0));
+
+            return $this->waker($wake, [self::triage(true, 'Un mail.'), $read, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], self::claude(['watch' => $ceiling]))->run()[0];
+        };
+
+        $braked = $pass(0.2);
+
+        self::assertSame(InitiativeOutcome::Braked, $braked->outcome, 'son premier envoi (0,19) tiendrait sous 0,20, pas sa décision avec lui (0,25)');
+        self::assertStringContainsString('Le plafond du jour de l\'usage « watch » pour cette personne', (string) $braked->reason);
+        self::assertCount(1, $this->client->getCalls(), 'le tri seul est parti : la réflexion n\'a rien coûté');
+
+        $decided = $pass(0.26);
+
+        self::assertSame([InitiativeOutcome::Silent, 'Rien.'], [$decided->outcome, $decided->reason]);
+        self::assertCount(3, $this->client->getCalls());
+    }
+
+    public function testTheNextStepIsEstimatedAtThePriceOfTheCacheOnlyWhenTheProviderSaysItKeptTheStart(): void
+    {
+        $told = function (array $more, TokenUsage $usage): bool {
+            $this->clock->modify('+1 day');
+            $read = new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
+            $read->getMetadata()->add('token_usage', $usage);
+            $this->waker(self::wake(rules: new WakeRules(stepOutput: 4000)), [self::triage(true, 'Un mail.'), $read, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], $more)->run();
+
+            return str_contains(serialize($this->client->getCalls()[2]), TwoStageWaker::LAST_CALL);
+        };
+        $kept = new TokenUsage(promptTokens: 3, completionTokens: 0, cacheCreationTokens: 65000, cacheReadTokens: 0);
+        $sent = new TokenUsage(promptTokens: 65000, completionTokens: 0);
+
+        self::assertFalse($told(self::claude(['watch' => 0.27]), $kept), 'après 0,16 dépensés, deux étapes relues du cache (0,05 chacune) tiennent sous 0,27');
+        self::assertTrue($told(self::claude(['watch' => 0.4]), $sent), 'rien gardé en cache : après 0,13 dépensés, deux étapes au plein tarif (0,20 chacune, écriture en cache comprise) ne tiennent plus sous 0,40');
+        self::assertTrue($told(['models' => ['m' => ['family' => 'gemini'] + self::claude([])['models']['m']]] + self::claude(['watch' => 0.35]), new TokenUsage(promptTokens: 65000, completionTokens: 0, cachedTokens: 60000)), 'un fournisseur dont le cache n\'est pas certain garde le plein tarif');
+        self::assertTrue($told(self::claude(['watch' => 0.3], ['cache_read' => 0.0, 'cache_write' => 0.0]), $kept), 'un prix du cache que les réglages ne disent pas ne vaut pas zéro');
+    }
+
+    public function testWhatWasReadIsLeftOutWhenTheDecisionWouldNoLongerBePaidWithIt(): void
+    {
+        $read = new ToolCallResult([new ToolCall('c-lit', 'read_inbox', [])]);
+        $read->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 1000, completionTokens: 0));
+        $this->inbox->text = str_repeat('Un long mail. ', 20000);
+
+        $pass = $this->waker(self::wake(), [self::triage(true, 'Un mail.'), $read, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.12]]]])->run()[0];
+
+        self::assertSame([InitiativeOutcome::Silent, 'Rien.'], [$pass->outcome, $pass->reason], 'elle décide avec ce qu\'elle avait, au lieu d\'être arrêtée après avoir payé');
+        self::assertSame(['c-lit' => TwoStageWaker::LAST_CALL], $this->toolResults(2));
+    }
+
+    public function testATriageIsEstimatedFromWhatItReallySendsWhenThatIsMoreThanItsRule(): void
+    {
+        $wake = self::wake();
+        $wake->lines = [str_repeat('dossier ', 22000)];
+
+        $pass = $this->waker($wake, [self::triage(false, 'Rien.')], ['ceilings' => ['accounts' => ['purposes' => ['watch' => 0.08]]]])->run()[0];
+
+        self::assertSame(InitiativeOutcome::Braked, $pass->outcome, 'environ 60 000 tokens et sa réponse (0,10), pas les 6 000 de la règle (0,05)');
+        self::assertSame([], $this->client->getCalls());
     }
 
     public function testTheToolsOfAReflectionStayTheSameToItsEndSoThatItsThoughtsGoBackToTheModel(): void
@@ -827,17 +893,17 @@ final class TwoStageWakerTest extends TestCase
         $passes = function (string $account, float $ceiling): Initiative {
             $say = self::decide(['gesture' => 'say', 'text' => 'Le dossier 14 attend.', 'why' => 'Il traîne.']);
             $say->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 30000, completionTokens: 0));
-            $wake = self::wake([$account]);
+            $wake = self::wake([$account], new WakeRules(stepOutput: 3000));
             $wake->refusing = 'ce sujet est déjà dit';
 
             return $this->waker($wake, [self::triage(true, 'Un dossier.'), $say, self::decide(['gesture' => 'nothing', 'text' => '', 'why' => 'Rien d\'autre.'])], ['ceilings' => ['accounts' => ['purposes' => ['watch' => $ceiling]]]])->run()[0];
         };
 
-        $held = $passes('anne', 0.09);
+        $held = $passes('anne', 0.085);
 
         self::assertSame(InitiativeOutcome::Held, $held->outcome);
         self::assertSame(TwoStageWaker::HELD.'ce sujet est déjà dit ; Il traîne.', $held->reason, 'comme sans seconde décision');
-        self::assertCount(2, $this->client->getCalls(), 'après 0,03 dépensés, un appel de plus (0,07) ne tient plus sous 0,09 : il ne part pas');
+        self::assertCount(2, $this->client->getCalls(), 'après 0,03 dépensés, un appel de plus (0,06) ne tient plus sous 0,085 : il ne part pas');
         self::assertSame([Outcome::Answered, Outcome::Answered], array_map(static fn (CallRecord $record): Outcome => $record->outcome, $this->log->records()), 'et rien n\'est demandé à la porte, qui l\'aurait refusé');
 
         $silent = $passes('bruno', 0.11);
@@ -1344,6 +1410,23 @@ final class TwoStageWakerTest extends TestCase
     {
         $micros = (int) round($cost * 1_000_000);
         $this->log->record(new CallRecord(Uuid::v7()->toRfc4122(), 'watch', Role::Strong, 'm', null, $this->clock->now(), 10, Outcome::Answered, 1, 0, 0, 1, 0, 0, $micros, Currency::Usd, $micros, Currency::Usd, null, $account, null, null, TwoStageWake::TRIAGE));
+    }
+
+    /**
+     * Des réglages où un modèle Claude, au prix du cache connu, sert tout sous ces plafonds du jour
+     * pour chaque personne.
+     *
+     * @param array<string, float> $ceilings
+     * @param array<string, float> $prices
+     *
+     * @return array<string, mixed>
+     */
+    private static function claude(array $ceilings, array $prices = []): array
+    {
+        return [
+            'models' => ['m' => ['model' => 'claude-sonnet-5-5', 'platform' => 'mock', 'family' => 'claude', 'prices' => [$prices + ['since' => '2026-01-01', 'currency' => 'USD', 'input' => 2.0, 'cache_read' => 0.1, 'cache_write' => 2.5, 'output' => 10.0]]]],
+            'ceilings' => ['accounts' => ['purposes' => $ceilings]],
+        ];
     }
 
     /**

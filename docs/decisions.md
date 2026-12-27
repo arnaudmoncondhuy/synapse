@@ -805,7 +805,7 @@ Le détail de chaque règle est ce que fait le code aujourd'hui.
 
 | Date | Règle | Test |
 |---|---|---|
-| 22/12/2026 | **Une réflexion s'estime d'après l'expérience** : la plus chère des sept derniers jours pour ce réveil et cette personne (ses appels de l'étage `thinking`, sans le tri, déjà payé), au moins une étape, au plus le pire ; sans réflexion connue, le pire. Précise la règle du 21/12 sur l'estimation de chaque étage. | `TwoStageWakerTest::testAReflectionIsEstimatedFromTheCostliestOfTheLastSevenDaysAtLeastAStepAndAtMostTheWorst`, `BundleTest::testTheCallsOfOneStageAreAddedUpByAnswerInTheDatabase` |
+| 22/12/2026, changée le 27/12/2026 | *Changée le 27/12/2026 (0.54) : « au moins une étape » devient « au moins son premier envoi et sa décision », et ce minimum passe avant la borne `thinkTokens`.* **Une réflexion s'estime d'après l'expérience** : la plus chère des sept derniers jours pour ce réveil et cette personne (ses appels de l'étage `thinking`, sans le tri, déjà payé), au plus la borne du réveil, pour qu'une réflexion hors norme n'arrête pas les suivantes pendant sept jours ; sans réflexion connue, cette borne. Précise la règle du 21/12 sur l'estimation de chaque étage. | `TwoStageWakerTest::testAReflectionIsEstimatedFromTheCostliestOfTheLastSevenDaysAndNeverBelowItsFirstSendingAndItsDecision`, `BundleTest::testTheCallsOfOneStageAreAddedUpByAnswerInTheDatabase` |
 | 22/12/2026 | Ce qu'un appel écrit d'ordinaire (`WakeRules::$stepOutput`) ne change que les estimations, jamais le plafond d'écriture envoyé au modèle. | `TwoStageWakerTest::testWhatAStepUsuallyWritesChangesTheEstimatesAndNeverTheWritingLimit` |
 | 22/12/2026 | **Les outils d'une réflexion restent les mêmes du début à la fin**, une main épuisée et la dernière étape comprises : sinon ses réflexions ne repartent pas au modèle. | `TwoStageWakerTest::testTheToolsOfAReflectionStayTheSameToItsEndSoThatItsThoughtsGoBackToTheModel` |
 | 22/12/2026, changée le 23/12/2026 | *Changée le 23/12/2026 (0.34) : « ou étape de trop pour les plafonds » ne tient plus, voir la 0.34.* Quand il ne reste qu'à décider (lectures épuisées), le dernier résultat d'outil le dit, plus rien ne s'ouvre, et la réflexion s'arrête après deux appels. Une main demandée avec la décision agit encore, sous ses bornes. | `TwoStageWakerTest::testOnceToldToDecideTheModelHasTwoCallsAndNothingOpensAnyMore` |
@@ -902,6 +902,15 @@ Points ouverts :
   pose de lui-même ses marques sur la consigne, le dernier outil et le dernier message, sauf quand
   la plateforme de Claude est construite avec `cacheRetention: 'none'` : avec le réglage par défaut,
   un appel qui porte `CACHED => false` écrit quand même un cache.
+
+## L'estimation d'un réveil sur ce qui part vraiment (0.54)
+
+| Date | Règle | Test |
+|---|---|---|
+| 27/12/2026 | **Une réflexion ne part que s'il reste de quoi payer son premier envoi, puis décider** ; sinon elle est freinée avant toute dépense, avec sa raison. Le premier envoi se mesure (consigne, message, définitions des outils, un token pour trois octets) : l'application n'a rien à déclarer. Une réflexion sans outil de lecture décide dès son premier envoi, qui suffit. Prolonge « une réflexion garde de quoi décider » (23/12/2026). | `TwoStageWakerTest::testAReflectionLeavesOnlyWithEnoughForWhatItReallySendsAndForItsDecision` |
+| 27/12/2026 | **Ce que Claude dit avoir gardé en cache s'estime au prix du cache**, et ce qui est neuf au prix de son écriture. Le plein tarif reste pour un fournisseur dont le cache n'est pas certain, et quand les réglages ne donnent pas le prix du cache. | `TwoStageWakerTest::testTheNextStepIsEstimatedAtThePriceOfTheCacheOnlyWhenTheProviderSaysItKeptTheStart` |
+| 27/12/2026 | Quand ce qu'une réflexion vient de lire est trop gros pour qu'elle décide avec sous les plafonds, elle décide sans, au lieu d'être arrêtée après avoir payé. | `TwoStageWakerTest::testWhatWasReadIsLeftOutWhenTheDecisionWouldNoLongerBePaidWithIt` |
+| 27/12/2026 | Le premier tri s'estime aussi sur ce qu'il envoie, au moins `triageTokens`. | `TwoStageWakerTest::testATriageIsEstimatedFromWhatItReallySendsWhenThatIsMoreThanItsRule` |
 
 ## La carte, tirée du code et du journal (0.36 à 0.40)
 

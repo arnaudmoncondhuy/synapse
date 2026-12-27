@@ -20,10 +20,12 @@ final class ReadInboxTool
 
     public int $read = 0;
 
+    public string $text = self::MAIL;
+
     public function __invoke(): OutsideText
     {
         ++$this->read;
 
-        return new OutsideText(self::MAIL, 'Voici le dernier mail.');
+        return new OutsideText($this->text, 'Voici le dernier mail.');
     }
 }

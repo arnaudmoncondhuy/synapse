@@ -17,6 +17,7 @@ use ArnaudMoncondhuy\Synapse\CallLog;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
 use ArnaudMoncondhuy\Synapse\Currency;
+use ArnaudMoncondhuy\Synapse\Family;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Fence;
@@ -181,6 +182,9 @@ final readonly class TwoStageWaker
 
     /** Les appels laissés au modèle pour décider, une fois qu'il lui a été dit de le faire. */
     private const int CALLS_TO_DECIDE = 2;
+
+    /** Les octets de texte que vaut un token, comptés peu pour qu'une estimation ne soit pas trop basse. */
+    private const int BYTES_PER_TOKEN = 3;
 
     private const array DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
@@ -468,15 +472,8 @@ final readonly class TwoStageWaker
             return $this->think($wake, $purpose, $context, $pass->triaged(true, $situation->direct), $situation, $day, $gestures, $hands, $message, null, $rules);
         }
 
-        $estimate = $this->estimate($purpose, new Usage(input: $rules->triageTokens, output: self::written($rules, $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM))), $context->atStage(TwoStageWake::TRIAGE));
-        $refusal = $this->ceilings->refusal($purpose, $estimate, $account, TwoStageWake::TRIAGE);
-
-        if (null !== $refusal) {
-            return $this->brakedOnce($pass->blind()->initiative(InitiativeOutcome::Braked, reason: $refusal->getMessage()));
-        }
-
         try {
-            $triage = $this->triage($wake, $purpose, $context, $account, $message, $hands, $rules, $estimate);
+            $triage = $this->triage($wake, $purpose, $context->atStage(TwoStageWake::TRIAGE), $account, $message, $hands, $rules);
         } catch (CeilingReached $ceiling) {
             return $this->brakedOnce($pass->blind()->initiative(InitiativeOutcome::Braked, reason: $ceiling->getMessage()));
         }
@@ -500,7 +497,8 @@ final readonly class TwoStageWaker
     }
 
     /**
-     * Le premier tri, refait une fois tout de suite quand il échoue ou ne se lit pas.
+     * Le premier tri, refait une fois tout de suite quand il échoue ou ne se lit pas. Il ne part que
+     * si ce qu'il envoie, au moins ce que dit sa borne, tient sous les plafonds.
      *
      * @param list<WakeHand> $hands
      *
@@ -508,16 +506,24 @@ final readonly class TwoStageWaker
      *
      * @throws CeilingReached
      */
-    private function triage(TwoStageWake $wake, StagedPurpose $purpose, CallContext $context, string $account, string $message, array $hands, WakeRules $rules, ?Money $estimate): ?array
+    private function triage(TwoStageWake $wake, StagedPurpose $purpose, CallContext $context, string $account, string $message, array $hands, WakeRules $rules): ?array
     {
         $instructions = self::joined(
             $wake->instructions($account, TwoStageWake::TRIAGE),
             $this->brief->own('Consigne du premier tri', self::TRIAGE_RULE),
             ...array_map(fn (WakeHand $hand): string => $this->brief->own('Consigne de la main '.$hand->name(), $hand->triage()), $hands),
         );
+        $ceiling = $this->ceiling($purpose, $context, $rules, self::TRIAGE_ROOM);
+        $estimate = $this->estimate($purpose, new Usage(input: max($rules->triageTokens, self::tokensOf($instructions, $message)), output: self::written($rules, $ceiling)), $context);
+        $refusal = $this->ceilings->refusal($purpose, $estimate, $account, TwoStageWake::TRIAGE);
+
+        if (null !== $refusal) {
+            throw $refusal;
+        }
+
         $messages = new MessageBag(Message::forSystem($instructions), Message::ofUser($message));
         $options = [
-            'max_tokens' => $this->ceiling($purpose, $context->atStage(TwoStageWake::TRIAGE), $rules, self::TRIAGE_ROOM),
+            'max_tokens' => $ceiling,
             'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'triage', 'schema' => self::TRIAGE_SCHEMA, 'strict' => true]],
             Gateway::ESTIMATE => $estimate,
             Gateway::CACHED => false,
@@ -526,7 +532,7 @@ final readonly class TwoStageWaker
 
         for ($try = 1; $try <= 2; ++$try) {
             try {
-                $answer = self::jsonOf($this->gateway->ask($purpose, $messages, $options, $context->atStage(TwoStageWake::TRIAGE))) ?? [];
+                $answer = self::jsonOf($this->gateway->ask($purpose, $messages, $options, $context)) ?? [];
             } catch (CeilingReached $ceiling) {
                 throw $ceiling;
             } catch (\Throwable $failure) {
@@ -553,23 +559,14 @@ final readonly class TwoStageWaker
      */
     private function think(TwoStageWake $wake, StagedPurpose $purpose, CallContext $context, PassDraft $pass, WakeSituation $situation, WakeDay $day, array $gestures, array $hands, string $message, ?string $lead, WakeRules $rules): Initiative
     {
-        $account = $pass->account;
-        $thinking = $context->atStage(TwoStageWake::THINKING);
-        $estimate = $this->thinkEstimate($purpose, $thinking, $pass, $rules);
-        $refusal = $this->ceilings->refusal($purpose, $estimate, $account, TwoStageWake::THINKING);
-
-        if (null !== $refusal) {
-            return $this->add($pass->initiative(InitiativeOutcome::Braked, reason: $refusal->getMessage()));
-        }
-
         $instructions = self::joined(
-            $wake->instructions($account, TwoStageWake::THINKING),
+            $wake->instructions($pass->account, TwoStageWake::THINKING),
             $this->brief->own('Consigne de la réflexion', self::thinkRule($gestures, $rules)),
             ...array_map(fn (WakeHand $hand): string => $this->brief->own('Consigne de la main '.$hand->name(), $hand->instructions()), $hands),
         ).(null === $lead ? '' : "\n\n".$this->brief->own('Consigne sur la première lecture', self::LEAD_RULE));
 
         try {
-            $thought = $this->reflect($purpose, $thinking, $instructions, $message.(null === $lead ? '' : "\n\n".$lead), $gestures, $hands, $situation->fromOutside(), $rules, $pass->at);
+            $thought = $this->reflect($purpose, $context->atStage(TwoStageWake::THINKING), $instructions, $message.(null === $lead ? '' : "\n\n".$lead), $gestures, $hands, $situation->fromOutside(), $rules, $pass);
         } catch (CeilingReached $ceiling) {
             return $this->add($pass->initiative(InitiativeOutcome::Braked, reason: $ceiling->getMessage()));
         } catch (\Throwable $failure) {
@@ -602,13 +599,17 @@ final readonly class TwoStageWaker
      * lui revient en résultat de « decide », après ce que chaque autre outil du même tour a rendu.
      * Cet appel ne part que sous les plafonds, et seul « decide » compte dans sa réponse.
      *
+     * Rien ne part si la réflexion, estimée sur ce qu'elle va envoyer, ne tient pas sous les
+     * plafonds. Quand ce qu'elle vient de lire ne laisserait plus de quoi décider, elle décide sans.
+     *
      * @param list<WakeGesture> $gestures
      * @param list<WakeHand>    $hands
      *
      * @throws CeilingReached
      */
-    private function reflect(StagedPurpose $purpose, CallContext $context, string $instructions, string $message, array $gestures, array $hands, bool $outside, WakeRules $rules, \DateTimeImmutable $now): Thought
+    private function reflect(StagedPurpose $purpose, CallContext $context, string $instructions, string $message, array $gestures, array $hands, bool $outside, WakeRules $rules, PassDraft $pass): Thought
     {
+        $now = $pass->at;
         $account = (string) $context->account;
         $guarded = new GuardedToolbox($this->tools, $this->access, $rules->tools, $this->features, $context, $this->quota, $this->approvals, $this->choices);
         $reading = $guarded->getTools();
@@ -628,14 +629,26 @@ final readonly class TwoStageWaker
         $looked = 0;
         $used = [];
         $made = [];
-        $input = 0;
         $ceiling = $this->ceiling($purpose, $context, $rules, self::THINKING_ROOM);
         $steps = $rules->reads + $rules->handCalls * \count($lent);
         $offered = 0 === $rules->reads ? [$decide] : [...$reading, ...array_values(array_map(static fn (array $pair): Tool => $pair[1], $lent)), $decide];
         $closed = 0 === $rules->reads;
         $left = self::CALLS_TO_DECIDE;
-        $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling);
-        $ask = fn (MessageBag $messages, ?Money $estimate): ResultInterface => $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $ceiling, Gateway::ESTIMATE => $estimate, Gateway::CACHED => $rules->reads > 0], $context));
+        $caches = $rules->reads > 0;
+        $cached = $caches && $this->cachesAtKnownPrice($purpose, $context);
+        $sent = self::tokensOf($instructions, $message, ...array_map(self::toolText(...), $offered));
+        $kept = 0;
+        $following = fn (int $kept, int $fresh): ?Money => $this->callEstimate($purpose, $context, $rules, $ceiling, $cached, $kept, max($fresh, $rules->stepTokens - $kept));
+        $estimate = $this->callEstimate($purpose, $context, $rules, $ceiling, $cached, 0, $sent);
+        $deciding = $closed ? null : $following($cached ? $sent : 0, ($cached ? 0 : $sent) + self::written($rules, $ceiling));
+        $least = null === $deciding ? $estimate : $estimate?->plus($deciding);
+        $refusal = $this->ceilings->refusal($purpose, $this->thinkEstimate($purpose, $context, $pass, $rules, $ceiling, $least), $account, TwoStageWake::THINKING);
+
+        if (null !== $refusal) {
+            throw $refusal;
+        }
+
+        $ask = fn (MessageBag $messages, ?Money $estimate): ResultInterface => $this->scope->during($purpose, $context, fn (): ResultInterface => $this->gateway->ask($purpose, $messages, ['tools' => $offered, 'max_tokens' => $ceiling, Gateway::ESTIMATE => $estimate, Gateway::CACHED => $caches], $context));
 
         for ($step = 0; !$closed || $left > 0; ++$step) {
             if ($closed) {
@@ -644,7 +657,17 @@ final readonly class TwoStageWaker
 
             $result = $ask($messages, $estimate);
             $usage = $result->getMetadata()->get('token_usage');
-            $input = $usage instanceof TokenUsageInterface ? ($usage->getPromptTokens() ?? 0) : $input;
+            $written = 0;
+
+            if ($usage instanceof TokenUsageInterface) {
+                // Seul Claude dit ce qu'il écrit dans le cache, et compte à côté de l'entrée ce qui y passe.
+                $aside = null === $usage->getCacheCreationTokens() ? 0 : $usage->getCacheCreationTokens() + ($usage->getCacheReadTokens() ?? 0);
+                $read = $aside + ($usage->getPromptTokens() ?? 0);
+                $sent = $read > 0 ? $read : $sent;
+                $kept = $cached ? $aside : 0;
+                $written = $usage->getCompletionTokens() ?? 0;
+            }
+
             $calls = self::toolCallsOf($result);
             $decided = null;
 
@@ -661,8 +684,8 @@ final readonly class TwoStageWaker
                     $told[$rank] = isset($lent[$call->getName()]) ? $this->lend($lent[$call->getName()][0], $call, $context, $outside, $used, $made, $rules, $now) : self::LAST_CALL;
                 }
 
-                return new Thought($decided, $made, function (string $refusal) use ($ask, $purpose, $context, $rules, $ceiling, $input, $account, $messages, $result, $calls, $told, $made): ?Thought {
-                    $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling, $input);
+                return new Thought($decided, $made, function (string $refusal) use ($ask, $following, $purpose, $sent, $kept, $written, $account, $messages, $result, $calls, $told, $made): ?Thought {
+                    $estimate = $following($kept, $sent - $kept + $written + self::tokensOf($refusal, ...$told));
 
                     if (!$this->ceilings->affords($purpose, $estimate, $account, TwoStageWake::THINKING)) {
                         return null;
@@ -712,9 +735,20 @@ final readonly class TwoStageWaker
                 $told[] = $read;
             }
 
-            $estimate = $this->stepEstimate($purpose, $context, $rules, $ceiling, $input);
+            $sent += $written;
+            $estimate = $following($kept, $sent - $kept + self::tokensOf(...$told));
             // Une lecture de plus ne part que s'il reste de quoi décider après elle.
             $closed = $closed || $looked >= $rules->reads || $step >= $steps || !$this->ceilings->affords($purpose, $estimate?->plus($estimate), $account, TwoStageWake::THINKING);
+
+            if ($closed && !$this->ceilings->affords($purpose, $estimate, $account, TwoStageWake::THINKING)) {
+                foreach ($calls as $rank => $call) {
+                    $told[$rank] = isset($lent[$call->getName()]) ? $told[$rank] : self::LAST_CALL;
+                }
+
+                $estimate = $following($kept, $sent - $kept + self::tokensOf(...$told));
+            }
+
+            $sent += self::tokensOf(...$told);
             $messages = $messages->with(Message::ofAssistant($result));
 
             foreach ($calls as $rank => $call) {
@@ -1253,33 +1287,51 @@ final readonly class TwoStageWaker
     }
 
     /**
-     * Ce que coûtera un appel de la réflexion : au moins une étape ordinaire, et tout ce que le
-     * dernier appel a lu.
+     * Si Claude servirait l'appel, à un prix du cache que les réglages disent : ce qu'il garde se
+     * relit alors à ce prix. Un autre fournisseur ne garantit pas son cache.
      */
-    private function stepEstimate(StagedPurpose $purpose, CallContext $context, WakeRules $rules, int $ceiling, int $input = 0): ?Money
+    private function cachesAtKnownPrice(StagedPurpose $purpose, CallContext $context): bool
     {
-        return $this->estimate($purpose, new Usage(input: max($rules->stepTokens, $input), output: self::written($rules, $ceiling)), $context);
+        try {
+            $route = $this->gateway->routeFor($purpose, $context);
+        } catch (\Throwable) {
+            return false;
+        }
+
+        $price = $route->tariff->at($this->clock->now());
+
+        return Family::Claude === $route->family && null !== $price && $price->cacheRead > 0 && $price->cacheWrite > 0;
+    }
+
+    /**
+     * Ce que coûtera un appel de la réflexion : ce qui se relit du cache, et le reste, écrit dans le
+     * cache quand l'appel en garde un, au plein tarif sinon.
+     */
+    private function callEstimate(StagedPurpose $purpose, CallContext $context, WakeRules $rules, int $ceiling, bool $cached, int $kept, int $fresh): ?Money
+    {
+        return $this->estimate($purpose, new Usage(input: $cached ? 0 : $fresh, cacheRead: $kept, cacheWrite: $cached ? $fresh : 0, output: self::written($rules, $ceiling)), $context);
     }
 
     /**
      * Ce que coûtera la réflexion entière : la plus chère des derniers jours pour ce réveil et cette
-     * personne, au moins une étape, au plus le pire. Sans réflexion connue, le pire. Celle qui
-     * coûterait plus s'arrête d'elle-même avant l'étape de trop.
+     * personne, au plus la borne du réveil ; sans réflexion connue, cette borne ; et jamais moins que
+     * ce qu'il lui faut pour partir et décider. Celle qui coûterait plus s'arrête d'elle-même avant
+     * l'étape de trop.
+     *
+     * @param Money|null $least ce que coûteront son premier envoi et, quand elle peut lire, l'étape qui décide ensuite
      */
-    private function thinkEstimate(StagedPurpose $purpose, CallContext $context, PassDraft $pass, WakeRules $rules): ?Money
+    private function thinkEstimate(StagedPurpose $purpose, CallContext $context, PassDraft $pass, WakeRules $rules, int $ceiling, ?Money $least): ?Money
     {
-        $ceiling = $this->ceiling($purpose, $context, $rules, self::THINKING_ROOM);
-        $worst = $this->estimate($purpose, new Usage(input: $rules->thinkTokens, output: self::written($rules, $ceiling)), $context);
-        $known = null === $worst ? null : $this->costliestThought($purpose, $pass, $worst->currency);
+        $bound = $this->estimate($purpose, new Usage(input: $rules->thinkTokens, output: self::written($rules, $ceiling)), $context);
 
-        if (null === $worst || null === $known) {
-            return $worst;
+        if (null === $bound || null === $least) {
+            return $bound;
         }
 
-        $step = $this->stepEstimate($purpose, $context, $rules, $ceiling);
-        $known = null !== $step && $step->isAtLeast($known) ? $step : $known;
+        $known = $this->costliestThought($purpose, $pass, $bound->currency);
+        $usual = null === $known || $known->isAtLeast($bound) ? $bound : $known;
 
-        return $known->isAtLeast($worst) ? $worst : $known;
+        return $usual->isAtLeast($least) ? $usual : $least;
     }
 
     /**
@@ -1303,6 +1355,22 @@ final readonly class TwoStageWaker
         }
 
         return null;
+    }
+
+    /**
+     * Ce que ces textes pèsent, en tokens.
+     */
+    private static function tokensOf(string ...$texts): int
+    {
+        return intdiv(array_sum(array_map(\strlen(...), $texts)), self::BYTES_PER_TOKEN) + 1;
+    }
+
+    /**
+     * Un outil tel que le modèle le reçoit : son nom, ce qu'il fait et ses champs.
+     */
+    private static function toolText(Tool $tool): string
+    {
+        return $tool->getName().$tool->getDescription().json_encode($tool->getParameters(), \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PARTIAL_OUTPUT_ON_ERROR);
     }
 
     private function estimate(StagedPurpose $purpose, Usage $usage, CallContext $context): ?Money

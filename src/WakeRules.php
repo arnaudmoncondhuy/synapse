@@ -19,9 +19,9 @@ final readonly class WakeRules
      * @param int               $leadLength   la piste du premier tri passée à la réflexion, en caractères au plus
      * @param int               $textLength   ce que l'assistant dit, en caractères au plus
      * @param list<string>|null $tools        les seuls outils de lecture de la réflexion, par leur nom ; nul : tous ceux que la personne prête
-     * @param int               $triageTokens ce que le premier tri envoie au plus, pour l'estimer avant l'appel
-     * @param int               $stepTokens   ce qu'une étape de la réflexion envoie au moins, pour l'estimer avant l'appel
-     * @param int               $thinkTokens  ce que la réflexion entière envoie au plus, pour l'estimer avant de la commencer
+     * @param int               $triageTokens ce que le premier tri est compté envoyer au moins, pour l'estimer avant l'appel ; un message plus gros se compte à sa taille
+     * @param int               $stepTokens   ce qu'une étape de la réflexion est comptée envoyer au moins après la première, qui se compte à sa taille, pour l'estimer avant l'appel
+     * @param int               $thinkTokens  ce que la réflexion entière envoie d'ordinaire au plus, pour l'estimer avant de la commencer ; ce qu'il lui faut pour partir et décider compte quand il coûte plus
      * @param int               $maxTokens    ce que le modèle écrit au plus à chaque appel, hors la réflexion d'un modèle qui réfléchit toujours
      * @param int|null          $stepOutput   ce qu'un appel écrit d'ordinaire au plus, réflexion comprise, pour l'estimer avant l'appel ; nul : tout ce qu'il a le droit d'écrire. Le plafond d'écriture envoyé au modèle n'en dépend pas
      */
