@@ -1210,10 +1210,11 @@ La discussion s'ouvre à `/assistant/`.
    outil distant dont le schéma admet d'autres champs. Un test qui compare le texte d'une action en
    attente est à reprendre.
 
-   La 0.54 ne change aucune table, et ne demande rien. Un réveil à deux étages s'estime sur ce qu'il
-   va vraiment envoyer, et sa réflexion ne part que s'il reste de quoi payer son premier envoi, puis
-   décider. Une application dont l'envoi est gros verra donc des réflexions freinées avant de payer, là
-   où elles étaient coupées après avoir payé, avec le plafond pour raison. Une réflexion dont le
+   La 0.54 ne change aucune table. Elle ne demande rien, sauf à une application dont
+   `TwoStageWake::instructions()` enregistre ou compte quelque chose (voir plus bas). Un réveil à deux
+   étages s'estime sur ce qu'il va vraiment envoyer, et sa réflexion ne part que s'il reste de quoi
+   payer son premier envoi, puis décider. Une application dont l'envoi est gros verra donc des
+   réflexions freinées avant de payer, là où elles étaient coupées après avoir payé, avec le plafond pour raison. Une réflexion dont le
    plafond ne laisse la place que d'un appel est freinée aussi, même si cet appel aurait suffi à
    décider. Un tri dont le message dépasse `triageTokens` peut l'être aussi. Une réflexion qui aboutissait
    juste sous son plafond est donc freinée : l'estimation compte deux réponses aussi longues que
@@ -1221,9 +1222,9 @@ La discussion s'ouvre à `/assistant/`.
    relever le plafond, et la réserve (`ceilings.reserve`) si elle est taillée au plus juste pour un
    réveil, raccourcir le résumé, ou régler `stepOutput`, sans lequel chaque appel compte tout ce qu'il
    a le droit d'écrire. Le texte se compte comme chez Claude, un token pour deux octets : un autre
-   fournisseur en compte d'ordinaire moins, et l'estimation d'avant le premier envoi y est trop haute. À l'inverse, chez Claude, des lectures refusées à tort passent :
-   ce qui est en cache se compte au prix du cache, si les réglages du modèle disent `cache_read` et
-   `cache_write`.
+   fournisseur en compte d'ordinaire moins, et l'estimation d'avant le premier envoi y est trop
+   haute. À l'inverse, chez Claude, des lectures refusées à tort passent : ce qui est en cache se compte au prix
+   du cache, si les réglages du modèle disent `cache_read` et `cache_write`.
 
    `thinkTokens`, `stepTokens` et `triageTokens` restent acceptés. `thinkTokens` ne plafonne plus
    l'estimation quand partir et décider coûte plus ; `stepTokens` et `triageTokens` sont des
@@ -1236,8 +1237,8 @@ La discussion s'ouvre à `/assistant/`.
 
    Un mot d'un réveil qui porte un numéro, un courriel ou une adresse web n'est plus perdu : il
    revient une fois à la réflexion, qui le redit sans lui, si un appel de plus tient sous les
-   plafonds. Au second tour, un contact redit, même déguisé, est retenu, avec la même raison
-   qu'avant, écrite une seule fois ; celui qui se glisse dans `why`, `about`, `leaving` ou `at` est
+   plafonds. Au second tour, un contact redit est retenu, même sous ses déguisements courants, avec la
+   même raison qu'avant, écrite une seule fois ; celui qui se glisse dans `why`, `about`, `leaving` ou `at` est
    retiré, et `deliver()` peut donc recevoir un `why` vide. `PublicText` ne change pas. Rien à faire
    dans l'application.
 
@@ -2910,8 +2911,9 @@ appel, ou s'il échoue, il s'inscrit « Retenu » avec la seule raison de l'appl
 paquet retient lui-même avant la remise (un geste qui n'est plus permis, un mot gardé refusé) ne
 revient pas à la réflexion, ni le mot qui dit ce que les mains ont fait. Seul un mot, une question ou
 un mot gardé qui porte un contact lui revient aussi, une fois, dans les mêmes conditions : elle le
-redit sans lui (`TwoStageWaker::CONTACT_HELD`). Un contact redit, même déguisé, est retenu ; dans la
-raison, les choses dont elle parle, le lieu ou l'heure, il est retiré avant que l'application le voie.
+redit sans lui (`TwoStageWaker::CONTACT_HELD`). Un contact redit est retenu, même sous ses
+déguisements courants ; dans la raison, les choses dont elle parle, le lieu ou l'heure, il est
+retiré avant que l'application le voie.
 
 Chaque parole nomme ce dont elle parle (`about`), avant d'être écrite : l'identifiant de chaque chose,
 tel que le résumé ou un outil le donne, ou une étiquette de deux ou trois mots quand elle n'en a pas ;

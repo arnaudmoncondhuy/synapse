@@ -823,6 +823,21 @@ final class TwoStageWakerTest extends TestCase
         }
     }
 
+    public function testAWordKeptAfterARefusedContactIsHeldUnderTheUsualDisguises(): void
+    {
+        foreach (['Le devis est sur le site « exemple » point fr.', 'Le devis est sur exemple, point fr.'] as $kept) {
+            $this->journal = new InMemoryInitiatives();
+            $this->kept = new InMemoryKeptWords();
+            $pass = $this->waker(self::wake(), [
+                self::triage(true, 'Un devis.'),
+                self::decide(['gesture' => 'say', 'text' => 'Le devis attend sur exemple.fr.', 'why' => 'Le devis.']),
+                self::decide(['gesture' => 'keep', 'text' => $kept, 'at' => '18:00', 'why' => 'Le devis.']),
+            ])->run()[0];
+
+            self::assertSame(InitiativeOutcome::Held, $pass->outcome, $kept);
+        }
+    }
+
     public function testAfterARefusedContactNothingAroundTheWordCarriesOneToTheApplication(): void
     {
         $id = '01234567-8901-7234-8567-890123456789';
