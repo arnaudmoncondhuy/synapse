@@ -13,7 +13,7 @@ use ArnaudMoncondhuy\Synapse\Thinking;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Les préréglages qu'une application ajoute aux trois de départ : une tâche ou un étage les nomme,
+ * Les niveaux qu'une application ajoute aux trois de départ : une tâche ou un étage les nomme,
  * dans le code ou dans les réglages, et les réglages d'avant, qui n'en ont pas, servent comme avant.
  */
 final class PresetsTest extends TestCase
@@ -27,7 +27,7 @@ final class PresetsTest extends TestCase
         self::assertSame(['flash', 'haiku'], self::names($settings, PresetTestPurpose::Sorting));
         self::assertSame('econome', $settings->presetOf(PresetTestPurpose::Sorting));
         self::assertNull($settings->startingPresetOf(PresetTestPurpose::Sorting));
-        self::assertSame(['opus'], self::names($settings, PresetTestPurpose::Wake, 'thinking'), 'le préréglage du code passe avant le niveau de l\'étage');
+        self::assertSame(['opus'], self::names($settings, PresetTestPurpose::Wake, 'thinking'), 'le niveau du code passe avant le niveau de l\'étage');
         self::assertSame(Thinking::High, $settings->routeFor(PresetTestPurpose::Wake, 'thinking')?->thinking);
         self::assertSame(['flash'], self::names($settings, PresetTestPurpose::Wake, 'triage'));
         self::assertSame(['sonnet'], self::names($settings, PresetTestPurpose::Chat));
@@ -48,7 +48,7 @@ final class PresetsTest extends TestCase
         unset($document['presets']);
         $settings = Settings::fromDocument(SettingsSchema::normalize($document));
 
-        self::assertSame(['sonnet'], self::names($settings, PresetTestPurpose::Sorting), 'des réglages d\'avant les préréglages servent comme avant');
+        self::assertSame(['sonnet'], self::names($settings, PresetTestPurpose::Sorting), 'des réglages d\'avant les niveaux servent comme avant');
         self::assertSame(['opus'], self::names($settings, PresetTestPurpose::Wake, 'thinking'));
         self::assertSame([], SettingsFaults::of(SettingsSchema::normalize($document), PresetTestPurpose::class, ['p']));
     }
@@ -61,8 +61,8 @@ final class PresetsTest extends TestCase
 
         $faults = SettingsFaults::of(SettingsSchema::normalize($document), PresetTestPurpose::class, ['p']);
 
-        self::assertContains('Le préréglage « standard » porte le nom d\'un préréglage de départ : en choisir un autre.', $faults);
-        self::assertContains('L\'usage « chat » nomme le préréglage « absent », que les réglages ne déclarent pas sous presets.', $faults);
+        self::assertContains('Le niveau « standard » porte le nom d\'un niveau de départ : en choisir un autre.', $faults);
+        self::assertContains('L\'usage « chat » nomme le niveau « absent », que les réglages ne déclarent pas sous presets.', $faults);
         self::assertNotEmpty(array_filter($faults, static fn (string $fault): bool => str_contains($fault, '« nulle-part »')));
     }
 
@@ -76,8 +76,8 @@ final class PresetsTest extends TestCase
         unset($file['presets']['precis'], $file['presets']['econome']);
         $faults = Declaration::check($file, PresetTestPurpose::class, ['p'], [], $today)['faults'];
 
-        self::assertContains('L\'usage « sorting » demande dans le code le préréglage « econome », que la déclaration ne déclare pas sous presets.', $faults);
-        self::assertContains('L\'étage « thinking » de l\'usage « wake » demande dans le code le préréglage « precis », que la déclaration ne déclare pas sous presets.', $faults);
+        self::assertContains('L\'usage « sorting » demande dans le code le niveau « econome », que la déclaration ne déclare pas sous presets.', $faults);
+        self::assertContains('L\'étage « thinking » de l\'usage « wake » demande dans le code le niveau « precis », que la déclaration ne déclare pas sous presets.', $faults);
     }
 
     /**

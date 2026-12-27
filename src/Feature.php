@@ -63,6 +63,36 @@ enum Feature: string
     }
 
     /**
+     * Ce qu'elle fait, en quelques mots, pour qui la règle.
+     */
+    public function short(): string
+    {
+        return match ($this) {
+            self::WebSearch => 'Chercher sur internet pour répondre.',
+            self::Openings => 'Quelques questions proposées dans une discussion vide.',
+            self::Voice => 'Dicter un message et écouter la réponse.',
+            self::VoiceConversation => 'Le micro se rouvre après chaque réponse lue.',
+            self::Memory => 'Relire ce qui a été retenu, et proposer de retenir ce qui servira.',
+            self::RunCode => 'Résumer un tableau, dessiner un graphique, mener un long calcul.',
+            self::BrowseWeb => 'Ouvrir une page pour vérifier un horaire ou un prix. Rien ne s\'y achète.',
+            self::Wakes => 'Il regarde de lui-même et écrit quand quelque chose le mérite.',
+        };
+    }
+
+    /**
+     * Le sujet sous lequel elle se range : ce qui va ensemble se règle au même endroit.
+     */
+    public function subject(): string
+    {
+        return match ($this) {
+            self::WebSearch, self::BrowseWeb => 'Internet',
+            self::Voice, self::VoiceConversation => 'Voix',
+            self::Openings, self::Memory, self::RunCode => 'Discussion',
+            self::Wakes => 'Initiative',
+        };
+    }
+
+    /**
      * Ce que l'option demande au modèle, quand elle passe par lui.
      */
     public function capability(): ?Capability

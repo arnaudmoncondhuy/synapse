@@ -396,7 +396,7 @@ final class FallbackTest extends TestCase
      * @param array<string, array<string, mixed>>                     $models   ce qui change dans la déclaration de chaque modèle
      * @param array{default: string, purposes: array<string, string>} $zones
      * @param array{after?: int, minutes?: list<int>}                 $setAside
-     * @param array<string, mixed>                                    $standard ce que le préréglage courant règle
+     * @param array<string, mixed>                                    $standard ce que le niveau courant règle
      */
     private function gateway(array $failures, array $models = [], array $zones = ['default' => 'eu', 'purposes' => []], ?ModelRests $rests = null, array $setAside = [], array $standard = []): Gateway
     {

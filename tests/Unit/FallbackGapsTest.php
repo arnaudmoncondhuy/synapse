@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Un modèle de secours qui ne sait pas faire ce que fait le modèle qu'il remplace, ou ce dont une
- * tâche de son préréglage a besoin, se signale ; un modèle hors du catalogue ne se juge pas.
+ * tâche de son niveau a besoin, se signale ; un modèle hors du catalogue ne se juge pas.
  */
 final class FallbackGapsTest extends TestCase
 {
@@ -34,7 +34,7 @@ final class FallbackGapsTest extends TestCase
         ]);
 
         self::assertSame([
-            'Le modèle de secours « haiku » du préréglage « standard » n\'écoute pas l\'audio, ce que fait « flash » ; ne regarde pas la vidéo, ce que fait « flash ».',
+            'Le modèle de secours « haiku » du niveau « standard » n\'écoute pas l\'audio, ce que fait « flash » ; ne regarde pas la vidéo, ce que fait « flash ».',
         ], FallbackGaps::warnings($document, AbleTestPurpose::class), 'un secours qui sait tout, ou hors du catalogue, ne se signale pas');
         self::assertSame(['haiku'], array_keys(FallbackGaps::of($document, AbleTestPurpose::class)['standard']));
     }
@@ -54,7 +54,7 @@ final class FallbackGapsTest extends TestCase
         ]);
 
         self::assertSame([
-            'Le modèle de secours « haiku » du préréglage « standard » n\'écoute pas l\'audio, dont la tâche « listen » a besoin.',
+            'Le modèle de secours « haiku » du niveau « standard » n\'écoute pas l\'audio, dont la tâche « listen » a besoin.',
         ], FallbackGaps::warnings($document, AbleTestPurpose::class));
     }
 }

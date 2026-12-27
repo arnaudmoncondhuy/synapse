@@ -12,8 +12,8 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 
 /**
  * Ce que l'application déclare à Synapse, jugé contre son code : le fichier de réglages qu'elle
- * livre — préréglages, préréglage de chaque usage et de chaque étage, limites, outils — doit
- * nommer chaque usage du code et rien d'autre, déclarer chaque préréglage que le code nomme, et
+ * livre — niveaux, niveau de chaque usage et de chaque étage, limites, outils — doit
+ * nommer chaque usage du code et rien d'autre, déclarer chaque niveau que le code nomme, et
  * s'enregistrer sans faute. Un secours qui sait moins que le modèle qu'il remplace, ou un effort de
  * réflexion qu'un modèle ne règle pas, n'est qu'un avertissement.
  */
@@ -50,12 +50,12 @@ final class Declaration
             }
 
             if ($case instanceof PresetPurpose && null !== $case->preset() && !$known($case->preset())) {
-                $faults[] = \sprintf('L\'usage « %s » demande dans le code le préréglage « %s », que la déclaration ne déclare pas sous presets.', $value, $case->preset());
+                $faults[] = \sprintf('L\'usage « %s » demande dans le code le niveau « %s », que la déclaration ne déclare pas sous presets.', $value, $case->preset());
             }
 
             foreach (Stage::of($case) as $stage) {
                 if (null !== $stage->preset && !$known($stage->preset)) {
-                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande dans le code le préréglage « %s », que la déclaration ne déclare pas sous presets.', $stage->name, $value, $stage->preset);
+                    $faults[] = \sprintf('L\'étage « %s » de l\'usage « %s » demande dans le code le niveau « %s », que la déclaration ne déclare pas sous presets.', $stage->name, $value, $stage->preset);
                 }
             }
         }

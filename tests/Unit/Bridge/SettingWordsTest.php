@@ -30,9 +30,9 @@ final class SettingWordsTest extends TestCase
         yield 'une limite' => ['ceilings.daily', 1.5, 'Limite de dépense par jour', '1,5'];
         yield 'la limite d\'une tâche' => ['ceilings.purposes.chat', 2.0, 'Tâche « Répondre dans la discussion » : limite de dépense par jour', '2,0'];
         yield 'un geste compté' => ['ceilings.gestures.write_note.max', 3, 'Geste « Écrire une note » : nombre de fois par personne', '3'];
-        yield 'un préréglage' => ['roles.light.thinking', 'low', 'Texte rapide : effort de réflexion', 'légère'];
+        yield 'un niveau' => ['roles.light.thinking', 'low', 'Texte rapide : effort de réflexion', 'légère'];
         yield 'un second secours' => ['roles.light.fallbacks.1', 'claude', 'Texte rapide : modèle de secours n° 2', 'claude'];
-        yield 'un étage' => ['purposes.chat.stages.quick.role', 'strong', 'Tâche « Répondre dans la discussion », étage « Répondre vite » : préréglage', 'puissant'];
+        yield 'un étage' => ['purposes.chat.stages.quick.role', 'strong', 'Tâche « Répondre dans la discussion », étage « Répondre vite » : niveau', 'puissant'];
         yield 'une zone' => ['zones.default', 'eu', 'Où les données sont traitées', 'en Europe'];
         yield 'un outil' => ['tools.write_note', 'off', 'Outil « Écrire une note »', 'désactivé'];
         yield 'une protection du paquet' => ['protections.contacts', 'off', 'Protection « Aucun moyen de contact »', 'coupée'];

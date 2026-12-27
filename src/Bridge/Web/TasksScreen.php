@@ -29,7 +29,7 @@ use Psr\Clock\ClockInterface;
 
 /**
  * Ce que montre la liste de l'onglet « Tâches », prêt à afficher : une fiche par tâche, avec ce que
- * l'application en déclare (ce qui la lance, son prochain passage, ses tours, son préréglage, son
+ * l'application en déclare (ce qui la lance, son prochain passage, ses tours, son niveau, son
  * modèle) et ce que le journal en a vu sur la durée choisie, compté par la carte ({@see MapScreen}).
  * Un usage qu'aucune tâche ne déclare a sa fiche aussi. Viennent ensuite les tâches que l'assistant a
  * posées lui-même.
@@ -283,7 +283,7 @@ final readonly class TasksScreen
     }
 
     /**
-     * Le préréglage et le modèle de la tâche d'après les réglages.
+     * Le niveau et le modèle de la tâche d'après les réglages.
      *
      * @param array<array-key, mixed> $own
      *

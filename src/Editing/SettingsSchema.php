@@ -96,7 +96,7 @@ final class SettingsSchema
             ->end();
 
         $roles = $root->arrayNode('roles')
-            ->info('Les préréglages de départ — rapide, courant, puissant — et l\'image, la voix, les empreintes : quel modèle tient chacun, et combien il réfléchit.')
+            ->info('Les niveaux de départ — rapide, courant, puissant — et l\'image, la voix, les empreintes : quel modèle tient chacun, et combien il réfléchit.')
             ->children();
 
         foreach (Role::cases() as $role) {
@@ -117,7 +117,7 @@ final class SettingsSchema
 
         $root
             ->arrayNode('presets')
-                ->info('Les préréglages de texte que l\'application ajoute à ceux de départ (light, standard, strong), sous le nom qu\'elle choisit : un nom lisible, un modèle, ses secours et sa réflexion. Une tâche ou un étage les nomme (preset).')
+                ->info('Les niveaux de texte que l\'application ajoute à ceux de départ (light, standard, strong), sous le nom qu\'elle choisit : un nom lisible, un modèle, ses secours et sa réflexion. Une tâche ou un étage les nomme (preset).')
                 ->useAttributeAsKey('name')
                 ->normalizeKeys(false)
                 ->arrayPrototype()
@@ -250,7 +250,7 @@ final class SettingsSchema
                 ->normalizeKeys(false)
                 ->arrayPrototype()
                     ->children()
-                        ->scalarNode('preset')->info('Le préréglage dont les modèles servent cet usage, à la place de celui que le code demande : un préréglage de l\'application, déclaré sous presets. Nul : celui du code.')->defaultNull()->end()
+                        ->scalarNode('preset')->info('Le niveau dont les modèles servent cet usage, à la place de celui que le code demande : un niveau de l\'application, déclaré sous presets. Nul : celui du code.')->defaultNull()->end()
                         ->scalarNode('model')->info('Le modèle de cet usage, déclaré sous models, à la place de celui de son rôle. Nul : celui du rôle.')->defaultNull()->end()
                         ->arrayNode('fallbacks')
                             ->info('Les replis de ce modèle, dans l\'ordre. Seulement avec model.')
@@ -278,8 +278,8 @@ final class SettingsSchema
                             ->normalizeKeys(false)
                             ->arrayPrototype()
                                 ->children()
-                                    ->enumNode('role')->info('Le préréglage de départ dont le modèle sert cet étage. Nul : celui que l\'application déclare pour lui, sinon celui de l\'usage.')->values([...$roleNames, null])->defaultNull()->end()
-                                    ->scalarNode('preset')->info('Le préréglage de l\'application dont le modèle sert cet étage, déclaré sous presets, à la place de son préréglage de départ. Nul : le préréglage de départ.')->defaultNull()->end()
+                                    ->enumNode('role')->info('Le niveau de départ dont le modèle sert cet étage. Nul : celui que l\'application déclare pour lui, sinon celui de l\'usage.')->values([...$roleNames, null])->defaultNull()->end()
+                                    ->scalarNode('preset')->info('Le niveau de l\'application dont le modèle sert cet étage, déclaré sous presets, à la place de son niveau de départ. Nul : le niveau de départ.')->defaultNull()->end()
                                     ->scalarNode('model')->info('Le modèle de cet étage, déclaré sous models, à la place de celui de son niveau. Nul : celui du niveau.')->defaultNull()->end()
                                     ->arrayNode('fallbacks')
                                         ->info('Les replis de ce modèle, dans l\'ordre. Seulement avec model.')

@@ -29,11 +29,11 @@ final readonly class SettingWords
         'set_aside.after' => 'Échecs de suite avant de mettre un modèle de côté',
     ];
 
-    /** Ce que règle un préréglage, une tâche ou un étage. */
+    /** Ce que règle un niveau, une tâche ou un étage. */
     private const array CHOICE = [
         'label' => 'nom',
-        'role' => 'préréglage',
-        'preset' => 'préréglage',
+        'role' => 'niveau',
+        'preset' => 'niveau',
         'model' => 'modèle',
         'fallbacks' => 'modèle de secours',
         'thinking' => 'effort de réflexion',
@@ -92,7 +92,7 @@ final readonly class SettingWords
             null === $second => null,
             'exchange_rates' === $first => \sprintf('Taux de change : %s', $second),
             'roles' === $first => self::named(ucfirst(AdminScreen::ROLES[$second] ?? $second), self::choice(\array_slice($path, 2))),
-            'presets' === $first => self::named(\sprintf('Préréglage « %s »', $second), self::choice(\array_slice($path, 2))),
+            'presets' === $first => self::named(\sprintf('Niveau « %s »', $second), self::choice(\array_slice($path, 2))),
             'paces' === $first => self::named(\sprintf('Allure « %s »', $second), self::choice(\array_slice($path, 2))),
             'models' === $first && 'prices' === $third => self::named(\sprintf('Modèle « %s »', $second), self::nth('prix', $fourth, self::PRICE[$path[4] ?? ''] ?? null)),
             'models' === $first => self::named(\sprintf('Modèle « %s »', $second), self::MODEL[$third ?? ''] ?? null),
@@ -153,7 +153,7 @@ final readonly class SettingWords
     }
 
     /**
-     * @param array<int, string> $path sous un préréglage, une tâche ou un étage
+     * @param array<int, string> $path sous un niveau, une tâche ou un étage
      */
     private static function choice(array $path): ?string
     {

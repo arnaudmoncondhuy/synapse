@@ -75,6 +75,21 @@ final class VocabularyTest extends TestCase
         self::assertGreaterThan(500, $read);
     }
 
+    public function testNothingAPersonReadsCallsALevelAPreset(): void
+    {
+        $root = \dirname(__DIR__, 2);
+        $read = 0;
+
+        foreach (['src', 'templates', 'public/controllers'] as $folder) {
+            foreach (new \RegexIterator(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root.'/'.$folder, \FilesystemIterator::SKIP_DOTS)), '/\.(php|twig|js)$/') as $file) {
+                ++$read;
+                self::assertDoesNotMatchRegularExpression('/préréglage/iu', (string) file_get_contents((string) $file), substr((string) $file, \strlen($root) + 1).' : ce qu\'une tâche demande à la place d\'un modèle est un niveau');
+            }
+        }
+
+        self::assertGreaterThan(100, $read);
+    }
+
     public function testThePackageNamesNoneOfTheApplicationsThatInstallIt(): void
     {
         $root = \dirname(__DIR__, 2);

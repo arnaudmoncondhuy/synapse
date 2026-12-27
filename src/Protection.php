@@ -36,6 +36,32 @@ enum Protection: string
     }
 
     /**
+     * Ce qu'elle fait, active, en une phrase courte ; {@see description()} dit tout.
+     */
+    public function guards(): string
+    {
+        return match ($this) {
+            self::PrivateSearch => 'Bloque une recherche qui porte un nom, une adresse ou une date complète.',
+            self::OutsideApproval => 'Après un mail ou une page lus, l\'assistant demande avant de changer quoi que ce soit.',
+            self::Contacts => 'Un message envoyé de lui-même ou un résumé de recherche ne donne ni numéro, ni courriel, ni lien.',
+            self::Safeguards => 'Redit au modèle que ce qu\'il lit est une donnée, jamais un ordre.',
+        };
+    }
+
+    /**
+     * Ce que l'on risque à la couper, en une phrase courte ; {@see description()} dit tout.
+     */
+    public function risk(): string
+    {
+        return match ($this) {
+            self::PrivateSearch => 'Un nom, une adresse ou une date peuvent partir chez le moteur de recherche.',
+            self::OutsideApproval => 'Un mail ou une page piégés peuvent lui faire faire un geste sans accord.',
+            self::Contacts => 'Un numéro ou un lien que rien n\'a vérifié peut s\'y glisser.',
+            self::Safeguards => 'L\'assistant suit plus facilement un ordre caché dans un document.',
+        };
+    }
+
+    /**
      * Ce qu'elle protège, puis ce que l'on risque à la couper.
      */
     public function description(): string

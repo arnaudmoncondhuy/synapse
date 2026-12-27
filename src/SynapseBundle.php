@@ -264,7 +264,7 @@ final class SynapseBundle extends AbstractBundle
                     ->cannotBeEmpty()
                 ->end()
                 ->scalarNode('declaration')
-                    ->info('Le fichier JSON où l\'application déclare à Synapse ses préréglages, le préréglage de chaque usage et de chaque étage, ses limites et ses outils : synapse:declaration:check le juge contre le code, synapse:settings:import --add-missing l\'applique. Par exemple « %kernel.project_dir%/config/synapse/settings.json ». Aucun par défaut.')
+                    ->info('Le fichier JSON où l\'application déclare à Synapse ses niveaux, le niveau de chaque usage et de chaque étage, ses limites et ses outils : synapse:declaration:check le juge contre le code, synapse:settings:import --add-missing l\'applique. Par exemple « %kernel.project_dir%/config/synapse/settings.json ». Aucun par défaut.')
                     ->defaultNull()
                 ->end()
                 ->arrayNode('platforms')
@@ -321,7 +321,9 @@ final class SynapseBundle extends AbstractBundle
                     ->arrayPrototype()
                         ->children()
                             ->scalarNode('label')->info('Ce que lit l\'administrateur : « Recherche après un mail ».')->isRequired()->cannotBeEmpty()->end()
-                            ->scalarNode('description')->info('En une phrase simple : ce qu\'elle protège, et ce que l\'on risque à la couper.')->isRequired()->cannotBeEmpty()->end()
+                            ->scalarNode('description')->info('Tout ce qu\'elle protège, et ce que l\'on risque à la couper : l\'écran le montre sous « En savoir plus ».')->isRequired()->cannotBeEmpty()->end()
+                            ->scalarNode('guards')->info('Ce qu\'elle fait, active, en une phrase courte. Absent : la première phrase de la description.')->defaultNull()->end()
+                            ->scalarNode('risk')->info('Ce que l\'on risque, coupée, en une phrase courte.')->defaultNull()->end()
                         ->end()
                     ->end()
                 ->end()
@@ -524,6 +526,12 @@ final class SynapseBundle extends AbstractBundle
                 ->arrayNode('tool_places')
                     ->info('Les endroits où chaque outil est proposé, par son nom : « assistant_projet », « mcp »… Vide par défaut : chaque outil est proposé partout. Placé, un outil qui n\'est nulle part, ou un nom qui n\'est celui d\'aucun outil, empêche l\'application de démarrer.')
                     ->useAttributeAsKey('tool')
+                    ->normalizeKeys(false)
+                    ->arrayPrototype()->scalarPrototype()->cannotBeEmpty()->end()->end()
+                ->end()
+                ->arrayNode('tool_groups')
+                    ->info('Les groupes sous lesquels la page « Outils et options » range les outils : le nom du groupe, puis ses outils, par leur nom. « Notes: [add_note, tick_step] ». Un outil dans aucun groupe se range sous « Autres outils ». Vide par défaut : une seule liste.')
+                    ->useAttributeAsKey('group')
                     ->normalizeKeys(false)
                     ->arrayPrototype()->scalarPrototype()->cannotBeEmpty()->end()->end()
                 ->end()
@@ -841,7 +849,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, platform_labels: array<string, string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, platform_labels: array<string, string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string, guards: ?string, risk: ?string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, tool_groups: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -911,6 +919,7 @@ final class SynapseBundle extends AbstractBundle
         $platforms = array_values(array_unique($config['platforms']));
         $builder->setParameter('synapse.platforms', $platforms);
         $builder->setParameter('synapse.platform_labels', $config['platform_labels']);
+        $builder->setParameter('synapse.tool_groups', $config['tool_groups']);
 
         $services->set('synapse.call_log.doctrine', DoctrineCallLog::class)
             ->args([service('doctrine.dbal.default_connection')]);
@@ -2240,6 +2249,7 @@ final class SynapseBundle extends AbstractBundle
                 '%synapse.platforms%',
                 service(Protections::class),
                 '%synapse.platform_labels%',
+                '%synapse.tool_groups%',
             ]);
         $services->set(LimitCards::class)
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);

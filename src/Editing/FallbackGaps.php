@@ -11,7 +11,7 @@ use ArnaudMoncondhuy\Synapse\Stage;
 
 /**
  * Ce qu'un modèle de secours ne sait pas faire alors que le modèle qu'il remplace le sait, ou qu'une
- * tâche servie par ce préréglage en a besoin, d'après le catalogue du paquet. Un modèle absent du
+ * tâche servie par ce niveau en a besoin, d'après le catalogue du paquet. Un modèle absent du
  * catalogue, ou dont les compétences n'y sont pas écrites, ne se juge pas.
  *
  * Ce n'est qu'un avertissement : la porte ne change rien, elle saute déjà le secours qui ne sait
@@ -20,12 +20,12 @@ use ArnaudMoncondhuy\Synapse\Stage;
 final class FallbackGaps
 {
     /**
-     * Pour chaque préréglage, chaque secours qui manque de quelque chose, avec ce qui lui manque.
+     * Pour chaque niveau, chaque secours qui manque de quelque chose, avec ce qui lui manque.
      *
      * @param array<string, mixed>  $document les réglages, tels que leur schéma les a normalisés
      * @param class-string<Purpose> $purposes
      *
-     * @return array<string, array<string, list<string>>> par préréglage, puis par secours, les phrases
+     * @return array<string, array<string, list<string>>> par niveau, puis par secours, les phrases
      */
     public static function of(array $document, string $purposes): array
     {
@@ -80,7 +80,7 @@ final class FallbackGaps
 
         foreach (self::of($document, $purposes) as $preset => $fallbacks) {
             foreach ($fallbacks as $fallback => $said) {
-                $warnings[] = \sprintf('Le modèle de secours « %s » du préréglage « %s » %s.', $fallback, $preset, implode(' ; ', $said));
+                $warnings[] = \sprintf('Le modèle de secours « %s » du niveau « %s » %s.', $fallback, $preset, implode(' ; ', $said));
             }
         }
 
@@ -99,7 +99,7 @@ final class FallbackGaps
     }
 
     /**
-     * Les chaînes des préréglages, de départ et de l'application, qui ont au moins un secours.
+     * Les chaînes des niveaux, de départ et de l'application, qui ont au moins un secours.
      *
      * @param array<string, mixed> $document
      *
@@ -123,8 +123,8 @@ final class FallbackGaps
     }
 
     /**
-     * Les besoins des tâches que chaque préréglage sert, par préréglage puis par tâche : une tâche
-     * qui a son propre modèle ne compte pas, un étage compte pour le préréglage qui le sert.
+     * Les besoins des tâches que chaque niveau sert, par niveau puis par tâche : une tâche
+     * qui a son propre modèle ne compte pas, un étage compte pour le niveau qui le sert.
      *
      * @param array<string, mixed>                  $document
      * @param class-string<Purpose>                 $purposes

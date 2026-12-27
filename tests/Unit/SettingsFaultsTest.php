@@ -21,7 +21,7 @@ final class SettingsFaultsTest extends TestCase
         $config = self::config();
         unset($config['roles']['strong']);
 
-        self::assertStringContainsString('« research » demande le préréglage « strong »', implode("\n", self::faultsOf($config)));
+        self::assertStringContainsString('« research » demande le niveau « strong »', implode("\n", self::faultsOf($config)));
     }
 
     public function testARoleMustNameADeclaredModel(): void
@@ -100,7 +100,7 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('L\'usage « chat » garde ses données en Europe, et le modèle « gemini » de son préréglage « standard » est servi depuis « global »', $faults);
+        self::assertStringContainsString('L\'usage « chat » garde ses données en Europe, et le modèle « gemini » de son niveau « standard » est servi depuis « global »', $faults);
         self::assertStringNotContainsString('« gemini-eu »', $faults);
         self::assertStringNotContainsString('« sorting »', $faults);
     }
@@ -113,7 +113,7 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('L\'allure « rapide » demande le préréglage « light », qu\'aucun modèle ne tient.', $faults);
+        self::assertStringContainsString('L\'allure « rapide » demande le niveau « light », qu\'aucun modèle ne tient.', $faults);
         self::assertStringContainsString('compte plus de 32 octets', $faults);
     }
 
@@ -126,8 +126,8 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('Le passage rapide de l\'usage « chat » demande le préréglage « light »', $faults);
-        self::assertStringContainsString('Le passage rapide de l\'allure « auto » demande le préréglage « light »', $faults);
+        self::assertStringContainsString('Le passage rapide de l\'usage « chat » demande le niveau « light »', $faults);
+        self::assertStringContainsString('Le passage rapide de l\'allure « auto » demande le niveau « light »', $faults);
     }
 
     public function testARegionNobodySaidIsNotEurope(): void
@@ -135,7 +135,7 @@ final class SettingsFaultsTest extends TestCase
         $config = self::config();
         $config['zones'] = ['default' => 'eu', 'purposes' => []];
 
-        self::assertStringContainsString('le modèle « claude » de son préréglage « strong » est servi depuis une région non dite', implode("\n", self::faultsOf($config)));
+        self::assertStringContainsString('le modèle « claude » de son niveau « strong » est servi depuis une région non dite', implode("\n", self::faultsOf($config)));
     }
 
     public function testAZoneMustAimAtADeclaredPurpose(): void
@@ -153,8 +153,8 @@ final class SettingsFaultsTest extends TestCase
 
         $faults = implode("\n", self::faultsOf($config));
 
-        self::assertStringContainsString('Le préréglage « light » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
-        self::assertStringContainsString('Le préréglage « light » nomme deux fois le même modèle', $faults);
+        self::assertStringContainsString('Le niveau « light » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
+        self::assertStringContainsString('Le niveau « light » nomme deux fois le même modèle', $faults);
     }
 
     public function testAModelOfARegionalPlatformMustSayItsRegion(): void
@@ -187,7 +187,7 @@ final class SettingsFaultsTest extends TestCase
 
         $config['roles']['strong']['fallbacks'] = [];
 
-        self::assertStringContainsString('Tous les modèles du préréglage « strong » sont retirés', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], [], new \DateTimeImmutable('2026-12-17'))));
+        self::assertStringContainsString('Tous les modèles du niveau « strong » sont retirés', implode("\n", SettingsFaults::of($config, TestPurpose::class, ['ai.platform.vertexai', 'ai.platform.vertexai_eu', 'ai.platform.anthropic'], [], new \DateTimeImmutable('2026-12-17'))));
     }
 
     public function testAModelRetiringWithinAMonthIsAnnouncedAndARetiredOneIsToldToLeave(): void
@@ -223,6 +223,14 @@ final class SettingsFaultsTest extends TestCase
         $config['models']['gemini']['prices'] = [$price];
         $config['models']['gemini']['model'] = 'un-modele-inconnu';
         self::assertStringNotContainsString('se comptent à zéro', $warnings($config), 'le catalogue ne connaît pas ce modèle');
+    }
+
+    public function testAModelWhosePriceIsAllZeroIsNotBlamedForItsFreeSearches(): void
+    {
+        $config = self::config();
+        $config['models']['gemini'] = ['model' => 'gemini-3.5-flash-lite', 'prices' => [['since' => '2026-01-01', 'currency' => 'USD', 'input' => 0.0, 'output' => 0.0]]] + $config['models']['gemini'];
+
+        self::assertStringNotContainsString('se comptent à zéro', implode("\n", SettingsFaults::warnings($config, new \DateTimeImmutable('2026-12-26'))), 'un forfait déjà payé ne coûte rien de plus par recherche');
     }
 
     /**

@@ -14,7 +14,7 @@ namespace ArnaudMoncondhuy\Synapse;
 final readonly class Protections
 {
     /**
-     * @param array<string, array{label: string, description: string}> $own celles de l'application, par leur nom
+     * @param array<string, array{label: string, description: string, guards?: ?string, risk?: ?string}> $own celles de l'application, par leur nom
      */
     public function __construct(
         private SettingsStore $settings,
@@ -55,20 +55,22 @@ final readonly class Protections
     }
 
     /**
-     * Toutes les protections, par leur nom : celles du paquet, puis celles de l'application.
+     * Toutes les protections, par leur nom : celles du paquet, puis celles de l'application. `guards`
+     * et `risk` disent en une phrase ce que chacune fait, et ce que l'on risque à la couper ; celle de
+     * l'application qui ne les donne pas a la première phrase de sa description, et pas de risque.
      *
-     * @return array<string, array{label: string, description: string, active: bool}>
+     * @return array<string, array{label: string, description: string, guards: string, risk: ?string, active: bool}>
      */
     public function all(): array
     {
         $all = [];
 
         foreach (Protection::cases() as $protection) {
-            $all[$protection->value] = ['label' => $protection->label(), 'description' => $protection->description(), 'active' => $this->active($protection)];
+            $all[$protection->value] = ['label' => $protection->label(), 'description' => $protection->description(), 'guards' => $protection->guards(), 'risk' => $protection->risk(), 'active' => $this->active($protection)];
         }
 
         foreach ($this->own as $name => $own) {
-            $all[$name] ??= ['label' => $own['label'], 'description' => $own['description'], 'active' => $this->active($name)];
+            $all[$name] ??= ['label' => $own['label'], 'description' => $own['description'], 'guards' => $own['guards'] ?? preg_split('/(?<=[.!?])\s/u', trim($own['description']), 2)[0] ?? $own['description'], 'risk' => $own['risk'] ?? null, 'active' => $this->active($name)];
         }
 
         return $all;

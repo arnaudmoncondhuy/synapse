@@ -127,7 +127,7 @@ final class PurposeSettingsTest extends TestCase
         $document['roles']['light'] = ['model' => 'open', 'fallbacks' => [], 'thinking' => null];
 
         self::assertSame([
-            'Le préréglage « strong » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
+            'Le niveau « strong » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
             'La tâche « chat » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
             'L\'étage « effort-2 » de la tâche « note_care » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.',
         ], SettingsFaults::thinkingWarnings($document, StagedTestPurpose::class));

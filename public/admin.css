@@ -189,11 +189,6 @@ pre.synapse-code[data-prose] {
     text-decoration: none;
 }
 
-/* Un champ qui reçoit un chiffre ou un choix court n'a pas besoin de toute la largeur. */
-.synapse-short {
-    max-width: 20rem;
-}
-
 /* Un champ dont l'unité s'écrit dans le champ, à son bout, en gris. Le nombre de caractères de
    l'unité (--synapse-unit-chars) réserve la place du texte, pour qu'il ne passe pas dessous. */
 .synapse-unit {
@@ -295,48 +290,68 @@ pre.synapse-code[data-prose] {
     height: 1rem;
 }
 
-/* Les outils, une ligne chacun : son nom et son effet, puis son réglage. */
-.synapse-tool-list {
-    display: grid;
+/* Un réglage par ligne : ce que c'est à gauche, son choix à droite. */
+.synapse-setting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--app-space-sm) var(--app-space-xl);
+    padding-block: var(--app-space-md);
 }
 
-.synapse-tool-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--app-space-sm) var(--app-space-lg);
-    align-items: center;
-    padding-block: var(--app-space-md);
+.synapse-setting + .synapse-setting {
     border-top: var(--app-line-width) solid var(--app-line);
 }
 
-.synapse-tool-row:first-child {
-    border-top: 0;
-}
-
-.synapse-tool-name {
+.synapse-setting-text {
+    flex: 1 1 21rem;
     display: grid;
     gap: var(--app-space-2xs);
+    min-width: 0;
 }
 
-.synapse-tool-setting {
+.synapse-setting-choice {
+    flex: 0 1 16rem;
+    min-width: 13rem;
+}
+
+.synapse-setting-choice[data-slot="setting"] {
+    flex-basis: auto;
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: var(--app-space-sm);
 }
 
-.synapse-tool-setting select {
+.synapse-setting-choice[data-slot="setting"] select {
     min-width: 9rem;
 }
 
-@media (max-width: 40rem) {
-    .synapse-tool-row {
-        grid-template-columns: minmax(0, 1fr);
-    }
+.synapse-risk {
+    color: var(--app-danger-ink);
+}
 
-    .synapse-tool-setting {
-        justify-content: space-between;
-    }
+.synapse-more {
+    font-size: var(--app-text-sm);
+    color: var(--app-ink-muted);
+}
+
+.synapse-more > summary {
+    width: fit-content;
+    cursor: pointer;
+}
+
+.synapse-more > p {
+    margin: 0;
+    max-width: 65ch;
+}
+
+.synapse-tools-aside > summary {
+    cursor: pointer;
+}
+
+.synapse-tools-aside > p {
+    margin-block: var(--app-space-xs) var(--app-space-sm);
 }
 
 .synapse-catalog-row[data-retiring] > td {
@@ -478,40 +493,15 @@ pre.synapse-code[data-prose] {
     gap: var(--app-space-xs, 0.25rem);
 }
 
-/* L'étage d'une tâche, sous sa ligne dans l'onglet « Modèles ». */
-.synapse-stage-row > td:first-child {
-    padding-inline-start: calc(var(--app-space-md, 1rem) * 1.5);
-}
-
-/* « au choix du modèle » se lit en entier, à toutes les largeurs. */
-.synapse-choices select[name$="[thinking]"] {
-    min-width: 12rem;
-}
-
-/* Dans le tableau des tâches, chaque liste garde assez de place pour lire son premier choix. */
-.synapse-purposes select {
-    min-width: 11rem;
-}
-
 /* Le nom d'un réglage, puis son chemin dessous, se lisent de gauche à droite même en fiche. */
 .synapse-setting-name {
     text-align: start;
     overflow-wrap: anywhere;
 }
 
-/* Ce que donne une liste laissée sur son premier choix ; un autre choix le rend sans objet. */
-.app-field select:not(:has(option[value=""]:checked)) ~ .synapse-given {
-    display: none;
-}
-
 /* Un tableau à plusieurs colonnes dans une carte étroite serre ses cellules pour tenir en largeur. */
 .synapse-compact :is(th, td) {
     padding-inline: var(--app-space-md);
-}
-
-/* Six colonnes, dont quatre de listes : des marges plus fines laissent la dernière se lire. */
-.synapse-purposes :is(th, td) {
-    padding-inline: var(--app-space-sm);
 }
 
 /* Un tableau large se règle sur la place que lui laisse la page, et non sur la largeur de
@@ -565,78 +555,168 @@ pre.synapse-code[data-prose] {
     }
 }
 
-/* Les réglages d'une tâche deviennent une fiche : son nom, puis ses listes côte à côte, chacune
-   sous son étiquette. */
-@container (max-width: 66rem) {
-    .synapse-purposes thead {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-    }
-
-    .synapse-purposes,
-    .synapse-purposes tbody {
-        display: block;
-    }
-
-    .synapse-purposes[data-stack="labels"] tbody tr {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-        gap: var(--app-space-sm) var(--app-space-lg);
-        padding: var(--app-space-md) var(--app-space-lg);
-        border-bottom: var(--app-line-width) solid var(--app-line);
-    }
-
-    .synapse-purposes[data-stack="labels"] tbody tr:last-child {
-        border-bottom: 0;
-    }
-
-    .synapse-purposes[data-stack="labels"] tbody td {
-        display: flex;
-        flex-direction: column;
-        gap: var(--app-space-2xs);
-        padding: 0;
-        border-bottom: 0;
-    }
-
-    .synapse-purposes[data-stack="labels"] tbody td:first-child {
-        display: block;
-        grid-column: 1 / -1;
-    }
-
-    .synapse-purposes[data-stack="labels"] tbody td:not(:first-child)::before {
-        content: attr(data-label);
-        font-size: var(--app-text-xs);
-        font-weight: var(--app-weight-bold);
-        color: var(--app-ink-soft);
-    }
-
-    .synapse-purposes[data-stack="labels"] tbody td:first-child::before {
-        content: none;
-    }
+/* L'onglet « Modèles » : des lignes à lire, chacune avec ses choix dedans, qu'on ouvre pour changer. */
+.synapse-choices {
+    display: grid;
+    gap: var(--app-space-md);
 }
 
-/* Un tableau de listes à choisir : sur un écran étroit, chaque liste passe sous son étiquette et
-   prend toute la largeur, pour que le nom du modèle se lise en entier. */
-@media (max-width: 39.99em) {
-    .synapse-choices[data-stack="labels"] tbody :is(th, td) {
-        flex-direction: column;
-        align-items: stretch;
-        gap: var(--app-space-2xs);
-        text-align: left;
-    }
+.synapse-choices > div.app-card {
+    gap: 0;
+    padding-block: var(--app-space-xs);
+}
 
-    .synapse-choices[data-stack="labels"] tbody :is(th, td):first-child {
-        font-weight: var(--app-weight-semibold);
-    }
+.synapse-extras {
+    margin: 0;
+    padding: var(--app-space-lg) var(--app-space-lg) var(--app-space-lg) var(--app-space-2xl);
+}
 
-    .synapse-choices select {
-        width: 100%;
-        min-width: 0;
-    }
+.synapse-extras > li + li {
+    margin-top: var(--app-space-sm);
+}
+
+.synapse-choices-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--app-space-md);
+}
+
+.synapse-choices-add > summary {
+    width: fit-content;
+    list-style: none;
+}
+
+.synapse-choices-add > summary::-webkit-details-marker {
+    display: none;
+}
+
+.synapse-choices-add[open] {
+    flex: 1 0 100%;
+}
+
+.synapse-choices-add > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--app-space-sm);
+    margin-top: var(--app-space-sm);
+}
+
+.synapse-choices-add .app-field {
+    flex: 0 1 26rem;
+    min-width: 0;
+}
+
+.synapse-choice + .synapse-choice {
+    border-top: var(--app-line-width) solid var(--app-line);
+}
+
+.synapse-choice.synapse-choice.synapse-choice > summary:not(.app-btn) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--app-space-sm) var(--app-space-xl);
+    padding-block: var(--app-space-lg);
+    list-style: none;
+    cursor: pointer;
+}
+
+.synapse-choice > summary::-webkit-details-marker {
+    display: none;
+}
+
+/* Le bouton au bout de la ligne dit déjà qu'elle s'ouvre : pas de flèche de l'application en plus. */
+.synapse-choice.synapse-choice.synapse-choice > summary:not(.app-btn)::before {
+    content: none;
+}
+
+.synapse-choice-name,
+.synapse-choice-state {
+    display: grid;
+    justify-items: start;
+    gap: var(--app-space-2xs);
+    min-width: 0;
+}
+
+.synapse-choice-name {
+    flex: 2 1 22rem;
+}
+
+.synapse-choice-state {
+    flex: 1 1 17rem;
+}
+
+[data-slot="levels"] .synapse-choice-name > strong {
+    font-size: var(--app-text-lg);
+}
+
+.synapse-choice-state > span,
+.synapse-choice-note {
+    font-size: var(--app-text-sm);
+}
+
+.synapse-choice-tasks {
+    color: var(--app-ink-soft);
+}
+
+.synapse-choice-note {
+    color: var(--app-ink-muted);
+}
+
+.synapse-choice-toggle {
+    flex: 0 0 auto;
+    min-width: 6.5rem;
+}
+
+.synapse-choice[open] [data-when="closed"],
+.synapse-choice:not([open]) [data-when="open"] {
+    display: none;
+}
+
+.synapse-choice-panel {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: var(--app-space-lg);
+    margin-bottom: var(--app-space-lg);
+    padding: var(--app-space-lg);
+    background: var(--app-bg);
+    border-radius: var(--app-radius-ui);
+}
+
+.synapse-choice-panel select {
+    width: 100%;
+}
+
+/* Un secours n'accompagne qu'un modèle choisi : sans lui, ce sont ceux du niveau qui servent. */
+.synapse-choice-panel:has([data-slot="model"] option[value=""]:checked) > [data-slot="fallback"] {
+    display: none;
+}
+
+.synapse-choice-release {
+    grid-column: 1 / -1;
+    justify-self: start;
+    min-height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* La raison d'un changement et le bouton qui l'enregistre, sur une ligne. */
+.synapse-save {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--app-space-md);
+}
+
+.synapse-save > .app-field {
+    flex: 1 1 20rem;
 }
 
 /* La carte : ce qui lance à gauche, les tâches à droite, et les traits entre les deux. Le dessin

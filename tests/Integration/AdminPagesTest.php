@@ -225,11 +225,11 @@ final class AdminPagesTest extends TestCase
         $this->boot();
 
         $this->browser->request('GET', '/ia/outils');
-        $line = $this->browser->getCrawler()->filter('[data-tool="look_up"] .synapse-tool-name');
+        $line = $this->browser->getCrawler()->filter('[data-tool="look_up"]');
 
         self::assertCount(1, $line);
         self::assertSame('Look up', $line->filter('strong')->text(), 'sans nom donné, le nom technique rendu lisible passe devant');
-        self::assertSame('look_up', $line->filter('code')->text());
+        self::assertSame('look_up', $line->filter('h3 code')->text(), 'le nom technique se lit dans son détail');
     }
 
     public function testAPurposeTheApplicationNamesIsShownByItsNameWithItsValueBesideAndAnUndeclaredOneAsBefore(): void
@@ -257,7 +257,7 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Tâche : Répondre dans la discussion', $this->browser->getCrawler()->filter('.synapse-chip')->text());
 
         $this->browser->request('GET', '/ia/reglages');
-        self::assertCount(1, $this->browser->getCrawler()->filter('select[aria-label="Modèle de la tâche Chercher en profondeur"]'), 'les réglages par tâche la nomment');
+        self::assertStringContainsString('Chercher en profondeur', $this->browser->getCrawler()->filter('[data-slot="levels"]')->text(), 'le niveau qu\'elle suit la nomme');
     }
 
     public function testWithoutANameGivenByTheApplicationAPurposeIsShownByItsValueAsBefore(): void
@@ -669,11 +669,10 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/reglages');
         $models = $this->content();
-        self::assertStringContainsString('Préréglages de texte', $models);
-        self::assertStringContainsString('Images et voix', $models);
-        self::assertStringContainsString('Les tâches', $models);
+        self::assertStringContainsString('Les niveaux', $models);
+        self::assertStringContainsString('Les exceptions', $models);
         self::assertStringNotContainsString('Ajouter un modèle', $models, 'le catalogue a sa propre vue');
-        self::assertStringNotContainsString('Les limites de dépense', $models);
+        self::assertCount(0, $this->browser->getCrawler()->filter('input[name="daily"]'));
         self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="features"]'));
 
         $this->browser->request('GET', '/ia/reglages/limites');
@@ -693,11 +692,11 @@ final class AdminPagesTest extends TestCase
     {
         $this->boot();
         $this->browser->request('GET', '/ia/reglages');
-        $tables = $this->browser->getCrawler()->filter('section.app-card')->each(static fn ($card): string => trim($card->filter('h2')->text()));
+        $names = fn (string $slot): array => $this->browser->getCrawler()->filter('[data-slot="'.$slot.'"] .synapse-choice-name > strong')->each(static fn ($name): string => $name->text());
 
-        self::assertContains('Préréglages de texte', $tables, 'la puissance du texte a son groupe');
-        self::assertContains('Images et voix', $tables, 'le type de sortie a le sien');
-        self::assertSame(['voix'], $this->browser->getCrawler()->filter('section.app-card')->reduce(static fn ($card): bool => 'Images et voix' === trim($card->filter('h2')->text()))->filter('tbody td[data-label="Type"]')->each(static fn ($cell): string => trim($cell->text())), 'seuls les types sans niveau de puissance y figurent');
+        self::assertSame(['Rapide', 'Courant', 'Puissant'], $names('levels'), 'la puissance du texte a son groupe');
+        self::assertSame(['Voix'], $names('others'), 'le type de sortie a le sien, et seuls les types que l\'application emploie y figurent');
+        self::assertSame('Voix', $this->browser->getCrawler()->filter('[data-slot="others"] h2')->text());
 
         $this->browser->request('GET', '/ia/reglages/catalogue');
         self::assertStringContainsString('Claude Haiku 4.5', $this->content());
@@ -713,8 +712,118 @@ final class AdminPagesTest extends TestCase
 
         self::assertContains('Anthropic', $crawler->filter('select[name="roles[standard][model]"] optgroup')->each(static fn ($group): string => (string) $group->attr('label')), 'les modèles se rangent par fournisseur');
         self::assertCount(1, $crawler->filter('select[name="roles[standard][fallback]"]'), 'chaque niveau a son choix de modèle de secours');
-        self::assertSame('aucun', trim($crawler->filter('select[name="roles[standard][fallback]"] option')->first()->text()));
-        self::assertCount(1, $crawler->filter('select[name="purposes[chat][fallback]"]'), 'chaque activité aussi');
+        self::assertSame('Aucun', trim($crawler->filter('select[name="roles[standard][fallback]"] option')->first()->text()));
+        self::assertCount(1, $crawler->filter('select[name="roles[standard][fallback2]"]'), 'et celui du modèle qui prend le relais du secours');
+
+        $this->browser->request('GET', '/ia/reglages?a-part=chat');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[name="purposes[chat][fallback]"]'), 'une tâche réglée à part aussi');
+    }
+
+    public function testEachTaskIsReadUnderItsLevelAndOnlyTheOnesThatDepartFromItHaveALineOfTheirOwn(): void
+    {
+        $this->boot();
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+
+        self::assertStringContainsString('sorting', $crawler->filter('[data-choice="light"] .synapse-choice-tasks')->text(), 'le niveau dit les tâches qui le suivent');
+        self::assertCount(0, $crawler->filter('[data-slot="apart"] .synapse-choice'), 'sans exception, aucune ligne');
+        self::assertStringContainsString('chaque tâche suit son niveau', $crawler->filter('[data-slot="apart"]')->text());
+        self::assertCount(1, $crawler->filter('select[name="a-part"] option[value="sorting"]'), 'une tâche peut être réglée à part');
+
+        $this->browser->submit($crawler->filter('#synapse-apart-form')->form(), ['a-part' => 'sorting']);
+        $opened = $this->browser->getCrawler()->filter('[data-choice="sorting"]');
+        self::assertNotNull($opened->attr('open'), 'choisie, elle se montre ouverte, prête à régler');
+        self::assertCount(0, $opened->filter('button[name="release"]'), 'sans rien à elle, il n\'y a rien à rendre');
+
+        $this->editor()->save(['purposes' => ['sorting' => ['model' => 'scripted-strong']]] + SynapseTestKernel::settings(), 'compte-7');
+        $this->browser->request('GET', '/ia/reglages');
+        $crawler = $this->browser->getCrawler();
+        self::assertSame(['sorting'], $crawler->filter('[data-slot="apart"] .synapse-choice')->each(static fn ($row): string => (string) $row->attr('data-choice')));
+        self::assertStringNotContainsString('sorting', $crawler->filter('[data-slot="levels"] .synapse-choice-tasks')->text(), 'elle ne se lit plus sous son niveau');
+        self::assertSame('Niveau prévu : rapide.', trim($crawler->filter('[data-choice="sorting"] [data-slot="planned"]')->text()));
+        self::assertNull($crawler->filter('[data-choice="sorting"]')->attr('open'), 'la page reste repliée');
+    }
+
+    public function testATaskSetApartGoesBackToItsLevelInOneGesture(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+        $this->editor()->save(['purposes' => [
+            'chat' => ['model' => 'scripted-strong', 'thinking' => 'high', 'searches' => 3, 'stages' => ['quick' => ['role' => 'strong']]],
+            'wake' => ['thinking' => 'low'],
+        ]] + SynapseTestKernel::settings(), 'compte-7');
+
+        $this->browser->request('GET', '/ia/reglages');
+        $form = $this->browser->getCrawler()->filter('form.app-stack')->form();
+        $this->browser->request('POST', '/ia/reglages', ['release' => 'chat'] + $form->getPhpValues());
+        $chat = $this->store()->current()?->document['purposes']['chat'] ?? [];
+
+        self::assertNull($chat['model']);
+        self::assertNull($chat['thinking']);
+        self::assertSame(3, $chat['searches'], 'ce qui n\'est pas son modèle reste');
+        self::assertSame('strong', $chat['stages']['quick']['role'], 'ses étages aussi');
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'release' => 'chat/quick']);
+        self::assertArrayNotHasKey('quick', $this->store()->current()?->document['purposes']['chat']['stages'] ?? []);
+
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'release' => 'wake']);
+        self::assertArrayNotHasKey('wake', $this->store()->current()?->document['purposes'] ?? [], 'rien d\'autre à elle : elle quitte les réglages');
+    }
+
+    public function testALineSaysWhatServesBeforeItIsOpenedFallbacksIncluded(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['roles']['light'] = ['model' => 'scripted-light', 'fallbacks' => ['scripted-strong'], 'thinking' => 'low'];
+        $settings['purposes'] = ['sorting' => ['thinking' => 'high']];
+        $this->boot(settings: $settings);
+        $this->browser->request('GET', '/ia/reglages');
+        $said = fn (string $row): string => trim((string) preg_replace('/\\s+/u', ' ', $this->browser->getCrawler()->filter('[data-choice="'.$row.'"] .synapse-choice-state')->text()));
+
+        self::assertStringContainsString('scripted-light', $said('light'));
+        self::assertStringContainsString('Réflexion : légère', $said('light'));
+        self::assertStringContainsString('Secours : scripted-strong', $said('light'));
+        self::assertStringContainsString('Secours : scripted-strong', $said('sorting'), 'une tâche sans modèle à elle dit les secours de son niveau');
+        self::assertStringContainsString('Réflexion : poussée', $said('sorting'));
+        self::assertStringContainsString('Seule la réflexion change.', $this->browser->getCrawler()->filter('[data-choice="sorting"] [data-slot="planned"]')->text());
+    }
+
+    public function testATaskWithoutAModelOfItsOwnKeepsNoFallbackBecauseNothingWouldUseIt(): void
+    {
+        $this->boot();
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['sorting' => ['model' => '', 'fallback' => 'scripted-strong', 'fallback2' => '', 'thinking' => 'low']]]);
+        $sorting = $this->store()->current()?->document['purposes']['sorting'] ?? [];
+
+        self::assertSame('low', $sorting['thinking'] ?? null);
+        self::assertSame([], $sorting['fallbacks'] ?? []);
+    }
+
+    public function testSettingAStageAloneNeverErasesTheModelOfItsTask(): void
+    {
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
+        $this->editor()->save(['purposes' => ['chat' => ['model' => 'scripted-strong', 'thinking' => 'low']]] + SynapseTestKernel::settings(), 'compte-7');
+        $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['chat' => ['stages' => ['quick' => ['role' => '', 'model' => 'scripted-light', 'thinking' => '', 'fallback' => 'scripted-strong', 'fallback2' => '']]]]]);
+        $chat = $this->store()->current()?->document['purposes']['chat'] ?? [];
+
+        self::assertSame('scripted-strong', $chat['model'] ?? null);
+        self::assertSame('low', $chat['thinking'] ?? null);
+        self::assertSame('scripted-light', $chat['stages']['quick']['model'] ?? null);
+        self::assertSame(['scripted-strong'], $chat['stages']['quick']['fallbacks'] ?? null, 'un étage a ses propres secours');
+    }
+
+    public function testTheSecondFallbackIsChosenOnTheFormAndThoseBeyondItAreKept(): void
+    {
+        $settings = SynapseTestKernel::settings();
+        $settings['models'] += ['troisieme' => $settings['models']['scripted-light'], 'quatrieme' => $settings['models']['scripted-light']];
+        $settings['roles']['standard'] = ['model' => 'scripted-light', 'fallbacks' => ['scripted-strong', 'troisieme', 'quatrieme']];
+        $this->boot(settings: $settings);
+        $save = function (string $first, string $second): array {
+            $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'roles' => ['standard' => ['model' => 'scripted-light', 'thinking' => '', 'fallback' => $first, 'fallback2' => $second]]]);
+
+            return $this->store()->current()?->document['roles']['standard']['fallbacks'] ?? [];
+        };
+
+        self::assertSame(['troisieme', 'scripted-strong', 'quatrieme'], $save('troisieme', 'scripted-strong'), 'le secours que la page ne montre pas reste derrière');
+        self::assertSame(['scripted-strong', 'quatrieme'], $save('', 'scripted-strong'), 'un seul choisi passe en tête');
+        self::assertSame([], $save('', ''), 'aucun des deux : plus de secours');
     }
 
     public function testTheFallbackModelOfALevelIsChosenOnTheFormAndSurvivesAChangeOfItsModel(): void
@@ -742,7 +851,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame('low', $kept['thinking']);
 
         $this->browser->request('GET', '/ia/reglages');
-        self::assertStringContainsString('Le préréglage « standard » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.', $this->browser->getCrawler()->filter('.app-alert[data-tone="warning"]')->text());
+        self::assertStringContainsString('Le niveau « standard » demande un effort de réflexion que le modèle « open » ne sait pas régler : il répond sans ce réglage.', $this->browser->getCrawler()->filter('.app-alert[data-tone="warning"]')->text());
 
         $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['chat' => ['model' => 'open', 'thinking' => 'high', 'fallback' => '']]]);
         $this->browser->request('GET', '/ia/taches');
@@ -772,15 +881,16 @@ final class AdminPagesTest extends TestCase
             'haiku' => ['model' => 'claude-haiku-4-5', 'platform' => 'test.platform', 'family' => 'claude', 'prices' => [$price]],
         ];
         $this->boot(synapse: ['purposes' => StagedTestPurpose::class], settings: $settings);
-        $this->browser->request('GET', '/ia/reglages');
+        $this->browser->request('GET', '/ia/reglages?a-part=chat');
         $crawler = $this->browser->getCrawler();
 
-        $row = $crawler->filter('tr[data-preset="econome"]');
-        self::assertStringContainsString('Économe', $row->filter('td')->first()->text());
+        $row = $crawler->filter('[data-slot="levels"] [data-choice="econome"]');
+        self::assertSame('Économe', $row->filter('.synapse-choice-name > strong')->text());
         self::assertSame('flash', $row->filter('select[name="presets[econome][model]"] option[selected]')->attr('value'));
         self::assertStringContainsString('n\'écoute pas l\'audio, ce que fait « flash »', $row->filter('[data-slot="gap"]')->text(), 'un secours qui sait moins que le modèle se signale à côté de lui');
-        self::assertCount(1, $crawler->filter('select[name="purposes[chat][preset]"] option[value="econome"]'), 'une tâche peut prendre un préréglage de l\'application');
-        self::assertCount(1, $crawler->filter('select[name="purposes[chat][stages][quick][role]"] option[value="econome"]'), 'un étage aussi');
+        self::assertCount(1, $crawler->filter('select[name="purposes[chat][preset]"] option[value="econome"]'), 'une tâche peut prendre un niveau de l\'application');
+        $this->browser->request('GET', '/ia/reglages?a-part=chat/quick');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[name="purposes[chat][stages][quick][role]"] option[value="econome"]'), 'un étage aussi');
 
         $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'presets' => ['econome' => ['model' => 'haiku', 'thinking' => 'low', 'fallback' => '']], 'purposes' => ['chat' => ['preset' => 'econome', 'model' => '', 'thinking' => '', 'stages' => ['quick' => ['role' => 'econome', 'model' => '', 'thinking' => '']]]]]);
         $document = $this->store()->current()->document ?? [];
@@ -804,7 +914,7 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('scripted-strong mis de côté jusqu\'à '.$until->format($until->format('Y-m-d') === $now->format('Y-m-d') ? 'G \h i' : 'd/m à G \h i').' après 1 échec de suite', $line->text(), 'le jour se dit quand la pause finit le lendemain');
 
         $this->browser->request('GET', '/ia/reglages');
-        self::assertStringContainsString('mis de côté', $this->browser->getCrawler()->filter('tr[data-preset="strong"]')->text(), 'le préréglage qui le nomme le dit');
+        self::assertStringContainsString('mis de côté', $this->browser->getCrawler()->filter('[data-choice="strong"]')->text(), 'le niveau qui le nomme le dit');
 
         $this->browser->submit($this->browser->getCrawler()->filter('[data-slot="rests"] form')->form());
         self::assertFalse($rests->all()['scripted-strong']->restsAt(new \DateTimeImmutable('+1 second')), 'le prochain appel le réessaie');
@@ -828,11 +938,12 @@ final class AdminPagesTest extends TestCase
             'ceilings' => ['daily' => 1.5],
         ], 'compte-7');
 
-        $this->browser->request('GET', '/ia/reglages');
+        $this->browser->request('GET', '/ia/reglages?a-part=listen');
         $crawler = $this->browser->getCrawler();
 
         self::assertSame('Modèles', trim($crawler->filter('.synapse-tabs [aria-current="page"]')->text()));
-        $listen = $crawler->filter('td[data-label="Tâche"]')->reduce(static fn ($cell): bool => str_contains($cell->text(), 'Écouter un vocal'));
+        $listen = $crawler->filter('[data-choice="listen"] summary');
+        self::assertStringContainsString('Écouter un vocal', $listen->text());
         self::assertStringContainsString('a besoin de : écoute l\'audio', $listen->text(), 'ses besoins se lisent en clair');
         self::assertCount(1, $listen->filter('.synapse-need .synapse-icon'), 'avec l\'icône du catalogue');
 
@@ -842,6 +953,9 @@ final class AdminPagesTest extends TestCase
         self::assertNull($crawler->filter('select[name="purposes[listen][model]"] option[value="gemini-3.5-flash-lite"]')->attr('disabled'), 'un modèle qui sait se choisit');
         self::assertNull($crawler->filter('select[name="purposes[listen][model]"] option[value="maison-7b"]')->attr('disabled'), 'un modèle dont on ne sait rien se choisit');
         self::assertNull($crawler->filter('select[name="purposes[listen][fallback]"] option[value="gemini-3.5-flash-lite"]')->attr('disabled'), 'le modèle de secours aussi');
+
+        $this->browser->request('GET', '/ia/reglages?a-part=plain');
+        $crawler = $this->browser->getCrawler();
         self::assertNull($crawler->filter('select[name="purposes[plain][model]"] option[value="claude-haiku-4-5"]')->attr('disabled'), 'une tâche sans besoin les propose tous');
 
         $kept = $crawler->filter('select[name="purposes[watch][model]"] option[value="claude-haiku-4-5"]');
@@ -894,7 +1008,7 @@ final class AdminPagesTest extends TestCase
         }
 
         $this->browser->request('GET', '/ia/reglages');
-        self::assertCount(1, $this->browser->getCrawler()->filter('select[name="roles[embedding][model]"] option[value="bge-m3"]'), 'l\'empreinte se choisit pour son préréglage');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[name="roles[embedding][model]"] option[value="bge-m3"]'), 'l\'empreinte se choisit pour son niveau');
     }
 
     public function testWithoutAnOvhKeyTheCatalogueOffersNoneOfItsModelsEvenBesideAnotherOpenModel(): void
@@ -1092,6 +1206,7 @@ final class AdminPagesTest extends TestCase
 
         self::assertSame(['Désactivée', 'Toujours activée', 'Au choix de chaque personne'], $options->each(static fn ($option): string => trim($option->text())));
         self::assertSame('on', $this->browser->getCrawler()->filter('select[name="features[web_search]"] option[selected]')->attr('value'), 'sans réglage, toujours activée');
+        self::assertCount(0, $this->browser->getCrawler()->filter('select[name^="protections"], select[name^="tools"]'), 'les protections et les outils ont leur propre partie');
 
         $this->browser->request('POST', '/ia/reglages/fonctions', [
             '_token' => $this->token(),
@@ -1109,37 +1224,46 @@ final class AdminPagesTest extends TestCase
 
     public function testTheAdminSwitchesEachProtectionOffOrOnReadingWhatItProtectsAndWhatIsRisked(): void
     {
-        $this->boot(synapse: ['protections' => ['search_after_mail' => ['label' => 'Recherche après un mail', 'description' => 'Plus de recherche après un mail. Coupée, ce que dit le mail peut partir.']]]);
-        $this->browser->request('GET', '/ia/reglages/fonctions');
+        $this->boot(synapse: ['protections' => [
+            'search_after_mail' => ['label' => 'Recherche après un mail', 'description' => 'Plus de recherche après un mail. Coupée, ce que dit le mail peut partir.'],
+            'late_calls' => ['label' => 'Pas d\'appel tardif', 'description' => 'Tout ce qu\'il y a à en savoir.', 'guards' => 'Aucun appel après 21 h.', 'risk' => 'Le téléphone peut sonner la nuit.'],
+        ]]);
+        $page = '/ia/reglages/fonctions?partie=protections';
+        $this->browser->request('GET', $page);
         $section = $this->browser->getCrawler()->filter('[data-slot="protections"]');
 
-        self::assertSame(['protections[private_search]', 'protections[outside_approval]', 'protections[contacts]', 'protections[safeguards]', 'protections[search_after_mail]'], $section->filter('select')->each(static fn ($select): string => (string) $select->attr('name')));
+        self::assertSame(['protections[private_search]', 'protections[outside_approval]', 'protections[contacts]', 'protections[safeguards]', 'protections[search_after_mail]', 'protections[late_calls]'], $section->filter('select')->each(static fn ($select): string => (string) $select->attr('name')));
         self::assertSame(['Active', 'Coupée'], $section->filter('select')->first()->filter('option')->each(static fn ($option): string => trim($option->text())));
-        self::assertSame(array_fill(0, 5, 'on'), $section->filter('option[selected]')->each(static fn ($option): string => (string) $option->attr('value')), 'toutes actives sans réglage');
-        self::assertStringContainsString(Protection::Contacts->description(), $section->text());
-        self::assertStringContainsString('Coupée, ce que dit le mail peut partir.', $section->text());
-        self::assertStringContainsString('ne se coupent pas', $section->text());
+        self::assertSame(array_fill(0, 6, 'on'), $section->filter('option[selected]')->each(static fn ($option): string => (string) $option->attr('value')), 'toutes actives sans réglage');
+        self::assertSame('Actives (6)', $section->filter('h2')->text());
+        self::assertSame(Protection::Contacts->guards(), $section->filter('#synapse-protection-contacts-hint')->text(), 'active, elle dit en une phrase ce qu\'elle fait');
+        self::assertSame('Plus de recherche après un mail.', $section->filter('#synapse-protection-search_after_mail-hint')->text(), 'sans phrase courte, celle de l\'application a la première de sa description');
+        self::assertStringContainsString(Protection::Contacts->description(), $section->filter('details')->eq(2)->text(), 'le détail reste, replié');
+        self::assertStringContainsString('Ne se coupent jamais', $section->text());
 
-        $this->browser->request('POST', '/ia/reglages/fonctions', [
+        $this->browser->request('POST', $page, [
             '_token' => $this->token(),
-            'protections' => ['contacts' => 'off', 'search_after_mail' => 'off', 'safeguards' => 'on', 'inconnue' => 'off'],
+            'protections' => ['contacts' => 'off', 'late_calls' => 'off', 'safeguards' => 'on', 'inconnue' => 'off'],
         ]);
 
-        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
-        self::assertSame(['contacts' => 'off', 'search_after_mail' => 'off'], $this->store()->current()?->document['protections'] ?? null);
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1&partie=protections'), 'on revient sur la partie qu\'on réglait');
+        self::assertSame(['contacts' => 'off', 'late_calls' => 'off'], $this->store()->current()?->document['protections'] ?? null);
 
-        $this->browser->request('GET', '/ia/reglages/fonctions');
-        self::assertSame(['on', 'on', 'off', 'on', 'off'], $this->browser->getCrawler()->filter('[data-slot="protections"] option[selected]')->each(static fn ($option): string => (string) $option->attr('value')));
+        $this->browser->request('GET', $page);
+        $section = $this->browser->getCrawler()->filter('[data-slot="protections"]');
+        self::assertSame(['Coupées (2)', 'Actives (4)'], $section->filter('h2')->each(static fn ($title): string => $title->text()), 'ce qui est coupé se voit d\'abord');
+        self::assertSame([Protection::Contacts->risk(), 'Le téléphone peut sonner la nuit.'], $section->filter('[data-state="off"] .synapse-risk')->each(static fn ($risk): string => $risk->text()), 'coupée, elle dit ce que l\'on risque');
 
-        $this->browser->request('POST', '/ia/reglages/fonctions', ['_token' => $this->token(), 'protections' => ['contacts' => 'parfois']]);
+        $this->browser->request('POST', $page, ['_token' => $this->token(), 'protections' => ['contacts' => 'parfois']]);
         self::assertSame(422, $this->statusCode(), 'une valeur hors des deux est refusée');
+        self::assertCount(1, $this->browser->getCrawler()->filter('[data-slot="protections"]'), 'la page refusée montre la même partie');
     }
 
     public function testAPageLeftOpenNeverCutsAgainAProtectionSwitchedBackOnElsewhere(): void
     {
         $this->boot();
         $this->editor()->save(['protections' => ['contacts' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
-        $this->browser->request('GET', '/ia/reglages/fonctions');
+        $this->browser->request('GET', '/ia/reglages/fonctions?partie=protections');
         $open = $this->browser->getCrawler()->filter('[data-slot="protections"]')->closest('form')?->form();
         self::assertNotNull($open);
         $this->editor()->save(SynapseTestKernel::settings(), 'compte-8');
@@ -1147,13 +1271,13 @@ final class AdminPagesTest extends TestCase
         $values = $open->getPhpValues();
         $values['protections'] = ['safeguards' => 'off'] + (\is_array($values['protections'] ?? null) ? $values['protections'] : []);
         self::assertSame('off', $values['protections']['contacts'] ?? null, 'la page montre encore l\'ancien réglage');
-        $this->browser->request('POST', '/ia/reglages/fonctions', $values);
+        $this->browser->request('POST', '/ia/reglages/fonctions?partie=protections', $values);
 
-        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1&partie=protections'));
         self::assertSame(['safeguards' => 'off'], $this->store()->current()?->document['protections'] ?? null, 'seul ce qui a changé sur la page s\'enregistre');
 
         $values['protections']['outside_approval'] = 'parfois';
-        $this->browser->request('POST', '/ia/reglages/fonctions', $values);
+        $this->browser->request('POST', '/ia/reglages/fonctions?partie=protections', $values);
         self::assertSame(422, $this->statusCode());
         self::assertSame('on', $this->browser->getCrawler()->filter('#synapse-protection-contacts option[selected]')->attr('value'), 'la page refusée montre le réglage en vigueur');
         self::assertSame('on', $this->browser->getCrawler()->filter('input[name="protections_shown[contacts]"]')->attr('value'));
@@ -1164,11 +1288,12 @@ final class AdminPagesTest extends TestCase
         $this->boot();
         $names = [];
 
-        foreach (['/ia/outils', '/ia/reglages/fonctions'] as $page) {
+        foreach (['/ia/outils', '/ia/reglages/fonctions?partie=outils'] as $page) {
             $this->browser->request('GET', $page);
             $crawler = $this->browser->getCrawler();
             self::assertSame('Outils et options', trim($crawler->filter('.synapse-tabs [aria-current="page"]')->text()), $page);
-            self::assertSame('/ia/reglages/fonctions', $crawler->filter('form[method="post"]')->attr('action'), $page.' enregistre au même endroit');
+            self::assertStringStartsWith('Outils', trim($crawler->filter('.synapse-views [aria-current="true"]')->text()), $page);
+            self::assertSame('/ia/reglages/fonctions?partie=outils', $crawler->filter('form[method="post"]')->attr('action'), $page.' enregistre au même endroit');
             $names[] = $crawler->filter('[data-tool]')->each(static fn ($row): string => (string) $row->attr('data-tool'));
         }
 
@@ -1177,10 +1302,21 @@ final class AdminPagesTest extends TestCase
         self::assertContains('look_up', $names[0]);
     }
 
+    public function testTheToolsAreShownUnderTheGroupsTheApplicationNames(): void
+    {
+        $this->boot(synapse: ['tool_groups' => ['Fiches' => ['look_up', 'absent'], 'Vide' => ['absent']]]);
+        $this->browser->request('GET', '/ia/outils');
+        $sections = $this->browser->getCrawler()->filter('section.synapse-choices');
+        $titles = $sections->filter('h2')->each(static fn ($title): string => $title->text());
+
+        self::assertSame(['Fiches', 'Autres outils'], $titles, 'un groupe sans outil ne se montre pas');
+        self::assertSame(['look_up'], $sections->first()->filter('[data-tool]')->each(static fn ($row): string => (string) $row->attr('data-tool')));
+    }
+
     public function testTheAdminSwitchesOffAToolOnTheFeaturesTabAndTheToolsPageSaysSo(): void
     {
         $this->boot();
-        $this->browser->request('GET', '/ia/reglages/fonctions');
+        $this->browser->request('GET', '/ia/reglages/fonctions?partie=outils');
         $select = $this->browser->getCrawler()->filter('select[name="tools[look_up]"]');
 
         self::assertCount(1, $select, 'un outil qu\'aucune option ne commande a son propre réglage');
@@ -1188,9 +1324,9 @@ final class AdminPagesTest extends TestCase
         self::assertSame('on', $select->filter('option[selected]')->attr('value'), 'sans réglage, proposé');
         self::assertStringContainsString('Cherche une fiche par son nom.', implode(' ', $this->browser->getCrawler()->filter('dialog')->each(static fn ($dialog): string => $dialog->text())), 'chaque outil a son détail en fenêtre, sur la même ligne que son réglage');
 
-        $this->browser->request('POST', '/ia/reglages/fonctions', ['_token' => $this->token(), 'tools' => ['look_up' => 'off', 'inconnue' => 'off']]);
+        $this->browser->request('POST', '/ia/reglages/fonctions?partie=outils', ['_token' => $this->token(), 'tools' => ['look_up' => 'off', 'inconnue' => 'off']]);
 
-        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1'));
+        self::assertTrue($this->browser->getResponse()->isRedirect('/ia/reglages/fonctions?enregistre=1&partie=outils'));
         $settings = $this->store()->current()?->settings();
         self::assertFalse($settings?->toolOn('look_up'));
         self::assertTrue($settings->toolOn('inconnue'), 'un nom qui n\'est celui d\'aucun outil est ignoré');
@@ -1489,9 +1625,10 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('Cherche une fiche par son nom.', $content);
         self::assertStringContainsString('Il peut détruire, et aucun droit ne le garde.', $content);
         self::assertStringContainsString('Sa description est trop maigre', $content);
-        self::assertStringContainsString('effet inconnu', $content, 'un outil qui ne dit rien de son effet n\'est pas présenté comme destructeur');
-        self::assertStringContainsString('demande confirmation', $content);
-        $lines = $this->browser->getCrawler()->filter('[data-tool] .synapse-tool-name')->each(static fn ($line): string => $line->text());
+        self::assertStringContainsString('Effet inconnu', $content, 'un outil qui ne dit rien de son effet n\'est pas présenté comme destructeur');
+        self::assertStringContainsString('après confirmation', $content);
+        self::assertStringContainsString('à revoir', $this->browser->getCrawler()->filter('.synapse-views [aria-current="true"]')->text(), 'le nom de la partie dit combien sont à revoir');
+        $lines = $this->browser->getCrawler()->filter('[data-tool] .synapse-setting-text')->each(static fn ($line): string => $line->text());
         $reviewed = array_map(static fn (string $line): bool => str_contains($line, 'à revoir'), $lines);
         $first = $reviewed;
         rsort($first);
@@ -1521,11 +1658,11 @@ final class AdminPagesTest extends TestCase
         $crawler = $this->browser->getCrawler();
         $row = static fn (string $name) => $crawler->filter('[data-tool="'.$name.'"]');
         self::assertCount(1, $row('undeclared'));
-        self::assertStringContainsString('réservé aux services reliés', $row('undeclared')->filter('[data-slot="setting"]')->text());
+        self::assertStringContainsString('réservé aux services reliés', $row('undeclared')->closest('details')?->filter('summary')->text() ?? '', 'il se range à part, replié');
         self::assertCount(0, $row('undeclared')->filter('select'), 'il ne se règle pas ici');
         self::assertStringContainsString('décidée par le serveur MCP de l\'application', $row('undeclared')->text(), 'ses droits ne sont pas ceux de l\'assistant');
         self::assertCount(1, $row('look_up'), 'un outil que l\'assistant a déjà ne se montre qu\'une fois');
-        self::assertStringNotContainsString('réservé aux services reliés', $row('look_up')->text());
+        self::assertNull($row('look_up')->closest('details'));
 
         $offered = array_map(static fn ($tool): string => $tool->getName(), $this->service('test.toolbox', ToolboxInterface::class)->getTools());
         self::assertNotContains('undeclared', $offered, 'se montrer n\'offre rien à l\'assistant');
@@ -1542,8 +1679,8 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/outils');
 
         $places = fn (string $tool): string => trim($this->browser->getCrawler()->filter('[data-tool="'.$tool.'"] [data-slot="places"]')->text());
-        self::assertSame('Proposé dans : assistant, serveur MCP', $places('look_up'));
-        self::assertSame('Proposé dans : assistant', $places('delete_note'));
+        self::assertSame('assistant, serveur MCP', $places('look_up'));
+        self::assertSame('assistant', $places('delete_note'));
     }
 
     public function testTheCallsTabListsTheLatestMcpCallsAndTheirOutcomeInAViewOfItsOwn(): void
@@ -1610,7 +1747,7 @@ final class AdminPagesTest extends TestCase
         }
         self::assertMatchesRegularExpression(self::NEXT_NIGHT, $sorting);
         $chat = $rows->eq(1)->text();
-        foreach (['Événement', 'App\\Message\\NoteWritten', 'Quand la personne écrit une note', 'Jusqu\'à 6 appels', 'préréglage courant'] as $expected) {
+        foreach (['Événement', 'App\\Message\\NoteWritten', 'Quand la personne écrit une note', 'Jusqu\'à 6 appels', 'niveau courant'] as $expected) {
             self::assertStringContainsString($expected, $chat);
         }
         self::assertStringContainsString('non déclarée', $rows->eq(2)->filter('summary')->text());
@@ -1639,7 +1776,7 @@ final class AdminPagesTest extends TestCase
         self::assertSame('rien vu', $line('chat', 'count'));
 
         $summary = $crawler->filter('[data-task="sorting"] > summary')->text();
-        foreach (['app:notes:lire', '5 0 * * *', 'prochain passage', 'Range chaque note qui arrive.', 'préréglage', 'Ce qu\'elle envoie'] as $folded) {
+        foreach (['app:notes:lire', '5 0 * * *', 'prochain passage', 'Range chaque note qui arrive.', 'niveau', 'Ce qu\'elle envoie'] as $folded) {
             self::assertStringNotContainsString($folded, $summary, 'le détail reste dans le repli : '.$folded);
         }
 
@@ -1676,9 +1813,9 @@ final class AdminPagesTest extends TestCase
 
         $care = $this->browser->getCrawler()->filter('[data-task="note_care"] [data-stage]');
         self::assertSame(['effort-1', 'effort-2', 'effort-3'], $care->each(static fn ($stage): string => (string) $stage->attr('data-stage')));
-        self::assertSame('Premier effort · préréglage rapide · scripted-light · réflexion légère', trim((string) preg_replace('/\s+/u', ' ', $care->eq(0)->text())));
-        self::assertSame('puis Deuxième effort · préréglage puissant · scripted-strong-5-5 · réflexion légère', trim((string) preg_replace('/\s+/u', ' ', $care->eq(1)->text())), 'le niveau que les réglages lui donnent');
-        self::assertStringContainsString('puis Troisième effort · préréglage puissant', $care->eq(2)->text());
+        self::assertSame('Premier effort · niveau rapide · scripted-light · réflexion légère', trim((string) preg_replace('/\s+/u', ' ', $care->eq(0)->text())));
+        self::assertSame('puis Deuxième effort · niveau puissant · scripted-strong-5-5 · réflexion légère', trim((string) preg_replace('/\s+/u', ' ', $care->eq(1)->text())), 'le niveau que les réglages lui donnent');
+        self::assertStringContainsString('puis Troisième effort · niveau puissant', $care->eq(2)->text());
         self::assertCount(2, $this->browser->getCrawler()->filter('[data-task="chat"] [data-stage]'));
         self::assertCount(0, $this->browser->getCrawler()->filter('[data-task="voice"] [data-stage]'), 'une tâche sans étage montre son seul modèle');
     }
@@ -1700,12 +1837,14 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/reglages');
         $crawler = $this->browser->getCrawler();
-        self::assertSame(['chat/quick', 'chat/tools', 'wake/triage', 'wake/thinking', 'note_care/effort-1', 'note_care/effort-2', 'note_care/effort-3'], $crawler->filter('tr[data-stage]')->each(static fn ($row): string => (string) $row->attr('data-stage')));
-        $effort = $crawler->filter('tr[data-stage="note_care/effort-2"]');
-        self::assertStringContainsString('Deuxième effort', $effort->text());
-        self::assertSame('prévu : préréglage courant, réflexion légère', trim($effort->filter('[data-slot="planned"]')->text()), 'ce que l\'application prévoit se lit sous son nom');
-        self::assertSame('comme prévu', trim($effort->filter('select[name="purposes[note_care][stages][effort-2][role]"] option')->first()->text()));
-        self::assertSame('prévu : le préréglage de la tâche, réflexion légère', trim($crawler->filter('tr[data-stage="note_care/effort-1"] [data-slot="planned"]')->text()));
+        self::assertStringContainsString('Répondre dans la discussion (avec les outils)', $crawler->filter('[data-choice="standard"] .synapse-choice-tasks')->text(), 'un étage qui suit un niveau se lit dessous');
+        self::assertStringNotContainsString('premier effort', mb_strtolower($crawler->filter('[data-slot="levels"]')->text()), 'un étage servi comme sa tâche ne se répète pas');
+        self::assertSame(['note_care/effort-2', 'note_care/effort-3'], $crawler->filter('[data-slot="apart"] .synapse-choice')->each(static fn ($row): string => (string) $row->attr('data-choice')), 'un étage à qui l\'application donne une autre réflexion s\'écarte de son niveau');
+        $effort = $crawler->filter('[data-choice="note_care/effort-2"]');
+        self::assertSame('Soigner une note qui traîne, étape « Deuxième effort »', $effort->filter('.synapse-choice-name > strong')->text());
+        self::assertSame('Niveau prévu : courant. Seule la réflexion change.', trim($effort->filter('[data-slot="planned"]')->text()), 'ce que l\'application prévoit se lit sous son nom');
+        self::assertSame('Comme prévu (courant)', trim($effort->filter('select[name="purposes[note_care][stages][effort-2][role]"] option')->first()->text()));
+        self::assertCount(0, $effort->filter('button[name="release"]'), 'elle est comme l\'application la veut : rien à rendre');
 
         $this->browser->request('POST', '/ia/reglages', ['_token' => $this->token(), 'purposes' => ['note_care' => ['model' => '', 'thinking' => '', 'stages' => [
             'effort-1' => ['role' => '', 'model' => '', 'thinking' => 'high'],
@@ -1790,11 +1929,11 @@ final class AdminPagesTest extends TestCase
 
         $this->browser->request('GET', '/ia/reglages');
         $crawler = $this->browser->getCrawler();
-        $table = $crawler->filter('[data-slot="purposes"]');
+        $said = $crawler->filter('[data-slot="extras"] li');
 
-        self::assertNotNull($table->attr('open'), 'une tâche réglée à part ouvre le tableau');
-        self::assertStringContainsString('2 nouveaux essais après 1,5 s puis le double à chaque fois, 5 s d\'attente au plus (60 s sans personne devant l\'écran)', $table->filter('[data-slot="quota-retry"] li')->eq(1)->text());
-        self::assertStringContainsString('1 nouvel essai après 10 s, 30 s d\'attente au plus', $table->filter('[data-slot="quota-retry"] li')->eq(0)->text());
+        self::assertCount(2, $said, 'seules les tâches qui ont quelque chose à elles y sont');
+        self::assertStringContainsString('2 nouveaux essais après 1,5 s puis le double à chaque fois, 5 s d\'attente au plus (60 s sans personne devant l\'écran)', $said->eq(1)->text());
+        self::assertStringContainsString('1 nouvel essai après 10 s, 30 s d\'attente au plus', $said->eq(0)->text());
 
         $this->browser->submit($crawler->filter('form.app-stack')->form());
 
@@ -1826,7 +1965,6 @@ final class AdminPagesTest extends TestCase
         self::assertContains('gemini-embedding-2', $offered('purposes[memory][model]'));
         self::assertNotContains('claude-haiku-4-5', $offered('purposes[memory][model]'), 'une tâche d\'empreintes ne se voit proposer que des modèles d\'empreintes');
         self::assertNotContains('gemini-embedding-2', $offered('roles[light][model]'), 'un niveau de texte ne propose pas un modèle d\'empreintes');
-        self::assertNotContains('gemini-embedding-2', $offered('purposes[chat][model]'));
         self::assertNotContains('gemini-3.8-flash-tts', $offered('roles[light][model]'));
 
         $form = $crawler->filter('form.app-stack')->form();
@@ -1848,9 +1986,9 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/reglages');
         $crawler = $this->browser->getCrawler();
         $offered = $crawler->filter('select[name="roles[embedding][model]"] option')->each(static fn ($option): string => (string) $option->attr('value'));
-        self::assertSame(['empreintes'], $offered, 'le préréglage « empreintes » ne propose que des modèles d\'empreintes');
+        self::assertSame(['empreintes'], $offered, 'le niveau « empreintes » ne propose que des modèles d\'empreintes');
         self::assertNotContains('empreintes', $crawler->filter('select[name="roles[light][model]"] option')->each(static fn ($option): string => (string) $option->attr('value')));
-        self::assertStringContainsString('Images, voix et empreintes', $crawler->text());
+        self::assertSame('Voix et recherche par le sens', $crawler->filter('[data-slot="others"] h2')->text());
         self::assertCount(0, $crawler->filter('select[name="roles[embedding][thinking]"]'), 'un modèle d\'empreintes ne réfléchit pas');
 
         $this->browser->request('GET', '/ia/appels');
@@ -1864,7 +2002,7 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/taches');
         $task = $this->browser->getCrawler()->filter('[data-task="memory"]')->text();
         self::assertStringContainsString('gemini-embedding-2', $task);
-        self::assertStringContainsString('préréglage empreintes', $task);
+        self::assertStringContainsString('niveau empreintes', $task);
     }
 
     public function testTheCallLogSaysWhichStageOfItsTaskACallServed(): void
@@ -2240,17 +2378,6 @@ final class AdminPagesTest extends TestCase
         self::assertStringContainsString('« chat », avec ceux de « Relire la nuit »', $crawler->filter('[data-task="chat"] [data-slot="sharing"]')->text(), 'le journal, lui, range les deux ensemble, et la fiche le dit');
     }
 
-    public function testTheTasksOfTheModelsTabStayFoldedUntilOneHasASettingOfItsOwn(): void
-    {
-        $this->boot();
-        $this->browser->request('GET', '/ia/reglages');
-        self::assertNull($this->browser->getCrawler()->filter('details[data-slot="purposes"]')->attr('open'));
-
-        $this->editor()->save(['purposes' => ['sorting' => ['model' => 'scripted-strong']]] + SynapseTestKernel::settings(), 'compte-7');
-        $this->browser->request('GET', '/ia/reglages');
-        self::assertNotNull($this->browser->getCrawler()->filter('details[data-slot="purposes"]')->attr('open'));
-    }
-
     public function testTheDocumentAndTheVersionsKeepTheTabTheyWereOpenedFromAndLeadBackToIt(): void
     {
         $this->boot();
@@ -2282,7 +2409,7 @@ final class AdminPagesTest extends TestCase
         $this->boot();
         $this->record('chat', 'scripted-light', Outcome::Answered, 1000, run: 'reponse-1');
 
-        foreach (['/ia/reglages/catalogue' => '.synapse-catalog', '/ia/reglages' => '.synapse-purposes', '/ia/appels' => '.synapse-calls', '/ia/appels?vue=reponses' => '.synapse-calls'] as $address => $table) {
+        foreach (['/ia/reglages/catalogue' => '.synapse-catalog', '/ia/appels' => '.synapse-calls', '/ia/appels?vue=reponses' => '.synapse-calls'] as $address => $table) {
             $this->browser->request('GET', $address);
             self::assertCount(1, $this->browser->getCrawler()->filter('.synapse-fit > '.$table), $address);
         }
@@ -2291,26 +2418,20 @@ final class AdminPagesTest extends TestCase
         self::assertMatchesRegularExpression('/\.synapse-fit \{\s*container-type: inline-size;/', $styles, 'le tableau se mesure à son cadre, pas à l\'écran');
     }
 
-    public function testAChoiceLeftToTheTypeOfItsTaskSaysWhichModelAndWhichEffortItGives(): void
+    public function testAChoiceLeftToTheLevelOfItsTaskSaysWhichModelAndWhichEffortItGives(): void
     {
         $settings = SynapseTestKernel::settings();
+        $settings['roles']['light']['thinking'] = 'low';
         $settings['purposes']['chat'] = ['model' => 'scripted-strong'];
         $this->boot(settings: $settings);
 
-        $this->browser->request('GET', '/ia/reglages');
-        $crawler = $this->browser->getCrawler();
-        $given = static function (string $task, string $choice) use ($crawler): string {
-            $select = $crawler->filter('select[name="purposes['.$task.']['.$choice.']"]');
-            $hint = $crawler->filter('[id="'.$select->attr('aria-describedby').'"]');
+        $this->browser->request('GET', '/ia/reglages?a-part=sorting');
+        $first = fn (string $task, string $choice): string => trim($this->browser->getCrawler()->filter('select[name="purposes['.$task.']['.$choice.']"] option')->first()->text());
 
-            return trim($hint->text());
-        };
-
-        self::assertStringContainsString('donne : scripted-light', $given('sorting', 'model'));
-        self::assertStringContainsString($settings['roles']['standard']['model'], $given('chat', 'model'), 'un autre choix n\'y change rien : la phrase dit ce que donne le premier');
-        self::assertStringNotContainsString('scripted-strong', $given('chat', 'model'));
-        self::assertStringStartsWith('Le premier choix donne : ', $given('sorting', 'thinking'));
-        self::assertStringStartsWith('Le premier choix donne : ', $given('sorting', 'fallback'));
+        self::assertSame('Comme son niveau (scripted-light)', $first('sorting', 'model'));
+        self::assertStringContainsString($settings['roles']['standard']['model'], $first('chat', 'model'), 'un autre choix n\'y change rien : la phrase dit ce que donne le premier');
+        self::assertStringNotContainsString('scripted-strong', $first('chat', 'model'));
+        self::assertStringStartsWith('Comme prévu (', $first('sorting', 'thinking'));
     }
 
     public function testAStageLeftAsPlannedSaysWhichModelAndWhichEffortItGives(): void
@@ -2318,10 +2439,10 @@ final class AdminPagesTest extends TestCase
         $this->boot(synapse: ['purposes' => StagedTestPurpose::class]);
 
         $this->browser->request('GET', '/ia/reglages');
-        $given = $this->browser->getCrawler()->filter('tr[data-stage="note_care/effort-3"] [data-slot="given"]')->each(static fn (Crawler $hint): string => trim($hint->text()));
+        $row = $this->browser->getCrawler()->filter('[data-choice="note_care/effort-3"]');
 
-        self::assertCount(2, $given, 'son modèle et son effort');
-        self::assertStringContainsString('scripted-strong', $given[0], 'le modèle du préréglage que l\'application prévoit pour cet étage');
+        self::assertStringContainsString('scripted-strong', $row->filter('[data-slot="model"] option')->first()->text(), 'le modèle du niveau que l\'application prévoit pour cet étage');
+        self::assertStringStartsWith('Comme prévu (', $row->filter('select[name$="[thinking]"] option')->first()->text());
     }
 
     public function testWhatAModelCanDoReadsAtTheKeyboardWithoutAnyMoreStopThanItsName(): void

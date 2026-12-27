@@ -8,12 +8,12 @@ use ArnaudMoncondhuy\Synapse\SettingsVersion;
 
 /**
  * Ce qu'un fichier de réglages apporte à la version en cours sans rien y écraser : une application
- * qui livre un préréglage, un modèle, une tâche ou un secours neuf les fait arriver en production,
+ * qui livre un niveau, un modèle, une tâche ou un secours neuf les fait arriver en production,
  * et ce qui a été réglé à l'écran reste tel quel.
  *
  * Une clé du fichier s'ajoute quand la version en cours ne l'a pas, ou la laisse nulle, et
  * qu'aucune version passée ne lui a donné de valeur : ce qu'on a retiré à la main ne revient pas.
- * Une valeur déjà là ne change jamais, sauf la liste des secours d'un préréglage ou d'une tâche, qui
+ * Une valeur déjà là ne change jamais, sauf la liste des secours d'un niveau ou d'une tâche, qui
  * s'allonge quand le fichier garde le même modèle, commence par les mêmes secours, et que seules des
  * importations ont changé cette liste jusqu'ici ({@see self::byHand()}).
  */

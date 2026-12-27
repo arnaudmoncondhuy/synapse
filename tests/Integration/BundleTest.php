@@ -370,7 +370,7 @@ final class BundleTest extends TestCase
             $this->editor()->save($broken, 'compte-8');
             self::fail('L\'enregistrement doit être refusé.');
         } catch (SettingsRejected $refusal) {
-            self::assertStringContainsString('« research » demande le préréglage « strong »', implode("\n", $refusal->faults));
+            self::assertStringContainsString('« research » demande le niveau « strong »', implode("\n", $refusal->faults));
         }
 
         self::assertSame($kept->id, $this->service('test.settings_store', SettingsStore::class)->current()?->id);
@@ -400,7 +400,7 @@ final class BundleTest extends TestCase
 
         file_put_contents($file, '{"roles": {}}');
         self::assertSame(Command::FAILURE, $import->execute(['file' => $file]));
-        self::assertStringContainsString('demande le préréglage', $import->getDisplay());
+        self::assertStringContainsString('demande le niveau', $import->getDisplay());
     }
 
     public function testAnApplicationDeclaresItsOwnProtectionAndAsksWhetherItIsActive(): void
@@ -602,7 +602,7 @@ final class BundleTest extends TestCase
         $display = $check->getDisplay();
         self::assertStringContainsString('L\'usage « research » du code manque à la déclaration', $display);
         self::assertStringContainsString('l\'usage « inconnu », que l\'application ne déclare pas', $display);
-        self::assertStringContainsString('le préréglage « absent », que les réglages ne déclarent pas', $display);
+        self::assertStringContainsString('le niveau « absent », que les réglages ne déclarent pas', $display);
         self::assertStringContainsString('l\'outil « action_inconnue », que l\'application ne propose pas', $display);
     }
 

@@ -89,8 +89,8 @@ final class CatalogDefaults
 
     /**
      * Ce que coûtent mille recherches sur internet faites par ce modèle de texte, d'après le
-     * catalogue, quand son prix en vigueur les compte à zéro ; nul s'il les compte, ou si le
-     * catalogue ne sait pas.
+     * catalogue, quand son prix en vigueur les compte à zéro ; nul s'il les compte, si tout ce que
+     * fait ce modèle est compté à zéro (un forfait déjà payé), ou si le catalogue ne sait pas.
      *
      * @param array<array-key, mixed> $model
      */
@@ -107,7 +107,9 @@ final class CatalogDefaults
         $known = self::known($name, $model);
         $listed = KnownModel::TEXT === $known?->kind ? $inForce($known->datedPrices()) : null;
 
-        if (null === $own || ($own['search'] ?? 0.0) > 0 || ($listed['search'] ?? 0.0) <= 0) {
+        $free = null !== $own && 0.0 === array_sum(array_map(static fn (string $part): float => (float) ($own[$part] ?? 0.0), ['input', 'output', 'cache_read', 'cache_write', 'thinking']));
+
+        if (null === $own || $free || ($own['search'] ?? 0.0) > 0 || ($listed['search'] ?? 0.0) <= 0) {
             return null;
         }
 

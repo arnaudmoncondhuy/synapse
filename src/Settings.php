@@ -33,9 +33,9 @@ final readonly class Settings
      * @param array<string, Role>                                      $quick         par valeur d'usage, le rôle de son passage rapide
      * @param array<string, array<string, non-empty-list<ModelRoute>>> $stageRoutes   par valeur d'usage puis par étage, quand l'étage a son propre modèle
      * @param array<string, array<string, Role>>                       $stageRoles    par valeur d'usage puis par étage, quand les réglages changent son niveau
-     * @param array<string, string>                                    $ownPresets    par valeur d'usage, le préréglage de l'application qui le sert
-     * @param array<string, array<string, string>>                     $stagePresets  par valeur d'usage puis par étage, le préréglage de l'application qui le sert
-     * @param array<string, string>                                    $presets       par nom, le nom lisible de chaque préréglage de l'application
+     * @param array<string, string>                                    $ownPresets    par valeur d'usage, le niveau de l'application qui le sert
+     * @param array<string, array<string, string>>                     $stagePresets  par valeur d'usage puis par étage, le niveau de l'application qui le sert
+     * @param array<string, string>                                    $presets       par nom, le nom lisible de chaque niveau de l'application
      * @param array<string, array<string, Thinking>>                   $stageThinking par valeur d'usage puis par étage, quand les réglages changent sa réflexion
      * @param array<string, true>                                      $quickTools    par valeur d'usage, ceux dont le passage rapide peut se servir des outils
      */
@@ -291,9 +291,9 @@ final readonly class Settings
     }
 
     /**
-     * Le préréglage de départ dont les modèles servent cet usage, ou cet étage ; nul quand les
-     * réglages lui nomment son propre modèle, ou qu'un préréglage de l'application le sert
-     * ({@see presetOf()}). Un étage sans préréglage prend celui de l'usage.
+     * Le niveau de départ dont les modèles servent cet usage, ou cet étage ; nul quand les
+     * réglages lui nomment son propre modèle, ou qu'un niveau de l'application le sert
+     * ({@see presetOf()}). Un étage sans niveau prend celui de l'usage.
      *
      * @throws \InvalidArgumentException quand l'usage ne déclare pas cet étage
      */
@@ -323,7 +323,7 @@ final readonly class Settings
     }
 
     /**
-     * Le préréglage de l'application qui sert cet usage, ou cet étage : celui que les réglages
+     * Le niveau de l'application qui sert cet usage, ou cet étage : celui que les réglages
      * nomment, sinon celui que le code déclare ({@see PresetPurpose}) quand les réglages le
      * déclarent ; nul sinon.
      */
@@ -367,7 +367,7 @@ final readonly class Settings
     }
 
     /**
-     * Le préréglage que le code donne à cet étage, quand les réglages le déclarent.
+     * Le niveau que le code donne à cet étage, quand les réglages le déclarent.
      */
     private function codePreset(Stage $stage): ?string
     {
@@ -375,7 +375,7 @@ final readonly class Settings
     }
 
     /**
-     * Les préréglages que l'application ajoute, par nom, avec leur nom lisible.
+     * Les niveaux que l'application ajoute, par nom, avec leur nom lisible.
      *
      * @return array<string, string>
      */

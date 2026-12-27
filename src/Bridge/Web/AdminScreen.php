@@ -33,9 +33,7 @@ use ArnaudMoncondhuy\Synapse\MissingReport;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Money;
-use ArnaudMoncondhuy\Synapse\NeedsAbilities;
 use ArnaudMoncondhuy\Synapse\Outcome;
-use ArnaudMoncondhuy\Synapse\PresetPurpose;
 use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\Purpose;
@@ -50,6 +48,7 @@ use ArnaudMoncondhuy\Synapse\Thinking;
 use ArnaudMoncondhuy\Synapse\ToolAccess;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
+use Mcp\Capability\Attribute\McpTool;
 use Psr\Clock\ClockInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Tool\Tool;
@@ -114,12 +113,13 @@ final readonly class AdminScreen
     ];
 
     /**
-     * @param class-string<Purpose>      $purposes
-     * @param array<string, string>      $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
-     * @param iterable<ToolboxInterface> $mcpToolboxes    les boîtes que l'application ne sert qu'à son serveur MCP
-     * @param int|null                   $traceDays       combien de jours une trace se montre ; nul, tant qu'elle est là
-     * @param list<string>               $platforms       les plateformes que l'application a branchées
-     * @param array<string, string>      $platformLabels  le nom de fournisseur que l'application donne à une plateforme, par son identifiant
+     * @param class-string<Purpose>       $purposes
+     * @param array<string, string>       $toolPermissions le droit d'un outil, par son nom, quand sa classe ne le déclare pas
+     * @param iterable<ToolboxInterface>  $mcpToolboxes    les boîtes que l'application ne sert qu'à son serveur MCP
+     * @param int|null                    $traceDays       combien de jours une trace se montre ; nul, tant qu'elle est là
+     * @param list<string>                $platforms       les plateformes que l'application a branchées
+     * @param array<string, list<string>> $toolGroups      les groupes sous lesquels l'application range ses outils, par leur nom
+     * @param array<string, string>       $platformLabels  le nom de fournisseur que l'application donne à une plateforme, par son identifiant
      */
     public function __construct(
         private CallLog $log,
@@ -145,6 +145,7 @@ final readonly class AdminScreen
         private array $platforms = [],
         private ?Protections $protections = null,
         private array $platformLabels = [],
+        private array $toolGroups = [],
     ) {
     }
 
@@ -622,7 +623,7 @@ final readonly class AdminScreen
             Outcome::Unreadable->value => 'la réponse est arrivée, mais n\'a pas pu être lue',
             Outcome::Failed->value => 'le fournisseur a renvoyé une erreur',
             QuotaRetry::RETRIED => 'le quota du fournisseur était atteint : le même modèle a été redemandé après une pause',
-            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce préréglage, dans l\'onglet « Modèles »',
+            'UnsupportedCapability' => 'le modèle choisi ne sait pas faire ce qui était demandé : en choisir un autre pour ce niveau, dans l\'onglet « Modèles »',
             'NotNormalizableValueException' => 'la réponse du fournisseur n\'avait pas la forme attendue et n\'a pas pu être lue',
             default => 'une erreur imprévue',
         };
@@ -751,25 +752,53 @@ final readonly class AdminScreen
     }
 
     /**
-     * Les noms des outils qu'une option commande : coupée, elle les retire à l'assistant.
+     * Les options que l'application offre, rangées par sujet.
      *
-     * @return list<string>
+     * @param array<string, mixed> $document
+     *
+     * @return array<string, list<array{value: string, label: string, text: string, mode: string}>>
      */
-    private function toolsOfFeature(Feature $feature): array
+    private function featureGroups(array $document): array
     {
-        $names = [];
+        $groups = array_fill_keys(array_map(static fn (Feature $feature): string => $feature->subject(), [Feature::WebSearch, Feature::Voice, Feature::Openings, Feature::Wakes]), []);
 
-        foreach ($this->toolbox?->getTools() ?? [] as $tool) {
-            $class = $tool->getReference()->getClass();
-
-            if (is_subclass_of($class, NeedsFeature::class) && $class::feature() === $feature) {
-                $names[] = self::toolLabel($tool);
-            }
+        foreach ($this->features?->offered() ?? Feature::cases() as $feature) {
+            $groups[$feature->subject()][] = [
+                'value' => $feature->value,
+                'label' => $feature->label(),
+                'text' => $feature->short(),
+                'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
+            ];
         }
 
-        sort($names);
+        return array_filter($groups);
+    }
 
-        return $names;
+    /**
+     * Les outils tels que la page les range : par groupe ceux qui se règlent un à un, puis ceux
+     * qu'une option commande, puis ceux que seuls les services reliés voient.
+     *
+     * @param list<array<string, mixed>> $tools
+     *
+     * @return array{groups: array<string, list<array<string, mixed>>>, by_option: list<array<string, mixed>>, mcp_only: list<array<string, mixed>>}
+     */
+    private function groupedTools(array $tools): array
+    {
+        $mine = array_filter($tools, static fn (array $tool): bool => null !== $tool['mode']);
+        $groups = [];
+
+        foreach ($this->toolGroups as $group => $names) {
+            $groups[$group] = array_values(array_filter($mine, static fn (array $tool): bool => \in_array($tool['name'], $names, true)));
+            $mine = array_filter($mine, static fn (array $tool): bool => !\in_array($tool['name'], $names, true));
+        }
+
+        $groups = array_filter($groups);
+
+        return [
+            'groups' => $groups + ([] === $mine ? [] : [[] === $groups ? 'Les outils' : 'Autres outils' => array_values($mine)]),
+            'by_option' => array_values(array_filter($tools, static fn (array $tool): bool => null === $tool['mode'] && !$tool['mcp_only'])),
+            'mcp_only' => array_values(array_filter($tools, static fn (array $tool): bool => $tool['mcp_only'])),
+        ];
     }
 
     /**
@@ -899,9 +928,11 @@ final readonly class AdminScreen
     /**
      * Les réglages en vigueur, mis en tableaux, et les choix que le formulaire rapide propose.
      *
+     * @param string $opened la tâche ou l'étage à montrer à part, par sa clé ({@see ModelChoices})
+     *
      * @return array<string, mixed>
      */
-    public function settingsView(bool $limits = true): array
+    public function settingsView(bool $limits = true, string $opened = ''): array
     {
         $current = $this->store->current();
         $document = $current->document ?? [];
@@ -919,51 +950,25 @@ final readonly class AdminScreen
         /** @var array<string, array{label?: string, model?: string, fallbacks?: list<string>, thinking?: ?string}> $presets */
         $presets = \is_array($document['presets'] ?? null) ? $document['presets'] : [];
         $gaps = null === $current ? [] : FallbackGaps::of($document, $this->purposes);
+        $shown = $this->shownModels($models);
+        $choices = null === $current ? ['followed' => [], 'apart' => [], 'free' => []] : new ModelChoices($document, $this->purposes::cases())->view($opened);
         $resting = array_column(array_filter($this->restRows(), static fn (array $row): bool => $row['resting']), 'text', 'model');
-        $row = static fn (string $name, array $preset, string $label, string $short, bool $own): array => [
-            'value' => $name,
-            'label' => $label,
-            'short' => $short,
-            'kind' => $own ? KnownModel::TEXT : self::kindOfRole($name),
-            'preset' => $own,
-            'model' => $preset['model'] ?? null,
-            'fallbacks' => $preset['fallbacks'] ?? [],
-            'fallback' => $preset['fallbacks'][0] ?? null,
-            'thinking' => $preset['thinking'] ?? null,
-            'gaps' => $gaps[$name][$preset['fallbacks'][0] ?? ''] ?? [],
-            'resting' => array_values(array_intersect_key($resting, array_flip(array_filter([$preset['model'] ?? null, ...$preset['fallbacks'] ?? []], \is_string(...))))),
-        ];
 
         return [
             'version' => null === $current ? null : self::versionRow($current, $current),
             'currency' => $currency,
-            'roles' => [
-                ...array_map(static fn (string $role): array => $row($role, $roles[$role] ?? [], self::ROLES[$role], self::SHORT_ROLES[$role], false), $shownRoles),
-                ...array_map(static fn (string $name, array $preset): array => $row((string) $name, $preset, (string) ($preset['label'] ?? $name), (string) ($preset['label'] ?? $name), true), array_keys($presets), $presets),
+            'levels' => [
+                ...array_map(fn (string $role): array => $this->levelRow('roles', $role, $roles[$role] ?? [], $gaps, $resting, $choices['followed'][$role] ?? []), $shownRoles),
+                ...array_map(fn (string $name, array $preset): array => $this->levelRow('presets', $name, $preset, $gaps, $resting, $choices['followed'][$name] ?? []), array_map(strval(...), array_keys($presets)), $presets),
             ],
+            'apart' => array_map(fn (array $task): array => $this->apartRow($task, $document, $shown, $resting), $choices['apart']),
+            'free' => array_map(fn (array $task): array => ['key' => $task['key'], 'label' => $this->taskName($task['purpose'], $task['stage'])], $choices['free']),
+            'opened' => $opened,
             'rests' => $this->restRows(),
-            'purposes' => array_map(static fn (Purpose $purpose): array => [
-                'value' => (string) $purpose->value,
-                'role' => self::ROLES[$purpose->role()->value],
-                'kind' => self::kindOfPurpose($purpose, $own, $models),
-                'stages' => self::stageRows($purpose, $own, $presets, $document),
-                'preset' => \is_string($own[(string) $purpose->value]['preset'] ?? null) ? $own[(string) $purpose->value]['preset'] : null,
-                'declared_preset' => $purpose instanceof PresetPurpose && null !== $purpose->preset() && isset($presets[$purpose->preset()]) ? (string) ($presets[$purpose->preset()]['label'] ?? $purpose->preset()) : null,
-                'model' => $own[(string) $purpose->value]['model'] ?? null,
-                'fallbacks' => $own[(string) $purpose->value]['fallbacks'] ?? [],
-                'fallback' => $own[(string) $purpose->value]['fallbacks'][0] ?? null,
-                'thinking' => $own[(string) $purpose->value]['thinking'] ?? null,
-                'rounds' => $own[(string) $purpose->value]['rounds'] ?? null,
-                'answer' => null === ($answer = $own[(string) $purpose->value]['answer'] ?? null) ? null : self::price($answer, $currency),
-                'ceiling' => null === ($ceiling = $ceilings['purposes'][(string) $purpose->value] ?? null) ? null : self::price($ceiling, $currency),
-                'given' => self::given($document, $purpose),
-                'quota_retry' => self::quotaRetryText($current?->settings()->quotaRetryFor($purpose)),
-                'needs' => $purpose instanceof NeedsAbilities ? array_values(array_unique($purpose->needs())) : [],
-            ], $this->purposes::cases()),
+            'shown_models' => $shown,
+            'extras' => $this->extraRows($current?->settings(), $own, $currency),
             'models' => array_map(fn (string $name, array $model): array => $this->modelRow($name, $model), array_keys($models), $models),
-            'model_names' => array_keys($models),
-            'model_groups' => $this->modelGroups($models),
-            'model_labels' => array_map(static fn (string $name, array $model): string => self::modelLabel($name, \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $name), array_keys($models), $models),
+            'model_groups' => $this->modelGroups($models, $shown),
             'thinking' => self::THINKING,
             'ability_labels' => KnownModel::ABILITIES,
             'ability_icons' => KnownModel::ABILITY_ICONS,
@@ -975,20 +980,12 @@ final readonly class AdminScreen
             'rounds' => $document['rounds'] ?? Settings::DEFAULT_ROUNDS,
             'rates' => $document['exchange_rates'] ?? [],
             'zone' => 'eu' === ($document['zones']['default'] ?? 'eu') ? 'Europe' : 'partout',
-            'features' => array_map(fn (Feature $feature): array => [
-                'value' => $feature->value,
-                'label' => $feature->label(),
-                'description' => $feature->description(),
-                'mode' => \is_string($document['features'][$feature->value] ?? null) ? $document['features'][$feature->value] : FeatureMode::On->value,
-                'tools' => $this->toolsOfFeature($feature),
-            ], $this->features?->offered() ?? Feature::cases()),
-            'protections' => array_map(static fn (array $protection): array => [
-                'label' => $protection['label'],
-                'description' => $protection['description'],
-                'mode' => ($protection['active'] ? FeatureMode::On : FeatureMode::Off)->value,
-            ], $this->protections?->all() ?? []),
+            'features' => $this->featureGroups($document),
+            'protections' => array_map(static fn (array $protection): array => ['mode' => ($protection['active'] ? FeatureMode::On : FeatureMode::Off)->value] + $protection, $this->protections?->all() ?? []),
             'protection_modes' => [FeatureMode::On->value => 'Active', FeatureMode::Off->value => 'Coupée'],
-            'tools' => $this->tools(),
+            'tools' => $this->groupedTools($tools = $this->tools()),
+            'tool_count' => \count($tools),
+            'tool_alerts' => \count(array_filter($tools, static fn (array $tool): bool => [] !== $tool['alerts'])),
             'tool_modes' => [FeatureMode::On->value => 'Proposé', FeatureMode::Off->value => 'Désactivé'],
             'modes' => array_combine(
                 array_map(static fn (FeatureMode $mode): string => $mode->value, FeatureMode::cases()),
@@ -1003,7 +1000,8 @@ final readonly class AdminScreen
     /**
      * Le document en vigueur, complété par le formulaire rapide : le modèle et la réflexion de
      * chaque rôle et de chaque usage, les deux plafonds, et le réglage de chaque option et de chaque
-     * protection. Une protection que le formulaire laisse telle qu'il l'a montrée (`protections_shown`)
+     * protection. Un usage ou un étage qu'on rend à son niveau (`release`, par sa clé) perd ce qu'il
+     * avait en propre. Une protection que le formulaire laisse telle qu'il l'a montrée (`protections_shown`)
      * garde le réglage en vigueur : une page restée ouverte ne défait pas ce qui a changé depuis.
      *
      * @param array<string, mixed> $form
@@ -1025,7 +1023,7 @@ final readonly class AdminScreen
             $kept = \is_array($document['roles'][$role] ?? null) ? $document['roles'][$role] : [];
             $kept = self::withFallback($kept, $fields, $text($fields['model']), $text);
 
-            $document['roles'][$role] = ['model' => $text($fields['model']), 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
+            $document['roles'][$role] = ['model' => $text($fields['model']), 'thinking' => $text(\array_key_exists('thinking', $fields) ? $fields['thinking'] : $kept['thinking'] ?? null)] + $kept;
         }
 
         foreach (\is_array($form['presets'] ?? null) ? $form['presets'] : [] as $preset => $fields) {
@@ -1046,10 +1044,10 @@ final readonly class AdminScreen
 
             /** @var array<string, mixed> $kept */
             $kept = \is_array($document['purposes'][$purpose] ?? null) ? $document['purposes'][$purpose] : [];
-            $model = $text($fields['model'] ?? null);
+            $model = $text(\array_key_exists('model', $fields) ? $fields['model'] : $kept['model'] ?? null);
             $kept = self::withFallback($kept, $fields, $model, $text);
 
-            $own = ['model' => $model, 'thinking' => $text($fields['thinking'] ?? null)] + $kept;
+            $own = ['model' => $model, 'thinking' => $text(\array_key_exists('thinking', $fields) ? $fields['thinking'] : $kept['thinking'] ?? null)] + $kept;
 
             if (\array_key_exists('preset', $fields)) {
                 $own['preset'] = $text($fields['preset']);
@@ -1084,6 +1082,10 @@ final readonly class AdminScreen
             } else {
                 $document['purposes'][$purpose] = $own;
             }
+        }
+
+        if (null !== $released = $text($form['release'] ?? null)) {
+            $document = self::released($document, $released);
         }
 
         if (\array_key_exists('daily', $form)) {
@@ -1324,8 +1326,8 @@ final readonly class AdminScreen
     }
 
     /**
-     * Le nom qu'une personne lit pour un outil : celui qu'il se donne, ou son nom technique rendu
-     * lisible.
+     * Le nom qu'une personne lit pour un outil : celui qu'il se donne, le titre qu'il porte sur le
+     * serveur MCP, ou son nom technique rendu lisible.
      */
     private static function toolLabel(Tool $tool): string
     {
@@ -1335,7 +1337,14 @@ final readonly class AdminScreen
             return RemoteTool::labelOf($tool);
         }
 
-        return is_subclass_of($class, Labeled::class) ? $class::label() : ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
+        if (is_subclass_of($class, Labeled::class)) {
+            return $class::label();
+        }
+
+        $method = $tool->getReference()->getMethod();
+        $title = method_exists($class, $method) ? (new \ReflectionMethod($class, $method)->getAttributes(McpTool::class)[0] ?? null)?->getArguments()['title'] ?? null : null;
+
+        return \is_string($title) && '' !== $title ? $title : ucfirst(str_replace(['_', '-'], ' ', $tool->getName()));
     }
 
     /**
@@ -1367,8 +1376,9 @@ final readonly class AdminScreen
     /**
      * Ce que garde un niveau ou une tâche quand on enregistre son modèle de secours : celui du
      * formulaire, ou rien. Sans choix de secours dans le formulaire, changer le modèle efface le
-     * secours, qui n'irait plus avec lui. Le formulaire ne montre que le premier secours : s'il n'a
-     * pas bougé, la liste entière reste.
+     * secours, qui n'irait plus avec lui. Le formulaire montre le premier secours, et le deuxième
+     * (`fallback2`) : ce qu'il ne montre pas reste tant qu'un secours est gardé. Sans modèle à elle,
+     * une tâche prend les secours de son niveau : elle n'en garde pas en propre.
      *
      * @param array<string, mixed>     $kept
      * @param array<array-key, mixed>  $fields
@@ -1386,16 +1396,45 @@ final readonly class AdminScreen
             return $kept;
         }
 
-        $fallback = $text($fields['fallback']);
-        $existing = \is_array($kept['fallbacks'] ?? null) ? $kept['fallbacks'] : [];
+        $existing = \is_array($kept['fallbacks'] ?? null) ? array_values($kept['fallbacks']) : [];
+        $both = \array_key_exists('fallback2', $fields);
+        $asked = null === $model ? [] : array_values(array_unique(array_filter([$text($fields['fallback']), $text($fields['fallback2'] ?? null)], static fn (?string $name): bool => null !== $name && $name !== $model)));
 
-        if (null === $fallback || $fallback === $model) {
+        if ([] === $asked) {
             unset($kept['fallbacks']);
-        } elseif (($existing[0] ?? null) !== $fallback) {
-            $kept['fallbacks'] = [$fallback];
+        } elseif ($asked !== \array_slice($existing, 0, $both ? 2 : 1)) {
+            $kept['fallbacks'] = $both ? array_values(array_unique([...$asked, ...array_filter(\array_slice($existing, 2), static fn (mixed $name): bool => $name !== $model)])) : $asked;
         }
 
         return $kept;
+    }
+
+    /**
+     * Le document sans ce qu'une tâche, ou un de ses étages, a en propre pour son modèle.
+     *
+     * @param array<string, mixed> $document
+     * @param string               $key      « usage », ou « usage/étage »
+     *
+     * @return array<string, mixed>
+     */
+    private static function released(array $document, string $key): array
+    {
+        [$purpose, $stage] = explode('/', $key, 2) + [1 => null];
+        $own = \is_array($document['purposes'][$purpose] ?? null) ? $document['purposes'][$purpose] : [];
+
+        if (null === $stage) {
+            $own = ['model' => null, 'fallbacks' => [], 'thinking' => null, 'preset' => null] + $own;
+        } else {
+            unset($own['stages'][$stage]);
+        }
+
+        if ([] === array_filter($own, static fn (mixed $value): bool => !\in_array($value, [null, false, []], true))) {
+            unset($document['purposes'][$purpose]);
+        } else {
+            $document['purposes'][$purpose] = $own;
+        }
+
+        return $document;
     }
 
     private static function quotaRetryText(?QuotaRetry $retry): ?string
@@ -1439,80 +1478,201 @@ final readonly class AdminScreen
     }
 
     /**
-     * Les étages d'une tâche, avec ce que l'application déclare pour chacun et ce que les réglages
-     * en changent.
+     * Un niveau, ou un type de modèle, tel que l'onglet « Modèles » le montre et le règle.
      *
-     * @param array<array-key, mixed> $own
-     * @param array<array-key, mixed> $presets
-     * @param array<string, mixed>    $document
+     * @param array<string, mixed>                             $level
+     * @param array<string, array<string, list<string>>>       $gaps
+     * @param array<string, string>                            $resting
+     * @param list<array{purpose: string, stage: string|null}> $followed les tâches et les étages qui le suivent
      *
-     * @return list<array{name: string, title: string, declared_preset: string, declared_thinking: ?string, role: ?string, model: ?string, thinking: ?string, fallbacks: list<string>, given: array{model: ?string, fallback: string, thinking: string}}>
+     * @return array<string, mixed>
      */
-    private static function stageRows(Purpose $purpose, array $own, array $presets, array $document): array
+    private function levelRow(string $root, string $name, array $level, array $gaps, array $resting, array $followed): array
     {
-        $rows = [];
-        $set = \is_array($own[(string) $purpose->value] ?? null) && \is_array($own[(string) $purpose->value]['stages'] ?? null) ? $own[(string) $purpose->value]['stages'] : [];
+        $fallbacks = array_values(array_filter(\is_array($level['fallbacks'] ?? null) ? $level['fallbacks'] : [], \is_string(...)));
+        $kind = 'presets' === $root ? KnownModel::TEXT : self::kindOfRole($name);
+        $model = \is_string($level['model'] ?? null) ? $level['model'] : null;
+        $stages = [];
 
-        foreach (Stage::of($purpose) as $stage) {
-            $mine = \is_array($set[$stage->name] ?? null) ? $set[$stage->name] : [];
-            $text = static fn (string $key): ?string => \is_string($mine[$key] ?? null) && '' !== $mine[$key] ? $mine[$key] : null;
-
-            $rows[] = [
-                'name' => $stage->name,
-                'title' => $stage->title(),
-                'declared_preset' => match (true) {
-                    null !== $stage->preset && isset($presets[$stage->preset]) => 'préréglage '.(\is_array($presets[$stage->preset]) && \is_string($presets[$stage->preset]['label'] ?? null) ? $presets[$stage->preset]['label'] : $stage->preset),
-                    null === $stage->role => 'le préréglage de la tâche',
-                    default => 'préréglage '.self::SHORT_ROLES[$stage->role->value],
-                },
-                'declared_thinking' => null === $stage->thinking ? null : self::THINKING[$stage->thinking->value],
-                'role' => $text('preset') ?? $text('role'),
-                'model' => $text('model'),
-                'thinking' => $text('thinking'),
-                'fallbacks' => array_values(array_filter(\is_array($mine['fallbacks'] ?? null) ? $mine['fallbacks'] : [], \is_string(...))),
-                'given' => self::given($document, $purpose, $stage->name),
-            ];
+        foreach ($followed as $task) {
+            $stages[$task['purpose']][] = $task['stage'];
         }
 
-        return $rows;
+        return [
+            'id' => $root.'-'.$name,
+            'field' => $root.'['.$name.']',
+            'root' => $root,
+            'value' => $name,
+            'stage' => null,
+            'name' => mb_ucfirst('presets' === $root ? (\is_string($level['label'] ?? null) ? $level['label'] : $name) : (KnownModel::EMBEDDING === $kind ? 'recherche par le sens' : self::SHORT_ROLES[$name])),
+            'tasks' => array_map(function (string $purpose, array $at): string {
+                $names = array_map(fn (string $stage): string => mb_lcfirst($this->names->stage($purpose, $stage)), array_values(array_filter($at, \is_string(...))));
+
+                return $this->names->name($purpose).([] === $names ? '' : ' ('.implode(', ', $names).')');
+            }, array_map(strval(...), array_keys($stages)), $stages),
+            'kind' => $kind,
+            'model' => $model,
+            'fallbacks' => $fallbacks,
+            'thinking' => \is_string($level['thinking'] ?? null) ? $level['thinking'] : null,
+            'planned' => null,
+            'gaps' => array_merge(...array_map(static fn (string $fallback): array => $gaps[$name][$fallback] ?? [], $fallbacks)),
+            'resting' => self::restingAmong($resting, [$model, ...$fallbacks]),
+            'needs' => [],
+        ];
     }
 
     /**
-     * Ce qu'une tâche, ou un de ses étages, reçoit pour chaque choix laissé « comme son type » :
-     * les réglages relus sans ce choix.
+     * Une tâche, ou un étage, réglée à part de son niveau : ce qu'elle a en propre, ce que donnerait
+     * chaque choix laissé comme prévu, et le niveau auquel la rendre.
+     *
+     * @param array{key: string, purpose: string, stage: ?string, level: ?string, own: bool, opened: bool, model: ?string, thinking: ?string, fallbacks: list<string>, planned_model: ?string, planned_fallbacks: list<string>, planned_thinking: ?string, only_thinking: bool, same: bool, needs: list<string>} $task     une ligne de {@see ModelChoices::view()}
+     * @param array<string, mixed>                                                                                                                                                                                                                                                                               $document
+     * @param array<string, string>                                                                                                                                                                                                                                                                              $shown
+     * @param array<string, string>                                                                                                                                                                                                                                                                              $resting
+     *
+     * @return array<string, mixed>
+     */
+    private function apartRow(array $task, array $document, array $shown, array $resting): array
+    {
+        $purpose = $this->purposes::from($task['purpose']);
+        $own = \is_array($document['purposes'][$task['purpose']] ?? null) ? $document['purposes'][$task['purpose']] : [];
+        $kind = self::kindOfPurpose($purpose, $document['purposes'] ?? [], $document['models'] ?? []);
+
+        if (null !== $task['stage']) {
+            $own = \is_array($own['stages'][$task['stage']] ?? null) ? $own['stages'][$task['stage']] : [];
+        }
+
+        $text = static fn (string $key): ?string => \is_string($own[$key] ?? null) && '' !== $own[$key] ? $own[$key] : null;
+        $name = static fn (?string $model): ?string => null === $model ? null : $shown[$model] ?? $model;
+        $level = null === $task['level'] ? null : mb_lcfirst($this->levelName($document, $task['level']));
+        $levels = $this->levelChoices($document, $purpose, $task['stage'], $kind);
+
+        return [
+            'id' => 'purposes-'.str_replace('/', '-', $task['key']),
+            'key' => $task['key'],
+            'field' => 'purposes['.$task['purpose'].']'.(null === $task['stage'] ? '' : '[stages]['.$task['stage'].']'),
+            'root' => 'purposes',
+            'value' => $task['purpose'],
+            'stage' => $task['stage'],
+            'name' => $this->taskName($task['purpose'], $task['stage']),
+            'tasks' => [],
+            'kind' => $kind,
+            'model' => $text('model'),
+            'fallbacks' => null === $text('model') ? [] : $task['fallbacks'],
+            'thinking' => $text('thinking'),
+            'planned' => [
+                'model' => $name($task['planned_model']),
+                'fallbacks' => array_map($name, $task['planned_fallbacks']),
+                'thinking' => self::thinkingWords($document, $task['model'], $task['planned_thinking']),
+            ],
+            'gaps' => [],
+            'resting' => self::restingAmong($resting, [$task['model'], ...$task['fallbacks']]),
+            'needs' => $task['needs'],
+            'level' => $level,
+            'same' => $task['own'] && $task['same'],
+            'only_thinking' => $task['only_thinking'],
+            'own' => $task['own'],
+            'opened' => $task['opened'],
+            'levels' => $levels,
+            'level_field' => null === $task['stage'] ? 'preset' : 'role',
+            'chosen_level' => $text('preset') ?? $text('role'),
+        ];
+    }
+
+    /**
+     * Les niveaux qu'une tâche de texte, ou un étage, peut prendre à la place du sien : tous pour un
+     * étage, ceux de l'application seuls pour une tâche.
      *
      * @param array<string, mixed> $document
      *
-     * @return array{model: ?string, fallback: string, thinking: string}
+     * @return array<string, string> leur nom lisible, par nom
      */
-    private static function given(array $document, Purpose $purpose, ?string $stage = null): array
+    private function levelChoices(array $document, Purpose $purpose, ?string $stage, string $kind): array
     {
-        if ([] === $document) {
-            return ['model' => null, 'fallback' => 'aucun', 'thinking' => 'au choix du modèle'];
+        $names = array_map(strval(...), array_keys(\is_array($document['presets'] ?? null) ? $document['presets'] : []));
+
+        if (null !== $stage) {
+            $names = [...array_filter(array_map(strval(...), array_keys($document['roles'] ?? [])), static fn (string $role): bool => $kind === self::kindOfRole($role)), ...(KnownModel::TEXT === $kind ? $names : [])];
+        } elseif (KnownModel::TEXT !== self::kindOfRole($purpose->role()->value)) {
+            $names = [];
         }
 
-        $value = (string) $purpose->value;
-        $without = static function (array $emptied) use ($document, $value, $stage): Settings {
-            if (null === $stage && isset($document['purposes'][$value])) {
-                $document['purposes'][$value] = $emptied + $document['purposes'][$value];
-            } elseif (isset($document['purposes'][$value]['stages'][$stage])) {
-                $document['purposes'][$value]['stages'][$stage] = $emptied + $document['purposes'][$value]['stages'][$stage];
-            }
+        return array_combine($names, array_map(fn (string $name): string => $this->levelName($document, $name), $names));
+    }
 
-            return Settings::fromDocument($document);
+    /**
+     * @param array<string, mixed> $document
+     */
+    private function levelName(array $document, string $name): string
+    {
+        $label = $document['presets'][$name]['label'] ?? null;
+
+        return \is_string($label) && '' !== $label ? $label : self::SHORT_ROLES[$name] ?? $name;
+    }
+
+    private function taskName(string $purpose, ?string $stage): string
+    {
+        return $this->names->name($purpose).(null === $stage ? '' : ', étape « '.$this->names->stage($purpose, $stage).' »');
+    }
+
+    /**
+     * Les modèles de cette liste que le fournisseur a fait mettre de côté, et jusqu'à quand.
+     *
+     * @param array<string, string> $resting
+     * @param list<string|null>     $models
+     *
+     * @return list<string>
+     */
+    private static function restingAmong(array $resting, array $models): array
+    {
+        return array_values(array_intersect_key($resting, array_flip(array_filter($models, \is_string(...)))));
+    }
+
+    /**
+     * L'effort de réflexion que ce modèle ferait vraiment, en mots : le plus proche qu'il sache faire.
+     *
+     * @param array<string, mixed> $document
+     */
+    private static function thinkingWords(array $document, ?string $model, ?string $thinking): string
+    {
+        $route = null === $model ? null : Settings::fromDocument($document)->model($model);
+        $asked = null === $thinking ? null : Thinking::tryFrom($thinking);
+
+        return match (true) {
+            null === $asked, null !== $route && !$route->family->setsThinking() => 'au choix du modèle',
+            null === $route => self::THINKING[$asked->value],
+            default => self::THINKING[KnownModels::closestThinking($route->model, $asked)->value],
         };
-        $typed = $without(['model' => null, 'fallbacks' => []]);
-        $route = $typed->routeFor($purpose, $stage);
-        $thinking = $without(['thinking' => null])->routeFor($purpose, $stage);
-        $type = $document['presets'][$typed->presetOf($purpose) ?? ''] ?? $document['roles'][$purpose->role()->value] ?? [];
-        // Le modèle de secours du type ne suit que le modèle du type.
-        $backup = \is_string($document['purposes'][$value]['model'] ?? null) ? null : $type['fallbacks'][0] ?? null;
+    }
 
-        return [
-            'model' => null === $route ? null : self::modelLabel('' === $route->name ? $route->model : $route->name, $route->model),
-            'fallback' => null === $backup ? 'aucun' : self::modelLabel($backup, $typed->model($backup)->model ?? $backup),
-            'thinking' => null === $thinking?->thinking || !$thinking->family->setsThinking() ? 'au choix du modèle' : self::THINKING[KnownModels::closestThinking($thinking->model, $thinking->thinking)->value],
-        ];
+    /**
+     * Ce que les réglages disent d'une tâche hors du choix de son modèle, et qui se change dans leur
+     * texte : ses allers-retours, sa limite par réponse, son attente quand le quota est atteint. Sa
+     * limite par jour se lit dans l'onglet « Limites ».
+     *
+     * @param array<array-key, mixed> $own
+     *
+     * @return list<array{label: string, texts: list<string>, quota: ?string}>
+     */
+    private function extraRows(?Settings $settings, array $own, string $currency): array
+    {
+        $rows = [];
+
+        foreach ($this->purposes::cases() as $purpose) {
+            $value = (string) $purpose->value;
+            $set = \is_array($own[$value] ?? null) ? $own[$value] : [];
+            $quota = self::quotaRetryText($settings?->quotaRetryFor($purpose));
+            $texts = array_values(array_filter([
+                \is_int($set['rounds'] ?? null) ? $set['rounds'].' allers-retours au plus' : null,
+                is_numeric($set['answer'] ?? null) ? 'limite par réponse : '.self::price((float) $set['answer'], $currency) : null,
+            ]));
+
+            if ([] !== $texts || null !== $quota) {
+                $rows[] = ['label' => $this->names->name($value), 'texts' => $texts, 'quota' => $quota];
+            }
+        }
+
+        return $rows;
     }
 
     private static function kindOfRole(string $role): string
@@ -1533,10 +1693,11 @@ final readonly class AdminScreen
      * pour les empreintes, que seul un modèle d'empreintes du catalogue rend.
      *
      * @param array<string, array<string, mixed>> $models
+     * @param array<string, string>               $shown  ce qu'une personne lit pour chacun
      *
      * @return array<string, array<string, list<array{name: string, label: string, abilities: list<string>}>>>
      */
-    private function modelGroups(array $models): array
+    private function modelGroups(array $models, array $shown): array
     {
         $groups = [KnownModel::TEXT => [], KnownModel::IMAGE => [], KnownModel::VOICE => [], KnownModel::EMBEDDING => []];
 
@@ -1545,7 +1706,7 @@ final readonly class AdminScreen
             $maker = $this->makerOf($model);
             $known = KnownModels::find($id);
             $kind = $known?->kind;
-            $entry = ['name' => (string) $name, 'label' => self::modelLabel((string) $name, $id), 'abilities' => $known->abilities ?? []];
+            $entry = ['name' => (string) $name, 'label' => $shown[$name] ?? (string) $name, 'abilities' => $known->abilities ?? []];
 
             foreach (array_keys($groups) as $each) {
                 if ($kind === $each || (null === $kind && KnownModel::EMBEDDING !== $each)) {
@@ -1559,6 +1720,42 @@ final readonly class AdminScreen
 
             return $byMaker;
         }, $groups);
+    }
+
+    /**
+     * Ce qu'une personne lit pour chaque modèle des réglages : son nom au catalogue, sinon celui des
+     * réglages, puis son fournisseur quand l'application l'a nommé ou quand deux modèles portent le même nom.
+     *
+     * @param array<string, array<string, mixed>> $models
+     *
+     * @return array<string, string>
+     */
+    private function shownModels(array $models): array
+    {
+        $shown = [];
+
+        foreach ($models as $name => $model) {
+            $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name;
+            $shown[$name] = KnownModels::find($id)->label ?? self::modelLabel((string) $name, $id);
+        }
+
+        $counts = array_count_values($shown);
+
+        foreach ($models as $name => $model) {
+            if (isset($this->platformLabels[$model['platform'] ?? '']) || $counts[$shown[$name]] > 1) {
+                $shown[$name] .= ' · '.$this->makerOf($model);
+            }
+        }
+
+        $counts = array_count_values($shown);
+
+        foreach ($shown as $name => $label) {
+            if ($counts[$label] > 1) {
+                $shown[$name] = $label.' ('.$name.')';
+            }
+        }
+
+        return $shown;
     }
 
     /**
@@ -1800,7 +1997,7 @@ final readonly class AdminScreen
     }
 
     /**
-     * Ce qui emploie chaque modèle des réglages : un préréglage, une tâche ou l'étape d'une tâche,
+     * Ce qui emploie chaque modèle des réglages : un niveau, une tâche ou l'étape d'une tâche,
      * comme modèle ou comme modèle de secours.
      *
      * @param array<string, mixed> $document
@@ -1827,7 +2024,7 @@ final readonly class AdminScreen
         }
 
         foreach (\is_array($document['presets'] ?? null) ? $document['presets'] : [] as $preset => $entry) {
-            $note($entry, 'préréglage '.(\is_array($entry) && \is_string($entry['label'] ?? null) ? $entry['label'] : (string) $preset));
+            $note($entry, 'niveau '.(\is_array($entry) && \is_string($entry['label'] ?? null) ? $entry['label'] : (string) $preset));
         }
 
         foreach (\is_array($document['purposes'] ?? null) ? $document['purposes'] : [] as $purpose => $entry) {

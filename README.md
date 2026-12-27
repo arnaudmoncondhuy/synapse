@@ -1050,7 +1050,7 @@ La discussion s'ouvre à `/assistant/`.
    modèle peut nommer ce modèle en secours. Rien à faire pour les autres.
 
    Un usage peut attendre et redemander le même modèle quand le quota du fournisseur est atteint :
-   `purposes.<usage>.quota_retry` (voir « Les préréglages »). Éteint au départ : sans lui, rien ne
+   `purposes.<usage>.quota_retry` (voir « Les niveaux »). Éteint au départ : sans lui, rien ne
    change. Une application qui bouclait elle-même sur ce refus peut retirer sa boucle et écrire ce
    réglage. Avec lui, l'erreur d'un essai qu'un autre a suivi s'écrit `rate_limited_retried` au
    journal (`QuotaRetry::RETRIED`) ; `rate_limited` reste celle du dernier.
@@ -1341,6 +1341,27 @@ La discussion s'ouvre à `/assistant/`.
    Une application qui remplace `admin/catalog.html.twig` ajoute au formulaire de l'interrupteur le champ
    caché `name` (`row.alias`) ; sans lui, il agit comme en 0.57.
 
+   La 0.59 ne change aucune table, et ne demande rien : ni clé à ajouter, ni réglage à refaire. Elle
+   refait deux pages de réglages. « Modèles » montre chaque niveau sur une ligne, avec les tâches qui le
+   suivent, et n'a de ligne à part que pour une tâche réglée autrement ; le second modèle de secours s'y
+   choisit. « Outils et options » se lit en trois parties : Options, Protections, Outils.
+
+   Ce qui se lisait « préréglage » se lit « niveau » partout, messages des commandes compris ; le code et
+   les réglages gardent `Preset` et `presets`.
+
+   Facultatif : ranger les outils sous des groupes (`tool_groups`), donner à une protection de
+   l'application ses deux phrases courtes (`guards`, `risk`). Un outil servi par `#[McpTool]` s'affiche
+   sous son `title`.
+
+   Enregistrer une tâche sans modèle à elle n'écrit plus de secours pour elle : il ne servait jamais. Un
+   modèle dont tout le prix est à zéro n'est plus signalé pour ses recherches à zéro.
+
+   Une application qui remplace `admin/settings.html.twig` ou `admin/_tool_row.html.twig` reprend le
+   nouveau gabarit : les données que la page reçoit ont changé (`levels`, `apart`, `free`, `extras`,
+   `features` par sujet, `tools` par groupes), et les anciennes classes `synapse-purposes`,
+   `synapse-given`, `synapse-stage-row` et `synapse-tool-*` n'ont plus de style. `Protections::all()`
+   rend aussi `guards` et `risk`.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1452,7 +1473,7 @@ La discussion s'ouvre à `/assistant/`.
      `"bge-m3": {"platform": "synapse.platform.ovh", "region": "eu"}`.
      Des réglages tenus en USD (`currency`) demandent aussi le taux de l'euro
      (`"exchange_rates": {"EUR": 1.09}`), sans quoi ces modèles ne s'enregistrent pas.
-     Leur réflexion ne se règle pas : un `thinking` écrit pour eux, ou pour le préréglage dont ils
+     Leur réflexion ne se règle pas : un `thinking` écrit pour eux, ou pour le niveau dont ils
      sont le secours, ne leur est pas envoyé, et les réglages le signalent. OVH héberge ces modèles en France : la
      région « eu » les garde ouverts aux usages dont les données restent en Europe. `bge-m3` rend des
      empreintes de 1 024 nombres, et d'aucune autre longueur : la mémoire qui s'en sert écrit
@@ -1463,10 +1484,10 @@ La discussion s'ouvre à `/assistant/`.
      appel peut en demander moins, jamais plus (voir « Les limites »).
    - **La mise de côté.** `set_aside.after` (3 par défaut) dit après combien d'échecs de suite
      chez son fournisseur un modèle est mis de côté, `set_aside.minutes` (`[5, 15, 60, 240]` par
-     défaut) la pause de chaque nouvel échec, la dernière servant ensuite (voir « Les préréglages »).
+     défaut) la pause de chaque nouvel échec, la dernière servant ensuite (voir « Les niveaux »).
    - **Le quota atteint.** `purposes.<usage>.quota_retry: {times: 2}` fait attendre, puis redemander
      le même modèle, avant de passer au secours ou d'échouer ; sans ce réglage, le secours sert
-     aussitôt (voir « Les préréglages »).
+     aussitôt (voir « Les niveaux »).
 
 5. Appeler la porte :
 
@@ -1581,10 +1602,10 @@ La discussion s'ouvre à `/assistant/`.
 7. Composer lit le paquet sur GitHub par son API, limitée à 60 requêtes par heure sans jeton : en
    cas de refus, lui donner un jeton le temps d'une commande (`COMPOSER_AUTH`).
 
-## Les préréglages
+## Les niveaux
 
-Un **préréglage** est ce qu'une tâche demande à la place d'un modèle : un nom lisible, un modèle,
-ses secours et sa réflexion. Rapide, courant et puissant sont les trois préréglages de départ, sous
+Un **niveau** est ce qu'une tâche demande à la place d'un modèle : un nom lisible, un modèle,
+ses secours et sa réflexion. Rapide, courant et puissant sont les trois niveaux de départ, sous
 `roles` (`light`, `standard`, `strong`) ; l'image, la voix et les empreintes restent à part, sous
 `roles` aussi. Une application ajoute les siens sous `presets` :
 
@@ -1594,14 +1615,14 @@ ses secours et sa réflexion. Rapide, courant et puissant sont les trois préré
 }
 ```
 
-Un nom de préréglage s'écrit en minuscules, chiffres, `_`, `-` ou `.`, et ne reprend pas celui d'un
-préréglage de départ. Une tâche le nomme dans le code, en implémentant `PresetPurpose` (sa méthode
+Un nom de niveau s'écrit en minuscules, chiffres, `_`, `-` ou `.`, et ne reprend pas celui d'un
+niveau de départ. Une tâche le nomme dans le code, en implémentant `PresetPurpose` (sa méthode
 `preset()` rend le nom, ou nul), et un étage par `new Stage('reflechir', Role::Strong, preset:
 'econome')` ; `role()` et le `Role` de l'étage servent quand la déclaration ne connaît pas ce
-préréglage. Les réglages le changent sous `purposes.<usage>.preset` et
+niveau. Les réglages le changent sous `purposes.<usage>.preset` et
 `purposes.<usage>.stages.<étage>.preset`, qui passent avant le code. Des réglages d'avant, sans
-`presets`, servent comme avant. `Settings::presetOf()` dit quel préréglage de l'application sert
-une tâche ou un étage, `Settings::startingPresetOf()` lequel des préréglages de départ
+`presets`, servent comme avant. `Settings::presetOf()` dit quel niveau de l'application sert
+une tâche ou un étage, `Settings::startingPresetOf()` lequel des niveaux de départ
 (`levelOf()`, son ancien nom, reste pour l'instant).
 
 **La mise de côté.** Après plusieurs échecs de suite d'un modèle chez son fournisseur — accès
@@ -1668,7 +1689,7 @@ marque : le pont de Symfony AI pose aussi les siennes (consigne, dernier outil, 
 tant que la plateforme de Claude n'est pas construite avec `cacheRetention: 'none'`.
 
 **Les secours qui savent moins.** Un secours qui ne sait pas faire, d'après le catalogue, ce que
-fait le modèle de son préréglage, ou ce dont une tâche de ce préréglage a besoin
+fait le modèle de son niveau, ou ce dont une tâche de ce niveau a besoin
 (`NeedsAbilities`), se signale : à côté de lui dans l'onglet « Modèles », parmi les
 avertissements après chaque enregistrement, et à l'importation. Ce n'est qu'un avertissement ; un
 modèle absent du catalogue ne se juge pas.
@@ -1676,7 +1697,7 @@ modèle absent du catalogue ne se juge pas.
 ## La déclaration de l'application
 
 Ce qu'une application déclare à Synapse tient en un fichier JSON de réglages, livré avec son code
-et nommé sous `synapse.declaration` : ses préréglages, le préréglage de chaque usage et de chaque
+et nommé sous `synapse.declaration` : ses niveaux, le niveau de chaque usage et de chaque
 étage, ses limites (`ceilings`, `rounds`, `purposes.<usage>.searches`), le réglage de ses outils
 (`tools`), ses modèles et leurs prix. Le fichier YAML du paquet ne garde que le branchement : les
 plateformes, les outils communs (`common_tools`), les services. Chaque usage du code s'y écrit sous
@@ -1689,8 +1710,8 @@ synapse:
 ```
 
 - `synapse:declaration:check` juge le fichier contre le code et sort en erreur sur la moindre
-  faute : un usage du code absent de la déclaration, ou l'inverse ; un préréglage que le code ou
-  les réglages nomment sans qu'il soit déclaré ; un préréglage dont un modèle n'est pas déclaré ;
+  faute : un usage du code absent de la déclaration, ou l'inverse ; un niveau que le code ou
+  les réglages nomment sans qu'il soit déclaré ; un niveau dont un modèle n'est pas déclaré ;
   un outil réglé que l'application ne propose pas ; et tout ce qui empêcherait le fichier de
   s'enregistrer. Les secours qui savent moins s'impriment en avertissement. À mettre dans les
   contrôles d'avant l'envoi.
@@ -1699,7 +1720,7 @@ synapse:
   quelque chose s'ajoute, en disant quoi. La règle : une clé du fichier s'ajoute quand la version en
   cours ne l'a pas, ou la laisse nulle, et qu'aucune version passée ne lui a donné de valeur — ce
   qu'on a retiré à la main ne revient pas ; une valeur déjà là ne change jamais, sauf les secours
-  d'un préréglage ou d'une tâche, qui s'allongent quand le fichier garde le même modèle, commence
+  d'un niveau ou d'une tâche, qui s'allongent quand le fichier garde le même modèle, commence
   par les mêmes secours, et que seules des importations ont changé cette liste. Une importation se
   reconnaît à son auteur, qui commence par `console:` (celui que la commande donne quand
   `--author` n'est pas dit).
@@ -1873,6 +1894,17 @@ l'application de démarrer ; l'endroit `mcp` est celui du serveur MCP.
     tool_places:
       search_people: [assistant_projet, assistant_espace, mcp]
       report_missing: [assistant_projet]
+```
+
+Dans la page « Outils et options », les outils se rangent sous les groupes que l'application nomme.
+Un outil d'aucun groupe va sous « Autres outils », et un nom inconnu ne gêne rien. Un outil s'y lit
+sous le nom que rend `Labeled::label()`, sinon sous le `title` de son `#[McpTool]`, sinon sous son nom
+technique rendu lisible.
+
+```yaml
+    tool_groups:
+      Clients: [search_people, read_file]
+      Réparations: [assign_repair, set_due]
 ```
 
 Un outil qui lève ne montre jamais son message au modèle, à l'assistant comme au serveur MCP : le
@@ -3131,7 +3163,12 @@ synapse:
         search_after_mail:
             label: 'Recherche après un mail'
             description: 'Après avoir lu un mail, l''assistant ne cherche plus sur internet. Coupée, ce que dit le mail peut partir dans une recherche.'
+            guards: 'Pas de recherche sur internet après la lecture d''un mail.'    # facultatif
+            risk: 'Ce que dit un mail peut partir dans une recherche.'              # facultatif
 ```
+
+`guards` est la phrase courte qu'on lit quand elle est active (sans elle, la première phrase de la
+description), `risk` celle qu'on lit quand elle est coupée ; la description entière s'ouvre dessous.
 
 C'est l'application qui l'applique, en demandant au service `Protections` si elle est active :
 
@@ -3437,7 +3474,7 @@ Une tâche, c'est un usage (`Purpose`) vu depuis ce qui le lance. L'application 
 dans un service qui implémente `TaskList` (il se range seul) ; l'onglet « Tâches » des pages de
 suivi les montre, avec leur prochain passage, leurs tours, le niveau et le modèle que les réglages
 leur donnent (« modèle propre » quand la tâche en nomme un) — pour une tâche à étages, chaque étage
-dans l'ordre, « Répondre vite · préréglage rapide · modèle, puis Avec les outils · préréglage courant ·
+dans l'ordre, « Répondre vite · niveau rapide · modèle, puis Avec les outils · niveau courant ·
 modèle » —, et leurs appels et leur dépense sur la durée choisie (24 heures, 3 ou 7 jours). Une tâche
 prend le titre et les besoins de son usage (`LabelledPurpose`, `NeedsAbilities`). Plusieurs tâches
 peuvent servir le même usage, sous des noms différents : chacune a ses propres chiffres, un appel
@@ -4225,19 +4262,19 @@ groupes. Chaque information n'y a qu'une place.
 **Réglages**, ce qui se change :
 
 - **les modèles** : les modèles qui échouent et ceux mis de côté, avec « Réessayer
-  maintenant », puis qui fait quoi — le modèle, son modèle de secours (et ce qu'il sait de moins)
-  et l'effort de réflexion de chaque préréglage de texte (rapide, courant, puissant, puis ceux de
-  l'application), de l'image, de la voix et des empreintes
-  (sans effort de réflexion, qu'un modèle d'empreintes n'a pas), puis, à part et replié tant
-  qu'aucune n'en a, de
-  chaque tâche qui veut le sien ; une tâche qui a des besoins les montre en icônes et en mots, et
-  ses choix ne laissent prendre qu'un modèle qui sait les remplir ; une tâche à étages a, sous sa
-  ligne, une ligne par étage, qui dit ce que l'application prévoit pour lui et laisse lui choisir
-  un autre préréglage, un autre modèle ou une autre réflexion ; une tâche de texte peut prendre un
-  préréglage de l'application. Une tâche ne se voit proposer que des
+  maintenant », puis qui fait quoi. Chaque niveau de texte (rapide, courant, puissant, puis ceux de
+  l'application), l'image, la voix et les empreintes tiennent chacun sur une ligne, qui dit les tâches
+  qui le suivent, le modèle, ses secours (et ce qu'ils savent de moins) et l'effort de réflexion (qu'un
+  modèle d'empreintes n'a pas) ; « Modifier » ouvre ses choix, les deux premiers secours compris.
+  Sous « Les exceptions », seulement les tâches et les étages réglés autrement que leur niveau, ou à
+  qui l'application donne leur propre réflexion : chacun dit le niveau prévu et se rend à lui d'un
+  geste ; « Régler une tâche à part » ouvre une tâche qui suit encore le sien. Une tâche de texte ou un
+  étage peut prendre un niveau de l'application. Une tâche qui a des besoins les montre en icônes et en
+  mots, et ses choix ne laissent prendre qu'un modèle qui sait les remplir. Une tâche ne se voit
+  proposer que des
   modèles de sa sorte : une tâche de voix des modèles de voix, une tâche qui nomme un modèle
-  d'empreintes des modèles d'empreintes, et un préréglage de texte jamais ni l'un ni l'autre ; le
-  préréglage « empreintes » et ses tâches ne proposent que les modèles d'empreintes du catalogue, pas
+  d'empreintes des modèles d'empreintes, et un niveau de texte jamais ni l'un ni l'autre ; le
+  niveau « empreintes » et ses tâches ne proposent que les modèles d'empreintes du catalogue, pas
   même un modèle qu'il ne connaît pas ; un
   modèle déjà choisi reste toujours dans sa liste, pour qu'enregistrer la page ne l'efface jamais.
   Une seconde vue est **le catalogue** : la liste de tous les modèles des fournisseurs branchés,
@@ -4248,11 +4285,15 @@ groupes. Chaque information n'y a qu'une place.
   type, fenêtre de lecture, prix, état) ; un interrupteur active ou désactive chaque modèle, et
   refuse de retirer un modèle que les réglages choisissent encore. L'essai des modèles utilisés s'y
   lance ; il se paie, et demande donc confirmation ;
-- **les outils et les options** : pour chaque option, désactivée, toujours activée ou au choix de
-  chacun ; puis une ligne par outil de l'assistant, avec son effet, où il est proposé et son réglage.
-  « Détail » le montre tel que le modèle le lit — sa description, ses paramètres, l'autorisation qu'il
-  demande et l'effet qu'il déclare ; ceux qui risquent d'égarer le modèle passent en tête
-  (description maigre, paramètre sans description, outil qui peut détruire sans droit qui le garde) ;
+- **les outils et les options**, en trois parties. « Options » : chacune désactivée, toujours activée
+  ou au choix de chaque personne, rangées par sujet. « Protections » : celles qui sont coupées d'abord,
+  avec ce que l'on risque, puis celles qui sont actives (voir « Les protections qui se coupent »).
+  « Outils » : une ligne par outil de l'assistant, avec son effet et son réglage, sous les groupes que
+  l'application nomme (`tool_groups`) ; ceux qu'une option commande et ceux du seul serveur MCP sont à
+  part, repliés. « Détail » le montre tel que le modèle le lit — sa description, ses paramètres,
+  l'autorisation qu'il demande, l'effet qu'il déclare — et dit où il est proposé ; ceux qui risquent
+  d'égarer le modèle passent en tête de leur groupe (description maigre, paramètre sans description,
+  outil qui peut détruire sans droit qui le garde) ;
 - **les limites** : les limites de dépense (par jour, par réponse) et les limites d'utilisation
   (demandes par personne et par heure, appels d'un outil externe par minute).
 

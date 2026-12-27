@@ -87,12 +87,12 @@
                                     {% if task.stages is not empty %}
                                         <ol class="synapse-stages">
                                             {% for stage in task.stages %}
-                                                <li data-stage="{{ stage.name }}">{% if not loop.first %}<span class="app-muted">puis </span>{% endif %}<strong>{{ stage.title }}</strong> <span class="app-muted">·</span> {% if stage.own %}modèle propre{% else %}préréglage {{ stage.preset }}{% endif %} <span class="app-muted">·</span> {% if stage.model %}{{ stage.model }}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}{% if stage.thinking %} <span class="app-muted">· réflexion {{ stage.thinking }}</span>{% endif %}</li>
+                                                <li data-stage="{{ stage.name }}">{% if not loop.first %}<span class="app-muted">puis </span>{% endif %}<strong>{{ stage.title }}</strong> <span class="app-muted">·</span> {% if stage.own %}modèle propre{% else %}niveau {{ stage.preset }}{% endif %} <span class="app-muted">·</span> {% if stage.model %}{{ stage.model }}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}{% if stage.thinking %} <span class="app-muted">· réflexion {{ stage.thinking }}</span>{% endif %}</li>
                                             {% endfor %}
                                         </ol>
                                     {% else %}
                                         {% if task.model %}{{ task.model }}{% if task.model_name and task.model_name != task.model %} <span class="app-muted">(« {{ task.model_name }} » dans les réglages)</span>{% endif %}{% else %}<span class="app-muted">aucun modèle</span>{% endif %}
-                                        <br><span class="app-muted">{% if task.own %}modèle propre{% else %}préréglage {{ task.preset }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>
+                                        <br><span class="app-muted">{% if task.own %}modèle propre{% else %}niveau {{ task.preset }}{% endif %}{% if task.thinking %} · réflexion {{ task.thinking }}{% endif %}</span>
                                     {% endif %}
                                     {% if task.zone %}{% if task.stages is empty %}<br>{% endif %}<span class="app-muted">{{ task.zone == 'eu' ? 'données gardées en Europe' : 'données traitées n\'importe où dans le monde' }}{% if task.region and task.region != 'global' and not (task.region == 'eu' and task.zone == 'eu') %} · {{ task.region == 'eu' ? 'Europe' : task.region }}{% endif %}</span>{% endif %}
                                 </dd>

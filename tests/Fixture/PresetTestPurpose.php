@@ -10,8 +10,8 @@ use ArnaudMoncondhuy\Synapse\Stage;
 use ArnaudMoncondhuy\Synapse\StagedPurpose;
 
 /**
- * Des tâches qui nomment un préréglage de l'application : le tri qui veut l'« économe », le réveil
- * dont un étage veut le « précis », la discussion qui garde le préréglage de départ.
+ * Des tâches qui nomment un niveau de l'application : le tri qui veut l'« économe », le réveil
+ * dont un étage veut le « précis », la discussion qui garde le niveau de départ.
  */
 enum PresetTestPurpose: string implements PresetPurpose, StagedPurpose
 {

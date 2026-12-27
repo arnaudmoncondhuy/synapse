@@ -11,6 +11,7 @@
 <dl class="app-dl">
     <dt>Réglage</dt><dd>{% if tool.mcp_only %}servi seulement aux services reliés, par le serveur MCP de l'application{% elseif tool.feature %}commandé par l'option « {{ tool.feature }} »{% else %}réglé un à un{% endif %}{% if tool.switched_off %} : <strong>désactivé</strong>, {{ tool.mcp_only ? 'il n\'est plus servi' : 'l\'assistant ne le voit pas' }}{% endif %}</dd>
     <dt>Son effet</dt><dd>{{ tool.tone ? tool.effect : 'l\'outil ne dit pas s\'il lit, écrit ou détruit' }}{% if tool.confirmed %}, et la personne confirme chaque geste avant qu'il parte{% endif %}</dd>
+    {% if tool.places is not null %}<dt>Proposé dans</dt><dd data-slot="places">{% if tool.places is empty %}nulle part{% else %}{{ tool.places|map(place => place == 'mcp' ? 'serveur MCP' : place|replace({'_': ' '}))|join(', ') }}{% endif %}</dd>{% endif %}
     <dt>Autorisation requise</dt><dd>{% if tool.permission %}<code>{{ tool.permission }}</code>{% elseif tool.mcp_only %}décidée par le serveur MCP de l'application{% else %}aucune : ouvert à toute personne qui parle à l'assistant{% endif %}{% if tool.allowed is same as(false) %} <span class="app-muted">· vous ne l'avez pas</span>{% endif %}</dd>
     <dt>Détail technique</dt><dd><code class="synapse-break">{{ tool.class }}</code></dd>
 </dl>

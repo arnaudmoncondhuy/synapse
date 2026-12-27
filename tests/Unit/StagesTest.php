@@ -168,7 +168,7 @@ final class StagesTest extends TestCase
         self::assertStringContainsString('l\'étage « inconnu » de l\'usage « chat », qu\'il ne déclare pas', $faults);
         self::assertStringContainsString('L\'étage « tools » de l\'usage « chat » nomme le modèle « absent », qui n\'est pas déclaré', $faults);
         self::assertStringContainsString('L\'étage « tools » de l\'usage « chat » nomme deux fois le même modèle', $faults);
-        self::assertStringContainsString('L\'étage « effort-3 » de l\'usage « note_care » demande le préréglage « strong », qu\'aucun modèle ne tient', $faults);
+        self::assertStringContainsString('L\'étage « effort-3 » de l\'usage « note_care » demande le niveau « strong », qu\'aucun modèle ne tient', $faults);
     }
 
     public function testATaskThatDeclaresTwoStagesOfTheSameNameStopsTheApplicationFromStarting(): void

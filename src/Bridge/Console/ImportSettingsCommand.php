@@ -47,7 +47,7 @@ final class ImportSettingsCommand extends Command
             ->addOption('author', null, InputOption::VALUE_REQUIRED, 'Qui enregistre. Par défaut, « console: » suivi de l\'utilisateur du système.')
             ->addOption('note', null, InputOption::VALUE_REQUIRED, 'Pourquoi cette version.')
             ->addOption('if-empty', null, InputOption::VALUE_NONE, 'N\'enregistre que si aucun réglage n\'existe encore : un déploiement peut l\'appeler à chaque fois sans écraser ce qui a été réglé depuis.')
-            ->addOption('add-missing', null, InputOption::VALUE_NONE, 'N\'ajoute à la version en cours que ce que le fichier a de plus — préréglage, modèle, tâche, secours neufs —, sans rien écraser ni faire revenir ce qui a été retiré, et ne crée une version que si quelque chose s\'ajoute. Sans réglage encore, importe le fichier entier.');
+            ->addOption('add-missing', null, InputOption::VALUE_NONE, 'N\'ajoute à la version en cours que ce que le fichier a de plus — niveau, modèle, tâche, secours neufs —, sans rien écraser ni faire revenir ce qui a été retiré, et ne crée une version que si quelque chose s\'ajoute. Sans réglage encore, importe le fichier entier.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int

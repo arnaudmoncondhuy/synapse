@@ -48,6 +48,9 @@ final readonly class AdminController
         'features' => ['synapse_admin_features', 'tools'],
     ];
 
+    /** Les parties de l'onglet « Outils et options » ; la première s'ouvre d'office. */
+    private const array PARTS = ['options', 'protections', 'outils'];
+
     /** La vue des appels qui montre ceux qui passent par MCP. */
     private const string MCP_VIEW = 'mcp';
 
@@ -325,13 +328,13 @@ final readonly class AdminController
         $tab = self::SECTIONS[$section][1];
 
         if (!$request->isMethod('POST')) {
-            return $this->render('settings', $tab, $this->screen->settingsView('limits' === $section) + ['section' => $section]);
+            return $this->render('settings', $tab, $this->screen->settingsView('limits' === $section, $request->query->getString('a-part')) + ['section' => $section, 'part' => self::part($request)]);
         }
 
         $this->checkToken($request);
         $form = $request->request->all();
 
-        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView('limits' === $section) + ['form' => $form, 'rejected' => $faults, 'section' => $section], $tab, self::SECTIONS[$section][0]);
+        return $this->save($this->screen->quickEdit($form), self::note($form), 'settings', fn (array $faults): array => $this->screen->settingsView('limits' === $section, $request->request->getString('a-part')) + ['form' => $form, 'rejected' => $faults, 'section' => $section, 'part' => self::part($request)], $tab, self::SECTIONS[$section][0], 'features' === $section && self::PARTS[0] !== self::part($request) ? ['partie' => self::part($request)] : []);
     }
 
     public function catalog(Request $request): Response
@@ -576,6 +579,16 @@ final readonly class AdminController
         if (null === $this->tokens || !$this->tokens->isTokenValid(new CsrfToken(self::TOKEN, $request->request->getString('_token')))) {
             throw new AccessDeniedHttpException(self::EXPIRED);
         }
+    }
+
+    /**
+     * La partie de l'onglet « Outils et options » que l'adresse demande.
+     */
+    private static function part(Request $request): string
+    {
+        $part = 'synapse_admin_tools' === $request->attributes->getString('_route') ? 'outils' : $request->query->getString('partie');
+
+        return \in_array($part, self::PARTS, true) ? $part : self::PARTS[0];
     }
 
     /**
