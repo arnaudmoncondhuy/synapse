@@ -1203,11 +1203,11 @@ La discussion s'ouvre à `/assistant/`.
    `synapse_chat_controller.js`, sans quoi les champs se suivent sur une ligne ; une page déjà ouverte
    se recharge aussi.
 
-   Une action qui porte un champ que son outil ne connaît pas, ou deux champs dont les noms ne diffèrent
-   que par des espaces, n'est plus proposée à la personne : le modèle apprend lequel et la refait. Un
-   outil qui se décrit lui-même (`Gesture`) n'est pas concerné par le champ inconnu, ni un outil distant
-   dont le schéma admet d'autres champs. Un test qui compare le texte d'une action en attente est à
-   reprendre.
+   Une action qui porte un champ que son outil ne connaît pas, à quelque profondeur qu'il soit, ou deux
+   champs dont les noms se lisent pareil, à des espaces ou des guillemets près, n'est plus proposée à la
+   personne, même à l'intérieur d'une valeur : le modèle apprend lequel et la refait. Un outil qui se
+   décrit lui-même (`Gesture`) n'est pas concerné par le champ inconnu, ni un outil distant dont le
+   schéma admet d'autres champs. Un test qui compare le texte d'une action en attente est à reprendre.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

@@ -565,6 +565,22 @@ final class AssistantTest extends TestCase
         self::assertSame("Schedule call.\n– message : « Bonjour\n    \n     À demain\n    \n    Anne »\n– delay : 2", $paused->pending[0]->description);
     }
 
+    public function testTwoLongNamesReadInFullInsideAValueStayTwoFields(): void
+    {
+        $answers = [str_repeat('a', 60).'1'.str_repeat('b', 60) => 'oui', str_repeat('a', 60).'2'.str_repeat('b', 60) => 'non'];
+
+        self::assertSame($answers, $this->asked('schedule_call', ['message' => 'Note', 'tags' => $answers])->pending[0]->call->getArguments()['tags']);
+    }
+
+    public function testAValueNeverDisappearsFromTheCardHoweverLongItIs(): void
+    {
+        $long = 'anne@exemple.fr'.str_repeat("\n", 200_000);
+        $paused = $this->asked('schedule_call', ['message' => $long, 'delay' => 0, 'tags' => [str_repeat("a\"\n", 100_000), 0]]);
+
+        self::assertStringStartsWith("Schedule call.\n– message : « anne@exemple.fr\n    \n     »\n– delay : 0\n– tags : [\"a\\\"\\n", $paused->pending[0]->description);
+        self::assertStringEndsWith('",0]', $paused->pending[0]->description);
+    }
+
     public function testATextWrittenFromRightToLeftKeepsItsPlaceOnTheCard(): void
     {
         $paused = $this->asked('schedule_call', ['message' => "שלום\nAnne", 'tags' => ['אב', 1, 'b "גד"']]);
@@ -577,6 +593,8 @@ final class AssistantTest extends TestCase
      */
     #[TestWith([['message' => 'Rappeler Anne', 'draft_only' => true], 'draft_only'])]
     #[TestWith([['message' => 'Rappeler Anne', 'draft_only ' => true], 'draft_only'])]
+    #[TestWith([['message' => 'Rappeler Anne', 'place' => ['town' => 'Dieppe', 'draft_only' => true]], 'place.draft_only'])]
+    #[TestWith([['message' => 'Rappeler Anne', 'others' => [['town' => 'Dieppe'], ['town' => 'Rouen', 'draft_only' => true]]], 'others.1.draft_only'])]
     public function testAFieldTheToolWouldIgnoreIsNeverPutToThePerson(array $arguments, string $field): void
     {
         $answer = $this->asked('schedule_call', $arguments);
@@ -640,7 +658,8 @@ final class AssistantTest extends TestCase
     #[TestWith([['message' => 'Bonjour', "mess\u{200B}age" => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
     #[TestWith([['message' => 'Bonjour', 'message ' => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
     #[TestWith([['message' => 'Bonjour', "message\n" => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
-    #[TestWith([['message' => ['a«' => 1, 'a"' => 2]], 'deux champs qui se lisent pareil, « message.a" »'])]
+    #[TestWith([['message' => 'Bonjour', 'a«' => 1, 'a"' => 2], 'deux champs qui se lisent pareil, « a" »'])]
+    #[TestWith([['message' => ['a' => 1, ' a' => 2]], 'deux champs qui se lisent pareil, « message. a »'])]
     #[TestWith([['message' => ['Bonjour', 1.0E+999]], 'une valeur qui ne s\'écrit pas'])]
     public function testAnActionWhoseTextHidesSomethingFromThePersonIsNeverPutToHer(array $arguments, string $why): void
     {

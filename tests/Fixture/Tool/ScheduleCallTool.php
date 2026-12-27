@@ -15,9 +15,10 @@ use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 final class ScheduleCallTool
 {
     /**
-     * @param array<mixed> $tags
+     * @param array<mixed>            $tags
+     * @param list<ScheduleCallPlace> $others
      */
-    public function __invoke(string $message, bool $urgent = false, bool $copy = false, int $delay = 0, ?string $after = null, array $tags = [], string $note = ''): string
+    public function __invoke(string $message, bool $urgent = false, bool $copy = false, int $delay = 0, ?string $after = null, array $tags = [], string $note = '', ?ScheduleCallPlace $place = null, array $others = []): string
     {
         return 'Appel programmé : '.$message;
     }

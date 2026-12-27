@@ -62,7 +62,7 @@ final class AcceptedArguments
                 $name = Fence::undisguised($name);
             }
 
-            if (isset($read[$shown = Fence::name((string) $name)])) {
+            if (isset($read[$shown = '' === $within ? Fence::name((string) $name) : self::within((string) $name)])) {
                 return \sprintf(self::CONFUSED, $field);
             }
 
@@ -86,5 +86,13 @@ final class AcceptedArguments
         }
 
         return $cleaned;
+    }
+
+    /**
+     * Le nom d'un champ tel qu'il se lit à l'intérieur d'une valeur, où il s'écrit en entier.
+     */
+    private static function within(string $name): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $name) ?? $name);
     }
 }

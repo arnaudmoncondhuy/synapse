@@ -231,7 +231,7 @@ final class GuardedToolbox implements ToolboxInterface
                 return new ToolResult($toolCall, $accepted);
             }
 
-            if (!$gesture && null !== $unknown = self::unknownField($tool->getParameters() ?? (null === $server ? self::NO_FIELD : []), $accepted)) {
+            if (!$gesture && null !== $unknown = self::unknownField($tool->getParameters() ?? (null === $server ? self::NO_FIELD : []), $accepted->getArguments())) {
                 return new ToolResult($toolCall, \sprintf(self::UNKNOWN_FIELD, Fence::name($unknown)));
             }
 
@@ -391,21 +391,32 @@ final class GuardedToolbox implements ToolboxInterface
     }
 
     /**
-     * Un champ que l'outil ignorerait ; nul quand il les connaît tous, ou quand son schéma en admet
-     * d'autres que ceux qu'il nomme.
+     * Un champ que l'outil ignorerait, à quelque profondeur qu'il soit ; nul quand il les connaît tous,
+     * ou quand son schéma en admet d'autres que ceux qu'il nomme.
      *
-     * @param array<string, mixed> $schema
+     * @param array<mixed> $schema
+     * @param array<mixed> $arguments
+     * @param string       $within    le champ qui les porte, suivi d'un point ; vide pour ceux de l'appel
      */
-    private static function unknownField(array $schema, ToolCall $toolCall): ?string
+    private static function unknownField(array $schema, array $arguments, string $within = ''): ?string
     {
-        if (false !== ($schema['additionalProperties'] ?? null) || isset($schema['patternProperties'])) {
-            return null;
+        $known = \is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+        $closed = false === ($schema['additionalProperties'] ?? null) && !isset($schema['patternProperties']);
+        $items = array_is_list($arguments) && \is_array($schema['items'] ?? null) ? $schema['items'] : null;
+
+        foreach ($arguments as $name => $value) {
+            if (null === $items && $closed && !\array_key_exists($name, $known)) {
+                return $within.$name;
+            }
+
+            $inside = $items ?? $known[$name] ?? null;
+
+            if (\is_array($value) && \is_array($inside) && null !== $unknown = self::unknownField($inside, $value, $within.$name.'.')) {
+                return $unknown;
+            }
         }
 
-        $known = \is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
-        $unknown = array_key_first(array_diff_key($toolCall->getArguments(), $known));
-
-        return null === $unknown ? null : (string) $unknown;
+        return null;
     }
 
     /**
@@ -435,7 +446,7 @@ final class GuardedToolbox implements ToolboxInterface
 
     private static function spaced(string $text): string
     {
-        return (string) preg_replace(['/[^\S\n]+/u', '/\n(?: ?\n){2,}/'], [' ', "\n\n"], $text);
+        return preg_replace(['/[^\S\n]+/u', '/\n[ \n]+\n/'], [' ', "\n\n"], $text) ?? $text;
     }
 
     /**
@@ -443,7 +454,13 @@ final class GuardedToolbox implements ToolboxInterface
      */
     private static function written(mixed $value): string
     {
-        $json = self::spaced(json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION) ?: '…');
+        $json = json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION);
+
+        if (false === $json) {
+            return '…';
+        }
+
+        $json = self::spaced($json);
 
         return preg_replace_callback('/"(?:[^"\\\\]++|\\\\.)*+"/u', static fn (array $text): string => self::inPlace($text[0]), $json) ?? $json;
     }
