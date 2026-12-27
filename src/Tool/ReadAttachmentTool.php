@@ -12,6 +12,7 @@ use ArnaudMoncondhuy\Synapse\Agent\ToolFiles;
 use ArnaudMoncondhuy\Synapse\ConversationAttachment;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\Fence;
+use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\ToolPermission;
 use ArnaudMoncondhuy\Synapse\ToolStep;
@@ -65,7 +66,7 @@ final readonly class ReadAttachmentTool implements Labeled
         $cited = null;
 
         foreach ($this->conversations->messages($conversation, 0, false) as $message) {
-            foreach ($message->files() as $place => $part) {
+            foreach (MessageRole::User === $message->role ? $message->files() : [] as $place => $part) {
                 $named = Fence::name(\is_string($part['name'] ?? null) ? $part['name'] : '');
                 $names[] = $named;
 

@@ -33,6 +33,7 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
                 new ChatOpening('Le point du jour', 'Quelles réparations attendent quelque chose de moi ?'),
                 new ChatOpening('Un créneau', 'Trouve-moi un créneau d\'une heure et demie cette semaine pour poser le joint chez Mme Martin, le matin.'),
                 new ChatOpening('Un devis', 'Prépare le devis de la réparation R-2026-033.'),
+                new ChatOpening('Un calcul', 'Calcule ma recette du trimestre, avec un graphique.'),
                 new ChatOpening('Une pièce', 'Cherche sur internet le prix d\'un joint de hublot pour un lave-linge Bosch Serie 6.'),
             ]
             : [new ChatOpening('Résumer', 'Résume cette réparation en trois lignes.'), new ChatOpening('Classer', 'Classe cette réparation, elle est terminée.')];
@@ -41,7 +42,7 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
     public function abilities(?string $subject): array
     {
         return !self::onRepair($subject)
-            ? ['Parcourir les réparations en cours et lire leurs fiches', 'Trouver un créneau libre dans l\'agenda de l\'atelier', 'Faire préparer un devis par son aide', 'Chercher une pièce ou une notice sur internet, sources à l\'appui', 'Retenir vos préférences pour la suite']
+            ? ['Parcourir les réparations en cours et lire leurs fiches', 'Trouver un créneau libre dans l\'agenda de l\'atelier', 'Faire préparer un devis par son aide', 'Calculer en Python, et dessiner un graphique', 'Chercher une pièce ou une notice sur internet, sources à l\'appui', 'Retenir vos préférences pour la suite']
             : ['Lire et résumer cette réparation', 'La classer, avec votre accord', 'Chercher une pièce sur internet'];
     }
 

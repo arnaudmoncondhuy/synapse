@@ -24,6 +24,7 @@ use ArnaudMoncondhuy\Synapse\Testing\InMemoryConversations;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemories;
 use ArnaudMoncondhuy\Synapse\Testing\InMemoryMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeSandbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StoredKeys;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTaskRunner;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTwoStageWake;
@@ -598,6 +599,38 @@ final class WiringTest extends TestCase
                 self::assertMatchesRegularExpression('/\b'.$entity->getTableName().'\b/', $said);
             }
         }
+    }
+
+    public function testTheDoctorRunsAProgramInTheSandboxWhileItsOptionIsOn(): void
+    {
+        $sandbox = new FakeSandbox();
+
+        try {
+            $this->start(new SynapseTestKernel(['common_tools' => ['run_code'], 'code_sandbox' => $sandbox->socket]));
+            [$code, $said] = $this->doctor();
+            self::assertSame(Command::SUCCESS, $code, $said);
+            self::assertStringNotContainsString('run_code', $said);
+        } finally {
+            $sandbox->stop();
+        }
+
+        [$code, $said] = $this->doctor();
+        self::assertSame(Command::FAILURE, $code, 'le service arrêté se dit');
+        self::assertStringContainsString('Le bac à sable de l\'outil run_code n\'exécute rien', $said);
+
+        $editor = $this->kernel->getContainer()->get('test.editor');
+        \assert($editor instanceof SettingsEditor);
+        $editor->save(['features' => ['run_code' => 'off']] + SynapseTestKernel::settings(), 'compte-7');
+        self::assertSame(Command::SUCCESS, $this->doctor()[0], 'une option coupée ne demande rien');
+    }
+
+    public function testTheDoctorSaysThatTheToolThatRunsCodeWaitsForItsAddress(): void
+    {
+        $this->start(new SynapseTestKernel(['common_tools' => ['run_code']]));
+        [$code, $said] = $this->doctor();
+
+        self::assertSame(Command::SUCCESS, $code);
+        self::assertStringContainsString('À savoir : l\'outil run_code est demandé sans l\'adresse du bac à sable', $said);
     }
 
     /**

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Bridge\Console;
 
+use ArnaudMoncondhuy\Synapse\Agent\CodeNotRun;
+use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineConversations;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineHeldAnswerStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Oauth\MetadataController;
@@ -17,6 +19,9 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversations;
 use ArnaudMoncondhuy\Synapse\EncryptsText;
+use ArnaudMoncondhuy\Synapse\Feature;
+use ArnaudMoncondhuy\Synapse\FeatureMode;
+use ArnaudMoncondhuy\Synapse\Features;
 use ArnaudMoncondhuy\Synapse\Gateway\KeyedPlatform;
 use ArnaudMoncondhuy\Synapse\MissingProviderKey;
 use ArnaudMoncondhuy\Synapse\SecretMask;
@@ -66,6 +71,7 @@ final readonly class Wiring
      * @param array<string, string>            $layouts   les gabarits de l'application que les pages étendent : `admin` pour le suivi, `chat` pour la discussion et les connecteurs
      * @param ?ServiceProviderInterface<mixed> $keyed     les plateformes que le paquet sert avec la clé de l'application, sous le nom que les réglages leur donnent
      * @param ?SettingsStore                   $settings  les réglages, qui disent quelles plateformes servent
+     * @param ?CodeSandbox                     $sandbox   le bac à sable, quand l'application demande l'outil qui s'en sert
      */
     public function __construct(
         private ContainerInterface $services,
@@ -79,6 +85,8 @@ final readonly class Wiring
         private array $layouts = [],
         private ?ServiceProviderInterface $keyed = null,
         private ?SettingsStore $settings = null,
+        private ?CodeSandbox $sandbox = null,
+        private ?Features $features = null,
     ) {
     }
 
@@ -87,7 +95,7 @@ final readonly class Wiring
      */
     public function faults(): array
     {
-        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults(), ...$this->keyFaults(true)];
+        return [...$this->tableFaults(), ...$this->pageFaults(), ...$this->cipherFaults(), ...$this->keyFaults(true), ...$this->sandboxFaults()];
     }
 
     /**
@@ -124,7 +132,40 @@ final readonly class Wiring
             $notes[] = \sprintf('synapse.chat.layout nomme le gabarit « %s », qui n\'existe pas : les pages entières de la discussion (chat.php) ne s\'affichent pas. Y écrire le gabarit de l\'application, sauf si elle ne montre que la fenêtre posée dans ses propres pages.', $this->layouts['chat']);
         }
 
+        if (false === $this->sandbox?->placed()) {
+            $notes[] = 'l\'outil run_code est demandé sans l\'adresse du bac à sable : il ne se présente pas. Écrire celle-ci sous synapse.code_sandbox (« /run/code-sandbox/socket ») là où le service est posé.';
+        }
+
         return [...$notes, ...$this->cipherNotes(), ...$this->keyFaults(false)];
+    }
+
+    /**
+     * Si le bac à sable exécute un programme, là où l'outil qui s'en sert se présente. Des réglages
+     * qui manquent ou ne se lisent pas laissent croire que l'option est active.
+     *
+     * @return list<string>
+     */
+    private function sandboxFaults(): array
+    {
+        if (null === $this->sandbox || !$this->sandbox->placed()) {
+            return [];
+        }
+
+        try {
+            if (FeatureMode::Off === $this->features?->modeOf(Feature::RunCode) || false === $this->features?->toolOn(CodeSandbox::TOOL)) {
+                return [];
+            }
+        } catch (\Throwable) {
+            // Les réglages se jugent ailleurs.
+        }
+
+        try {
+            $run = $this->sandbox->run('print(6 * 7)');
+        } catch (CodeNotRun) {
+            $run = null;
+        }
+
+        return '42' === trim($run->stdout ?? '') ? [] : ['Le bac à sable de l\'outil run_code n\'exécute rien à l\'adresse que donne synapse.code_sandbox. Vérifier que le service code-sandbox tourne, que ce processus reçoit son volume (sandbox/compose.yaml le montre), et qu\'il a le droit d\'écrire dans la prise.'];
     }
 
     /**

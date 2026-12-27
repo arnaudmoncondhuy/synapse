@@ -1,0 +1,62 @@
+# Le bac à sable de code, à poser à côté d'une application :
+#
+#     services:
+#       code-sandbox:
+#         extends:
+#           file: vendor/arnaudmoncondhuy/synapse/sandbox/compose.yaml
+#           service: code-sandbox
+#         security_opt:
+#           - seccomp:vendor/arnaudmoncondhuy/synapse/sandbox/seccomp.json
+#       app:
+#         volumes:
+#           - code-sandbox:/run/code-sandbox:ro
+#     volumes:
+#       code-sandbox:
+#
+# Le profil seccomp se nomme là-bas : Docker Compose cherche ce fichier depuis le dossier de l'application.
+# C'est celui de Docker, qui refuse en plus toute prise autre que locale (Unix) et le changement de la limite
+# « core ». Sans lui, le service ne démarre pas.
+#
+# L'application est seule à recevoir ce volume : qui l'a peut faire exécuter du code. Le format
+# des demandes et des réponses est en tête de service.py.
+services:
+  code-sandbox:
+    build: .
+    restart: unless-stopped
+    # Le service est PID 1 : seul un signal venu du dehors du conteneur, et celui-ci, l'arrête.
+    stop_signal: SIGKILL
+
+    network_mode: none
+    read_only: true
+    volumes:
+      - code-sandbox:/run/code-sandbox
+    # Le seul endroit où un programme écrit : en mémoire, vidé après chaque passage.
+    tmpfs:
+      - /tmp:size=64m,nr_inodes=1000,mode=1777
+
+    # Le service garde de quoi changer d'utilisateur, et rien d'autre ; le programme n'a aucun droit.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+
+    # Aucune mémoire partagée ni file de messages : elles survivraient au programme qui les crée.
+    ipc: none
+    sysctls:
+      kernel.shmmni: 0
+      kernel.msgmni: 0
+      kernel.sem: "0 0 0 0"
+      fs.mqueue.queues_max: 0
+      # Aucune connexion fermée ne reste inscrite pour le programme suivant.
+      net.ipv4.tcp_max_tw_buckets: 0
+
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1
+    pids_limit: 32
+    # À 1, le noyau ne remet pas un programme planté au collecteur de l'hôte ; à 0, il le ferait quand même.
+    # Le profil seccomp garde le programme de changer cette limite.
+    ulimits:
+      core: 1
+
+volumes:
+  code-sandbox:

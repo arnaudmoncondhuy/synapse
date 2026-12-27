@@ -114,7 +114,7 @@ final readonly class SettingsEditor
         }
 
         /** @var array<string, mixed> $kept */
-        $kept = SettingsSchema::withoutActiveProtections($normalized);
+        $kept = SettingsSchema::withoutImpliedDefaults($normalized);
 
         return $kept;
     }

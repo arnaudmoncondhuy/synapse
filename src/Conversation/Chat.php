@@ -2221,7 +2221,7 @@ final readonly class Chat
     }
 
     /**
-     * Le nom des pièces jointes des messages que l'historique envoyé ne contient plus.
+     * Le nom des pièces jointes par la personne aux messages que l'historique envoyé ne contient plus.
      *
      * @param list<ConversationMessage> $history
      *
@@ -2237,7 +2237,7 @@ final readonly class Chat
                 break;
             }
 
-            foreach (MessageCodec::attachments($message->role, $message->content) as $file) {
+            foreach (MessageRole::User === $message->role ? MessageCodec::attachments($message->role, $message->content) : [] as $file) {
                 $names[] = Fence::name($file['name']);
             }
         }
@@ -2247,7 +2247,8 @@ final readonly class Chat
 
     /**
      * La ligne d'un message du fil. Une ligne déjà gardée garde son identifiant, sa date, et ce que
-     * le modèle ne voit pas : les données de l'application, et si la personne l'a dicté.
+     * le modèle ne voit pas : les données de l'application, les fichiers qu'un calcul a produits, et
+     * si la personne l'a dicté.
      */
     private function row(Conversation $conversation, int $position, MessageInterface $message, ?ConversationMessage $known = null, ?string $id = null): ?ConversationMessage
     {
@@ -2259,7 +2260,7 @@ final readonly class Chat
 
         return null === $known
             ? new ConversationMessage($id ?? Uuid::v7()->toRfc4122(), $conversation->id, $position, $encoded[0], $encoded[1], $this->clock->now())
-            : new ConversationMessage($known->id, $conversation->id, $position, $encoded[0], array_intersect_key($known->content, self::UNSEEN) + $encoded[1], $known->createdAt);
+            : new ConversationMessage($known->id, $conversation->id, $position, $encoded[0], array_intersect_key($known->content, self::UNSEEN + (MessageRole::Tool === $known->role ? ['parts' => true] : [])) + $encoded[1], $known->createdAt);
     }
 
     private function current(Conversation $conversation): Conversation

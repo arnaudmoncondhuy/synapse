@@ -37,6 +37,9 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
  * (`demo.anthropic`), dont l'échange brut est tracé ; `settings.claude.json` le sert alors aux
  * trois rôles.
  *
+ * Les calculs en Python passent par le bac à sable que lance `demo/compose.yaml` ; sans lui,
+ * l'assistant répond qu'il n'a pas pu calculer.
+ *
  * `DEMO_WORKER=1` fait répondre la discussion hors de la requête ({@see DemoQueue}).
  * `DEMO_CIPHER=1` range les conversations chiffrées ({@see DemoCipher}).
  */
@@ -117,10 +120,12 @@ final class DemoKernel extends Kernel
             'purposes' => DemoPurpose::class,
             'platforms' => $platforms,
             'traces' => null === $key ? [] : ['http_clients' => ['demo.anthropic_http']],
-            'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig'],
+            'chat' => ['setup' => DemoSetup::class, 'layout' => 'base.html.twig', 'files' => ['types' => ['text/*']]],
+            'file_text' => ['chat' => true],
+            'code_sandbox' => '%kernel.project_dir%/var/sandbox/socket',
             'speech_purpose' => DemoPurpose::Voice->value,
             'image_purpose' => DemoPurpose::Image->value,
-            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate', 'generate_image', 'schedule_task'],
+            'common_tools' => ['ask_person', 'read_attachment', 'remember', 'report_missing', 'find_free_slots', 'delegate', 'generate_image', 'schedule_task', 'run_code'],
             'working_hours' => ['timezone' => 'Europe/Paris', 'days' => [1, 2, 3, 4, 5, 6], 'from' => '08:00', 'to' => '18:00'],
             'referenced_files' => DemoFiles::class,
             'tool_places' => [
@@ -135,6 +140,7 @@ final class DemoKernel extends Kernel
                 'report_missing' => ['dossier', 'atelier'],
                 'remember' => ['dossier', 'atelier'],
                 'schedule_task' => ['dossier', 'atelier'],
+                'run_code' => ['dossier', 'atelier'],
             ],
             'tasks' => ['timezone' => 'Europe/Paris'],
             'admin' => ['layout' => 'base.html.twig', 'role' => null],

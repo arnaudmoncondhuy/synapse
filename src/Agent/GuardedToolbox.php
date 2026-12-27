@@ -21,6 +21,7 @@ use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\Tool;
 
@@ -93,6 +94,9 @@ final class GuardedToolbox implements ToolboxInterface
 
     /** @var array<string, list<ContentInterface>> */
     private array $files = [];
+
+    /** @var array<string, list<File>> */
+    private array $produced = [];
 
     /** @var array<string, ToolConsent>|null */
     private ?array $consents = null;
@@ -282,6 +286,11 @@ final class GuardedToolbox implements ToolboxInterface
         $this->made[] = self::describeCall($toolCall);
         $this->quota?->record($toolCall->getName(), $this->context?->account);
 
+        if ($result->getResult() instanceof ComputedResult) {
+            $this->produced[$toolCall->getId()] = $result->getResult()->files;
+            $result = new ToolResult($toolCall, $result->getResult()->told($this->outside), $result->getSources());
+        }
+
         if ($result->getResult() instanceof OutsideText) {
             $result = new ToolResult($toolCall, $result->getResult()->told(), $result->getSources());
             $this->outside = true;
@@ -334,6 +343,18 @@ final class GuardedToolbox implements ToolboxInterface
         [$files, $this->files] = [$this->files, []];
 
         return $files;
+    }
+
+    /**
+     * Les fichiers que des calculs ont produits, par l'identifiant de leur appel.
+     *
+     * @return array<string, list<File>>
+     */
+    public function takeProduced(): array
+    {
+        [$produced, $this->produced] = [$this->produced, []];
+
+        return array_filter($produced);
     }
 
     public function hasPending(): bool

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
+use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
+use ArnaudMoncondhuy\Synapse\Agent\ComputedResult;
 use ArnaudMoncondhuy\Synapse\Agent\Step;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Bubble;
@@ -644,6 +646,49 @@ final class ChatPagesTest extends TestCase
         self::assertStringContainsString('Voici un phare.', $drawn->closest('.app-chat-turn')?->text() ?? '', 'l\'image se range dans la réponse qui suit son dessin');
         self::assertSame('https://images.example/a.png', KeptImage::addressIn(KeptImage::told('https://images.example/a.png')));
         self::assertNull(KeptImage::addressIn(KeptImage::told('http://images.example/a.png')), 'une adresse sans chiffrement ne se montre pas');
+    }
+
+    public function testACalculationOpensOnItsProgramAndItsResultWithTheFilesItMade(): void
+    {
+        $thread = $this->thread('anne', 'Un calcul');
+        $at = new \DateTimeImmutable();
+        $call = ['id' => 'c1', 'name' => CodeSandbox::TOOL, 'arguments' => ['code' => 'print("<b>12</b>")'], 'signature' => null];
+        $file = static fn (string $type, string $format, string $name, string $bytes): array => ['type' => $type, 'format' => $format, 'name' => $name, 'data' => base64_encode($bytes)];
+        $this->service('test.conversations', Conversations::class)->replaceFrom($thread->id, 0, [
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 0, MessageRole::User, ['parts' => [['type' => 'text', 'text' => 'Combien ?']]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 1, MessageRole::Assistant, ['text' => '', 'calls' => [$call]], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 2, MessageRole::Tool, [
+                'call' => $call,
+                'result' => new ComputedResult('Le programme a fini.', "Affiché :\n<b>12</b>", outside: true)->told(),
+                'parts' => [$file('image', 'image/png', 'graphique.png', "\x89PNG"), $file('image', 'image/svg+xml', 'dessin.svg', '<svg/>'), $file('file', 'text/html', 'page.html', '<script>alert(1)</script>')],
+            ], $at),
+            new ConversationMessage(Uuid::v7()->toRfc4122(), $thread->id, 3, MessageRole::Assistant, ['text' => 'Cela fait 12.', 'calls' => []], $at),
+        ]);
+
+        $this->browser->request('GET', '/assistant/fil', ['conversation' => $thread->id]);
+        $turn = $this->browser->getCrawler()->filter('.app-chat-turn[data-role="assistant"]')->reduce(static fn ($one): bool => str_contains($one->text(), 'Cela fait 12.'));
+
+        self::assertSame('Calcul en Python', trim($turn->filter('.synapse-run > summary')->text()));
+        self::assertSame(['print("<b>12</b>")', "Le programme a fini.\n\nAffiché :\n<b>12</b>"], $turn->filter('.synapse-run-text')->each(static fn ($text): string => trim($text->text(null, false))), 'le résultat se lit sans le cadre donné au modèle, et rien ne s\'y exécute');
+        self::assertCount(0, $turn->filter('.app-chat-trace:not(.synapse-run)'), 'un calcul ne se compte pas en plus parmi les autres outils');
+
+        $image = $turn->filter('.synapse-made img');
+        self::assertSame(['graphique.png'], $image->each(static fn ($one): ?string => $one->attr('alt')), 'un dessin SVG se télécharge, il ne s\'affiche pas');
+        self::assertSame(['dessin.svg', 'page.html'], $turn->filter('.app-chat-file')->each(static fn ($one): string => trim($one->text())));
+
+        $this->browser->request('GET', (string) $image->attr('src'));
+        self::assertSame("\x89PNG", $this->content());
+
+        $this->browser->request('GET', (string) $turn->filter('.app-chat-file')->last()->attr('href'));
+        self::assertSame('application/octet-stream', $this->browser->getResponse()->headers->get('Content-Type'), 'une page produite ne s\'ouvre pas chez la personne');
+        self::assertStringStartsWith('attachment', (string) $this->browser->getResponse()->headers->get('Content-Disposition'));
+
+        $this->browser->request('GET', '/api/assistant/fils/'.$thread->id, server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
+        $said = json_decode($this->content(), true)['messages'][1];
+        self::assertSame([['label' => 'Calcul en Python', 'state' => 'done', 'code' => 'print("<b>12</b>")', 'result' => "Le programme a fini.\n\nAffiché :\n<b>12</b>"]], $said['trace'], 'une application qui dessine ses écrans lit la même chose');
+        self::assertSame([['graphique.png', true], ['dessin.svg', false], ['page.html', false]], array_map(static fn (array $one): array => [$one['name'], $one['image']], $said['files']));
+        $this->browser->request('GET', $said['files'][0]['url'], server: ['HTTP_SYNAPSE_CONTRACT' => '1']);
+        self::assertSame("\x89PNG", $this->content());
     }
 
     public function testAThreadNotYetStartedSaysWhatTheAssistantCanDoHereAndOffersTheOpeningsTheApplicationGives(): void

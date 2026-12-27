@@ -55,7 +55,8 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   (`find_free_slots`), création d'image (`generate_image`), recherche sur internet qui ne reçoit
   que ses propres mots (`search_web`), recherche dans la mémoire (`search_memory`), relecture d'une pièce jointe que
   l'historique ne montre plus (`read_attachment`), sous-tâche confiée à un aide (`delegate`,
-  voir « Les aides »), question laissée pour plus tard, hors de la discussion (`leave_question`) ; un outil remet un fichier au modèle en
+  voir « Les aides »), question laissée pour plus tard, hors de la discussion (`leave_question`), calcul en Python dans un
+  conteneur fermé (`run_code`, voir « Les calculs en Python ») ; un outil remet un fichier au modèle en
   répondant `Agent\ToolFiles` ; la recherche sur internet et la
   lecture de page se demandent au fournisseur (`Capability`).
 - **Les fils de discussion** (`Conversation\Chat`, tables `synapse_conversation`,
@@ -1262,6 +1263,37 @@ La discussion s'ouvre à `/assistant/`.
    coupée, rien à faire. Une protection laissée active n'y laisse pas de trace : un fichier de réglages
    qui la coupe la coupera à la prochaine mise en ligne (`--add-missing`), et l'import le dira.
 
+   La 0.56 ne change aucune table, et ne demande rien. Elle apporte un outil commun, `run_code` :
+   l'assistant écrit un programme Python et le fait exécuter dans un conteneur fermé. Il n'existe que
+   dans une application qui le demande et pose ce conteneur : voir « Les calculs en Python ».
+
+   Une application qui a son propre écran et ajoute l'outil y prend trois choses de l'API : une ligne
+   de `trace` peut porter `code` et `result`, `files` d'une réponse peut porter les fichiers qu'un
+   programme a faits, et il peut y en avoir plusieurs. Sans l'outil, l'API rend ce qu'elle rendait.
+   Une application qui redéfinit les gabarits `chat/elements/_trace.html.twig` ou `_file.html.twig` les
+   reprend pour montrer le programme et ces fichiers ; les siens continuent de marcher sans cela.
+
+   `SecretMask` lit un tableau découpé par « ; » ou « | » cellule par cellule : un relevé ou un
+   inventaire arrive lisible au modèle, au lieu de lignes réduites à « ••• ». Une colonne ou une
+   cellule qui nomme un secret (« mot de passe », « code », « api_key ») cache sa valeur, même banale.
+   Dans les autres colonnes, un mot tout en lettres, un nombre ou un code de moins de six signes se
+   lit désormais, même si sa ligne était cachée ; une référence d'article de six signes ou plus qui mêle
+   lettres et chiffres reste cachée. Deux nombres joints par
+   un signe et un mot de passe sans chiffre s'y lisent aussi. Un tableau de mots de passe garde donc un
+   en-tête qui le dit. Rien
+   à faire ; dans la mémoire à faits, les morceaux qui portent un tel tableau se rangent à nouveau, une
+   fois.
+
+   Les réglages ne gardent l'option `run_code` que coupée ou laissée au choix. Avant un retour à la
+   0.55, la remettre sur « toujours activée » et enregistrer.
+
+   Avec l'outil, poser un plafond par personne : un programme peut faire redémarrer le bac à sable, et
+   chaque passage peut laisser 5 Mo de fichiers en base.
+
+   ```json
+   "ceilings": {"gestures": {"run_code": {"max": 30, "hours": 24}}}
+   ```
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1844,6 +1876,127 @@ dans la réponse de chaque appel en trop qu'il n'a pas été fait.
 Le nombre d'allers-retours (`rounds`) et le plafond par réponse (`ceilings.answer`) sont des
 réglages en base.
 
+### Les calculs en Python
+
+L'outil `run_code` fait exécuter un programme Python que le modèle écrit : un tableau à résumer, un
+graphique, un tableur, un long calcul, un calcul à relire. Une addition ou une durée se passent de
+lui, et sa description le dit au modèle. Le programme tourne dans un conteneur à part, sans réseau, qui n'exécute qu'un programme à la fois et n'en garde rien. L'application le pose
+à côté d'elle, et partage avec lui le dossier d'une prise :
+
+```yaml
+# compose.yaml de l'application
+services:
+    code-sandbox:
+        extends:
+            file: vendor/arnaudmoncondhuy/synapse/sandbox/compose.yaml
+            service: code-sandbox
+        security_opt:
+            - seccomp:vendor/arnaudmoncondhuy/synapse/sandbox/seccomp.json
+    app:
+        volumes:
+            - code-sandbox:/run/code-sandbox:ro
+volumes:
+    code-sandbox:
+```
+
+`vendor/` doit être là avant : `composer install` d'abord. Le profil `seccomp.json` ferme au programme
+toute prise réseau ; sans lui, le service refuse de démarrer. Il ne vaut que pour un serveur
+x86-64.
+
+**En production**, un serveur qui ne reçoit qu'un compose et des images n'a pas `vendor/`, et `extends`
+n'y marche pas. La pipeline construit et publie l'image du bac à sable avec celle de l'application
+(`docker build vendor/arnaudmoncondhuy/synapse/sandbox`), et livre `seccomp.json` à côté du compose :
+c'est `docker compose` qui le lit, sur la machine où il se lance, depuis le dossier du compose. Le
+service y reprend les réglages de `sandbox/compose.yaml`, sans en ôter un, avec `image:` à la place de
+`build:` :
+
+```yaml
+# compose.yaml du serveur
+services:
+    code-sandbox:
+        image: registre.exemple.fr/atelier/code-sandbox:1.4.0
+        restart: unless-stopped
+        stop_signal: SIGKILL
+        network_mode: none
+        read_only: true
+        volumes: ["code-sandbox:/run/code-sandbox"]
+        tmpfs: ["/tmp:size=64m,nr_inodes=1000,mode=1777"]
+        cap_drop: [ALL]
+        cap_add: [SETUID, SETGID]
+        security_opt: ["no-new-privileges:true", "seccomp:seccomp.json"]
+        ipc: none
+        sysctls:
+            kernel.shmmni: 0
+            kernel.msgmni: 0
+            kernel.sem: "0 0 0 0"
+            fs.mqueue.queues_max: 0
+            net.ipv4.tcp_max_tw_buckets: 0
+        mem_limit: 512m
+        memswap_limit: 512m
+        cpus: 1
+        pids_limit: 32
+        ulimits: {core: 1}
+    app:
+        image: registre.exemple.fr/atelier/app:1.4.0
+        volumes: ["code-sandbox:/run/code-sandbox:ro"]
+    worker:
+        image: registre.exemple.fr/atelier/app:1.4.0
+        volumes: ["code-sandbox:/run/code-sandbox:ro"]
+volumes:
+    code-sandbox:
+```
+
+L'image, le profil et ces réglages se remettent à jour avec le paquet.
+
+```yaml
+# config/packages/synapse.yaml
+synapse:
+    common_tools: [run_code]                     # avec ceux déjà demandés
+    code_sandbox: /run/code-sandbox/socket       # sans cette adresse, l'outil ne se présente pas
+```
+
+Tout service qui fait répondre l'assistant reçoit le volume, le worker compris, et lui seul : qui a
+ce volume peut faire exécuter du code. L'option « Les calculs en Python » (`features.run_code`) coupe
+l'outil ou le laisse au choix de chacun, et `synapse:doctor` y fait tourner un petit programme tant
+qu'elle n'est pas coupée. Une application qui place ses outils (`tool_places`) place aussi celui-ci.
+
+**Ce que le programme reçoit.** Le modèle nomme les fichiers de la conversation à poser à côté du
+programme : ceux que la personne a joints ou cités, et ceux qu'un calcul d'avant a faits. Il ne les
+nomme bien que s'il sait ce qu'ils contiennent : pour un tableau CSV, l'admettre
+(`synapse.chat.files.types: ['text/*']`) et le faire lire (`synapse.file_text.chat: true`).
+
+**Ce que le modèle lit.** Ce que le programme a affiché (20 000 caractères au plus), la fin de ses
+erreurs, pourquoi il s'est arrêté, et le nom des fichiers produits. C'est un texte venu du dehors
+quand le programme a reçu un fichier, ou quand la réponse avait déjà lu un texte venu du dehors : la
+suite attend alors l'accord de la personne, comme après une page ou un mail. Un calcul fait sur les
+seuls mots de la conversation ne change rien à la suite. Un bac à sable arrêté ou trop occupé est
+une panne ordinaire : le modèle l'apprend en une phrase et répond sans lui.
+
+**Ce que la personne voit.** Une ligne « Calcul en Python » s'ouvre sur le programme et son résultat.
+Une image produite s'affiche avec la réponse, tout autre fichier s'y télécharge (un SVG aussi). Ils se
+rangent parmi les pièces jointes de la conversation, et partent avec elle. Dans l'API, le programme
+et son résultat sont dans `trace`, les fichiers dans `files` ; dans le code, sur le message de
+l'outil (`ConversationMessage::files()`). Une application qui appelle `Assistant` hors d'une
+conversation lit les fichiers dans les métadonnées de ce message, sous `ComputedResult::FILES`.
+
+**Ses limites.**
+
+- Dix secondes par programme, et 35 au plus en comptant la file : une réponse peut donc attendre
+  jusque-là. `rounds` borne les passages d'une réponse, et `ceilings.gestures.run_code` ceux d'une
+  personne.
+- `numpy`, `openpyxl` et `matplotlib` ; ni `pandas`, ni internet. 5 Mo et 10 fichiers à l'entrée
+  comme à la sortie.
+- Le modèle ne voit pas l'image qu'il a dessinée, seulement son nom : un graphique mal cadré lui
+  échappe.
+- Dans un réveil, une tâche, un aide ou un appel par le serveur MCP, les fichiers produits ne se
+  gardent pas ; le modèle le lit.
+- Ce que le programme tire d'un fichier passe par le même masque que tout texte du dehors
+  (`SecretMask`). Dans un tableau, le modèle lit « ••• » à la place d'une cellule qui ressemble à un
+  secret : une colonne dont l'en-tête en nomme un (« code » seul compris), ou une référence d'au moins
+  six signes qui mêle lettres et chiffres. Le programme, lui, calcule sur le fichier entier.
+  Un programme qui affiche une colonne sans son en-tête, ou qui transforme une valeur, peut montrer au
+  modèle un secret que le masque aurait caché.
+
 ## Les fils de discussion
 
 Un fil appartient à un compte et peut porter sur une fiche. La réponse se donne en direct au
@@ -2410,7 +2563,8 @@ d'électroménager inventé, dont la page d'accueil montre chaque possibilité d
 l'essayer — ses réparations, leurs fiches, ses créneaux, son aide « devis », son réveil du matin ;
 son banc d'essai est `demo/bench.yaml`. `DEMO_WORKER=1 demo/bin/start` y fait répondre la
 discussion hors de la requête, comme dans un worker ; `DEMO_CIPHER=1` y range les conversations
-chiffrées. Une ligne `ANTHROPIC_API_KEY=…` dans
+chiffrées. `docker compose -f demo/compose.yaml up -d --build` pose le bac à sable de ses calculs en
+Python. Une ligne `ANTHROPIC_API_KEY=…` dans
 `demo/.env.local`, que git ignore, y branche en plus Claude : Haiku sert les rôles léger et
 ordinaire, Sonnet le rôle fort (`demo/settings.claude.json`), sous un plafond de 0,50 USD par jour,
 et l'échange brut des appels se lit dans leur trace. Deux lignes de plus,
@@ -2720,7 +2874,7 @@ synapse:
 
 ### Les options qui se coupent
 
-La recherche sur internet, les pistes pour commencer, la voix et la mémoire peuvent se couper. Pour chacune, l'admin
+La recherche sur internet, les pistes pour commencer, la voix, la mémoire et les calculs en Python peuvent se couper. Pour chacune, l'admin
 choisit, dans l'onglet « Outils et options » des pages de suivi : **désactivée**, **toujours activée** ou
 **au choix de chaque personne**. Le choix se range dans le document de réglages, sous `features` :
 
@@ -3791,7 +3945,7 @@ en-tête garde aussi une page d'un autre site d'écrire ici.
 | Ce que l'assistant offre | `GET /reglages?subject=` | allures, voix (`voice`) et si l'API la fait parler (`speak`), pistes, fichiers admis et leur poids (`files`), écrire pendant une réponse (`whileAnswering`), si les fils se cherchent par leurs mots (`searchable`), fichiers citables |
 | Les fils | `GET /fils?subject=&q=&page=&trash=`, ou `all=1` pour ceux de tous les sujets permis | `conversations` (chacun avec son `subject`, `trashed` et `trashedAt`, la date ou nul), `more` ; `422` pour des mots (`q`) quand les conversations sont chiffrées |
 | Le fil principal | `GET /fils/principal?last=` | comme un fil, ouvert au premier appel |
-| Un fil | `GET /fils/<id>?last=` | ses `messages` (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, outils appelés, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), `earlier` (vrai s'il y en a d'autres avant), ce qui attend l'accord |
+| Un fil | `GET /fils/<id>?last=` | ses `messages` (identifiant, texte en Markdown, fichiers avec leur type et ce qui en a été lu, ceux qu'un programme a faits compris, outils appelés dans `trace` — `label`, `state`, et pour un calcul en Python `code` et `result` —, choix, phrase dite et adresse de sa voix, `dictated` pour un message dicté, `data` pour ce que l'application y a joint), `earlier` (vrai s'il y en a d'autres avant), ce qui attend l'accord |
 | Parler | `POST /fils` — `{subject, conversation, id, message, references, pace, spoken}`, ou un formulaire avec `files[]` et `read[]` (le texte déjà lu du fichier à la même place) | un flux en lignes JSON |
 | Trancher les gestes | `POST /fils/<id>/decisions` — `{decisions: {<geste>: true}}` | un flux |
 | Refaire la réponse | `POST /fils/<id>/reprise` | un flux |
@@ -4023,7 +4177,7 @@ services:
 | `synapse:declaration:check [fichier]` | Juge la déclaration de l'application (par défaut celle de `synapse.declaration`) contre son code, et sort en erreur sur la moindre faute. |
 | `synapse:settings:export` | Écrit en JSON les réglages en vigueur ; `--id` pour une version passée, `--history` pour la liste. |
 | `synapse:guides:skill` | Compose une compétence claude.ai (zip) depuis les fiches de méthode ; présente quand `read_guide` est offert. |
-| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration, une clé que l'application donne) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
+| `synapse:doctor` | Dit ce qui manque au branchement (une table, un paquet, une ligne de configuration, une clé que l'application donne) sans rien réparer, vérifie que les réglages en vigueur suffisent au code d'aujourd'hui, fait tourner un programme dans le bac à sable quand l'application s'en sert, et annonce les modèles bientôt retirés ; `--live` essaie chaque modèle pour de vrai, par une question d'un mot qui se paie. |
 | `synapse:report` | Montre, par jour, usage et modèle, les appels, les échecs et leur raison, le temps habituel et le plus long, et la dépense face au plafond du jour (`--days`, 7 par défaut). |
 | `synapse:bench <fichier.yaml>` | Joue un banc d'essai contre la vraie IA (voir plus bas) ; `--modele` (plusieurs fois) pour comparer des modèles, `--cas` pour ne jouer que certains cas, `--rapport` pour écrire le rapport en Markdown. Joue aussi les appels à format fixe de l'application (`TrialCall`). Présente quand `symfony/yaml` est installé. |
 | `synapse:tasks:run` | Fait passer ce qui est dû : ce que l'assistant a programmé, et les tâches déclarées dont l'application donne l'exécutant ; à lancer chaque minute. Un autre passage en cours l'arrête aussitôt. |
@@ -4117,3 +4271,11 @@ Chaque règle de comportement, et le test qui la tient, est dans [docs/decisions
 
 La routine fait aussi tourner les tests du JavaScript de la fenêtre de discussion
 (`node --test tests/js/*.test.mjs`), sans dépendance à installer : Node suffit.
+
+Elle ne lance pas les essais du bac à sable, qui demandent Docker. Avant une version qui touche
+`sandbox/`, les lancer, avec la preuve que chaque protection retirée se voit :
+
+```bash
+python3 sandbox/tests/check.py
+python3 sandbox/tests/check.py --prove
+```

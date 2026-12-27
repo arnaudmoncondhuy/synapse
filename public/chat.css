@@ -211,6 +211,29 @@
     font-size: var(--app-text-xs);
 }
 
+/* Un calcul : son programme et son résultat, chacun dans un cadre qui défile. */
+.synapse-run-title {
+    margin: var(--app-space-xs) 0 var(--app-space-2xs);
+    color: var(--app-ink-muted);
+    font-size: var(--app-text-xs);
+}
+
+.synapse-run-text {
+    max-height: calc(var(--app-touch) * 7);
+    margin: 0;
+    padding: var(--app-space-xs) var(--app-space-sm);
+    overflow: auto;
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius);
+    background: var(--app-raised);
+    font-size: var(--app-text-xs);
+}
+
+.synapse-run-text[data-wrap] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .synapse-composer-tile {
     --synapse-tile-size: calc(var(--app-touch) * 1.75);
 }

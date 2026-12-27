@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 use ArnaudMoncondhuy\Synapse\AddedServerState;
 use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
 use ArnaudMoncondhuy\Synapse\Agent\GestureReason;
 use ArnaudMoncondhuy\Synapse\Agent\PendingGesture;
@@ -868,6 +869,22 @@ final class BundleTest extends TestCase
         self::assertNull($kept->attachment('0193a1e0-0000-7000-8000-00000000ffff', $read->id, 2), 'une pièce jointe ne se trouve que dans son fil');
     }
 
+    public function testAFileAProgramMadeIsKeptAmongTheAttachmentsWithoutAnyNewTable(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        $thread = $this->storedThread($kept, [new Text('Fais un tableau')]);
+        $made = ['call' => ['id' => 'c1', 'name' => CodeSandbox::TOOL, 'arguments' => [], 'signature' => null], 'result' => 'Fait.', 'parts' => [['type' => 'file', 'format' => 'text/plain', 'name' => 'resume.csv', 'data' => base64_encode('a;b')]]];
+        $kept->replaceFrom($thread, 1, [new ConversationMessage('0193a1e0-0000-7000-8000-0000000000aa', $thread, 1, MessageRole::Tool, $made, new \DateTimeImmutable())]);
+
+        self::assertStringNotContainsString(base64_encode('a;b'), (string) $connection->fetchOne('SELECT content FROM '.DoctrineConversations::MESSAGES.' WHERE conversation = ? AND position = 1', [$thread]));
+        self::assertSame('a;b', $kept->attachment($thread, '0193a1e0-0000-7000-8000-0000000000aa', 0)?->bytes);
+        $kept->replaceFrom($thread, 0, $kept->messages($thread, 0, false));
+        self::assertSame('a;b', $kept->attachment($thread, '0193a1e0-0000-7000-8000-0000000000aa', 0)?->bytes, 'une réponse suivante ne l\'efface pas');
+        $kept->remove($thread);
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM '.DoctrineConversations::ATTACHMENTS));
+    }
+
     public function testReplacingOrRemovingMessagesTakesTheirAttachmentsAway(): void
     {
         $connection = $this->boot()->getConnection();
@@ -1094,7 +1111,26 @@ final class BundleTest extends TestCase
         $this->kernel = new SynapseTestKernel(['purposes' => DrawingPurpose::class, 'image_purpose' => 'drawing', 'guides' => __DIR__, 'research_purpose' => 'chat', 'common_tools' => SynapseBundle::COMMON_TOOLS], withBackends: true);
         $this->kernel->boot();
 
-        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_memory', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)));
+        self::assertSame(['ask_person', 'delegate', 'find_free_slots', 'generate_image', 'leave_question', 'look_up', 'read_attachment', 'read_guide', 'remember', 'report_missing', 'schedule_task', 'search_memory', 'search_web'], self::toolNames($this->service('test.toolbox', ToolboxInterface::class)), 'run_code attend l\'adresse du bac à sable');
+    }
+
+    public function testTheToolThatRunsCodeAndItsOptionAppearOnlyInAnApplicationThatAsksForThem(): void
+    {
+        $options = fn (): array => $this->service('test.features', Features::class)->offered();
+        $tools = fn (): array => self::toolNames($this->service('test.toolbox', ToolboxInterface::class));
+
+        $this->boot(new SynapseTestKernel(['code_sandbox' => '/run/code-sandbox/socket']));
+        self::assertNotContains('run_code', $tools());
+        self::assertNotContains(Feature::RunCode, $options());
+
+        $this->kernel?->shutdown();
+        $this->boot(new SynapseTestKernel(['common_tools' => ['run_code'], 'code_sandbox' => '/run/code-sandbox/socket']));
+        self::assertContains('run_code', $tools());
+        self::assertContains(Feature::RunCode, $options());
+
+        $this->kernel?->shutdown();
+        $this->boot(new SynapseTestKernel(['common_tools' => ['run_code'], 'code_sandbox' => '%env(default::SYNAPSE_TEST_NO_SANDBOX)%']));
+        self::assertNotContains('run_code', $tools(), 'une adresse vide ne présente pas l\'outil, et n\'empêche pas l\'application de démarrer');
     }
 
     public function testTheSearchToolOfTheApplicationFollowsTheSettings(): void

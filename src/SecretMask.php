@@ -17,6 +17,10 @@ namespace ArnaudMoncondhuy\Synapse;
  * - ce qui a la forme d'un accès : le paramètre d'une adresse qui porte un jeton ou une clé, un
  *   jeton signé, une clé d'hébergeur, ce qui suit « Bearer ».
  *
+ * La ligne d'un tableau, découpée par « ; » ou « | », se juge cellule par cellule : seule la cellule qui
+ * peut être un secret se cache, au lieu de la ligne. Une colonne dont l'en-tête nomme un secret se cache
+ * entière, et la valeur à côté d'une cellule qui en nomme un aussi.
+ *
  * Le repérage se fait sans IA, sur le serveur. Il ne voit pas un mot de passe banal écrit sans rien
  * qui l'annonce.
  */
@@ -52,6 +56,30 @@ final class SecretMask
 
     /** Un « code » qui n'est pas un secret, d'après les mots qui le suivent. */
     private const array PUBLIC_CODES = ['postal', 'postale', 'postaux', 'route', 'source', 'barre', 'barres', 'promo', 'erreur', 'couleur', 'civil', 'vestimentaire', 'naf', 'ape'];
+
+    /** Un « code » de tableau qui n'est pas un secret, d'après le reste de son en-tête. */
+    private const array RECORD_CODES = ['article', 'articles', 'produit', 'client', 'fournisseur', 'compte', 'journal'];
+
+    /** Les mots qui nomment un secret dans une cellule sans espace (« clé », « api_key »). */
+    private const array SECRET_HEADERS = ['secret', 'secrets', 'cle', 'key', 'apikey'];
+
+    /** Les noms de secret en plusieurs mots, et ceux qui n'en sont un que seuls dans leur cellule. */
+    private const string SECRET_NAMES = '/^(?:wi ?fi|jetons?|passe)$|\b(?:cle (?:wi ?fi|secrete|privee|d\'acces)|jetons? (?:d\'acces|api)|(?:api|secret|private|access) key|(?:client|api) secret)\b/';
+
+    /** Ce qui entoure la valeur d'une cellule. */
+    private const string CELL_EDGES = " \t\"'";
+
+    /** Combien de lignes découpées pareil font à coup sûr un tableau. */
+    private const int TABLE_LINES = 3;
+
+    /** Un mot de tableau ordinaire : un nombre, une date ou un montant, un mot, une référence en capitales. */
+    private const string PLAIN_WORD = '/^(?:[-+]?[\d.,:\/%€-]++|(?&edge)*+(?&word)(?:(?&edge)++(?&word))*+(?&edge)*+|[\p{Lu}\d.:\/_-]++)$(?(DEFINE)(?<word>\p{Lu}?\p{Ll}++|\p{Lu}++)(?<edge>[.,\'’()\/&°-]))/u';
+
+    /** Un montant ou une date, qui n'est pas la valeur d'un secret. */
+    private const string AMOUNT_OR_DATE = '/^(?:[-+]?\d{1,3}(?:[ .\x{00A0}\x{202F}]?\d{3})*[.,]\d{1,2}(?: ?(?:€|EUR))?|\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})$/u';
+
+    /** Une mesure, un instant, un mois ou un numéro, qui mêlent lettres et chiffres sans être un secret. */
+    private const string MEASURE = '/^(?:[-+]?\d+(?:[.,x]\d+)*(?:€|EUR|kg|km|kWh|cm|mm|ml|min)|n°\d+|\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?|(?:janv(?:ier)?|f[ée]vr(?:ier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|ao[uû]t|sept(?:embre)?|oct(?:obre)?|nov(?:embre)?|d[ée]c(?:embre)?)\.?[-\/]\d{2,4})$/iu';
 
     /** Ce qui sépare l'annonce de sa valeur. */
     private const array SEPARATORS = [':', '=', '->', '=>', '→', '-', '–', '—', 'est', "c'est", 'cest', 'is'];
@@ -200,16 +228,21 @@ final class SecretMask
      */
     private static function ranges(string $text): array
     {
-        $ranges = [...self::cards($text), ...self::ibans($text), ...self::announced($text), ...self::shaped($text), ...self::accesses($text)];
+        $ranges = [...self::cards($text), ...self::ibans($text), ...self::announced($text), ...self::written($text), ...self::accesses($text)];
         usort($ranges, static fn (array $a, array $b): int => $a[0] <=> $b[0] ?: $b[1] <=> $a[1]);
         $kept = [];
-        $end = -1;
-        foreach ($ranges as $range) {
-            if ($range[0] < $end) {
-                continue;
+        [$start, $end] = [0, 0];
+        foreach ($ranges as [$from, $length]) {
+            if ($from >= $end) {
+                if ($end > $start) {
+                    $kept[] = [$start, $end - $start];
+                }
+                $start = $from;
             }
-            $kept[] = $range;
-            $end = $range[0] + $range[1];
+            $end = max($end, $from + $length);
+        }
+        if ($end > $start) {
+            $kept[] = [$start, $end - $start];
         }
 
         return $kept;
@@ -328,11 +361,318 @@ final class SecretMask
     }
 
     /**
-     * Un mot qui a, seul, la forme d'un mot de passe ou d'une clé.
+     * Ce qui se reconnaît à sa seule forme, ligne par ligne, et cellule par cellule dans un tableau ;
+     * s'y ajoute ce que les en-têtes et les cellules d'un tableau annoncent.
      *
      * @return list<array{int, int}>
      */
-    private static function shaped(string $text): array
+    private static function written(string $text): array
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $text, -1, \PREG_SPLIT_OFFSET_CAPTURE) ?: [];
+        $ranges = [];
+        $cut = [];
+        foreach ([';', '|'] as $separator) {
+            foreach (self::tables($lines, $separator) as $rows) {
+                foreach (self::rowsByCells($rows, $ranges) as $at) {
+                    if (!isset($cut[$at])) {
+                        $cut[$at] = true;
+                        array_push($ranges, ...self::inCells($rows[$at], self::shaped($lines[$at][0], $lines[$at][1])));
+                    }
+                }
+            }
+        }
+        foreach ($lines as $at => [$line, $offset]) {
+            if (!isset($cut[$at])) {
+                array_push($ranges, ...self::shaped($line, $offset));
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * Les tableaux du texte, chacun avec le paragraphe qui le précède : les cellules de chaque ligne,
+     * une seule pour une ligne sans séparateur. Des lignes vides n'arrêtent pas un tableau ; il finit
+     * au premier paragraphe sans séparateur, sauf entre guillemets.
+     *
+     * @param list<array{string, int}> $lines
+     *
+     * @return list<array<int, list<array{string, int}>>>
+     */
+    private static function tables(array $lines, string $separator): array
+    {
+        $tables = [];
+        $rows = [];
+        $begun = $quoted = $blank = false;
+        foreach ($lines as $at => [$line, $offset]) {
+            if ('' === trim($line)) {
+                $blank = true;
+                continue;
+            }
+            $cells = self::cells($line, $offset, $separator);
+            if ($blank && !$quoted && 1 === \count($cells)) {
+                if ($begun) {
+                    $tables[] = $rows;
+                }
+                $rows = [];
+                $begun = false;
+            }
+            $rows[$at] = $cells;
+            $blank = false;
+            $begun = $begun || \count($cells) > 1;
+            $quoted = $begun && $quoted !== (1 === substr_count($line, '"') % 2);
+        }
+
+        return $begun ? [...$tables, $rows] : $tables;
+    }
+
+    /**
+     * Les lignes d'un tableau qui se jugent cellule par cellule ; les autres se jugent en entier. Les
+     * valeurs des colonnes dont l'en-tête nomme un secret s'ajoutent aux secrets trouvés.
+     *
+     * Un en-tête vaut jusqu'à la fin du tableau. Un titre qui nomme un secret sans dire dans quelle
+     * colonne, ou une ligne découpée autrement que l'en-tête, laisse juger la ligne en entier.
+     *
+     * @param array<int, list<array{string, int}>> $rows
+     * @param list<array{int, int}>                $ranges
+     *
+     * @return list<int>
+     */
+    private static function rowsByCells(array $rows, array &$ranges): array
+    {
+        $sizes = array_count_values(array_map(\count(...), $rows));
+        $named = [];
+        $titled = false;
+        $headed = false;
+        $byCells = [];
+        foreach ($rows as $at => $cells) {
+            $columns = \count($cells);
+            $filled = array_filter($cells, static fn (array $cell): bool => '' !== trim($cell[0], self::CELL_EDGES));
+            $names = array_map(static fn (array $cell): string => trim($cell[0], self::CELL_EDGES), array_filter($filled, static fn (array $cell): bool => self::namesInCell($cell[0])));
+            if ([] !== $names && [0] === array_keys($filled)) {
+                $titled = $titled || !str_contains($cells[0][0], self::MASK);
+            } elseif ([] !== $names && self::mayHead($cells, !$headed)) {
+                if ($columns > 2 || $sizes[$columns] >= self::TABLE_LINES) {
+                    $named[$columns] = ($named[$columns] ?? []) + $names;
+                } else {
+                    $titled = true;
+                }
+            }
+            $headed = $headed || \count($filled) > 1;
+            foreach ($named[$columns] ?? [] as $column => $header) {
+                if ($header !== trim($cells[$column][0], self::CELL_EDGES)) {
+                    array_push($ranges, ...self::values([$cells[$column]]));
+                }
+            }
+            $unsure = [] === $named ? $titled : !isset($named[$columns]);
+            if ($columns > 1 && !$unsure && ($sizes[$columns] >= self::TABLE_LINES || ((2 === $sizes[$columns] || $columns > 2) && self::ordinary($cells)))) {
+                $byCells[] = $at;
+            }
+        }
+
+        return $byCells;
+    }
+
+    /**
+     * Les secrets d'une ligne de tableau, cellule par cellule.
+     *
+     * @param list<array{string, int}> $cells
+     * @param list<array{int, int}>    $suspects les suites de signes de la ligne qui, en entier, passeraient pour un secret
+     *
+     * @return list<array{int, int}>
+     */
+    private static function inCells(array $cells, array $suspects): array
+    {
+        $ranges = self::besideAName($cells, $suspects);
+        foreach ($cells as [$cell, $offset]) {
+            foreach (self::announced($cell) as [$start, $length]) {
+                $ranges[] = [$offset + $start, $length];
+            }
+            $naming = self::namesInCell($cell);
+            preg_match_all('/\S+/u', $cell, $found, \PREG_OFFSET_CAPTURE);
+            foreach ($found[0] as [$word, $start]) {
+                foreach (self::values([[$word, $offset + $start]]) as $range) {
+                    $value = trim($word, self::CELL_EDGES);
+                    if (self::isKey($value) || (self::touches($range, $suspects) && (self::mayBePassword($value) || ($naming && !self::isLabel($value))))) {
+                        $ranges[] = $range;
+                    }
+                }
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * Les cellules d'une ligne, avec leur place ; entre guillemets ou apostrophes, une cellule garde ses séparateurs.
+     *
+     * @return list<array{string, int}>
+     */
+    private static function cells(string $line, int $offset, string $separator): array
+    {
+        $between = preg_quote($separator, '/');
+        preg_match_all('/(?:^|'.$between.')([ \t]*"(?:[^"]++|"")*+"[ \t]*(?='.$between.'|$)|[ \t]*\'[^\']*+\'[ \t]*(?='.$between.'|$)|[^'.$between.']*)/', $line, $found, \PREG_OFFSET_CAPTURE);
+
+        return array_map(static fn (array $cell): array => [$cell[0], $offset + $cell[1]], $found[1]);
+    }
+
+    /**
+     * Vrai quand chaque mot des cellules est ordinaire, et que l'une d'elles est un montant ou une
+     * date : de quoi reconnaître un tableau à une seule de ses lignes.
+     *
+     * @param list<array{string, int}> $cells
+     */
+    private static function ordinary(array $cells): bool
+    {
+        $dated = false;
+        foreach ($cells as [$cell]) {
+            $dated = $dated || 1 === preg_match(self::AMOUNT_OR_DATE, trim($cell, self::CELL_EDGES));
+            foreach (preg_split('/[\s"]+/u', $cell, -1, \PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+                if (self::MASK !== $word && 1 !== preg_match(self::PLAIN_WORD, $word)) {
+                    return false;
+                }
+            }
+        }
+
+        return $dated;
+    }
+
+    /**
+     * Vrai quand une cellule nomme un secret : « Mot de passe », « api_key ».
+     */
+    private static function namesInCell(string $cell): bool
+    {
+        $name = trim((string) preg_replace('/\p{Cf}+/u', '', $cell), self::CELL_EDGES);
+        $words = array_map(self::normalized(...), preg_split('/[\s_\/.()-]+/u', $name, -1, \PREG_SPLIT_NO_EMPTY) ?: []);
+        if ([] !== array_intersect($words, self::RECORD_CODES)) {
+            $words = array_values(array_diff($words, ['code', 'codes']));
+        }
+
+        return self::names(implode(' ', $words))
+            || 1 === preg_match(self::SECRET_NAMES, implode(' ', $words))
+            || (1 !== preg_match('/\s/u', $name) && [] !== array_intersect($words, self::SECRET_HEADERS));
+    }
+
+    /**
+     * Vrai quand une ligne qui nomme un secret peut être un en-tête : elle n'a aucun chiffre, hors du rang
+     * d'une colonne (« Mot de passe 2 »), ni secret caché. À la première ligne, seuls un montant ou une
+     * date l'excluent.
+     *
+     * @param list<array{string, int}> $cells
+     */
+    private static function mayHead(array $cells, bool $first): bool
+    {
+        foreach ($cells as [$cell]) {
+            if (str_contains($cell, self::MASK) || 1 === preg_match(self::AMOUNT_OR_DATE, trim($cell, self::CELL_EDGES))) {
+                return false;
+            }
+            if (!$first && 1 === preg_match('/\d/', $cell) && (1 !== preg_match('/^\D+ \d{1,2}\D*$/', $cell) || !self::namesInCell($cell))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Les cellules à cacher entières, sans leurs guillemets ni leurs espaces.
+     *
+     * @param array<int, array{string, int}> $cells
+     *
+     * @return list<array{int, int}>
+     */
+    private static function values(array $cells): array
+    {
+        $ranges = [];
+        foreach ($cells as [$cell, $offset]) {
+            $value = trim($cell, self::CELL_EDGES);
+            if ('' !== $value && self::MASK !== $value) {
+                $ranges[] = [$offset + (int) strpos($cell, $value), \strlen($value)];
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * La valeur qui suit, dans une ligne de tableau, une cellule qui nomme un secret ; un mot banal
+     * n'en est une que dans une suite de signes suspecte.
+     *
+     * @param list<array{string, int}> $cells
+     * @param list<array{int, int}>    $suspects
+     *
+     * @return list<array{int, int}>
+     */
+    private static function besideAName(array $cells, array $suspects): array
+    {
+        $ranges = [];
+        $filled = array_values(array_filter($cells, static fn (array $cell): bool => '' !== trim($cell[0], self::CELL_EDGES) && !self::isAddress(trim($cell[0], self::CELL_EDGES))));
+        foreach ($filled as $at => [$cell]) {
+            $value = trim($filled[$at + 1][0] ?? '', self::CELL_EDGES);
+            if (mb_strlen($value) < 3 || 1 === preg_match(self::AMOUNT_OR_DATE, $value) || !self::namesInCell($cell) || self::namesInCell($value)) {
+                continue;
+            }
+            foreach (self::values([$filled[$at + 1]]) as $range) {
+                if (self::looksSecret($value) || self::touches($range, $suspects)) {
+                    $ranges[] = $range;
+                }
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * @param array{int, int}       $range
+     * @param list<array{int, int}> $others du premier au dernier, sans chevauchement
+     */
+    private static function touches(array $range, array $others): bool
+    {
+        for ($low = 0, $high = \count($others); $low < $high;) {
+            $middle = intdiv($low + $high, 2);
+            if ($others[$middle][0] + $others[$middle][1] <= $range[0]) {
+                $low = $middle + 1;
+            } else {
+                $high = $middle;
+            }
+        }
+
+        return isset($others[$low]) && $others[$low][0] < $range[0] + $range[1];
+    }
+
+    /**
+     * Un mot de cellule assez long, qui mêle deux sortes de signes parmi les lettres, les chiffres et les
+     * signes rares, sans être une mesure.
+     */
+    private static function mayBePassword(string $value): bool
+    {
+        $letter = 1 === preg_match('/\p{L}/u', $value);
+        $digit = 1 === preg_match('/\d/', $value);
+        $sign = 1 === preg_match('/[!#$?@^~<>{}\[\]\\\\=]/', $value);
+
+        return (int) $letter + (int) $digit + (int) $sign >= 2
+            && mb_strlen($value) >= ($letter && $digit && $sign ? 4 : 6)
+            && 1 !== preg_match(self::MEASURE, $value)
+            && !self::isAddress($value);
+    }
+
+    /**
+     * Un mot qui sert à nommer un secret, et n'en est donc pas la valeur.
+     */
+    private static function isLabel(string $word): bool
+    {
+        return \in_array(self::normalized($word), array_merge(self::KEYWORDS, self::PUBLIC_CODES, self::RECORD_CODES, self::SECRET_HEADERS, self::STOPWORDS, ['secrete', 'privee', 'private', 'access', "d'acces"], ...self::PHRASES), true)
+            || self::namesInCell($word);
+    }
+
+    /**
+     * Un mot qui a, seul, la forme d'un mot de passe ou d'une clé.
+     *
+     * @param int $from la place du texte dans celui d'où il vient
+     *
+     * @return list<array{int, int}>
+     */
+    private static function shaped(string $text, int $from): array
     {
         $ranges = [];
         preg_match_all('/\S+/u', $text, $found, \PREG_OFFSET_CAPTURE);
@@ -343,14 +683,17 @@ final class SecretMask
                 continue;
             }
             $classes = (int) preg_match('/\p{Ll}/u', $value) + (int) preg_match('/\p{Lu}/u', $value) + (int) preg_match('/\d/', $value) + (int) preg_match('/[!#$%&*+=?@^_~|<>{}\[\]\/\\\\;]/', $value);
-            $password = mb_strlen($value) >= 8 && 4 === $classes;
-            $key = mb_strlen($value) >= 24 && 1 === preg_match('/^[A-Za-z0-9_\-]+$/', $value) && 1 === preg_match('/\d/', $value) && 1 === preg_match('/[A-Za-z]/', $value);
-            if ($password || $key) {
-                $ranges[] = $core;
+            if ((mb_strlen($value) >= 8 && 4 === $classes) || self::isKey($value)) {
+                $ranges[] = [$from + $core[0], $core[1]];
             }
         }
 
         return $ranges;
+    }
+
+    private static function isKey(string $value): bool
+    {
+        return mb_strlen($value) >= 24 && 1 === preg_match('/^[A-Za-z0-9_\-]+$/', $value) && 1 === preg_match('/\d/', $value) && 1 === preg_match('/[A-Za-z]/', $value);
     }
 
     /**

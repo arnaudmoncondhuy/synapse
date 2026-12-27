@@ -7,10 +7,10 @@
       url    l'adresse du fichier ; facultative, vide dans le modèle que la page remplit
       image  vrai pour une image ; facultatif
       thumb  l'adresse de sa petite copie, pour la vignette ; facultative, l'image elle-même sinon
-      made   vrai pour une image que l'IA a dessinée : elle se montre en grand, son nom écrit dessous ;
-             facultatif
+      made   vrai pour une image que l'IA a dessinée ou qu'un calcul a produite : elle se montre en
+             grand, son nom écrit dessous ; facultatif
 #}
-{% if made|default(false) %}
+{% if made|default(false) and image|default(false) %}
 <li class="synapse-made">
     <a class="synapse-tile-link" href="{{ url }}" target="_blank" rel="noopener">
         <img class="synapse-made-image" alt="{{ name }}" src="{{ url }}" loading="lazy">

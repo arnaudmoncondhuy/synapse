@@ -125,6 +125,16 @@ final class SettingsEditorTest extends TestCase
         self::assertSame(['compte-7', 'compte-8', 'compte-7'], array_map(static fn (SettingsVersion $version): string => $version->author, array_reverse($this->store->history())));
     }
 
+    public function testTheOptionToRunCodeIsKeptOnlyWhenCutOrLeftToEachPerson(): void
+    {
+        self::assertArrayNotHasKey('run_code', $this->editor->save(self::document(), 'compte-7')->document['features']);
+        self::assertArrayNotHasKey('run_code', $this->editor->save([...self::document(), 'features' => ['run_code' => 'on']], 'compte-7')->document['features']);
+
+        foreach (['off', 'choice'] as $mode) {
+            self::assertSame($mode, $this->editor->save([...self::document(), 'features' => ['run_code' => $mode]], 'compte-7')->document['features']['run_code']);
+        }
+    }
+
     public function testTheDoctorJudgesTheCurrentSettingsAgainstTodaysCode(): void
     {
         self::assertSame(['Aucun réglage de l\'IA n\'est encore enregistré : en importer avec la commande synapse:settings:import.'], $this->editor->faultsOfCurrent());

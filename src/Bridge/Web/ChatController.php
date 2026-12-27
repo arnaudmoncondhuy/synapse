@@ -438,7 +438,7 @@ final readonly class ChatController
         $chat = $this->chat;
         $twig = $this->twig;
         $id = $conversation->id;
-        $response = LiveAnswer::of($live, static function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation, $queued): array {
+        $response = LiveAnswer::of($live, function (Answer $answer) use ($screen, $chat, $twig, $id, $conversation, $queued): array {
             $kept = $chat->find($id, $conversation->account);
 
             if (null !== $kept && !connection_aborted()) {
@@ -454,11 +454,11 @@ final readonly class ChatController
                 'spoken' => VoiceLine::of($answer->text()) ?? $last?->spoken,
                 'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $last->trace ?? []]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $last->sources ?? []]),
                 'choices' => $twig->render('@Synapse/chat/elements/_choices.html.twig', ['choices' => $last->choices ?? []]),
-                'drawn' => self::drawn($twig, $last->files ?? []),
-                'before' => array_map(static fn (Bubble $bubble): array => [
+                'drawn' => $this->drawn($last->files ?? []),
+                'before' => array_map(fn (Bubble $bubble): array => [
                     'html' => $bubble->html,
                     'trace' => $twig->render('@Synapse/chat/elements/_trace.html.twig', ['trace' => $bubble->trace]).$twig->render('@Synapse/chat/elements/_sources.html.twig', ['sources' => $bubble->sources]),
-                    'drawn' => self::drawn($twig, $bubble->files),
+                    'drawn' => $this->drawn($bubble->files),
                 ], null === $kept ? [] : $screen->earlierAnswers($kept, $given)),
                 'conversation' => $id,
                 'title' => null === $kept ? '' : $kept->title,
@@ -598,12 +598,13 @@ final readonly class ChatController
     }
 
     /**
-     * Les images que l'IA a dessinées pour une réponse, rendues comme la page les montre.
+     * Les images que l'IA a dessinées pour une réponse et les fichiers que ses calculs ont produits,
+     * rendus comme la page les montre.
      *
      * @param list<BubbleFile> $files
      */
-    private static function drawn(Environment $twig, array $files): string
+    private function drawn(array $files): string
     {
-        return implode('', array_map(static fn (BubbleFile $file): string => $twig->render('@Synapse/chat/elements/_file.html.twig', ['name' => $file->name, 'url' => $file->url, 'image' => true, 'made' => true]), array_filter($files, static fn (BubbleFile $file): bool => $file->made)));
+        return implode('', array_map(fn (BubbleFile $file): string => $this->twig->render('@Synapse/chat/elements/_file.html.twig', ['name' => $file->name, 'url' => $file->url ?? $this->urls->generate('synapse_chat_file', ['id' => $file->conversation, 'message' => $file->message, 'place' => $file->place]), 'image' => $file->image, 'made' => true]), array_filter($files, static fn (BubbleFile $file): bool => $file->made)));
     }
 }

@@ -619,7 +619,7 @@ final readonly class ApiController
             'posted' => $bubble->posted,
             'dictated' => $bubble->dictated,
             'data' => [] === $data ? null : $data,
-            'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state], $bubble->trace),
+            'trace' => array_map(static fn (TraceLine $line): array => ['label' => $line->label, 'state' => $line->state] + (null === $line->code ? [] : ['code' => $line->code, 'result' => $line->result]), $bubble->trace),
             'sources' => array_map(static fn (WebSource $source): array => $source->toArray(), $bubble->sources),
             'choices' => $bubble->choices,
             'decided' => $bubble->decided,

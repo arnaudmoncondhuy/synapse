@@ -11,7 +11,8 @@ use ArnaudMoncondhuy\Synapse\MessageRole;
  * Ce que pèse l'historique d'un fil, et ce qu'il faut en résumer ou en laisser tomber pour qu'il
  * tienne.
  *
- * Le poids s'estime d'après la longueur des textes ; une pièce jointe compte pour un poids fixe.
+ * Le poids s'estime d'après la longueur des textes ; une pièce jointe compte pour un poids fixe, et
+ * un fichier produit par un calcul pour rien : le modèle n'en relit que le nom.
  */
 final class HistoryBudget
 {
@@ -35,7 +36,7 @@ final class HistoryBudget
     public static function weightOfMessage(ConversationMessage $message): int
     {
         $parts = $message->content['parts'] ?? [];
-        $attachments = \is_array($parts) ? \count(array_filter($parts, static fn (mixed $part): bool => \is_array($part) && 'text' !== ($part['type'] ?? null))) : 0;
+        $attachments = MessageRole::User === $message->role && \is_array($parts) ? \count(array_filter($parts, static fn (mixed $part): bool => \is_array($part) && 'text' !== ($part['type'] ?? null))) : 0;
         $rest = $message->content;
         // Ce qui ne part pas au modèle ne pèse pas : les données de l'application, la voix gardée.
         unset($rest['parts'], $rest['data'], $rest['voice'], $rest['spoken'], $rest['dictated']);

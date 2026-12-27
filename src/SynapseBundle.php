@@ -6,6 +6,8 @@ namespace ArnaudMoncondhuy\Synapse;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\Authorship;
+use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
+use ArnaudMoncondhuy\Synapse\Agent\CodeSandboxToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\GatewayPlatform;
 use ArnaudMoncondhuy\Synapse\Agent\HelpersToolbox;
 use ArnaudMoncondhuy\Synapse\Agent\QuestionQueue;
@@ -160,6 +162,7 @@ use ArnaudMoncondhuy\Synapse\Tool\ReadAttachmentTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReadGuideTool;
 use ArnaudMoncondhuy\Synapse\Tool\RememberTool;
 use ArnaudMoncondhuy\Synapse\Tool\ReportMissingTool;
+use ArnaudMoncondhuy\Synapse\Tool\RunCodeTool;
 use ArnaudMoncondhuy\Synapse\Tool\ScheduleTaskTool;
 use ArnaudMoncondhuy\Synapse\Tool\SearchMemoryTool;
 use ArnaudMoncondhuy\Synapse\Tool\SearchWebTool;
@@ -226,7 +229,7 @@ final class SynapseBundle extends AbstractBundle
     public const string OVH_PLATFORM = KnownModels::OVH_PLATFORM;
 
     /** Les outils du paquet qu'une application peut proposer au modèle. */
-    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web', 'leave_question', 'search_memory'];
+    public const array COMMON_TOOLS = ['ask_person', 'report_missing', 'remember', 'read_guide', 'find_free_slots', 'generate_image', 'read_attachment', 'delegate', 'schedule_task', 'search_web', 'leave_question', 'search_memory', CodeSandbox::TOOL];
 
     public const string HELPER_TAG = 'synapse.helper';
 
@@ -613,6 +616,10 @@ final class SynapseBundle extends AbstractBundle
                     ->info('La valeur de l\'usage qui cherche sur internet pour l\'outil search_web, d\'un rôle de texte (rapide, courant, puissant).')
                     ->defaultNull()
                 ->end()
+                ->scalarNode('code_sandbox')
+                    ->info('Le chemin de la prise du bac à sable (sandbox/compose.yaml), où l\'outil run_code fait exécuter ses programmes Python : « /run/code-sandbox/socket ». Nul ou vide : l\'outil ne se présente pas.')
+                    ->defaultNull()
+                ->end()
                 ->arrayNode('web_research')
                     ->info('La recherche sur internet qui ne reçoit que ses propres mots (Agent\\WebResearch, outil search_web).')
                     ->addDefaultsIfNotSet()
@@ -816,7 +823,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -912,6 +919,7 @@ final class SynapseBundle extends AbstractBundle
             static fn (Feature $feature): bool => match ($feature) {
                 Feature::Voice, Feature::VoiceConversation => null !== $config['speech_purpose'],
                 Feature::Memory => \in_array(RememberTool::NAME, $config['common_tools'], true),
+                Feature::RunCode => \in_array(CodeSandbox::TOOL, $config['common_tools'], true),
                 default => true,
             },
         ))]);
@@ -1115,6 +1123,8 @@ final class SynapseBundle extends AbstractBundle
                 self::VERTEX_PLATFORM => isset($config['vertex']) ? service(self::VERTEX_PLATFORM) : null,
             ])))
             ->arg('$settings', service(SettingsStore::class))
+            ->arg('$sandbox', \in_array(CodeSandbox::TOOL, $config['common_tools'], true) ? service(CodeSandbox::class) : null)
+            ->arg('$features', service(Features::class))
             ->arg('$layouts', ['admin' => $config['admin']['layout'], 'chat' => $config['chat']['layout']]);
         $services->set('synapse.command.doctor', DoctorCommand::class)
             ->args([service(SettingsEditor::class), service(Gateway::class), service(SettingsStore::class), service('synapse.wiring'), service(Protections::class)])
@@ -1549,7 +1559,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, held_answers: array{store: string, hours: int}, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, held_answers: array{store: string, hours: int}, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock, ContainerBuilder $builder): void
     {
@@ -1768,6 +1778,16 @@ final class SynapseBundle extends AbstractBundle
             $services->set('synapse.tool.read_attachment', ReadAttachmentTool::class)
                 ->args([service(Conversations::class), service(RunScope::class), null === $config['referenced_files'] ? null : service($config['referenced_files'])])
                 ->tag(self::TOOL_TAG);
+        }
+
+        if (isset($offered[CodeSandbox::TOOL])) {
+            $services->set(CodeSandbox::class)->args([$config['code_sandbox']]);
+            $services->set('synapse.tool.run_code', RunCodeTool::class)
+                ->args([service(CodeSandbox::class), service(Conversations::class), service(RunScope::class), null === $config['referenced_files'] ? null : service($config['referenced_files'])])
+                ->tag(self::TOOL_TAG);
+            $services->set('synapse.toolbox.code_sandbox', CodeSandboxToolbox::class)
+                ->decorate('synapse.toolbox')
+                ->args([service('.inner'), service(CodeSandbox::class)]);
         }
 
         if (null !== $config['summary_purpose']) {

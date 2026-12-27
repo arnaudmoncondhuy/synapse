@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
+use ArnaudMoncondhuy\Synapse\Agent\CodeSandbox;
 use ArnaudMoncondhuy\Synapse\Agent\PersonQuestion;
 use ArnaudMoncondhuy\Synapse\Agent\Speaker;
 use ArnaudMoncondhuy\Synapse\Agent\ToolFailure;
@@ -22,6 +23,7 @@ use ArnaudMoncondhuy\Synapse\ConversationQuery;
 use ArnaudMoncondhuy\Synapse\DataZone;
 use ArnaudMoncondhuy\Synapse\Feature;
 use ArnaudMoncondhuy\Synapse\Features;
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\FileReference;
 use ArnaudMoncondhuy\Synapse\KeptImage;
 use ArnaudMoncondhuy\Synapse\MessageRole;
@@ -386,6 +388,10 @@ final readonly class ChatScreen
                     $drawn[] = new BubbleFile(KeptImage::MENTION, $conversation->id, $message->id, \count($drawn), true, true, $address, true);
                 }
 
+                foreach (MessageCodec::attachments($message->role, $message->content) as $file) {
+                    $drawn[] = new BubbleFile($file['name'], $conversation->id, $message->id, $file['place'], str_starts_with($file['format'], 'image/') && ChatFiles::known($file['format']), made: true, format: $file['format']);
+                }
+
                 continue;
             }
 
@@ -549,11 +555,18 @@ final readonly class ChatScreen
         $call = $content['call'] ?? [];
         $name = \is_array($call) && \is_string($call['name'] ?? null) ? $call['name'] : '';
         $result = \is_string($content['result'] ?? null) ? $content['result'] : '';
-
-        return new TraceLine($this->chat->stepOf($name), match (true) {
+        $state = match (true) {
             Assistant::REFUSED === $result => TraceLine::REFUSED,
             ToolFailure::told($result) => TraceLine::FAILED,
             default => TraceLine::DONE,
-        });
+        };
+
+        if (CodeSandbox::TOOL !== $name) {
+            return new TraceLine($this->chat->stepOf($name), $state);
+        }
+
+        $arguments = \is_array($call['arguments'] ?? null) ? $call['arguments'] : [];
+
+        return new TraceLine(CodeSandbox::STEP, $state, \is_string($arguments['code'] ?? null) ? $arguments['code'] : '', Fence::opened($result));
     }
 }

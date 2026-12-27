@@ -1,0 +1,14 @@
+# Le bac à sable de la démo, pour ses calculs en Python :
+#
+#     docker compose -f demo/compose.yaml up -d --build
+#
+# La démo tourne sur l'hôte : la prise se pose dans son dossier var, que Docker crée lui-même.
+name: synapse-demo
+services:
+  code-sandbox:
+    extends:
+      file: ../sandbox/compose.yaml
+      service: code-sandbox
+    security_opt: ["seccomp:../sandbox/seccomp.json"]
+    volumes:
+      - ./var/sandbox:/run/code-sandbox

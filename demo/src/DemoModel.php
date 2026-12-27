@@ -28,7 +28,8 @@ use Symfony\AI\Platform\Vector\Vector;
  * Il rend aussi de fausses empreintes, faites des mots de chaque texte.
  *
  * Il suit un petit scénario : un message qui parle d'une réparation la lui fait lire, et un
- * message qui demande de la classer lui fait proposer le geste ; tout autre message reçoit une
+ * message qui demande de la classer lui fait proposer le geste ; un message qui demande un calcul
+ * lui fait écrire un programme, sur le tableau CSV joint quand il y en a un ; tout autre message reçoit une
  * réponse qui montre la mise en forme.
  */
 final class DemoModel
@@ -51,6 +52,51 @@ final class DemoModel
 
         Demandez-moi par exemple « Où en est la réparation R-2026-031 ? », ou « Classe la réparation R-2026-032 ».
         MD;
+
+    /** Les recettes d'un trimestre : leur total, un graphique et un tableau. */
+    private const string TAKINGS = <<<'PY'
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from openpyxl import Workbook
+
+        recettes = {"octobre": 2310.50, "novembre": 1984.00, "décembre": 2745.80}
+        total = sum(recettes.values())
+        print(f"Total : {total:.2f} €")
+        print(f"Moyenne : {total / len(recettes):.2f} € par mois")
+
+        plt.figure(figsize=(6, 3.5))
+        plt.bar(list(recettes), list(recettes.values()), color="#2f6f9f")
+        plt.ylabel("Recette (€)")
+        plt.title("Recettes du trimestre")
+        plt.tight_layout()
+        plt.savefig("recettes.png", dpi=130)
+
+        classeur = Workbook()
+        feuille = classeur.active
+        feuille.append(["Mois", "Recette"])
+        for mois, recette in recettes.items():
+            feuille.append([mois, recette])
+        classeur.save("recettes.xlsx")
+        PY;
+
+    /** Le tableau joint : ses colonnes de nombres, additionnées. */
+    private const string TABLE = <<<'PY'
+        import csv
+
+        with open("%s", encoding="utf-8-sig", newline="") as fichier:
+            debut = fichier.read(2000)
+            fichier.seek(0)
+            lignes = list(csv.DictReader(fichier, delimiter=";" if ";" in debut else ","))
+
+        print(f"{len(lignes)} lignes")
+        for colonne in lignes[0]:
+            try:
+                valeurs = [float(ligne[colonne].replace(",", ".")) for ligne in lignes]
+            except ValueError:
+                continue
+            print(f"{colonne} : total {sum(valeurs):.2f}")
+        PY;
 
     public static function create(): Platform
     {
@@ -192,11 +238,24 @@ final class DemoModel
     }
 
     /**
+     * Les lignes que le programme a affichées.
+     *
+     * @return list<string>
+     */
+    private static function displayed(string $after): array
+    {
+        $shown = 1 === preg_match('/Affiché :\\\\+n(.*?)(?:\\\\+n--- fin|\\\\+n\\\\+n|")/su', $after, $found) ? $found[1] : '';
+
+        return array_values(array_filter(preg_split('/\\\\+n/', $shown) ?: []));
+    }
+
+    /**
      * @param array<mixed> $payload
      */
     private static function answer(array $payload): string|ToolCall
     {
         $said = '';
+        $written = '';
         $since = [];
 
         foreach (\is_array($payload['messages'] ?? null) ? $payload['messages'] : [] as $message) {
@@ -205,7 +264,8 @@ final class DemoModel
             }
 
             if ('user' === ($message['role'] ?? null)) {
-                $said = mb_strtolower((string) json_encode($message['content'] ?? '', \JSON_UNESCAPED_UNICODE));
+                $written = (string) json_encode($message['content'] ?? '', \JSON_UNESCAPED_UNICODE);
+                $said = mb_strtolower($written);
                 $since = [];
             } else {
                 $since[] = (string) json_encode($message, \JSON_UNESCAPED_UNICODE);
@@ -217,6 +277,12 @@ final class DemoModel
         $reference = strtoupper($found[0] ?? 'R-2026-031');
 
         return match (true) {
+            str_contains($after, 'Affiché :') && str_contains($after, 'recettes.png') => 'Vos recettes du trimestre font **7 040,30 €**, soit 2 346,77 € par mois en moyenne. Le graphique et le tableau sont joints à cette réponse.',
+            str_contains($after, 'Affiché :') => "Voici ce que donne votre tableau :\n\n- ".implode("\n- ", self::displayed($after)),
+            str_contains($after, 'run_code') => 'Je n\'ai pas pu faire ce calcul : le bac à sable ne répond pas, ou le programme a échoué.',
+            str_contains($said, 'calcul') || str_contains($said, 'résume') && str_contains($said, '.csv') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'run_code', 1 === preg_match('/[\w.-]+\.csv/iu', $written, $table)
+                ? ['code' => \sprintf(self::TABLE, $table[0]), 'files' => [$table[0]]]
+                : ['code' => self::TAKINGS]),
             str_contains($after, 'Image créée') => 'Voici le dessin demandé : un ciel du soir au-dessus de l\'atelier.',
             str_contains($after, 'generate_image') => 'Le dessin n\'a pas pu se faire cette fois.',
             str_contains($said, 'dessine') => new ToolCall('call-'.bin2hex(random_bytes(4)), 'generate_image', ['prompt' => 'Un ciel du soir au-dessus d\'un atelier de réparation']),

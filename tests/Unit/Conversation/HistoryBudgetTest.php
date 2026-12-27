@@ -37,6 +37,14 @@ final class HistoryBudgetTest extends TestCase
         self::assertSame(MessageRole::User, $kept[0]->role);
     }
 
+    public function testAFileAProgramMadeWeighsNothingSinceTheModelReadsOnlyItsName(): void
+    {
+        $said = self::said(1, MessageRole::Tool, 'Fait.');
+        $with = $said->withContent($said->content + ['parts' => [['type' => 'image', 'name' => 'graphique.png']]]);
+
+        self::assertSame(HistoryBudget::weightOfMessage($said), HistoryBudget::weightOfMessage($with));
+    }
+
     public function testAStepLongerThanItsColumnIsCut(): void
     {
         $now = new \DateTimeImmutable();

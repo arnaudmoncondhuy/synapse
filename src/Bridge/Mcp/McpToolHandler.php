@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ArnaudMoncondhuy\Synapse\Bridge\Mcp;
 
 use ArnaudMoncondhuy\Synapse\Agent\Authorship;
+use ArnaudMoncondhuy\Synapse\Agent\ComputedResult;
 use ArnaudMoncondhuy\Synapse\Agent\ContextArguments;
 use ArnaudMoncondhuy\Synapse\Agent\NeedsFeature;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
@@ -118,7 +119,7 @@ final readonly class McpToolHandler implements ToolHandlerInterface
             $outcome = McpCall::DONE;
             $this->quota?->record($this->name, $this->account());
 
-            if ($result instanceof OutsideText) {
+            if ($result instanceof OutsideText || $result instanceof ComputedResult) {
                 return $result->told();
             }
 

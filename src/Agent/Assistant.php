@@ -35,6 +35,7 @@ use Symfony\AI\Agent\Toolbox\ToolResultConverter;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\Text as TextContent;
 use Symfony\AI\Platform\Message\Content\Text as TextPart;
 use Symfony\AI\Platform\Message\Content\Thinking;
@@ -393,6 +394,7 @@ final readonly class Assistant
             }
 
             $messages = self::replaceToolResult($messages, \count($paused->asked->getMessages()), $gesture->id(), $outcome ?? '');
+            self::keepProduced($messages, $toolbox->takeProduced());
         }
 
         $made = [...$paused->made, ...$toolbox->made()];
@@ -548,7 +550,8 @@ final readonly class Assistant
         $lastRound = $request->messages;
         $update = null;
         $rounds = new \ArrayObject();
-        $onRound = static function (MessageBag $round) use (&$lastRound, $rounds): void {
+        $onRound = static function (MessageBag $round) use (&$lastRound, $rounds, $toolbox): void {
+            self::keepProduced($round, $toolbox->takeProduced());
             $lastRound = $round;
             $rounds->append($round);
         };
@@ -840,11 +843,35 @@ final readonly class Assistant
     {
         foreach (\array_slice($messages->getMessages(), $from) as $message) {
             if ($message instanceof ToolCallMessage && isset($files[$message->getToolCall()->getId()])) {
-                $messages = $messages->replace($message->getId(), Message::ofToolCall($message->getToolCall(), ...[...$message->getContent(), ...$files[$message->getToolCall()->getId()]]));
+                $filled = Message::ofToolCall($message->getToolCall(), ...[...$message->getContent(), ...$files[$message->getToolCall()->getId()]]);
+                $filled->getMetadata()->set($message->getMetadata()->all());
+                $messages = $messages->replace($message->getId(), $filled);
             }
         }
 
         return $messages;
+    }
+
+    /**
+     * Range les fichiers qu'un calcul a produits dans les métadonnées du message de son outil, où le
+     * modèle ne les lit pas ({@see ComputedResult::FILES}).
+     *
+     * @param array<string, list<File>> $produced par l'identifiant de l'appel, le dernier qui le porte
+     */
+    private static function keepProduced(MessageBag $messages, array $produced): void
+    {
+        foreach (array_reverse($messages->getMessages()) as $message) {
+            if ([] === $produced) {
+                return;
+            }
+
+            $id = $message instanceof ToolCallMessage ? $message->getToolCall()->getId() : null;
+
+            if (null !== $id && isset($produced[$id])) {
+                $message->getMetadata()->set([ComputedResult::FILES => $produced[$id]] + $message->getMetadata()->all());
+                unset($produced[$id]);
+            }
+        }
     }
 
     /**

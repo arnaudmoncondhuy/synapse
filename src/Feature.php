@@ -25,6 +25,9 @@ enum Feature: string
     /** L'assistant relit les notes retenues, et propose d'en retenir de nouvelles. */
     case Memory = 'memory';
 
+    /** Le modèle peut écrire un programme Python et le faire exécuter dans le bac à sable. */
+    case RunCode = 'run_code';
+
     /** L'assistant regarde de lui-même aux moments prévus, et écrit quand quelque chose mérite d'être dit. */
     case Wakes = 'wakes';
 
@@ -36,6 +39,7 @@ enum Feature: string
             self::Voice => 'La voix',
             self::VoiceConversation => 'La conversation vocale',
             self::Memory => 'La mémoire',
+            self::RunCode => 'Les calculs en Python',
             self::Wakes => 'Les initiatives de l\'assistant',
         };
     }
@@ -48,6 +52,7 @@ enum Feature: string
             self::Voice => 'Dicter son message au micro, et entendre une phrase de la réponse, lue à voix haute.',
             self::VoiceConversation => 'Après une réponse lue à voix haute, le micro se rouvre tout seul pour attendre votre suite, jusqu\'à un silence.',
             self::Memory => 'L\'assistant relit ce qui a été retenu, et propose de retenir ce qui servira encore ; rien ne se retient sans votre accord.',
+            self::RunCode => 'L\'assistant peut écrire un petit programme et le faire exécuter, dans un espace fermé, pour résumer un tableau, dessiner un graphique ou mener un long calcul.',
             self::Wakes => 'L\'assistant regarde de lui-même, aux moments prévus, et vous écrit quand quelque chose mérite d\'être dit ; il ne fait alors que lire.',
         };
     }
@@ -60,7 +65,7 @@ enum Feature: string
         return match ($this) {
             self::WebSearch => Capability::WebSearch,
             self::Voice => Capability::SpeechOutput,
-            self::Openings, self::VoiceConversation, self::Memory, self::Wakes => null,
+            self::Openings, self::VoiceConversation, self::Memory, self::RunCode, self::Wakes => null,
         };
     }
 }

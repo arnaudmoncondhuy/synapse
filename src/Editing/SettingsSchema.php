@@ -43,23 +43,25 @@ final class SettingsSchema
     }
 
     /**
-     * Le document sans les protections qu'il dit actives, ni la clé `protections` quand elle n'en coupe
-     * aucune : une protection qu'il ne nomme pas est active.
+     * Le document sans ce qu'il n'a pas besoin de dire : les protections actives, avec la clé
+     * `protections` quand elle n'en coupe aucune, et l'option `run_code` quand elle est toujours activée.
      *
      * @param array<array-key, mixed> $document
      *
      * @return array<array-key, mixed>
      */
-    public static function withoutActiveProtections(array $document): array
+    public static function withoutImpliedDefaults(array $document): array
     {
-        if (!\is_array($document['protections'] ?? null)) {
-            return $document;
+        if (\is_array($document['protections'] ?? null)) {
+            $document['protections'] = array_filter($document['protections'], static fn (mixed $mode): bool => FeatureMode::On->value !== $mode);
+
+            if ([] === $document['protections']) {
+                unset($document['protections']);
+            }
         }
 
-        $document['protections'] = array_filter($document['protections'], static fn (mixed $mode): bool => FeatureMode::On->value !== $mode);
-
-        if ([] === $document['protections']) {
-            unset($document['protections']);
+        if (\is_array($document['features'] ?? null) && FeatureMode::On->value === ($document['features'][Feature::RunCode->value] ?? null)) {
+            unset($document['features'][Feature::RunCode->value]);
         }
 
         return $document;

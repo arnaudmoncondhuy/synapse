@@ -139,6 +139,12 @@ final class FenceTest extends TestCase
         self::assertSame('Rien à retirer.', Fence::without('Rien à retirer.', '[…]'));
     }
 
+    public function testAFramedTextIsShownToAPersonWithoutItsFence(): void
+    {
+        self::assertSame("Le programme a fini.\n\n12\n\nsuite", Fence::opened(new OutsideText("12\n\nsuite", 'Le programme a fini.', contacts: true)->told()));
+        self::assertSame('Sans cadre.', Fence::opened('Sans cadre.'));
+    }
+
     public function testTheNameOfAFileIsOnePlainLineThatCannotLeaveItsQuotes(): void
     {
         self::assertSame('devis cuisine.pdf', Fence::name('devis cuisine.pdf'));

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Conversation;
 
+use ArnaudMoncondhuy\Synapse\Agent\ComputedResult;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ReadText;
 use ArnaudMoncondhuy\Synapse\ConversationMessage;
@@ -66,9 +67,29 @@ final class MessageCodec
             $message instanceof ToolCallMessage => [MessageRole::Tool, [
                 'call' => self::call($message->getToolCall()),
                 'result' => $message->asText() ?? '',
-            ]],
+            ] + self::produced($message)],
             default => null,
         };
+    }
+
+    /**
+     * Les fichiers qu'un calcul a produits, écrits comme des pièces jointes : ils se rouvrent, et le
+     * modèle qui relit le fil ne les reçoit pas.
+     *
+     * @return array{parts?: list<array<string, mixed>>}
+     */
+    private static function produced(ToolCallMessage $message): array
+    {
+        $files = $message->getMetadata()->get(ComputedResult::FILES);
+        $parts = [];
+
+        foreach (\is_array($files) ? $files : [] as $file) {
+            if ($file instanceof File) {
+                $parts[] = self::file(str_starts_with($file->getFormat(), 'image/') ? 'image' : 'file', $file, $file->asBinary());
+            }
+        }
+
+        return [] === $parts ? [] : ['parts' => $parts];
     }
 
     /**
@@ -184,8 +205,8 @@ final class MessageCodec
     }
 
     /**
-     * Les fichiers que la personne a joints à un message, dans l'ordre où elle les a mis, avec leur
-     * place parmi les parties du message.
+     * Les fichiers que la personne a joints à un message, dans l'ordre où elle les a mis, ou ceux
+     * qu'un calcul a produits, avec leur place parmi les parties du message.
      *
      * @param array<string, mixed> $content
      *
@@ -193,7 +214,7 @@ final class MessageCodec
      */
     public static function attachments(MessageRole $role, array $content): array
     {
-        if (MessageRole::User !== $role) {
+        if (MessageRole::Assistant === $role) {
             return [];
         }
 

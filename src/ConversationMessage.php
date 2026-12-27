@@ -143,13 +143,14 @@ final readonly class ConversationMessage
     }
 
     /**
-     * Les fichiers que la personne a joints, par leur place parmi les parties du message.
+     * Les fichiers rangés avec le message, par leur place parmi ses parties : ceux que la personne a
+     * joints, ou ceux qu'un calcul a produits.
      *
      * @return array<int, array<mixed>>
      */
     public function files(): array
     {
-        if (MessageRole::User !== $this->role) {
+        if (MessageRole::Assistant === $this->role) {
             return [];
         }
 

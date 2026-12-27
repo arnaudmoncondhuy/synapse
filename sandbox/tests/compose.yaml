@@ -1,0 +1,15 @@
+# Ajoute à la recette ce que les essais demandent : une application voisine, qui n'a que le volume
+# de la prise, et une fausse clé dans l'environnement du service.
+services:
+  code-sandbox:
+    security_opt: ["seccomp:seccomp.json"]
+    environment:
+      APPLICATION_KEY: never-shown
+  application:
+    build: .
+    entrypoint: ["sleep", "infinity"]
+    stop_signal: SIGKILL
+    user: "33:33"
+    network_mode: none
+    volumes:
+      - code-sandbox:/run/code-sandbox:ro

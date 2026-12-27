@@ -115,6 +115,16 @@ final readonly class Fence
     }
 
     /**
+     * Le texte de ses cadres, sans leur règle ni leurs marques, tel qu'il se montre à une personne.
+     */
+    public static function opened(string $text): string
+    {
+        $text = (string) preg_replace('/Ce qui est entre « --- début du texte reçu ([0-9a-f]{12}) --- » et « --- fin du texte reçu \1 --- » [^\n]*\n*(?=--- début du texte reçu \1 ---)/u', "\n", mb_scrub($text));
+
+        return trim((string) preg_replace('/^--- (?:début|fin) du texte reçu [0-9a-f]{12} ---\n?/mu', '', $text));
+    }
+
+    /**
      * Le texte nettoyé, entre les deux marques.
      */
     public function wrap(string $text): string

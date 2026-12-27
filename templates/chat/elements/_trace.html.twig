@@ -1,17 +1,28 @@
 {#
-    Le bilan d'une réponse : les outils que l'assistant a appelés pour la faire, repliés sous une
-    ligne qui les compte. Une panne ou un refus se dit à côté de l'outil. Rien quand aucun outil
-    n'a servi.
+    Le bilan d'une réponse : chaque calcul sous sa propre ligne, qui s'ouvre sur son programme et son
+    résultat, puis les autres outils que l'assistant a appelés, repliés sous une ligne qui les
+    compte. Une panne ou un refus se dit à côté de l'outil. Rien quand aucun outil n'a servi.
 
     Attendus :
-      trace  les lignes du bilan, chacune avec label et state (« done », « failed » ou « refused »)
+      trace  les lignes du bilan, chacune avec label et state (« done », « failed » ou « refused »),
+             et pour un calcul, code et result
 #}
-{% if trace|default([]) is not empty %}
-    {% set failed = trace|filter(line => line.state == 'failed')|length %}
+{% for line in trace|default([])|filter(line => line.code is not null) %}
+    <details class="app-chat-trace synapse-run">
+        <summary>{{ line.label }}{% if line.state == 'failed' %} <span class="app-badge" data-tone="danger">a échoué</span>{% elseif line.state == 'refused' %} <span class="app-badge">refusé</span>{% endif %}</summary>
+        <p class="synapse-run-title">Le programme</p>
+        <pre class="synapse-run-text" tabindex="0" aria-label="Le programme">{{ line.code }}</pre>
+        <p class="synapse-run-title">Le résultat</p>
+        <pre class="synapse-run-text" data-wrap tabindex="0" aria-label="Le résultat">{{ line.result }}</pre>
+    </details>
+{% endfor %}
+{% set others = trace|default([])|filter(line => line.code is null) %}
+{% if others is not empty %}
+    {% set failed = others|filter(line => line.state == 'failed')|length %}
     <details class="app-chat-trace" data-slot="trace">
-        <summary>{{ trace|length == 1 ? '1 outil utilisé' : trace|length ~ ' outils utilisés' }}{% if failed %} · {{ failed == 1 ? '1 a échoué' : failed ~ ' ont échoué' }}{% endif %}</summary>
+        <summary>{{ others|length == 1 ? '1 outil utilisé' : others|length ~ ' outils utilisés' }}{% if failed %} · {{ failed == 1 ? '1 a échoué' : failed ~ ' ont échoué' }}{% endif %}</summary>
         <ol>
-            {% for line in trace %}
+            {% for line in others %}
                 <li>{{ line.label }}{% if line.state == 'failed' %} <span class="app-badge" data-tone="danger">a échoué</span>{% elseif line.state == 'refused' %} <span class="app-badge">refusé</span>{% endif %}</li>
             {% endfor %}
         </ol>
