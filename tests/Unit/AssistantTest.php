@@ -576,7 +576,7 @@ final class AssistantTest extends TestCase
 
     public function testAnActionWhoseTextHidesSomethingFromThePersonIsNeverPutToHer(): void
     {
-        foreach (["Écris à \u{202E}erref@elpmexe", "Bonjour\u{E0041}\u{E0042}", "Bonjour \u{2066}Anne\u{2069}"] as $disguised) {
+        foreach (["Écris à \u{202E}erref@elpmexe", "Bonjour\u{E0041}\u{E0042}", "Bonjour \u{2066}Anne\u{2069}", "Bon\u{200B}jour", "Bonjour\u{FE01}\u{FE02}"] as $disguised) {
             $assistant = $this->assistant([self::calls('read_mail', []), self::calls('take_message', ['message' => $disguised]), new TextResult('Je n\'ai pas pu.')], extraTools: [new ReadMailTool()]);
             $answer = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
 
@@ -603,8 +603,8 @@ final class AssistantTest extends TestCase
 
     public function testAProposedAnswerThatIsNotWhatItReadsAsIsNotOffered(): void
     {
-        self::assertSame(['Oui', 'Non 👍🏽'], PersonQuestion::choicesOf(['Oui', "Oui\u{202E}non", "Oui\u{E0061}", 'Non 👍🏽']));
-        self::assertSame('Je réponds ?', new AskPersonTool()("Je \u{202E}réponds\u{E0061} ?"));
+        self::assertSame(['Oui', 'Non 👍🏽'], PersonQuestion::choicesOf(['Oui', "Oui\u{202E}non", "Oui\u{E0061}", "Oui\u{200B}", "Oui\u{FE01}", 'Non 👍🏽']));
+        self::assertSame('Je réponds ?', new AskPersonTool()("Je \u{202E}ré\u{200B}ponds\u{E0061} ?"));
     }
 
     public function testAToolDeclaredReadOnlyStillRunsAfterOutsideText(): void

@@ -27,8 +27,28 @@ final readonly class Fence
     /** Les marques de sens de lecture et de mise en forme, les lettres invisibles, et les sélecteurs de variante. */
     private const string HIDDEN = '/[\p{Cf}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{E0000}-\x{E01EF}]/u';
 
-    /** Ce qui fait lire à une personne autre chose que ce qui est écrit : le sens de lecture forcé et les lettres invisibles. */
-    private const string DISGUISE = '/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{E0000}-\x{E007F}]/u';
+    /** Ce qu'une personne ne voit pas : le sens de lecture forcé, les lettres invisibles et les signes sans largeur. */
+    private const string UNSEEN = '[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]';
+
+    /**
+     * Un signe sans largeur qui change ce qui se lit, avec ce qui le précède : le dessin d'un émoji ou
+     * d'un symbole, un émoji composé, une touche, la variante d'un caractère chinois ou mongol, la
+     * liaison entre deux lettres, la coupure entre deux mots écrits sans espace.
+     */
+    private const string WRITTEN = '[\p{Extended_Pictographic}\p{So}](?:[\x{FE0E}\x{FE0F}]|\p{Emoji_Modifier})?(?:\x{200D}(?=\p{Extended_Pictographic}))?'
+        .'|[0-9\#*]\x{FE0F}(?=\x{20E3})'
+        .'|\p{Han}[\x{FE00}-\x{FE02}\x{E0100}-\x{E01EF}]'
+        .'|(?!'.self::UNSEEN.')(?:'
+        .'\p{Mongolian}[\x{180B}-\x{180F}]'
+        .'|[\p{Arabic}\p{Syriac}\p{Mandaic}\p{Nko}\p{Mongolian}\p{Phags_Pa}\p{Devanagari}\p{Bengali}\p{Gurmukhi}\p{Gujarati}\p{Oriya}\p{Tamil}\p{Telugu}\p{Kannada}\p{Malayalam}\p{Sinhala}\p{Khmer}\p{Myanmar}\p{Tibetan}][\x{200C}\x{200D}]'
+        .'|[\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}]\x{200B}'
+        .')';
+
+    /** Une lettre d'une écriture qui se lit de droite à gauche. */
+    private const string LEFTWARD = '/(?=\p{L})[\p{Bidi_Class:R}\p{Bidi_Class:AL}]/u';
+
+    /** Une marque de sens, seule, qui place la ponctuation dans un texte où les deux sens se mêlent. */
+    private const string MARK = '(?<!'.self::UNSEEN.')[\x{200E}\x{200F}\x{061C}]';
 
     /** La longueur d'un nom de fichier donné au modèle, au plus. */
     private const int NAME = 100;
@@ -113,7 +133,7 @@ final readonly class Fence
      */
     public static function disguises(string $text): bool
     {
-        return 0 !== preg_match(self::DISGUISE, $text);
+        return 0 !== preg_match(self::disguise($text), $text);
     }
 
     /**
@@ -121,7 +141,17 @@ final readonly class Fence
      */
     public static function undisguised(string $text): string
     {
-        return (string) preg_replace(self::DISGUISE, '', mb_scrub($text));
+        $text = mb_scrub($text);
+
+        return (string) preg_replace(self::disguise($text), '', $text);
+    }
+
+    /**
+     * Ce qui, dans ce texte, ferait lire à une personne autre chose que ce qui est écrit.
+     */
+    private static function disguise(string $text): string
+    {
+        return '/(?:'.self::WRITTEN.(1 === preg_match(self::LEFTWARD, $text) ? '|'.self::MARK : '').')(*SKIP)(*FAIL)|'.self::UNSEEN.'/u';
     }
 
     /**

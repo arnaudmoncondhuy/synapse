@@ -7,6 +7,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 use ArnaudMoncondhuy\Synapse\Agent\OutsideText;
 use ArnaudMoncondhuy\Synapse\Agent\ReadText;
 use ArnaudMoncondhuy\Synapse\Fence;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class FenceTest extends TestCase
@@ -31,6 +32,62 @@ final class FenceTest extends TestCase
     {
         self::assertSame("a\nb\nc", Fence::clean("a\u{2028}b\u{2029}\u{00AD}\u{034F}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{180E}\u{FE0F}\u{E0100}\u{E0041}\u{200D}c"));
         self::assertSame('Élève, 12 € – « ça » 👍', Fence::clean('Élève, 12 € – « ça » 👍'));
+    }
+
+    #[TestWith(["Oui\u{200B}"])]
+    #[TestWith(["O\u{2060}ui"])]
+    #[TestWith(["\u{FEFF}Oui"])]
+    #[TestWith(["O\u{00AD}ui"])]
+    #[TestWith(["O\u{034F}ui"])]
+    #[TestWith(["O\u{3164}ui"])]
+    #[TestWith(["O\u{2063}ui"])]
+    #[TestWith(["O\u{180B}ui"])]
+    #[TestWith(["O\u{FE0F}ui"])]
+    #[TestWith(["O\u{E0100}ui"])]
+    #[TestWith(["O\u{200C}ui"])]
+    #[TestWith(["O\u{200D}ui"])]
+    #[TestWith(["Oui\u{200E}"])]
+    #[TestWith(["Oui\u{061C}"])]
+    #[TestWith(["O\u{061C}\u{200C}\u{180B}\u{180C}ui"])]
+    public function testASignWithoutWidthThatWritesNothingIsADisguise(string $text): void
+    {
+        self::assertTrue(Fence::disguises($text));
+        self::assertSame('Oui', Fence::undisguised($text));
+    }
+
+    #[TestWith(["👍\u{FE0F}\u{FE0F}\u{E0101}", "👍\u{FE0F}"])]
+    #[TestWith(["👍\u{200D}", '👍'])]
+    #[TestWith(["👍\u{200D}a", '👍a'])]
+    #[TestWith(["1\u{FE0F}2", '12'])]
+    #[TestWith(["می\u{200C}\u{200C}\u{200D}خواهم", "می\u{200C}خواهم"])]
+    #[TestWith(["葛\u{E0100}\u{E0101}", "葛\u{E0100}"])]
+    #[TestWith(["שלום\u{200F}\u{200E}\u{200F}!", "שלום\u{200F}!"])]
+    public function testASignWithoutWidthIsKeptOnlyOnceAndOnlyWhereItWritesSomething(string $text, string $read): void
+    {
+        self::assertTrue(Fence::disguises($text));
+        self::assertSame($read, Fence::undisguised($text));
+        self::assertFalse(Fence::disguises($read));
+    }
+
+    #[TestWith(['Élève, 12 € – « ça » 👍, 50 % → oui'])]
+    #[TestWith(["Merci \u{2764}\u{FE0F}, \u{2764}\u{FE0E}, ✔\u{FE0F}, ★\u{FE0F}"])]
+    #[TestWith(["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}\u{1F44D}\u{1F3FD}"])]
+    #[TestWith(["\u{1F575}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F} \u{2764}\u{FE0F}\u{200D}\u{1F525}"])]
+    #[TestWith(["\u{1F3F3}\u{FE0F}\u{200D}\u{1F308} \u{1F3F4}\u{200D}\u{2620}\u{FE0F} \u{1F1EB}\u{1F1F7}"])]
+    #[TestWith(["1\u{FE0F}\u{20E3} #\u{FE0F}\u{20E3}"])]
+    #[TestWith(["می\u{200C}خواهم"])]
+    #[TestWith(["کتابً\u{200C}ها ه\u{200D}."])]
+    #[TestWith(["क्\u{200D}ष क्\u{200C}ष"])]
+    #[TestWith(["ශ්\u{200D}රී ലങ്ക"])]
+    #[TestWith(["ᠮᠣᠩᠭᠣᠯ\u{180E}ᠠ ᠠ\u{180B}"])]
+    #[TestWith(["葛\u{E0100}城市"])]
+    #[TestWith(["ខ្ញុំ\u{200B}ទៅ ฉัน\u{200B}ไป"])]
+    #[TestWith(["שלום (C++)\u{200F} abc \u{061C}"])]
+    #[TestWith(["\u{0600}123 \u{06DD}"])]
+    public function testComposedEmojisAndTheScriptsThatNeedJoinersStayReadable(string $text): void
+    {
+        self::assertFalse(Fence::disguises($text));
+        self::assertSame($text, Fence::undisguised($text));
     }
 
     public function testEachFenceDrawsItsOwnMarkAndSaysItsContentIsData(): void

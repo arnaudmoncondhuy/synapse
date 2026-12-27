@@ -1152,6 +1152,11 @@ La discussion s'ouvre à `/assistant/`.
    au modèle ni au journal les valeurs des en-têtes que l'application lui envoie. Un résultat réussi ne
    change pas.
 
+   Un signe sans largeur, qu'une personne ne voit pas, compte comme une lettre invisible : une action
+   qui en porte est refusée et le modèle la refait, une réponse proposée disparaît, une question ou une
+   note les perd. Les émojis composés et les écritures qui ont besoin de ces signes restent entiers.
+   Une note déjà gardée ne change pas.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

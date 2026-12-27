@@ -168,7 +168,7 @@ final class MemoryTest extends TestCase
     {
         self::assertStringNotContainsString('sk-ant-api03-abcdefghijklmnopqrstuvwxyz', Memory::textOf('Ma clé : sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789'));
         self::assertLessThanOrEqual(Memory::MAX_LENGTH, mb_strlen(Memory::textOf(str_repeat('a', 3000))));
-        self::assertSame('Elle préfère le matin.', Memory::textOf("Elle préfère \u{202E}le\u{E0041} matin."), 'une note se garde telle qu\'elle se lit');
+        self::assertSame('Elle préfère le matin.', Memory::textOf("Elle préfère \u{202E}le\u{E0041} ma\u{200B}tin.\u{FE01}"), 'une note se garde telle qu\'elle se lit');
     }
 
     public function testAPersonForgetsHerNotesAndThoseSheKeptForASubjectButNoOtherOne(): void
