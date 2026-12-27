@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Fence;
 use Symfony\AI\Platform\Tool\Tool;
 
 /**
@@ -54,15 +55,15 @@ final class RemoteTool
     }
 
     /**
-     * Le nom que la personne lit : celui que le serveur donne à l'outil, derrière le nom du serveur.
+     * Le nom que la personne lit : celui que le serveur donne à l'outil, derrière le nom du serveur,
+     * sans les signes qu'elle ne verrait pas.
      */
     public static function labelOf(Tool $tool): string
     {
-        $title = $tool->getMetadataValue(self::TITLE);
-        $name = $tool->getMetadataValue(self::NAME);
-        $server = $tool->getMetadataValue(self::SERVER_TITLE);
-        $label = \is_string($title) && '' !== $title ? $title : ucfirst(str_replace(['_', '-'], ' ', \is_string($name) ? $name : $tool->getName()));
+        $read = static fn (string $key): string => \is_string($value = $tool->getMetadataValue($key)) ? trim(Fence::undisguised($value)) : '';
+        [$title, $name, $server] = [$read(self::TITLE), $read(self::NAME), $read(self::SERVER_TITLE)];
+        $label = '' !== $title ? $title : ucfirst(str_replace(['_', '-'], ' ', '' !== $name ? $name : $tool->getName()));
 
-        return \is_string($server) && '' !== $server ? $server.' : '.$label : $label;
+        return '' !== $server ? $server.' : '.$label : $label;
     }
 }

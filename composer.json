@@ -19,6 +19,7 @@
     "prefer-stable": true,
     "require": {
         "php": ">=8.4",
+        "lib-pcre": ">=10.40",
         "arnaudmoncondhuy/design-system": "^0.19 || ^0.20",
         "doctrine/orm": "^3.6",
         "dragonmantank/cron-expression": "^3.6",

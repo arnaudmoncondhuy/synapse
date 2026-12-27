@@ -92,6 +92,17 @@ final class QuestionQueueTest extends TestCase
         self::assertStringNotContainsString('Tr0ub4dor', (string) $asked->reason, 'ce qui motive une question se garde secrets masqués');
     }
 
+    public function testAQuestionKeptForLaterLosesTheSignsNobodySees(): void
+    {
+        $queue = $this->queue();
+
+        $asked = $queue->ask('anne', "Où \u{202E}travailles\u{200B}-tu ?", ["À l'atelier\u{FE01}", "\u{FEFF}À la maison", "À la mai\u{200B}son"], reason: "Pour\u{E0041} l'agenda\u{00AD}");
+        self::assertSame(['Où travailles-tu ?', ["À l'atelier", 'À la maison'], "Pour l'agenda"], [$asked->text, $asked->choices, $asked->reason]);
+
+        self::assertNotNull($queue->refusal('paul', "\u{200B}\u{2800}"), 'une question qui ne se lit pas ne se pose pas');
+        self::assertSame('Une question ne demande ni code ni mot de passe.', $queue->refusal('paul', "Quel est ton mot de pas\u{200B}se ?"));
+    }
+
     public function testWhatTheApplicationAsksAloneCountsAsTheLeaveQuestionGestureThatTheSettingsBound(): void
     {
         $queue = $this->queue(open: 5, gestureMax: 2);

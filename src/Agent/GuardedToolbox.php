@@ -29,6 +29,7 @@ use Symfony\AI\Platform\Tool\Tool;
  * n'est pas montré au modèle, et il est refusé
  * s'il est demandé quand même, comme un outil qui n'existe pas : la réponse continue. Un geste ne
  * s'exécute pas : il attend l'accord de la personne, et une réponse n'en propose qu'un nombre borné.
+ * Ce qui attend est l'appel tel que la personne le lit, sans signe invisible ({@see AcceptedArguments}).
  * Chaque appel fait est relevé, pour qu'une réponse arrêtée dise exactement ce qui a été fait.
  * Les fichiers qu'un outil remet au modèle se mettent de côté : la boucle ne sait en transmettre
  * que le texte, et c'est l'assistant qui les rend au modèle. Un texte venu du dehors part dans son
@@ -60,8 +61,6 @@ final class GuardedToolbox implements ToolboxInterface
 
     /** Un appel que l'application soumet à l'accord de la personne sans qu'il soit un geste. */
     public const string ASKED_GESTURE = '%s (%s).';
-
-    public const string DISGUISED = 'Pas fait : cette demande porte des caractères invisibles ou un sens de lecture forcé, et la personne ne lirait pas ce qu\'elle accepte. Refais-la en texte simple.';
 
     public const string NAMELESS = 'Pas fait : cette demande est arrivée sans identifiant, et l\'accord de la personne ne peut pas s\'y rattacher. Ne la refais pas : dis-lui que ce n\'est pas fait.';
 
@@ -221,8 +220,10 @@ final class GuardedToolbox implements ToolboxInterface
         }
 
         if (($asks || (true === $this->context?->rehearsal && !$readOnly)) && !isset($this->approved[$toolCall->getId()])) {
-            if (Fence::disguises(self::argumentsOf($toolCall))) {
-                return new ToolResult($toolCall, self::DISGUISED);
+            $accepted = AcceptedArguments::of($toolCall);
+
+            if (\is_string($accepted)) {
+                return new ToolResult($toolCall, $accepted);
             }
 
             if ('' === $toolCall->getId()) {
@@ -237,10 +238,10 @@ final class GuardedToolbox implements ToolboxInterface
                 return new ToolResult($toolCall, self::TOO_MANY_GESTURES);
             }
 
-            $this->pending[] = new PendingGesture($toolCall, match (true) {
-                $gesture => $class::describe($toolCall->getArguments()),
-                $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($tool), self::readableArguments($toolCall)),
-                default => \sprintf(self::ASKED_GESTURE, $this->labelOf($tool), self::readableArguments($toolCall)),
+            $this->pending[] = new PendingGesture($accepted, match (true) {
+                $gesture => $class::describe($accepted->getArguments()),
+                $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($tool), self::readableArguments($accepted)),
+                default => \sprintf(self::ASKED_GESTURE, $this->labelOf($tool), self::readableArguments($accepted)),
             }, match (true) {
                 !$asks => GestureReason::Rehearsal,
                 ToolConsent::Ask === $consent => GestureReason::Consent,

@@ -27,28 +27,34 @@ final readonly class Fence
     /** Les marques de sens de lecture et de mise en forme, les lettres invisibles, et les sélecteurs de variante. */
     private const string HIDDEN = '/[\p{Cf}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{E0000}-\x{E01EF}]/u';
 
-    /** Ce qu'une personne ne voit pas : le sens de lecture forcé, les lettres invisibles et les signes sans largeur. */
-    private const string UNSEEN = '[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]';
+    /** Les marques qui forcent le sens de lecture : elles font lire un texte dans un autre ordre que le sien. */
+    private const string FORCED = '/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u';
+
+    /** Des lettres qu'un modèle lit et qu'une personne ne voit pas. */
+    private const string TAGS = '/[\x{E0000}-\x{E007F}]/u';
+
+    /** Ce qu'une personne ne voit pas : les marques de sens, les lettres invisibles, les signes sans largeur ou sans dessin. */
+    private const string UNSEEN = '[\p{Default_Ignorable_Code_Point}\x{0000}-\x{0008}\x{000B}\x{000C}\x{000E}-\x{001F}\x{007F}-\x{009F}\x{070F}\x{2800}\x{FFF9}-\x{FFFB}]';
+
+    /** Ce qui suit une lettre dans son sens de lecture : ni une autre lettre, ni un chiffre, ni la ligne suivante. */
+    private const string BESIDE = '(?:(?!'.self::UNSEEN.')[^\p{L}\p{N}\v\t])*+';
 
     /**
-     * Un signe sans largeur qui change ce qui se lit, avec ce qui le précède : le dessin d'un émoji ou
-     * d'un symbole, un émoji composé, une touche, la variante d'un caractère chinois ou mongol, la
-     * liaison entre deux lettres, la coupure entre deux mots écrits sans espace.
+     * Un signe sans largeur qui change ce qui se lit, avec ce qui le précède : une marque de sens qui
+     * prolonge un mot écrit de droite à gauche, le dessin d'un émoji ou d'un symbole, un émoji composé,
+     * une touche, la variante d'un caractère chinois ou mongol, la liaison entre deux lettres, la
+     * coupure entre deux mots écrits sans espace.
      */
-    private const string WRITTEN = '[\p{Extended_Pictographic}\p{So}](?:[\x{FE0E}\x{FE0F}]|\p{Emoji_Modifier})?(?:\x{200D}(?=\p{Extended_Pictographic}))?'
+    private const string WRITTEN = '(?!'.self::UNSEEN.')(?:'
+        .'(?=\p{L})[\p{Bidi_Class:R}\p{Bidi_Class:AL}]'.self::BESIDE.'[\x{200E}\x{200F}]'
+        .'|(?=\p{L})\p{Bidi_Class:AL}'.self::BESIDE.'\x{061C}'
+        .'|[\p{Extended_Pictographic}\p{So}](?:[\x{FE0E}\x{FE0F}]|\p{Emoji_Modifier})?(?:\x{200D}(?=\p{Extended_Pictographic}))?'
         .'|[0-9\#*]\x{FE0F}(?=\x{20E3})'
         .'|\p{Han}[\x{FE00}-\x{FE02}\x{E0100}-\x{E01EF}]'
-        .'|(?!'.self::UNSEEN.')(?:'
-        .'\p{Mongolian}[\x{180B}-\x{180F}]'
+        .'|\p{Mongolian}[\x{180B}-\x{180F}]'
         .'|[\p{Arabic}\p{Syriac}\p{Mandaic}\p{Nko}\p{Mongolian}\p{Phags_Pa}\p{Devanagari}\p{Bengali}\p{Gurmukhi}\p{Gujarati}\p{Oriya}\p{Tamil}\p{Telugu}\p{Kannada}\p{Malayalam}\p{Sinhala}\p{Khmer}\p{Myanmar}\p{Tibetan}][\x{200C}\x{200D}]'
         .'|[\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}]\x{200B}'
         .')';
-
-    /** Une lettre d'une écriture qui se lit de droite à gauche. */
-    private const string LEFTWARD = '/(?=\p{L})[\p{Bidi_Class:R}\p{Bidi_Class:AL}]/u';
-
-    /** Une marque de sens, seule, qui place la ponctuation dans un texte où les deux sens se mêlent. */
-    private const string MARK = '(?<!'.self::UNSEEN.')[\x{200E}\x{200F}\x{061C}]';
 
     /** La longueur d'un nom de fichier donné au modèle, au plus. */
     private const int NAME = 100;
@@ -129,29 +135,32 @@ final readonly class Fence
     }
 
     /**
-     * Vrai quand une personne ne lirait pas ce texte tel qu'il est écrit, ou qu'il ne se lit pas.
+     * Vrai quand le texte porte de quoi tromper la personne qui le lit, ou qu'il ne se lit pas.
      */
     public static function disguises(string $text): bool
     {
-        return 0 !== preg_match(self::disguise($text), $text);
+        return null !== self::deceit($text);
     }
 
     /**
-     * Le texte tel qu'une personne le lit, dans le sens où il est écrit.
+     * Ce qui, dans ce texte, sert à tromper la personne qui le lit ; nul quand rien ne le fait.
+     */
+    public static function deceit(string $text): ?string
+    {
+        return match (true) {
+            1 === preg_match(self::FORCED, $text) => 'un sens de lecture forcé',
+            0 !== preg_match(self::TAGS, $text) => 'des lettres invisibles',
+            default => null,
+        };
+    }
+
+    /**
+     * Le texte tel qu'une personne le lit, dans le sens où il est écrit, sans les signes qu'elle ne
+     * voit pas.
      */
     public static function undisguised(string $text): string
     {
-        $text = mb_scrub($text);
-
-        return (string) preg_replace(self::disguise($text), '', $text);
-    }
-
-    /**
-     * Ce qui, dans ce texte, ferait lire à une personne autre chose que ce qui est écrit.
-     */
-    private static function disguise(string $text): string
-    {
-        return '/(?:'.self::WRITTEN.(1 === preg_match(self::LEFTWARD, $text) ? '|'.self::MARK : '').')(*SKIP)(*FAIL)|'.self::UNSEEN.'/u';
+        return (string) preg_replace('/'.self::WRITTEN.'(*SKIP)(*FAIL)|'.self::UNSEEN.'/u', '', mb_scrub($text));
     }
 
     /**

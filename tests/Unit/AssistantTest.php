@@ -21,6 +21,7 @@ use ArnaudMoncondhuy\Synapse\CallContext;
 use ArnaudMoncondhuy\Synapse\CallRecord;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\CeilingReached;
+use ArnaudMoncondhuy\Synapse\Conversation\PausedAnswer;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsSchema;
 use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\Ceilings;
@@ -574,15 +575,46 @@ final class AssistantTest extends TestCase
         self::assertSame(Ending::AwaitingApproval, $assistant->answer(TestPurpose::Chat, self::question('Lis https://exemple.fr'), capabilities: [Capability::PageReading])->ending);
     }
 
-    public function testAnActionWhoseTextHidesSomethingFromThePersonIsNeverPutToHer(): void
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    #[TestWith([['message' => "Écris à \u{202E}erref@elpmexe"], 'un sens de lecture forcé dans le champ « message »'])]
+    #[TestWith([['message' => "Bonjour \u{2066}Anne\u{2069}"], 'un sens de lecture forcé dans le champ « message »'])]
+    #[TestWith([['message' => "Bonjour\u{E0041}\u{E0042}"], 'des lettres invisibles dans le champ « message »'])]
+    #[TestWith([['message' => 'Bonjour', 'suite' => [['à' => "Bon\u{202E}jour"]]], 'un sens de lecture forcé dans le champ « suite.0.à »'])]
+    #[TestWith([['message' => 'Bonjour', "su\u{202E}ite" => 'ok'], 'un sens de lecture forcé dans le nom du champ « suite »'])]
+    #[TestWith([['message' => 'Bonjour', "mess\u{200B}age" => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
+    #[TestWith([['message' => ['Bonjour', 1.0E+999]], 'une valeur qui ne s\'écrit pas'])]
+    public function testAnActionWhoseTextHidesSomethingFromThePersonIsNeverPutToHer(array $arguments, string $why): void
     {
-        foreach (["Écris à \u{202E}erref@elpmexe", "Bonjour\u{E0041}\u{E0042}", "Bonjour \u{2066}Anne\u{2069}", "Bon\u{200B}jour", "Bonjour\u{FE01}\u{FE02}"] as $disguised) {
-            $assistant = $this->assistant([self::calls('read_mail', []), self::calls('take_message', ['message' => $disguised]), new TextResult('Je n\'ai pas pu.')], extraTools: [new ReadMailTool()]);
-            $answer = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
+        $assistant = $this->assistant([self::calls('read_mail', []), self::calls('take_message', $arguments), new TextResult('Je n\'ai pas pu.')], extraTools: [new ReadMailTool()]);
+        $answer = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
 
-            self::assertSame(Ending::Answered, $answer->ending, 'aucune carte ne s\'affiche');
-            self::assertStringContainsString('caractères invisibles', self::sent($this->client->getCalls()[2]), 'et le modèle sait pourquoi');
-        }
+        self::assertSame(Ending::Answered, $answer->ending, 'aucune carte ne s\'affiche');
+        $told = array_values(array_map(static fn (ToolCallMessage $message): string => (string) $message->asText(), array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage)))[1];
+        self::assertStringContainsString($why, $told, 'et le modèle sait pourquoi, et où');
+        self::assertStringNotContainsString('jour', $told, 'sans que le texte soit recopié');
+    }
+
+    public function testThePersonAcceptsExactlyWhatIsDone(): void
+    {
+        $said = "\u{FEFF}Bon\u{200B}jour\u{0007} An\u{00AD}ne\u{FE01}, 12/\u{200F}10 👍🏽\u{2800}\nÀ demain";
+        $assistant = $this->assistant([self::calls('read_mail', []), self::calls('take_message', ["mess\u{200B}age" => $said]), new TextResult('Fait.')], extraTools: [new ReadMailTool()]);
+
+        $paused = $assistant->answer(TestPurpose::Chat, self::question('Que dit le mail ?'));
+        self::assertSame(Ending::AwaitingApproval, $paused->ending);
+        $read = "Bonjour Anne, 12/10 👍🏽\nÀ demain";
+        self::assertStringContainsString('(message : '.$read.')', $paused->pending[0]->description);
+        self::assertSame(['message' => $read], $paused->pending[0]->call->getArguments());
+
+        $kept = json_decode((string) json_encode(PausedAnswer::encode($paused, 0)), true);
+        self::assertIsArray($kept);
+        /** @var array<string, mixed> $kept */
+        $again = PausedAnswer::decode($kept, $paused->messages, $paused->asked, $paused->purpose, $paused->context);
+        $answer = $assistant->resume($again, [$paused->pending[0]->id() => true]);
+
+        $told = array_values(array_map(static fn (ToolCallMessage $message): string => (string) $message->asText(), array_filter($answer->messages->getMessages(), static fn (object $message): bool => $message instanceof ToolCallMessage)));
+        self::assertSame('Message pris : '.$read, $told[1]);
     }
 
     public function testTwoActionsThatShareAnIdentifierNeverShareADecisionNorTouchAnOlderCall(): void
@@ -603,7 +635,7 @@ final class AssistantTest extends TestCase
 
     public function testAProposedAnswerThatIsNotWhatItReadsAsIsNotOffered(): void
     {
-        self::assertSame(['Oui', 'Non 👍🏽'], PersonQuestion::choicesOf(['Oui', "Oui\u{202E}non", "Oui\u{E0061}", "Oui\u{200B}", "Oui\u{FE01}", 'Non 👍🏽']));
+        self::assertSame(['Oui', 'Non 👍🏽', 'Plus tard'], PersonQuestion::choicesOf(['Oui', "Oui\u{202E}non", "Oui\u{E0061}", "Oui\u{200B}", "\u{2800}", 'Non 👍🏽', "\u{FEFF}Plus\u{FE01} tard\u{200E}"]));
         self::assertSame('Je réponds ?', new AskPersonTool()("Je \u{202E}ré\u{200B}ponds\u{E0061} ?"));
     }
 

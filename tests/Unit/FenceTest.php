@@ -49,10 +49,34 @@ final class FenceTest extends TestCase
     #[TestWith(["Oui\u{200E}"])]
     #[TestWith(["Oui\u{061C}"])]
     #[TestWith(["O\u{061C}\u{200C}\u{180B}\u{180C}ui"])]
-    public function testASignWithoutWidthThatWritesNothingIsADisguise(string $text): void
+    #[TestWith(["O\u{0000}u\u{0008}i\u{001B}"])]
+    #[TestWith(["O\u{007F}u\u{0085}i\u{009F}"])]
+    #[TestWith(["O\u{070F}ui\u{2800}"])]
+    public function testASignNobodySeesIsTakenAwayWithoutBeingADeceit(string $text): void
+    {
+        self::assertSame('Oui', Fence::undisguised($text));
+        self::assertFalse(Fence::disguises($text));
+    }
+
+    #[TestWith(["O\u{202E}ui"])]
+    #[TestWith(["O\u{202A}ui"])]
+    #[TestWith(["O\u{2066}ui\u{2069}"])]
+    #[TestWith(["Oui\u{E0041}\u{E007F}"])]
+    public function testAForcedReadingDirectionAndHiddenTagsAreADeceit(string $text): void
     {
         self::assertTrue(Fence::disguises($text));
         self::assertSame('Oui', Fence::undisguised($text));
+    }
+
+    #[TestWith(["\u{200F}12/10", '12/10'])]
+    #[TestWith(["שלום abc \u{200F}100 - 900", 'שלום abc 100 - 900'])]
+    #[TestWith(["שלום 5 \u{200F}100 - 900", 'שלום 5 100 - 900'])]
+    #[TestWith(["100 - \u{200F}900 שלום", '100 - 900 שלום'])]
+    #[TestWith(["שלום\n\u{200F}100 - 900", "שלום\n100 - 900"])]
+    #[TestWith(["שלום\u{061C}12-10", 'שלום12-10'])]
+    public function testAMarkOfDirectionNeverTurnsNumbersAround(string $text, string $read): void
+    {
+        self::assertSame($read, Fence::undisguised($text));
     }
 
     #[TestWith(["👍\u{FE0F}\u{FE0F}\u{E0101}", "👍\u{FE0F}"])]
@@ -64,9 +88,8 @@ final class FenceTest extends TestCase
     #[TestWith(["שלום\u{200F}\u{200E}\u{200F}!", "שלום\u{200F}!"])]
     public function testASignWithoutWidthIsKeptOnlyOnceAndOnlyWhereItWritesSomething(string $text, string $read): void
     {
-        self::assertTrue(Fence::disguises($text));
         self::assertSame($read, Fence::undisguised($text));
-        self::assertFalse(Fence::disguises($read));
+        self::assertSame($read, Fence::undisguised($read));
     }
 
     #[TestWith(['Élève, 12 € – « ça » 👍, 50 % → oui'])]
@@ -82,8 +105,8 @@ final class FenceTest extends TestCase
     #[TestWith(["ᠮᠣᠩᠭᠣᠯ\u{180E}ᠠ ᠠ\u{180B}"])]
     #[TestWith(["葛\u{E0100}城市"])]
     #[TestWith(["ខ្ញុំ\u{200B}ទៅ ฉัน\u{200B}ไป"])]
-    #[TestWith(["שלום (C++)\u{200F} abc \u{061C}"])]
-    #[TestWith(["\u{0600}123 \u{06DD}"])]
+    #[TestWith(["abc שלום (!)\u{200F} 100, \u{0633}\u{0644}\u{0627}\u{0645}\u{061C}. שלום\u{200E} abc\n\tfin"])]
+    #[TestWith(["\u{0600}123 \u{06DD} \u{2803}\u{2815}"])]
     public function testComposedEmojisAndTheScriptsThatNeedJoinersStayReadable(string $text): void
     {
         self::assertFalse(Fence::disguises($text));

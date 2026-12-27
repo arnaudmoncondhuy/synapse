@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Agent;
 
+use ArnaudMoncondhuy\Synapse\Fence;
 use ArnaudMoncondhuy\Synapse\Gateway\GestureQuota;
 use ArnaudMoncondhuy\Synapse\Question;
 use ArnaudMoncondhuy\Synapse\QuestionClosing;
@@ -22,7 +23,8 @@ use Symfony\Component\Uid\Uuid;
  * aux accents ou à quelques mots près. Une question ne demande jamais un secret : sa réponse
  * repartirait en clair vers l'IA. Ce que pose l'application se compte en plus comme le geste
  * {@see self::GESTURE}, que les réglages bornent par personne (`ceilings.gestures`) : un texte
- * piégé ne remplit pas l'écran de questions. Une question ouverte trop longtemps expire : elle ne
+ * piégé ne remplit pas l'écran de questions. Le texte, les réponses proposées et la raison perdent les
+ * signes que la personne ne verrait pas. Une question ouverte trop longtemps expire : elle ne
  * se montre plus, et se ferme à la question suivante ({@see self::expireStale()}).
  */
 final readonly class QuestionQueue
@@ -65,7 +67,7 @@ final readonly class QuestionQueue
      */
     public function refusal(string $account, string $text, array $choices = [], bool $counted = true): ?string
     {
-        $text = trim($text);
+        $text = trim(Fence::undisguised($text));
 
         if ('' === $account) {
             return 'Personne n\'est connecté : la question n\'a personne à qui se poser.';
@@ -117,6 +119,8 @@ final readonly class QuestionQueue
      */
     public function ask(string $account, string $text, array $choices = [], ?string $subject = null, ?string $reason = null, bool $counted = true): Question
     {
+        $text = trim(Fence::undisguised($text));
+        $reason = trim(Fence::undisguised($reason ?? ''));
         $choices = self::tidyChoices($choices);
         $this->expireStale();
         $refused = $this->refusal($account, $text, $choices, $counted);
@@ -128,11 +132,11 @@ final readonly class QuestionQueue
         $question = new Question(
             Uuid::v7()->toRfc4122(),
             $account,
-            trim($text),
+            $text,
             $this->clock->now(),
             $choices,
             null === $subject || '' === $subject ? null : mb_substr($subject, 0, 190),
-            null === $reason || '' === trim($reason) ? null : SecretMask::cut(SecretMask::hide(trim($reason)), Question::WHY_LENGTH),
+            '' === $reason ? null : SecretMask::cut(SecretMask::hide($reason), Question::WHY_LENGTH),
         );
         $this->questions->add($question);
 
@@ -250,7 +254,7 @@ final readonly class QuestionQueue
         $kept = [];
 
         foreach ($choices as $choice) {
-            $choice = trim((string) preg_replace('/\s+/u', ' ', $choice));
+            $choice = trim((string) preg_replace('/\s+/u', ' ', Fence::undisguised($choice)));
 
             if ('' !== $choice && !\in_array(mb_strtolower($choice), array_map(mb_strtolower(...), $kept), true)) {
                 $kept[] = $choice;
