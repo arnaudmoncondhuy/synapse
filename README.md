@@ -1367,6 +1367,19 @@ La discussion s'ouvre à `/assistant/`.
    `synapse-given`, `synapse-stage-row` et `synapse-tool-*` n'ont plus de style. `Protections::all()`
    rend aussi `guards` et `risk`.
 
+   La 0.60 ne change aucune table, et ne demande rien. Un appel à Claude qui garde son début en cache
+   (`Gateway::CACHED`, ou des outils offerts) garde maintenant sa consigne à part : deux messages d'une
+   même discussion, envoyés à moins de cinq minutes d'écart, ne paient plus deux fois la consigne et les
+   outils au prix fort. Il faut pour cela que la consigne ne change pas d'un message à l'autre : la date du
+   jour convient, l'heure non. Une plateforme de Claude que l'application
+   construit elle-même reçoit le répartiteur d'événements (`$eventDispatcher` de la `Factory`) ; sans
+   lui, elle reste comme en 0.59. Construite avec `cacheRetention: 'long'`, elle mêle des marques d'une
+   heure et de cinq minutes, que l'API refuse : la construire avec `'none'`.
+
+   Un écouteur de `ResultEvent`, `ResultConvertedEvent` ou `ResultErrorEvent` ne trouve plus la consigne
+   dans les messages de ces appels : elle est dans l'option `system`. Un écouteur d'`InvocationEvent` la
+   lit encore à sa place, sauf s'il passe après la priorité -1024.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -1686,11 +1699,12 @@ compatible OpenAI.
 
 **Garder le début d'un appel.** L'option `Gateway::CACHED` d'un appel dit si son début se relira :
 `true`, la porte demande à Claude de le garder en cache pour l'appel suivant (`cache_control:
-{type: ephemeral}` à la racine de la demande) ; `false`, elle ne le demande pas ; absente, elle le
+{type: ephemeral}` à la racine de la demande, et une seconde marque au bout de la consigne, qui sert
+au message suivant) ; `false`, elle ne le demande pas ; absente, elle le
 demande quand l'appel offre des outils, donc quand il peut repartir au modèle derrière le même
 début. Écrire ce cache coûte plus cher que de ne rien garder : un appel unique passe `false`.
-L'option ne vaut que pour Claude, et ne part jamais chez le fournisseur. Elle ne commande que cette
-marque : le pont de Symfony AI pose aussi les siennes (consigne, dernier outil, dernier message)
+L'option ne vaut que pour Claude, et ne part jamais chez le fournisseur. Elle ne commande que ces
+deux marques : le pont de Symfony AI pose aussi les siennes (consigne, dernier outil, dernier message)
 tant que la plateforme de Claude n'est pas construite avec `cacheRetention: 'none'`.
 
 **Les secours qui savent moins.** Un secours qui ne sait pas faire, d'après le catalogue, ce que
@@ -2386,7 +2400,8 @@ public function prepare(Conversation $conversation, MessageBag $messages): Messa
 
 `masked()` retire les secrets des messages de la personne, `historyAsData()` range ses messages
 passés dans un cadre de donnée (seul le dernier dit quoi faire), `withContext()` ajoute du contexte
-à la consigne.
+à la consigne. Une consigne qui change ne se relit pas dans le cache de Claude : la date du jour
+convient, l'heure la ferait payer entière à chaque message.
 
 ### Les accords décidés par l'application
 

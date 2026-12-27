@@ -115,6 +115,8 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Platform\Bridge\Anthropic\Claude;
+use Symfony\AI\Platform\Event\InvocationEvent;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Document;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -137,6 +139,7 @@ use Symfony\Component\Finder\Finder;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\Uid\Uuid;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 final class BundleTest extends TestCase
@@ -1706,6 +1709,15 @@ final class BundleTest extends TestCase
                 self::assertStringContainsString($expected, $refusal->getMessage());
             }
         }
+    }
+
+    public function testAnApplicationHasTheInstructionsOfClaudeKeptWithoutWiringAnything(): void
+    {
+        $this->boot();
+        $event = new InvocationEvent(new Claude('claude-test'), new MessageBag(Message::forSystem('Tu es un assistant.'), Message::ofUser('Bonjour')), ['cache_control' => ['type' => 'ephemeral']]);
+        $this->service('event_dispatcher', EventDispatcherInterface::class)->dispatch($event);
+
+        self::assertSame([['type' => 'text', 'text' => 'Tu es un assistant.', 'cache_control' => ['type' => 'ephemeral']]], $event->getOptions()['system'] ?? null);
     }
 
     private function boot(?SynapseTestKernel $kernel = null): EntityManagerInterface

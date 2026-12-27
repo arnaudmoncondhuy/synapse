@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
 use ArnaudMoncondhuy\Synapse\AddedServer;
 use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\ClaudeCatalog;
+use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\KeepInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Google\VertexPlatforms;
 use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\CallContext;
@@ -45,10 +46,12 @@ use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\Anthropic\Factory as AnthropicFactory;
 use Symfony\AI\Platform\Bridge\Generic\Factory as OpenFactory;
+use Symfony\AI\Platform\Event\InvocationEvent;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\ModelCatalog\FallbackModelCatalog;
 use Symfony\AI\Platform\ModelRouter\CatalogBasedModelRouter;
@@ -69,6 +72,7 @@ use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 
@@ -82,6 +86,9 @@ final class GatewayTest extends TestCase
     private InMemoryCallLog $log;
 
     private MockModelClient $client;
+
+    /** Le répartiteur que reçoit la plateforme de Claude, quand un test en a besoin. */
+    private ?EventDispatcher $events = null;
 
     protected function setUp(): void
     {
@@ -459,6 +466,20 @@ final class GatewayTest extends TestCase
         self::assertNull($kept(['tools' => []]));
     }
 
+    public function testTheSafeguardsStillEndTheInstructionsThatClaudeKeepsApart(): void
+    {
+        $this->events = new EventDispatcher();
+        $this->events->addListener(InvocationEvent::class, new KeepInstructions(), KeepInstructions::PRIORITY);
+
+        foreach ([[Message::forSystem('Tu es un assistant.')], []] as $instructions) {
+            $body = $this->bodySent(TestPurpose::Research, null, ['tools' => [self::noteTool()]], ...$instructions);
+
+            self::assertCount(1, $body['system']);
+            self::assertStringEndsWith(Safeguards::BLOCK, $body['system'][0]['text'], 'une consigne gardée à part, ou absente, porte toujours les protections');
+            self::assertSame(['type' => 'ephemeral'], $body['system'][0]['cache_control']);
+        }
+    }
+
     public function testOnlyClaudeIsAskedToKeepTheStartOfACall(): void
     {
         foreach ([null, 'open'] as $model) {
@@ -487,7 +508,7 @@ final class GatewayTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private function bodySent(TestPurpose $purpose, ?string $model, array $options): array
+    private function bodySent(TestPurpose $purpose, ?string $model, array $options, SystemMessage ...$instructions): array
     {
         $bodies = [];
         $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): JsonMockResponse {
@@ -500,7 +521,7 @@ final class GatewayTest extends TestCase
             });
         });
 
-        $this->gatewayToTheProviders($http)->ask($purpose, new MessageBag(Message::ofUser('Résume.')), $options, new CallContext(model: $model));
+        $this->gatewayToTheProviders($http)->ask($purpose, new MessageBag(...$instructions, ...[Message::ofUser('Résume.')]), $options, new CallContext(model: $model));
 
         self::assertCount(1, $bodies);
         self::assertArrayNotHasKey(Gateway::CACHED, $bodies[0], 'l\'option de la porte ne part jamais chez le fournisseur');
@@ -1047,7 +1068,7 @@ final class GatewayTest extends TestCase
         return new Gateway(
             $store,
             new ServiceLocator([
-                'anthropic' => static fn (): PlatformInterface => AnthropicFactory::createPlatform('clé-test', $http, new ClaudeCatalog()),
+                'anthropic' => fn (): PlatformInterface => AnthropicFactory::createPlatform('clé-test', $http, new ClaudeCatalog(), eventDispatcher: $this->events),
                 'vertex' => static fn (): VertexPlatforms => new VertexPlatforms('projet-test', $http),
                 'open' => static fn (): PlatformInterface => OpenFactory::createPlatform('https://open.test', 'cle-test', $http),
             ]),

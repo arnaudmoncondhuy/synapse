@@ -25,6 +25,7 @@ use ArnaudMoncondhuy\Synapse\Agent\Wake\TwoStageWaker;
 use ArnaudMoncondhuy\Synapse\Agent\Wake\Waker;
 use ArnaudMoncondhuy\Synapse\Agent\WebBrowser;
 use ArnaudMoncondhuy\Synapse\Agent\WebResearch;
+use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\KeepInstructions;
 use ArnaudMoncondhuy\Synapse\Bridge\Anthropic\OpenClaudeCatalogPass;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\BenchCommand;
 use ArnaudMoncondhuy\Synapse\Bridge\Console\CheckDeclarationCommand;
@@ -181,6 +182,7 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Agent\Toolbox\ToolFactory\ReflectionToolFactory;
+use Symfony\AI\Platform\Event\InvocationEvent;
 use Symfony\AI\Platform\Event\ResultEvent;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
@@ -1023,6 +1025,8 @@ final class SynapseBundle extends AbstractBundle
 
         $services->set(StreamedSearches::class)
             ->tag('kernel.event_listener', ['event' => ResultEvent::class, 'priority' => StreamedSearches::PRIORITY]);
+        $services->set(KeepInstructions::class)
+            ->tag('kernel.event_listener', ['event' => InvocationEvent::class, 'priority' => KeepInstructions::PRIORITY]);
 
         $this->loadMemory($config, $services, $clock);
         $this->loadAgent($config, $services, $clock, $builder);
