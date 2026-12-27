@@ -126,6 +126,16 @@
     white-space: pre-wrap;
 }
 
+/* Une ligne de ce que la personne accepte : trop longue, elle se replie en retrait, et ce qu'elle
+   porte ne tombe jamais au bord comme le début d'une autre. */
+.synapse-line {
+    display: block;
+    padding-inline-start: 1em;
+    text-indent: -1em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 /* La place du bilan d'une réponse, et celle des réponses qu'elle propose, ne comptent pas tant
    qu'elles sont vides. */
 .synapse-trace:empty,

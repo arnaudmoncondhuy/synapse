@@ -377,7 +377,7 @@ final class WiringTest extends TestCase
 
         [$code, $said] = $this->doctor();
         self::assertSame(Command::SUCCESS, $code);
-        self::assertStringContainsString('À savoir : Il manque à « '.$platform.' » une variable d\'environnement', $said);
+        self::assertStringContainsString('À savoir : Il manque à « '.$platform.' » la variable d\'environnement SYNAPSE_TEST_KEY.', $said);
 
         $settings = SynapseTestKernel::settings();
         $settings['models']['spare'] = ['platform' => $platform, 'family' => 'gemini', 'region' => 'eu'] + $settings['models']['scripted-light'];
@@ -407,6 +407,23 @@ final class WiringTest extends TestCase
         } finally {
             unset($_SERVER['SYNAPSE_TEST_KEY']);
         }
+    }
+
+    #[TestWith(['%env(string:key:ovh:json:SYNAPSE_TEST_KEY)%', '{"autre":"valeur-reconnaissable"}'])]
+    #[TestWith(['%env(trim:file:SYNAPSE_TEST_KEY)%', 'valeur-reconnaissable'])]
+    public function testTheDoctorNeverRepeatsAValueThatTheEnvironmentGives(string $setting, string $value): void
+    {
+        $_SERVER['SYNAPSE_TEST_KEY'] = $value;
+
+        try {
+            $this->start(new SynapseTestKernel(['ovh' => ['api_key' => $setting]]));
+            $said = $this->doctor()[1];
+        } finally {
+            unset($_SERVER['SYNAPSE_TEST_KEY']);
+        }
+
+        self::assertStringContainsString('À savoir : Il manque à « synapse.platform.ovh » une valeur', $said);
+        self::assertStringNotContainsString('valeur-reconnaissable', $said);
     }
 
     public function testAnApplicationThatOnlyAsksQuestionsIsToldNothingIsMissing(): void

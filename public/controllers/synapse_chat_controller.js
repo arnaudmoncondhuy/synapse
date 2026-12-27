@@ -954,7 +954,20 @@ export default class extends Controller {
     addGesture(gesture) {
         const card = this.gestureTemplateTarget.content.firstElementChild.cloneNode(true);
         card.dataset.gesture = gesture.id;
-        card.querySelector('[data-slot="description"]').textContent = gesture.description;
+        const description = card.querySelector('[data-slot="description"]');
+        const model = description.firstElementChild;
+
+        if (null === model) {
+            description.textContent = gesture.description;
+        } else {
+            description.replaceChildren(...gesture.description.split('\n').map((text) => {
+                const line = model.cloneNode(true);
+                line.textContent = text;
+
+                return line;
+            }));
+        }
+
         this.stepTarget.before(card);
     }
 

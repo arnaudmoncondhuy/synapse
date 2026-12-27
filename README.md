@@ -1185,15 +1185,17 @@ La discussion s'ouvre à `/assistant/`.
    l'Écosse et du pays de Galles, faits de lettres invisibles, qui font refuser une action. Une note ou une action déjà gardée ne
    change pas.
 
-   La 0.53 ne change aucune table, et ne demande rien. `synapse:doctor` contrôle aussi
+   La 0.53 ne change aucune table. `synapse:doctor` contrôle aussi
    `synapse.ovh.api_key` et `synapse.vertex.project_id` : une valeur vide, ou une variable
    d'environnement absente, le fait échouer quand un modèle choisi en a besoin. Il échoue aussi quand
    les pages de suivi sont branchées sans `symfony/asset`. Une livraison qui s'arrête sur son échec
-   peut donc s'arrêter là où elle passait. Il dit ce qui manque avant ce qui est seulement à savoir.
+   le lance donc là où sont les clés : dans le worker, si le conteneur web n'en a pas. Il dit ce qui manque avant ce qui est seulement à savoir.
 
    Une action qui attend un accord, quand son outil ne la décrit pas lui-même, se lit un champ par
    ligne (`PendingGesture::$description`). Une application qui montre ce texte dans sa propre carte lui
-   garde ses sauts de ligne (`white-space: pre-wrap`). Les accords déjà en attente gardent leur texte.
+   garde ses sauts de ligne, et replie en retrait une ligne trop longue (`.synapse-line` de
+   `chat.css`). Le texte de `Gesture::describe()` garde aussi ses sauts de ligne sur la carte du paquet.
+   Les accords déjà en attente gardent leur texte.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -1935,8 +1937,8 @@ Une application qui déclare un service `ArnaudMoncondhuy\Synapse\Approvals` dit
 d'outil, s'il attend l'accord de la personne (`needed(ApprovalQuestion)`). La question porte l'outil,
 ses paramètres, s'il est un geste ou en lecture seule, si la réponse a lu un texte du dehors, ce que
 le paquet aurait fait de lui-même (`usual`) et la réponse (`context`). Sa réponse remplace celle du
-paquet : un geste peut se faire sans accord, un outil ordinaire en demander un (« Take message
-(message : …). »). Pendant une répétition, rien qui laisse une trace ne s'exécute, quoi qu'elle
+paquet : un geste peut se faire sans accord, un outil ordinaire en demander un, et la
+carte montre alors un champ par ligne. Pendant une répétition, rien qui laisse une trace ne s'exécute, quoi qu'elle
 dise.
 
 ### Le choix de chaque personne pour chaque outil

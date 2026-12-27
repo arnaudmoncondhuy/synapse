@@ -49,6 +49,8 @@ final readonly class Wiring
     /** La table des morceaux de la mémoire, que Doctrine ne crée pas. */
     public const string CHUNKS = 'chunks';
 
+    private const string ABSENT_VARIABLE = '/^Environment variable not found: "([A-Za-z0-9_]+)"\.?$/D';
+
     private const array CHAT = [ChatController::class, ApiController::class, MemoryController::class, FeaturesController::class, InitiativesController::class, UsageController::class];
 
     private const array OAUTH = [MetadataController::class, RegistrationController::class];
@@ -149,8 +151,8 @@ final readonly class Wiring
     }
 
     /**
-     * Une variable d'environnement absente ou mal écrite empêche la plateforme de se construire. Son
-     * message ne se répète que s'il ne peut porter qu'un nom.
+     * Une variable d'environnement absente ou mal écrite empêche la plateforme de se construire. Le
+     * message de l'erreur peut citer une valeur : seul le nom d'une variable en est repris.
      */
     private function keyFault(string $name): ?string
     {
@@ -163,7 +165,9 @@ final readonly class Wiring
         } catch (MissingProviderKey $missing) {
             return $missing->getMessage();
         } catch (EnvNotFoundException $absent) {
-            return \sprintf('Il manque à « %s » une variable d\'environnement (%s).', $name, rtrim($absent->getMessage(), '.'));
+            return 1 === preg_match(self::ABSENT_VARIABLE, $absent->getMessage(), $found)
+                ? \sprintf('Il manque à « %s » la variable d\'environnement %s.', $name, $found[1])
+                : \sprintf('Il manque à « %s » une valeur que sa configuration va chercher dans l\'environnement ou dans un fichier.', $name);
         } catch (\Throwable $failure) {
             return \sprintf('« %s » ne se construit pas (%s) : vérifier ce que la configuration de synapse lui donne.', $name, new \ReflectionClass($failure)->getShortName());
         }

@@ -7,7 +7,7 @@
 
     Attendus :
       id           l'identifiant du geste ; vide dans le modèle que la page remplit
-      description  ce que le geste fera, dit par l'assistant
+      description  ce que le geste fera, dit par l'assistant, un élément par ligne
       decided      vrai s'il a été accepté, faux s'il a été refusé ; rien tant qu'il attend
 #}
 {% set decided = decided ?? null %}
@@ -16,7 +16,7 @@
     <div class="app-chat-body">
         <p class="app-chat-meta"><span class="app-chat-author">{{ decided is null ? 'L\'assistant attend votre accord' : 'L\'assistant a demandé votre accord' }}</span></p>
         <div class="app-chat-bubble">
-            <p class="synapse-plain" data-slot="description">{{ description|default('') }}</p>
+            <p data-slot="description">{% for line in description|default('')|split("\n") %}<span class="synapse-line">{{ line }}</span>{% endfor %}</p>
             <div class="app-chat-actions" data-slot="actions"{% if decided is not null %} hidden{% endif %}>
                 <button type="button" class="app-btn" data-tone="accent" data-size="sm" data-action="synapse-chat#accept">Accepter</button>
                 <button type="button" class="app-btn" data-variant="subtle" data-size="sm" data-action="synapse-chat#refuse">Refuser</button>

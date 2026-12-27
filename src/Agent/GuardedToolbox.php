@@ -383,7 +383,8 @@ final class GuardedToolbox implements ToolboxInterface
 
     /**
      * Un champ par ligne. Un texte se lit entre guillemets : ceux qu'il porte deviennent des guillemets
-     * intérieurs et ses lignes suivantes sont en retrait, pour qu'il n'imite pas un autre champ.
+     * intérieurs, ses lignes suivantes sont en retrait et une suite d'espaces n'en fait qu'une, pour
+     * qu'il n'imite pas un autre champ.
      */
     private static function readableArguments(ToolCall $toolCall): string
     {
@@ -391,14 +392,19 @@ final class GuardedToolbox implements ToolboxInterface
 
         foreach ($toolCall->getArguments() as $name => $value) {
             $lines .= "\n– ".Fence::name((string) $name).' : '.match (true) {
-                \is_string($value) => '« '.str_replace(["\r\n", "\r", "\u{2028}", "\u{2029}", "\n"], "\n    ", strtr($value, ['«' => '“', '»' => '”'])).' »',
+                \is_string($value) => '« '.str_replace("\n", "\n    ", self::spaced(strtr($value, ["\r\n" => "\n", "\r" => "\n", "\u{2028}" => "\n", "\u{2029}" => "\n", '«' => '“', '»' => '”']))).' »',
                 \is_bool($value) => $value ? 'oui' : 'non',
                 null === $value => 'rien',
-                default => json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION) ?: '…',
+                default => self::spaced(json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION) ?: '…'),
             };
         }
 
         return $lines;
+    }
+
+    private static function spaced(string $text): string
+    {
+        return (string) preg_replace('/[^\S\n]+/u', ' ', $text);
     }
 
     private static function describeCall(ToolCall $toolCall): string
