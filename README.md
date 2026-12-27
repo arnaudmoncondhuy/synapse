@@ -1189,15 +1189,25 @@ La discussion s'ouvre à `/assistant/`.
    `synapse.ovh.api_key` et `synapse.vertex.project_id` : une valeur vide, ou une variable
    d'environnement absente, le fait échouer quand un modèle choisi en a besoin. Il échoue aussi quand
    les pages de suivi sont branchées sans `symfony/asset`. Une livraison qui s'arrête sur son échec
-   le lance donc là où sont les clés : dans le worker, si le conteneur web n'en a pas. Il dit ce qui manque avant ce qui est seulement à savoir.
+   le lance donc là où sont les clés : dans le worker, si le conteneur web n'en a pas. Il dit ce qui
+   manque avant ce qui est seulement à savoir.
 
    Une action qui attend un accord, quand son outil ne la décrit pas lui-même, se lit un champ par
    ligne (`PendingGesture::$description`). Une application qui montre ce texte dans sa propre carte lui
    garde ses sauts de ligne, et replie en retrait une ligne trop longue (`.synapse-line` de
    `chat.css`). Le texte de `Gesture::describe()` garde aussi ses sauts de ligne sur la carte du paquet.
-   Les accords déjà en attente gardent leur texte. La carte réduit les suites d'espaces d'une valeur ;
-   l'action les garde. Une application dont les feuilles de style gardent la même adresse d'une version
-   à l'autre fait recharger `chat.css`, sans quoi les champs se suivent sur une ligne.
+   Les accords déjà en attente gardent leur texte. La carte réduit les suites d'espaces et de lignes
+   vides d'une valeur ; l'action les garde. Un nom de champ qui n'est pas fait de lettres sans accent,
+   de chiffres, de points et de tirets s'y lit entre guillemets. Une application dont les feuilles de
+   style ou les scripts gardent la même adresse d'une version à l'autre fait recharger `chat.css` et
+   `synapse_chat_controller.js`, sans quoi les champs se suivent sur une ligne ; une page déjà ouverte
+   se recharge aussi.
+
+   Une action qui porte un champ que son outil ne connaît pas, ou deux champs dont les noms ne diffèrent
+   que par des espaces, n'est plus proposée à la personne : le modèle apprend lequel et la refait. Un
+   outil qui se décrit lui-même (`Gesture`) n'est pas concerné par le champ inconnu, ni un outil distant
+   dont le schéma admet d'autres champs. Un test qui compare le texte d'une action en attente est à
+   reprendre.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

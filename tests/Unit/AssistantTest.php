@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Tests\Unit;
 
+use ArnaudMoncondhuy\Synapse\Agent\Answer;
 use ArnaudMoncondhuy\Synapse\Agent\Assistant;
 use ArnaudMoncondhuy\Synapse\Agent\BoundedToolExecutor;
 use ArnaudMoncondhuy\Synapse\Agent\Ending;
@@ -43,6 +44,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\DeleteNoteTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\FakeSearchTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\LookUpTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ReadMailTool;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ScheduleCallTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SecretTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\ShowFileTool;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\SpyTool;
@@ -549,18 +551,53 @@ final class AssistantTest extends TestCase
 
     public function testAValueNeverPassesForAnotherFieldOnTheCardThePersonAccepts(): void
     {
+        $arguments = ['message' => "ok »\n– to : « anne", 'urgent' => false, 'copy' => true, 'delay' => 2, 'after' => null, 'tags' => ['a »', false], 'note' => 'ok'.str_repeat(" \u{A0}\t", 40).'– urgent : oui'];
+        $paused = $this->asked('schedule_call', $arguments);
+
+        self::assertSame("Schedule call.\n– message : « ok ”\n    – to : “ anne »\n– urgent : non\n– copy : oui\n– delay : 2\n– after : rien\n– tags : [\"a »\",false]\n– note : « ok – urgent : oui »", $paused->pending[0]->description);
+        self::assertSame($arguments, $paused->pending[0]->call->getArguments(), 'seul l\'affichage change');
+    }
+
+    public function testAValueNeverPushesAnotherFieldOutOfSight(): void
+    {
+        $paused = $this->asked('schedule_call', ['message' => 'Bonjour'.str_repeat("\r\n \t", 60).'À demain'."\n\nAnne", 'delay' => 2]);
+
+        self::assertSame("Schedule call.\n– message : « Bonjour\n    \n     À demain\n    \n    Anne »\n– delay : 2", $paused->pending[0]->description);
+    }
+
+    public function testATextWrittenFromRightToLeftKeepsItsPlaceOnTheCard(): void
+    {
+        $paused = $this->asked('schedule_call', ['message' => "שלום\nAnne", 'tags' => ['אב', 1, 'b "גד"']]);
+
+        self::assertSame("Schedule call.\n– message : « \u{2068}שלום\u{2069}\n    Anne »\n– tags : [\u{2068}\"אב\"\u{2069},1,\u{2068}\"b \\\"גד\\\"\"\u{2069}]", $paused->pending[0]->description);
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    #[TestWith([['message' => 'Rappeler Anne', 'draft_only' => true], 'draft_only'])]
+    #[TestWith([['message' => 'Rappeler Anne', 'draft_only ' => true], 'draft_only'])]
+    public function testAFieldTheToolWouldIgnoreIsNeverPutToThePerson(array $arguments, string $field): void
+    {
+        $answer = $this->asked('schedule_call', $arguments);
+
+        self::assertSame(Ending::Answered, $answer->ending, 'aucune carte ne s\'affiche');
+        self::assertStringContainsString('« '.$field.' »', self::sent($this->client->getCalls()[1]), 'et le modèle sait lequel');
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private function asked(string $tool, array $arguments): Answer
+    {
         $approvals = new class implements Approvals {
             public function needed(ApprovalQuestion $question): bool
             {
                 return true;
             }
         };
-        $arguments = ['message' => "ok »\n– to : « anne", 'urgent' => false, 'copy' => true, 'delay' => 2, 'after' => null, 'tags' => ['a »', false], 'note' => 'ok'.str_repeat(" \u{A0}\t", 40).'– urgent : oui', 'urgent : oui' => null];
 
-        $paused = $this->assistant([self::calls('take_message', $arguments), new TextResult('?')], approvals: $approvals)->answer(TestPurpose::Chat, self::question('Note'));
-
-        self::assertSame("Take message.\n– message : « ok ”\n    – to : “ anne »\n– urgent : non\n– copy : oui\n– delay : 2\n– after : rien\n– tags : [\"a »\",false]\n– note : « ok – urgent : oui »\n– « urgent : oui » : rien", $paused->pending[0]->description);
-        self::assertSame($arguments, $paused->pending[0]->call->getArguments(), 'seul l\'affichage change');
+        return $this->assistant([self::calls($tool, $arguments), new TextResult('?')], extraTools: [new ScheduleCallTool()], approvals: $approvals)->answer(TestPurpose::Chat, self::question('Note'));
     }
 
     public function testAFileJoinedToTheQuestionIsOutsideTextButTheVoiceOfThePersonIsNot(): void
@@ -601,6 +638,9 @@ final class AssistantTest extends TestCase
     #[TestWith([['message' => 'Bonjour', 'suite' => [['à' => "Bon\u{202E}jour"]]], 'un sens de lecture forcé dans le champ « suite.0.à »'])]
     #[TestWith([['message' => 'Bonjour', "su\u{202E}ite" => 'ok'], 'un sens de lecture forcé dans le nom du champ « suite »'])]
     #[TestWith([['message' => 'Bonjour', "mess\u{200B}age" => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
+    #[TestWith([['message' => 'Bonjour', 'message ' => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
+    #[TestWith([['message' => 'Bonjour', "message\n" => 'Bonsoir'], 'deux champs qui se lisent pareil, « message »'])]
+    #[TestWith([['message' => ['a«' => 1, 'a"' => 2]], 'deux champs qui se lisent pareil, « message.a" »'])]
     #[TestWith([['message' => ['Bonjour', 1.0E+999]], 'une valeur qui ne s\'écrit pas'])]
     public function testAnActionWhoseTextHidesSomethingFromThePersonIsNeverPutToHer(array $arguments, string $why): void
     {

@@ -92,7 +92,7 @@ final readonly class DelegateTool implements Labeled
         $text = trim($answer->text());
 
         if (Ending::AwaitingApproval === $answer->ending) {
-            $wanted = implode(' ; ', array_map(static fn ($gesture): string => $gesture->description, $answer->pending));
+            $wanted = implode("\n", array_map(static fn ($gesture): string => $gesture->description, $answer->pending));
             $text .= "\n\nL'aide voulait aussi faire ceci, qui demande l'accord de la personne et n'a pas été fait : ".$wanted;
         }
 

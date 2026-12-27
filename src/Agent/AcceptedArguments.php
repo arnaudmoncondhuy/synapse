@@ -49,7 +49,7 @@ final class AcceptedArguments
      */
     private static function cleaned(array $arguments, string $within = ''): array|string
     {
-        $cleaned = [];
+        $cleaned = $read = [];
 
         foreach ($arguments as $name => $value) {
             $field = Fence::name($within.$name);
@@ -62,9 +62,11 @@ final class AcceptedArguments
                 $name = Fence::undisguised($name);
             }
 
-            if (\array_key_exists($name, $cleaned)) {
+            if (isset($read[$shown = Fence::name((string) $name)])) {
                 return \sprintf(self::CONFUSED, $field);
             }
+
+            $read[$shown] = true;
 
             if (\is_string($value)) {
                 if (null !== $deceit = Fence::deceit($value)) {

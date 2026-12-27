@@ -62,6 +62,11 @@ final class GuardedToolbox implements ToolboxInterface
     /** Un appel que l'application soumet à l'accord de la personne sans qu'il soit un geste. */
     public const string ASKED_GESTURE = '%s.%s';
 
+    /** Le schéma d'un outil de l'application qui n'annonce aucun paramètre. */
+    private const array NO_FIELD = ['additionalProperties' => false];
+
+    public const string UNKNOWN_FIELD = 'Pas fait : cet outil n\'a pas de champ « %s », et la personne accepterait une chose qui ne se ferait pas. Refais la demande avec les seuls champs de l\'outil.';
+
     public const string NAMELESS = 'Pas fait : cette demande est arrivée sans identifiant, et l\'accord de la personne ne peut pas s\'y rattacher. Ne la refais pas : dis-lui que ce n\'est pas fait.';
 
     public const string CONFUSED = 'Pas fait : ce geste ne se distingue pas d\'un autre qui attend déjà l\'accord de la personne. Propose-les un à la fois.';
@@ -226,6 +231,10 @@ final class GuardedToolbox implements ToolboxInterface
                 return new ToolResult($toolCall, $accepted);
             }
 
+            if (!$gesture && null !== $unknown = self::unknownField($tool->getParameters() ?? (null === $server ? self::NO_FIELD : []), $accepted)) {
+                return new ToolResult($toolCall, \sprintf(self::UNKNOWN_FIELD, Fence::name($unknown)));
+            }
+
             if ('' === $toolCall->getId()) {
                 return new ToolResult($toolCall, self::NAMELESS);
             }
@@ -239,7 +248,7 @@ final class GuardedToolbox implements ToolboxInterface
             }
 
             $this->pending[] = new PendingGesture($accepted, match (true) {
-                $gesture => $class::describe($accepted->getArguments()),
+                $gesture => strtr($class::describe($accepted->getArguments()), ["\r\n" => "\n", "\r" => "\n"]),
                 $outsideAsks => \sprintf(self::OUTSIDE_GESTURE, $this->labelOf($tool), self::readableArguments($accepted)),
                 default => \sprintf(self::ASKED_GESTURE, $this->labelOf($tool), self::readableArguments($accepted)),
             }, match (true) {
@@ -382,10 +391,29 @@ final class GuardedToolbox implements ToolboxInterface
     }
 
     /**
+     * Un champ que l'outil ignorerait ; nul quand il les connaît tous, ou quand son schéma en admet
+     * d'autres que ceux qu'il nomme.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function unknownField(array $schema, ToolCall $toolCall): ?string
+    {
+        if (false !== ($schema['additionalProperties'] ?? null) || isset($schema['patternProperties'])) {
+            return null;
+        }
+
+        $known = \is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+        $unknown = array_key_first(array_diff_key($toolCall->getArguments(), $known));
+
+        return null === $unknown ? null : (string) $unknown;
+    }
+
+    /**
      * Un champ par ligne. Un texte se lit entre guillemets : ceux qu'il porte deviennent des guillemets
-     * intérieurs, ses lignes suivantes sont en retrait et une suite d'espaces n'en fait qu'une, pour
-     * qu'il n'imite pas un autre champ. Un nom de champ qui n'est pas un simple nom se lit de même
-     * entre guillemets.
+     * intérieurs, ses lignes suivantes sont en retrait, une suite d'espaces n'en fait qu'une et une
+     * suite de lignes vides aussi, pour qu'il n'imite pas un autre champ ni ne l'éloigne. Un nom de
+     * champ qui n'est pas un simple nom se lit de même entre guillemets. Ce qui s'écrit de droite à
+     * gauche reste à sa place dans la ligne.
      */
     private static function readableArguments(ToolCall $toolCall): string
     {
@@ -393,11 +421,12 @@ final class GuardedToolbox implements ToolboxInterface
 
         foreach ($toolCall->getArguments() as $name => $value) {
             $field = Fence::name((string) $name);
-            $lines .= "\n– ".(1 === preg_match('/^[A-Za-z0-9_.-]+$/D', $field) ? $field : '« '.$field.' »').' : '.match (true) {
-                \is_string($value) => '« '.str_replace("\n", "\n    ", self::spaced(strtr($value, ["\r\n" => "\n", "\r" => "\n", "\u{2028}" => "\n", "\u{2029}" => "\n", '«' => '“', '»' => '”']))).' »',
+            $plain = $field === (string) $name && 1 === preg_match('/^[A-Za-z0-9_.-]+$/D', $field);
+            $lines .= "\n– ".($plain ? $field : '« '.self::inPlace($field).' »').' : '.match (true) {
+                \is_string($value) => '« '.implode("\n    ", array_map(self::inPlace(...), explode("\n", self::spaced(strtr($value, ["\r\n" => "\n", "\r" => "\n", "\u{2028}" => "\n", "\u{2029}" => "\n", '«' => '“', '»' => '”']))))).' »',
                 \is_bool($value) => $value ? 'oui' : 'non',
                 null === $value => 'rien',
-                default => self::spaced(json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION) ?: '…'),
+                default => self::written($value),
             };
         }
 
@@ -406,7 +435,25 @@ final class GuardedToolbox implements ToolboxInterface
 
     private static function spaced(string $text): string
     {
-        return (string) preg_replace('/[^\S\n]+/u', ' ', $text);
+        return (string) preg_replace(['/[^\S\n]+/u', '/\n(?: ?\n){2,}/'], [' ', "\n\n"], $text);
+    }
+
+    /**
+     * Une valeur composée, telle qu'elle s'écrit en JSON, chaque texte à sa place.
+     */
+    private static function written(mixed $value): string
+    {
+        $json = self::spaced(json_encode($value, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_PRESERVE_ZERO_FRACTION) ?: '…');
+
+        return preg_replace_callback('/"(?:[^"\\\\]++|\\\\.)*+"/u', static fn (array $text): string => self::inPlace($text[0]), $json) ?? $json;
+    }
+
+    /**
+     * Une ligne qui porte une écriture de droite à gauche, isolée de ce qui l'entoure.
+     */
+    private static function inPlace(string $line): string
+    {
+        return 1 === preg_match('/[\p{Bidi_Class:R}\p{Bidi_Class:AL}\p{Bidi_Class:AN}]/u', $line) ? "\u{2068}".$line."\u{2069}" : $line;
     }
 
     private static function describeCall(ToolCall $toolCall): string

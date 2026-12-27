@@ -344,6 +344,13 @@ final class RemoteMcpToolsTest extends TestCase
         self::assertSame("Budget : Record expense.\n– amount : 12", $paused->pending[0]->description, 'un titre vide à la lecture n\'en est pas un');
     }
 
+    public function testAFieldNameThatIsNotAPlainNameIsReadBetweenQuotesOnTheCard(): void
+    {
+        $paused = $this->assistant([self::calls('budget_record_expense', ['amount' => 12, ' to' => 'anne', 'urgent : oui' => null, "draft\n" => true])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
+
+        self::assertSame("Budget : Noter une dépense.\n– amount : 12\n– « to » : « anne »\n– « urgent : oui » : rien\n– « draft » : oui", $paused->pending[0]->description);
+    }
+
     public function testAResultThatSucceedsIsLeftAsTheServerGaveIt(): void
     {
         $result = ['content' => [['type' => 'text', 'text' => 'See https://budget.example/mcp?key=a-secret-key, b-secret-key.']], 'structuredContent' => ['key' => 'b-secret-key']];
