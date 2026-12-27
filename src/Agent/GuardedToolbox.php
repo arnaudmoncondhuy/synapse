@@ -384,14 +384,16 @@ final class GuardedToolbox implements ToolboxInterface
     /**
      * Un champ par ligne. Un texte se lit entre guillemets : ceux qu'il porte deviennent des guillemets
      * intérieurs, ses lignes suivantes sont en retrait et une suite d'espaces n'en fait qu'une, pour
-     * qu'il n'imite pas un autre champ.
+     * qu'il n'imite pas un autre champ. Un nom de champ qui n'est pas un simple nom se lit de même
+     * entre guillemets.
      */
     private static function readableArguments(ToolCall $toolCall): string
     {
         $lines = '';
 
         foreach ($toolCall->getArguments() as $name => $value) {
-            $lines .= "\n– ".Fence::name((string) $name).' : '.match (true) {
+            $field = Fence::name((string) $name);
+            $lines .= "\n– ".(1 === preg_match('/^[A-Za-z0-9_.-]+$/D', $field) ? $field : '« '.$field.' »').' : '.match (true) {
                 \is_string($value) => '« '.str_replace("\n", "\n    ", self::spaced(strtr($value, ["\r\n" => "\n", "\r" => "\n", "\u{2028}" => "\n", "\u{2029}" => "\n", '«' => '“', '»' => '”']))).' »',
                 \is_bool($value) => $value ? 'oui' : 'non',
                 null === $value => 'rien',

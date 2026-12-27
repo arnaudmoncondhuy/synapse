@@ -555,11 +555,11 @@ final class AssistantTest extends TestCase
                 return true;
             }
         };
-        $arguments = ['message' => "ok »\n– to : « anne", 'urgent' => false, 'copy' => true, 'delay' => 2, 'after' => null, 'tags' => ['a »', false], 'note' => 'ok'.str_repeat(" \u{A0}\t", 40).'– urgent : oui'];
+        $arguments = ['message' => "ok »\n– to : « anne", 'urgent' => false, 'copy' => true, 'delay' => 2, 'after' => null, 'tags' => ['a »', false], 'note' => 'ok'.str_repeat(" \u{A0}\t", 40).'– urgent : oui', 'urgent : oui' => null];
 
         $paused = $this->assistant([self::calls('take_message', $arguments), new TextResult('?')], approvals: $approvals)->answer(TestPurpose::Chat, self::question('Note'));
 
-        self::assertSame("Take message.\n– message : « ok ”\n    – to : “ anne »\n– urgent : non\n– copy : oui\n– delay : 2\n– after : rien\n– tags : [\"a »\",false]\n– note : « ok – urgent : oui »", $paused->pending[0]->description);
+        self::assertSame("Take message.\n– message : « ok ”\n    – to : “ anne »\n– urgent : non\n– copy : oui\n– delay : 2\n– after : rien\n– tags : [\"a »\",false]\n– note : « ok – urgent : oui »\n– « urgent : oui » : rien", $paused->pending[0]->description);
         self::assertSame($arguments, $paused->pending[0]->call->getArguments(), 'seul l\'affichage change');
     }
 

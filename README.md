@@ -1195,7 +1195,9 @@ La discussion s'ouvre à `/assistant/`.
    ligne (`PendingGesture::$description`). Une application qui montre ce texte dans sa propre carte lui
    garde ses sauts de ligne, et replie en retrait une ligne trop longue (`.synapse-line` de
    `chat.css`). Le texte de `Gesture::describe()` garde aussi ses sauts de ligne sur la carte du paquet.
-   Les accords déjà en attente gardent leur texte.
+   Les accords déjà en attente gardent leur texte. La carte réduit les suites d'espaces d'une valeur ;
+   l'action les garde. Une application dont les feuilles de style gardent la même adresse d'une version
+   à l'autre fait recharger `chat.css`, sans quoi les champs se suivent sur une ligne.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
