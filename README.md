@@ -1238,9 +1238,9 @@ La discussion s'ouvre à `/assistant/`.
    Un mot d'un réveil qui porte un numéro, un courriel ou une adresse web n'est plus perdu : il
    revient une fois à la réflexion, qui le redit sans lui, si un appel de plus tient sous les
    plafonds. Au second tour, un contact redit est retenu, même sous ses déguisements courants, avec la
-   même raison qu'avant, écrite une seule fois ; celui qui se glisse dans `why`, `about`, `leaving` ou `at` est
-   retiré, et `deliver()` peut donc recevoir un `why` vide. `PublicText` ne change pas. Rien à faire
-   dans l'application.
+   même raison qu'avant, écrite une seule fois ; celui qui se glisse dans `why`, `about`, `leaving` ou
+   `at`, ou dans la raison du tri, est retiré, et `deliver()` peut donc recevoir un `why` vide.
+   `PublicText` ne change pas. Rien à faire dans l'application.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 

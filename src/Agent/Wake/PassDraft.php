@@ -96,6 +96,9 @@ final readonly class PassDraft
 
     private function entry(InitiativeOutcome $outcome, ?string $said, string $reason): Initiative
     {
+        // Après un contact refusé, la raison du tri ne le rend pas à l'application.
+        $triage = null !== $this->triage && TwoStageWaker::CONTACT_REFUSED === $this->held && HiddenContact::in($this->triage) ? null : $this->triage;
+
         return new Initiative(
             $this->id,
             $this->wake,
@@ -107,7 +110,7 @@ final readonly class PassDraft
             $this->run,
             $this->moment,
             $this->worth,
-            null === $this->triage ? null : mb_substr($this->triage, 0, Initiative::REASON_LENGTH),
+            null === $triage ? null : mb_substr($triage, 0, Initiative::REASON_LENGTH),
             $this->urgent,
             $this->gesture,
             $this->seen,

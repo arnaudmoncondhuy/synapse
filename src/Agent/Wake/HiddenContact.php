@@ -47,8 +47,9 @@ final class HiddenContact
     {
         $visible = preg_replace('/\p{Cf}+/u', '', $text);
 
-        // Un texte qui ne se lit pas compte comme s'il en portait un.
-        if (null === $visible || PublicText::asksToContact($visible)) {
+        // Un signe invisible coupe une adresse ou la colle au mot d'après : le texte se regarde avec et sans.
+        // Celui qui ne se lit pas compte comme s'il en portait un.
+        if (null === $visible || PublicText::asksToContact($visible) || PublicText::asksToContact($text)) {
             return true;
         }
 
@@ -59,8 +60,8 @@ final class HiddenContact
 
     /**
      * La décision, sans ce qui porte un contact à côté de la parole elle-même : sa raison, les
-     * choses dont elle parle, le lieu ou le moment qu'elle attend. L'identifiant d'une chose n'est
-     * pas un numéro.
+     * choses dont elle parle, le lieu ou le moment qu'elle attend. L'identifiant d'une chose ou d'un
+     * lieu n'est pas un numéro ; dans la raison, rien ne l'en distingue.
      *
      * @param array<mixed> $decision
      *
@@ -70,7 +71,11 @@ final class HiddenContact
     {
         $clean = static fn (mixed $value): mixed => \is_string($value) && self::in((string) preg_replace(self::UUID, '', $value)) ? '' : $value;
 
-        foreach (['why', 'about', 'leaving'] as $field) {
+        if (\is_string($decision['why'] ?? null) && self::in($decision['why'])) {
+            $decision['why'] = '';
+        }
+
+        foreach (['about', 'leaving'] as $field) {
             if (isset($decision[$field])) {
                 $decision[$field] = \is_array($decision[$field]) ? array_map($clean, $decision[$field]) : $clean($decision[$field]);
             }

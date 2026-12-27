@@ -841,12 +841,12 @@ final class TwoStageWakerTest extends TestCase
     public function testAfterARefusedContactNothingAroundTheWordCarriesOneToTheApplication(): void
     {
         $id = '01234567-8901-7234-8567-890123456789';
-        $second = function (array $decision, ?string $refusing = null): array {
+        $second = function (array $decision, ?string $refusing = null, string $triage = 'Un devis.'): array {
             $this->journal = new InMemoryInitiatives();
             $this->kept = new InMemoryKeptWords();
             $wake = self::wake();
             $wake->refusing = $refusing;
-            $pass = $this->waker($wake, [self::triage(true, 'Un devis.'), self::decide(['gesture' => 'say', 'text' => 'Appelle le 06 12 34 56 78.', 'why' => 'Le devis.']), self::decide($decision)])->run()[0];
+            $pass = $this->waker($wake, [self::triage(true, $triage), self::decide(['gesture' => 'say', 'text' => 'Appelle le 06 12 34 56 78.', 'why' => 'Le devis.']), self::decide($decision)])->run()[0];
 
             return [$pass, $wake];
         };
@@ -857,6 +857,10 @@ final class TwoStageWakerTest extends TestCase
         self::assertSame([InitiativeOutcome::Spoke, $first], [$pass->outcome, $pass->reason], 'le mot part, sans la raison qui portait le numéro');
         self::assertSame('', $wake->delivered[0]['word']->why);
         self::assertSame([$id, 'devis du garage'], $wake->delivered[0]['word']->about, 'un identifiant n\'est pas un numéro');
+
+        [$pass, $wake] = $second(['gesture' => 'say', 'text' => 'Le devis attend.', 'why' => 'Voir 01234567-8901-7234-8567-000612345678.'], triage: 'Rappeler le 06 12 34 56 78.');
+        self::assertSame('', $wake->delivered[0]['word']->why, 'un numéro ne passe pas dans un faux identifiant');
+        self::assertSame([true, null], [$pass->worth, $pass->triage], 'la raison du tri ne le rend pas non plus');
 
         [$pass] = $second(['gesture' => 'nothing', 'text' => '', 'why' => $why]);
         self::assertSame([InitiativeOutcome::Silent, $first], [$pass->outcome, $pass->reason]);

@@ -33,6 +33,7 @@ final class HiddenContactTest extends TestCase
     #[TestWith(['Le devis est sur garage du point fr'])]
     #[TestWith(['Le devis est sur exemple(point)fr'])]
     #[TestWith(['Le devis est sur exemple[.]fr'])]
+    #[TestWith(["Le devis est sur exemple.fr\u{2060}pour toi"])]
     #[TestWith(['Écris à anne@exemple'])]
     #[TestWith(['Écris à anne arobase exemple'])]
     #[TestWith(['Écris à anne (at) exemple'])]
