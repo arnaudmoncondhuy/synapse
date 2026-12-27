@@ -259,6 +259,11 @@ final class RemoteMcpToolsTest extends TestCase
     #[TestWith([['Cookie' => 'session=a-secret-key; lang=fr'], 'No session a-secret-key, lang fr', 'No session …, lang fr'])]
     #[TestWith([['X-Api-Key' => 'a-secret-key'], 'See https://budget.example/a-secret-key or /mcp', 'See https://budget.example or …'])]
     #[TestWith([['X-Lang' => 'fr'], 'Unknown month 2026-13 from fr', 'Unknown month 2026-13 from fr'])]
+    #[TestWith([['Authorization' => 'Token token="a-secret-key"'], 'Unknown key a-secret-key.', 'Unknown key ….'])]
+    #[TestWith([['X-Auth' => 'id=1,key=a-secret-key'], 'Unknown key a-secret-key.', 'Unknown key ….'])]
+    #[TestWith([['X-Auth' => 'user|a-secret-key'], 'Unknown key a-secret-key.', 'Unknown key ….'])]
+    #[TestWith([['X-Auth' => '{"key":"a-secret-key"}'], 'Unknown key a-secret-key.', 'Unknown key ….'])]
+    #[TestWith([['X-Callback' => 'https://app.example/hook?key=a-secret-key'], 'Unknown key a-secret-key.', 'Unknown key ….'])]
     public function testAKeyOfAHeaderIsErasedFromWhatAServerSaysWhenItFails(array $headers, string $said, string $kept): void
     {
         self::assertStringEndsWith('l\'erreur -32001 : '.$kept, $this->errorOf($said, 'https://budget.example/mcp', headers: $headers));
@@ -284,11 +289,55 @@ final class RemoteMcpToolsTest extends TestCase
         }
     }
 
+    #[TestWith(['{"doc":"https://aide.example/mois","error":"month_unknown"}', '{"doc":"https://aide.example/mois","error":"month_unknown"}'])]
+    #[TestWith(['{"doc":"https:\/\/aide.example\/mois","error":"month_unknown"}', '{"doc":"https:\/\/aide.example\/mois","error":"month_unknown"}'])]
+    #[TestWith(['ouvrir https://auth.example/connect?state=abc', 'ouvrir https://auth.example/connect?state=abc'])]
+    #[TestWith(['voir https://aide.example/mcp/mois, ou /mcp', 'voir https://aide.example/mcp/mois, ou …'])]
+    #[TestWith(['{"url":"https://budget.example/mcp?key=a-secret-key","error":"denied"}', '{"url":"https://budget.example","error":"denied"}'])]
+    #[TestWith(['{"url":"https:\/\/budget.example\/mcp?key=a-secret-key","error":"denied"}', '{"url":"https:\/\/budget.example","error":"denied"}'])]
+    #[TestWith(['(https://budget.example/autre?x=1) refusé, [https://BUDGET.example:443/x].', '(https://budget.example) refusé, [https://BUDGET.example:443].'])]
+    #[TestWith(['« https://moi:passe@budget.example/x »', '« https://budget.example »'])]
+    #[TestWith(['ouvrir https://auth.example/connect?key=a-secret-key&next=b', 'ouvrir https://auth.example/connect?key=…&next=b'])]
+    #[TestWith(['ouvrir https://auth.example/?to=b-secret-key', 'ouvrir https://auth.example/?to=…'])]
+    public function testAFailedResultKeepsItsCauseAndTheLinksOfOtherServersButNoKey(string $said, string $kept): void
+    {
+        $failed = $this->resultOf(['content' => [['type' => 'text', 'text' => $said]], 'isError' => true], ['Authorization' => 'Bearer b-secret-key'], 'https://budget.example/mcp?key=a-secret-key');
+
+        self::assertSame($kept, RemoteMcpToolbox::textOf($failed));
+    }
+
+    #[TestWith([1])]
+    #[TestWith(['true'])]
+    public function testAResultMarkedAsAnErrorInAnotherWayIsAnErrorAllTheSame(int|string $mark): void
+    {
+        $this->answers['read_month'] = ['content' => [['type' => 'text', 'text' => 'Fermé pour jeton-de-anne.']], 'isError' => $mark];
+
+        $told = $this->toolbox()->execute(new ToolCall('c1', 'budget_read_month', ['month' => '2026-12']))->getResult();
+
+        self::assertInstanceOf(OutsideText::class, $told);
+        self::assertStringContainsString('a répondu par une erreur', $told->told());
+        self::assertStringContainsString('Fermé pour ….', $told->told());
+        self::assertSame(McpCall::FAILED, $this->recorded[0]->outcome);
+        self::assertSame(RemoteToolFailed::ERROR, self::readFailure($this->readByCode(), 'read_month', 'anne')?->reason);
+    }
+
+    public function testTheTitleARemoteServerGivesItsToolIsReadOnTheCardWithoutSignsNobodySees(): void
+    {
+        $this->tools[1]['title'] = "Noter\u{200B} une \u{202E}dépense";
+
+        $paused = $this->assistant([self::calls('budget_record_expense', ['amount' => 12])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
+        self::assertSame('Budget : Noter une dépense (amount : 12).', $paused->pending[0]->description);
+
+        $this->tools[1]['title'] = "\u{200B}";
+        $paused = $this->assistant([self::calls('budget_record_expense', ['amount' => 12])])->answer(TestPurpose::Chat, self::question('Note 12 €'), new CallContext(account: 'anne'));
+        self::assertSame('Budget : Record expense (amount : 12).', $paused->pending[0]->description, 'un titre vide à la lecture n\'en est pas un');
+    }
+
     public function testAResultThatSucceedsIsLeftAsTheServerGaveIt(): void
     {
         $result = ['content' => [['type' => 'text', 'text' => 'See https://budget.example/mcp?key=a-secret-key, b-secret-key.']], 'structuredContent' => ['key' => 'b-secret-key']];
 
-        foreach ([$result, $result + ['isError' => false]] as $given) {
+        foreach ([$result, $result + ['isError' => false], $result + ['isError' => null]] as $given) {
             self::assertSame($given, $this->resultOf($given, ['Authorization' => 'Bearer b-secret-key'], 'https://budget.example/mcp?key=a-secret-key'));
         }
     }

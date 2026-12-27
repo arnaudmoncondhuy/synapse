@@ -32,6 +32,9 @@ final class McpHttpClient
     /** À partir de combien de caractères un morceau d'adresse ou d'en-tête peut être une clé. */
     private const int KEY_LENGTH = 8;
 
+    /** Une adresse dans un texte, barres échappées ou non : elle s'arrête à une espace, un guillemet, une parenthèse, un crochet, une accolade ou un chevron. */
+    private const string ADDRESS = '~(https?:(?:\\\\?/){2}(?:\[[0-9a-f:.]+\])?[^\s"\'<>()\[\]{}«»“”‘’`]*)~iu';
+
     /** @var array<string, array{id: ?string, protocol: string}> */
     private array $sessions = [];
 
@@ -85,7 +88,8 @@ final class McpHttpClient
 
     /**
      * Ce que l'outil rend : le résultat de `tools/call`, avec son contenu et son drapeau d'erreur. Un
-     * résultat en erreur ne garde que son texte, sans l'adresse appelée ni les clés envoyées.
+     * résultat en erreur (`isError` présent, ni nul ni faux) ne garde que son texte, sans les clés
+     * envoyées ; de l'adresse appelée, il ne reste que l'origine.
      *
      * @param array<string, string> $headers
      * @param array<string, mixed>  $arguments
@@ -96,11 +100,11 @@ final class McpHttpClient
     {
         $result = $this->request($server, $headers, $session, 'tools/call', ['name' => $tool, 'arguments' => [] === $arguments ? new \stdClass() : $arguments]);
 
-        if (true !== ($result['isError'] ?? false)) {
+        if (false === ($result['isError'] ?? false)) {
             return $result;
         }
 
-        return ['content' => [['type' => 'text', 'text' => self::withoutKeys(RemoteMcpToolbox::textOf($result), $server->url, $headers)]], 'isError' => true];
+        return ['content' => [['type' => 'text', 'text' => self::explained(RemoteMcpToolbox::textOf($result), $server->url, $headers)]], 'isError' => true];
     }
 
     /**
@@ -257,17 +261,66 @@ final class McpHttpClient
      */
     private static function withoutKeys(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers): string
     {
-        $escaped = static fn (string $part): string => str_replace('/', '\/', $part);
-        $server = preg_replace('/\s.*$/s', '', $url) ?? '';
-        $text = str_replace([$url, $escaped($url)], $server, $text);
+        $text = str_replace([$url, str_replace('/', '\/', $url)], preg_replace('/\s.*$/s', '', $url) ?? '', $text);
         $text = preg_replace('#(https?://)(?:[^\s<>/?\#]*@)?([^\s"<>/?\#@]*)[^\s<>]*?("?[.,;:)]{0,3})(?=[\s<>]|$)#i', '$1$2$3', $text) ?? '…';
 
-        $parts = array_unique([...self::privateParts($url), ...self::keysIn(array_values($headers))]);
-        usort($parts, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
+        return self::erased($text, [...self::partsOf($url), ...self::keysOf($url, $headers)], $url);
+    }
 
+    /**
+     * Ce qu'un outil en échec dit de sa cause, pour le modèle : les clés envoyées s'effacent partout,
+     * l'adresse du serveur appelé ne garde que son origine, et celle d'un autre serveur reste entière.
+     *
+     * @param array<string, string> $headers
+     */
+    private static function explained(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers): string
+    {
+        $pieces = preg_split(self::ADDRESS, self::erased($text, self::keysOf($url, $headers), $url), -1, \PREG_SPLIT_DELIM_CAPTURE);
+
+        if (false === $pieces) {
+            return '…';
+        }
+
+        [$called] = self::originOf($url);
+
+        foreach ($pieces as $place => $piece) {
+            if (0 === $place % 2) {
+                $pieces[$place] = self::erased($piece, self::partsOf($url), $url);
+
+                continue;
+            }
+
+            $address = rtrim($piece, '.,;:');
+            [$host, $origin] = self::originOf($address);
+            $pieces[$place] = $host === $called ? $origin.substr($piece, \strlen($address)) : $piece;
+        }
+
+        return implode('', $pieces);
+    }
+
+    /**
+     * @return array{string, string} le nom du serveur de cette adresse, et l'adresse arrêtée à ce serveur, sans compte
+     */
+    private static function originOf(#[\SensitiveParameter] string $address): array
+    {
+        return 1 === preg_match('~^(https?:(?:\\\\?/){2})(?:[^/?#\\\\]*@)?(\[[^\]]*\]|[^/?#:\\\\]*)(:\d+)?~i', $address, $read)
+            ? [strtolower($read[2]), $read[1].$read[2].($read[3] ?? '')]
+            : ['', ''];
+    }
+
+    /**
+     * Le texte sans ces morceaux, le nom du serveur appelé restant entier.
+     *
+     * @param list<string> $parts
+     */
+    private static function erased(#[\SensitiveParameter] string $text, #[\SensitiveParameter] array $parts, #[\SensitiveParameter] string $url): string
+    {
         if ([] === $parts) {
             return $text;
         }
+
+        $parts = array_unique($parts);
+        usort($parts, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
 
         // Un chemin ne se cherche pas après une barre, ni rien dans le nom du serveur : « //mcp.exemple » n'est pas « /mcp ».
         $escape = static fn (string $part): string => (str_starts_with($part, '/') ? '(?<!/)(?<!/\\\\)' : '').str_replace('/', '\\\\?/', preg_quote($part, '~'));
@@ -278,34 +331,66 @@ final class McpHttpClient
     }
 
     /**
-     * Ce qu'une adresse porte en plus du nom de son serveur : son chemin et ses paramètres, ensemble,
-     * puis à part, son mot de passe, et chaque morceau assez long pour être une clé.
+     * Le chemin et les paramètres d'une adresse, ensemble, puis à part.
      *
      * @return list<string>
      */
-    private static function privateParts(#[\SensitiveParameter] string $url): array
+    private static function partsOf(#[\SensitiveParameter] string $url): array
     {
-        if (1 !== preg_match('~^https?://(?:([^/?#]*)@)?[^/?#]*(([^?#]*)(?:\?([^#]*))?(?:#(.*))?)$~is', $url, $address)) {
-            return [];
-        }
+        [, , $after, $path, $query] = self::read($url);
 
-        [, $account, $after, $path, $query, $fragment] = $address + array_fill(0, 6, '');
+        return self::atLeast(2, [$after, $path.('' === $query ? '' : '?'.$query), $path, $query]);
+    }
+
+    /**
+     * Les clés envoyées : le mot de passe de l'adresse, et ce qui, dans l'adresse et les en-têtes, est
+     * assez long pour en être une.
+     *
+     * @param array<string, string> $headers
+     *
+     * @return list<string>
+     */
+    private static function keysOf(#[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers): array
+    {
+        [, $account, , $path, $query, $fragment] = self::read($url);
         [$user, $password] = explode(':', $account, 2) + [1 => ''];
-        $values = [$user, $fragment, ...explode('/', $path)];
+        $values = [$user, $fragment, ...explode('/', $path), ...array_values($headers)];
 
         foreach (explode('&', $query) as $parameter) {
             $pair = explode('=', $parameter, 2);
             $values[] = $pair[1] ?? $pair[0];
         }
 
-        $parts = [$after, $path.('' === $query ? '' : '?'.$query), $path, $query, $password, rawurldecode($password)];
+        return [...self::atLeast(2, [$password, rawurldecode($password)]), ...self::keysIn($values)];
+    }
 
-        return [...array_values(array_filter($parts, static fn (string $part): bool => \strlen($part) > 1)), ...self::keysIn($values)];
+    /**
+     * Les morceaux d'une adresse, vides quand elle ne se lit pas : elle-même, son compte, tout ce qui
+     * suit le nom du serveur, le chemin, les paramètres, l'ancre.
+     *
+     * @return array{string, string, string, string, string, string}
+     */
+    private static function read(#[\SensitiveParameter] string $url): array
+    {
+        preg_match('~^https?://(?:([^/?#]*)@)?[^/?#]*(([^?#]*)(?:\?([^#]*))?(?:#(.*))?)$~is', $url, $address);
+
+        return [$address[0] ?? '', $address[1] ?? '', $address[2] ?? '', $address[3] ?? '', $address[4] ?? '', $address[5] ?? ''];
+    }
+
+    /**
+     * @param list<string> $parts
+     *
+     * @return list<string> ceux qui comptent au moins autant de caractères
+     */
+    private static function atLeast(int $length, #[\SensitiveParameter] array $parts): array
+    {
+        return array_values(array_filter($parts, static fn (string $part): bool => \strlen($part) >= $length));
     }
 
     /**
      * Ce qui, dans ces valeurs, est assez long pour être une clé : chacune entière, et chaque mot
-     * qu'elle porte, car une clé peut en suivre un autre (« token:clé », « Bearer clé »).
+     * qu'elle porte, car une clé peut en suivre un autre (« token:clé », « Bearer clé ») ou se tenir
+     * entre guillemets, dans une liste, dans du JSON ou dans une adresse.
      *
      * @param list<string> $values
      *
@@ -317,11 +402,14 @@ final class McpHttpClient
 
         foreach ($values as $value) {
             $decoded = rawurldecode($value);
-            $words = [...preg_split('/[;\s]+/', $value.' '.$decoded) ?: [], ...preg_split('/[=:;+\s]+/', $value.' '.$decoded) ?: []];
-            $keys = [...$keys, trim($value), $decoded, urldecode($value), ...$words];
+            $keys = [...$keys, trim($value), $decoded, urldecode($value)];
+
+            foreach (['/[;\s]+/', '/[=:;+\s]+/', '/[^A-Za-z0-9._~-]+/'] as $between) {
+                $keys = [...$keys, ...preg_split($between, $value.' '.$decoded) ?: []];
+            }
         }
 
-        return array_values(array_filter($keys, static fn (string $key): bool => \strlen($key) >= self::KEY_LENGTH));
+        return self::atLeast(self::KEY_LENGTH, $keys);
     }
 
     /**
