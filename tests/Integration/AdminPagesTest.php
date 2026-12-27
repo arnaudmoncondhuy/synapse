@@ -46,6 +46,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\LabelledTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnMcpToolbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnTriggerCaseTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\OwnTriggerTestTasks;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\SharedPurposeTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
@@ -919,6 +920,84 @@ final class AdminPagesTest extends TestCase
 
         self::assertSame(422, $this->browser->getResponse()->getStatusCode());
         self::assertArrayHasKey('scripted-strong', $this->store()->current()?->document['models'] ?? [], 'le modèle reste dans les réglages');
+    }
+
+    public function testAPlatformNamedByTheApplicationIsShownAsTheProviderOfItsModels(): void
+    {
+        $this->boot(synapse: ['platforms' => ['test.platform', 'app.platform.by-plan'], 'platform_labels' => ['app.platform.by-plan' => 'Abonnement']], settings: self::sameModelTwice(), services: ['app.platform.by-plan' => ScriptedPlatform::class]);
+        $this->browser->request('GET', '/ia/reglages/catalogue?q=claude-haiku-4-5');
+        $makers = $this->browser->getCrawler()->filter('tbody td[data-label="Fournisseur"] [data-tooltip]');
+
+        self::assertSame(['Abonnement', 'Anthropic'], $makers->each(static fn (Crawler $maker): string => trim($maker->text())));
+        self::assertSame('via Abonnement', $makers->first()->attr('data-tooltip'));
+
+        $this->browser->request('GET', '/ia/reglages/catalogue?fournisseur=Abonnement');
+        self::assertCount(1, $this->browser->getCrawler()->filter('tbody tr'), 'le filtre par fournisseur le connaît');
+
+        $this->browser->request('GET', '/ia/reglages');
+        self::assertCount(1, $this->browser->getCrawler()->filter('select[name="roles[strong][model]"] optgroup[label="Abonnement"] option[value="haiku-by-plan"]'), 'le choix des modèles le range à part');
+    }
+
+    public function testTheSwitchOfAModelServedTwiceOnlyTouchesItsOwnLine(): void
+    {
+        $this->boot(synapse: ['platforms' => ['test.platform', 'app.platform.by-plan']], settings: self::sameModelTwice(), services: ['app.platform.by-plan' => ScriptedPlatform::class]);
+        $this->browser->request('GET', '/ia/reglages/catalogue?q=claude-haiku-4-5');
+        self::assertCount(1, $this->browser->getCrawler()->filter('tbody input[name="name"][value="haiku-by-plan"]'), 'la ligne dit quelle entrée elle vise');
+        $post = fn (string $enable) => $this->browser->request('POST', '/ia/reglages/catalogue/bascule', ['_token' => $this->token(), 'id' => 'claude-haiku-4-5', 'name' => 'haiku-by-plan', 'enable' => $enable], [], ['HTTP_ACCEPT' => 'application/json']);
+
+        $post('0');
+        self::assertFalse(json_decode($this->content(), true)['active'] ?? null, 'sa ligne s\'éteint, même si l\'autre reste activée');
+        $models = $this->store()->current()->document['models'] ?? [];
+        self::assertArrayNotHasKey('haiku-by-plan', $models);
+        self::assertArrayHasKey('claude-haiku-4-5', $models);
+
+        $post('1');
+        self::assertSame(422, $this->statusCode(), 'une entrée retirée ne revient pas d\'un clic : son prix et sa plateforme sont dans la version d\'avant');
+        self::assertStringContainsString('Les versions', json_decode($this->content(), true)['message'] ?? '');
+        self::assertSame($models, $this->store()->current()->document['models'] ?? []);
+    }
+
+    public function testAnEntryRemovedUnderItsOwnNameDoesNotComeBackAsAnother(): void
+    {
+        $settings = self::sameModelTwice('test.platform');
+        unset($settings['models']['claude-haiku-4-5']);
+        $this->boot(settings: $settings);
+        $form = ['_token' => $this->token(), 'id' => 'claude-haiku-4-5', 'name' => 'haiku-by-plan'];
+        $this->browser->request('POST', '/ia/reglages/catalogue/bascule', $form + ['enable' => '0'], [], ['HTTP_ACCEPT' => 'application/json']);
+        self::assertFalse(json_decode($this->content(), true)['active'] ?? null);
+        $models = $this->store()->current()->document['models'] ?? [];
+
+        foreach (['application/json', 'text/html'] as $accept) {
+            $this->browser->request('POST', '/ia/reglages/catalogue/bascule', $form + ['enable' => '1'], [], ['HTTP_ACCEPT' => $accept]);
+            self::assertSame(422, $this->statusCode(), $accept);
+            self::assertStringContainsString('Les versions', $this->content());
+            self::assertSame($models, $this->store()->current()->document['models'] ?? [], 'rien ne revient sous un autre nom, par une autre plateforme');
+        }
+    }
+
+    public function testAModelChosenByOneStageOfATaskCannotBeDeactivatedFromTheCatalogue(): void
+    {
+        $settings = self::sameModelTwice('test.platform');
+        $settings['purposes']['chat']['stages']['quick'] = ['model' => 'haiku-by-plan'];
+        $this->boot(synapse: ['purposes' => StagedTestPurpose::class], settings: $settings);
+        $this->browser->request('GET', '/ia/reglages/catalogue?q=haiku-by-plan');
+        $switch = $this->browser->getCrawler()->filter('tbody input[type="checkbox"]');
+
+        self::assertNotNull($switch->attr('disabled'));
+        self::assertStringContainsString('Répondre dans la discussion (étape « Répondre vite »)', (string) $switch->closest('label')?->attr('data-tooltip'));
+    }
+
+    /**
+     * @return array<string, mixed> les réglages d'essai, avec un même modèle servi par l'API puis par une autre plateforme
+     */
+    private static function sameModelTwice(string $platform = 'app.platform.by-plan'): array
+    {
+        $settings = SynapseTestKernel::settings();
+        $haiku = ['model' => 'claude-haiku-4-5', 'family' => 'claude', 'region' => 'global', 'prices' => $settings['models']['scripted-light']['prices']];
+        $settings['models']['claude-haiku-4-5'] = ['platform' => 'test.platform'] + $haiku;
+        $settings['models']['haiku-by-plan'] = ['platform' => $platform] + $haiku;
+
+        return $settings;
     }
 
     public function testAModelWithAnAnnouncedRetirementColoursItsRowAndMoreSoWhenActive(): void

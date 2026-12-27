@@ -349,10 +349,20 @@ final readonly class AdminController
         $filters = self::catalogFilters($form);
         $id = \is_string($form['id'] ?? null) ? $form['id'] : '';
         $enable = '1' === ($form['enable'] ?? '');
-        [$document, $usedBy] = $this->screen->toggleModel($id, $enable);
+        $name = \is_string($form['name'] ?? null) ? $form['name'] : '';
+
+        if ($enable && $this->screen->hasLeft($id, $name)) {
+            $gone = \sprintf('« %s » n\'est plus dans les réglages : le bouton « Les versions » permet de revenir à une version qui l\'avait.', $name);
+
+            return 'json' === $request->getPreferredFormat()
+                ? new JsonResponse(['message' => $gone], Response::HTTP_UNPROCESSABLE_ENTITY)
+                : $this->render('catalog', 'models', $this->screen->catalogView($filters) + ['rejected' => [$gone]], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        [$document, $usedBy] = $this->screen->toggleModel($id, $enable, $name);
 
         if ('json' === $request->getPreferredFormat()) {
-            return $this->toggleAnswer($document, $usedBy, $id);
+            return $this->toggleAnswer($document, $usedBy, $id, $enable ? '' : $name);
         }
 
         if ([] !== $usedBy) {
@@ -368,8 +378,9 @@ final readonly class AdminController
      *
      * @param array<string, mixed> $document
      * @param list<string>         $usedBy
+     * @param string               $only     l'entrée des réglages que la demande vise ; vide, toute entrée de ce modèle
      */
-    private function toggleAnswer(array $document, array $usedBy, string $id): JsonResponse
+    private function toggleAnswer(array $document, array $usedBy, string $id, string $only): JsonResponse
     {
         if ([] !== $usedBy) {
             return new JsonResponse(['message' => \sprintf('« %s » ne peut pas être désactivé : il sert encore à %s. Changez d\'abord ce choix dans l\'onglet « Modèles ».', $id, implode(', ', $usedBy))], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -385,7 +396,7 @@ final readonly class AdminController
         $active = false;
 
         foreach ((array) ($document['models'] ?? []) as $name => $model) {
-            $active = $active || $id === (\is_array($model) && \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name);
+            $active = $active || ('' === $only || $only === (string) $name) && $id === (\is_array($model) && \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name);
         }
 
         return new JsonResponse([

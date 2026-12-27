@@ -118,6 +118,7 @@ final readonly class AdminScreen
      * @param iterable<ToolboxInterface> $mcpToolboxes    les boîtes que l'application ne sert qu'à son serveur MCP
      * @param int|null                   $traceDays       combien de jours une trace se montre ; nul, tant qu'elle est là
      * @param list<string>               $platforms       les plateformes que l'application a branchées
+     * @param array<string, string>      $platformLabels  le nom de fournisseur que l'application donne à une plateforme, par son identifiant
      */
     public function __construct(
         private CallLog $log,
@@ -142,6 +143,7 @@ final readonly class AdminScreen
         private ?int $traceDays = null,
         private array $platforms = [],
         private ?Protections $protections = null,
+        private array $platformLabels = [],
     ) {
     }
 
@@ -1538,7 +1540,7 @@ final readonly class AdminScreen
 
         foreach ($models as $name => $model) {
             $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name;
-            $maker = self::MAKERS[\is_string($model['family'] ?? null) ? $model['family'] : ''] ?? 'Autres';
+            $maker = $this->makerOf($model);
             $known = KnownModels::find($id);
             $kind = $known?->kind;
             $entry = ['name' => (string) $name, 'label' => self::modelLabel((string) $name, $id), 'abilities' => $known->abilities ?? []];
@@ -1555,6 +1557,20 @@ final readonly class AdminScreen
 
             return $byMaker;
         }, $groups);
+    }
+
+    /**
+     * Le fournisseur sous lequel un modèle se range : le nom que l'application donne à sa plateforme,
+     * sinon le fabricant de sa famille.
+     *
+     * @param array<array-key, mixed> $model
+     */
+    private function makerOf(array $model): string
+    {
+        $platform = \is_string($model['platform'] ?? null) ? $model['platform'] : '';
+        $family = \is_string($model['family'] ?? null) ? $model['family'] : '';
+
+        return $this->platformLabels[$platform] ?? self::MAKERS[$family] ?? 'Autres';
     }
 
     /**
@@ -1599,13 +1615,12 @@ final readonly class AdminScreen
             $id = \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $alias;
             $known = KnownModels::find($id);
             $row = $this->modelRow($alias, $model);
-            $family = \is_string($model['family'] ?? null) ? $model['family'] : '';
 
             $rows[] = [
                 'id' => $id,
                 'alias' => $alias,
                 'label' => $known->label ?? $id,
-                'maker' => self::MAKERS[$family] ?? 'Autres',
+                'maker' => $this->makerOf($model),
                 'kind' => $known?->kind,
                 'abilities' => $known?->abilityLabels() ?? [],
                 'context' => $known?->context,
@@ -1638,7 +1653,7 @@ final readonly class AdminScreen
                 'id' => $known->id,
                 'alias' => null,
                 'label' => $known->label,
-                'maker' => self::MAKERS[$known->family],
+                'maker' => $this->makerOf(['family' => $known->family, 'platform' => $platform]),
                 'kind' => $known->kind,
                 'abilities' => $known->abilityLabels(),
                 'context' => $known->context,
@@ -1647,7 +1662,7 @@ final readonly class AdminScreen
                 'input_shown' => self::price($known->prices[0]['input'], $known->currency),
                 'output_shown' => self::price($known->prices[0]['output'], $known->currency),
                 'platform' => $platform,
-                'platform_label' => self::platformLabel($platform),
+                'platform_label' => $this->platformLabels[$platform] ?? self::platformLabel($platform),
                 'region' => $known->region,
                 'region_label' => self::regionLabel($known->region),
                 'retires' => null === $known->retires ? null : new \DateTimeImmutable($known->retires)->format('d/m/Y'),
@@ -1724,18 +1739,22 @@ final readonly class AdminScreen
      * Les réglages avec ce modèle activé ou retiré. Un modèle encore choisi quelque part ne se
      * retire pas : la liste de ce qui l'emploie remonte à la place.
      *
+     * @param string $name le nom de l'entrée dans les réglages, quand la ligne en a une : le même modèle
+     *                     peut y figurer plusieurs fois, servi par plusieurs plateformes. Vide, c'est la
+     *                     première entrée de ce modèle.
+     *
      * @return array{0: array<string, mixed>, 1: list<string>}
      */
-    public function toggleModel(string $id, bool $enable): array
+    public function toggleModel(string $id, bool $enable, string $name = ''): array
     {
         $document = $this->store->current()->document ?? [];
         /** @var array<string, array<string, mixed>> $models */
         $models = $document['models'] ?? [];
         $alias = null;
 
-        foreach ($models as $name => $model) {
-            if ((\is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $name) === $id) {
-                $alias = (string) $name;
+        foreach ($models as $each => $model) {
+            if (('' === $name || $name === (string) $each) && (\is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : (string) $each) === $id) {
+                $alias = (string) $each;
                 break;
             }
         }
@@ -1743,7 +1762,7 @@ final readonly class AdminScreen
         if ($enable) {
             $known = KnownModels::find($id);
 
-            if (null === $alias && null !== $known) {
+            if (null === $alias && null !== $known && !isset($models[$known->id])) {
                 $platform = $this->platformOf($known, $models);
 
                 if (null !== $platform) {
@@ -1770,8 +1789,17 @@ final readonly class AdminScreen
     }
 
     /**
-     * Ce qui emploie chaque modèle des réglages : un niveau, un type ou une tâche, comme modèle
-     * ou comme modèle de secours.
+     * L'entrée visée portait un nom à elle et a quitté les réglages : la réactiver demanderait son prix,
+     * sa région et sa plateforme, que seule une version d'avant connaît.
+     */
+    public function hasLeft(string $id, string $name): bool
+    {
+        return '' !== $name && $id !== $name && !isset($this->store->current()->document['models'][$name]);
+    }
+
+    /**
+     * Ce qui emploie chaque modèle des réglages : un préréglage, une tâche ou l'étape d'une tâche,
+     * comme modèle ou comme modèle de secours.
      *
      * @param array<string, mixed> $document
      *
@@ -1796,8 +1824,17 @@ final readonly class AdminScreen
             $note($entry, self::ROLES[$role] ?? (string) $role);
         }
 
+        foreach (\is_array($document['presets'] ?? null) ? $document['presets'] : [] as $preset => $entry) {
+            $note($entry, 'préréglage '.(\is_array($entry) && \is_string($entry['label'] ?? null) ? $entry['label'] : (string) $preset));
+        }
+
         foreach (\is_array($document['purposes'] ?? null) ? $document['purposes'] : [] as $purpose => $entry) {
-            $note($entry, 'tâche '.$this->names->name((string) $purpose));
+            $task = 'tâche '.$this->names->name((string) $purpose);
+            $note($entry, $task);
+
+            foreach (\is_array($entry) && \is_array($entry['stages'] ?? null) ? $entry['stages'] : [] as $stage => $at) {
+                $note($at, $task.' (étape « '.$this->names->stage((string) $purpose, (string) $stage).' »)');
+            }
         }
 
         return $by;
@@ -1841,7 +1878,7 @@ final readonly class AdminScreen
             'name' => $name,
             'provider' => \is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : null,
             'platform' => $model['platform'] ?? '',
-            'platform_label' => \is_string($model['platform'] ?? null) ? self::platformLabel($model['platform']) : '',
+            'platform_label' => \is_string($model['platform'] ?? null) ? $this->platformLabels[$model['platform']] ?? self::platformLabel($model['platform']) : '',
             'kind' => null === ($known = KnownModels::find(\is_string($model['model'] ?? null) && '' !== $model['model'] ? $model['model'] : $name)) ? null : self::KINDS[$known->kind],
             'abilities' => $known?->abilityLabels() ?? [],
             'family' => $model['family'] ?? '',

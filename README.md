@@ -1323,6 +1323,24 @@ La discussion s'ouvre à `/assistant/`.
    Les réglages ne gardent l'option `browse_web` que coupée ou laissée au choix. Avant un retour à la
    0.56, la remettre sur « toujours activée » et enregistrer.
 
+   La 0.58 ne change aucune table, et ne demande rien. Une application qui sert un modèle par une
+   plateforme à elle, en plus de l'API, peut lui donner un nom de fournisseur dans les pages de suivi :
+
+   ```yaml
+   synapse:
+       platforms: ['ai.platform.anthropic', 'app.platform.by_plan']
+       platform_labels:
+           app.platform.by_plan: 'Abonnement'
+   ```
+
+   Dans le catalogue, l'interrupteur d'un modèle servi deux fois n'agit plus que sur sa ligne. Une entrée
+   retirée sous un nom à elle ne se réactive pas d'un clic : revenir à une version qui l'avait, par « Les
+   versions ». Un modèle choisi par l'étape d'une tâche ou par un préréglage de l'application a maintenant
+   son interrupteur grisé, et sa bulle dit où il sert ; l'enregistrement était déjà refusé.
+
+   Une application qui remplace `admin/catalog.html.twig` ajoute au formulaire de l'interrupteur le champ
+   caché `name` (`row.alias`) ; sans lui, il agit comme en 0.57.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash

@@ -135,6 +135,7 @@
                                 <form method="post" action="{{ path('synapse_admin_catalog_toggle') }}" data-controller="synapse-model-switch" data-synapse-model-switch-name-value="{{ row.label }}">
                                     <input type="hidden" name="_token" value="{{ synapse_token }}">
                                     <input type="hidden" name="id" value="{{ row.id }}">
+                                    {% if row.alias %}<input type="hidden" name="name" value="{{ row.alias }}">{% endif %}
                                     <input type="hidden" name="enable" value="{{ row.active ? '0' : '1' }}" data-synapse-model-switch-target="enable">
                                     {% for key, value in filter|filter((value, key) => key != 'sait' and value != '') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% for ability in filter.sait %}<input type="hidden" name="sait[]" value="{{ ability }}">{% endfor %}
                                     {% if sort %}<input type="hidden" name="tri" value="{{ sort }}"><input type="hidden" name="sens" value="{{ direction }}">{% endif %}
