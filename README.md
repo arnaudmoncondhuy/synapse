@@ -65,7 +65,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   réponse se gardent, appels d'outils compris ; les pièces jointes se rangent à part, se relisent
   entières pour chaque réponse et ne se lisent pas pour dessiner le fil ; la réponse se donne en direct, avec l'étape en cours ; une réponse qui attend un accord
   survit au rechargement de la page ; les fils longs se résument ; le titre vient du premier
-  message.
+  message, ou d'un modèle quand l'application le règle (`title_purpose`).
 - **La réponse en direct au navigateur** (`Bridge\Http\LiveAnswer`), en événements envoyés par le
   serveur, et **la relance d'un appel muet** (`Bridge\Http\StalledCallRelauncher`), à poser sur le
   client HTTP d'une plateforme.
@@ -1412,6 +1412,26 @@ La discussion s'ouvre à `/assistant/`.
    `TasksScreen` ou `AdminController` à la main n'a rien à changer : leur dernier argument est
    facultatif.
 
+   La 0.62 ajoute une colonne à `synapse_conversation`, qui dit d'où vient le titre d'un fil : une
+   migration l'ajoute **avant** la mise à jour, car sans elle un fil ne se lit ni ne s'enregistre
+   plus, même sans `title_purpose`. Sous PostgreSQL :
+
+   ```sql
+   ALTER TABLE synapse_conversation ADD title_source VARCHAR(16) DEFAULT NULL;
+   ```
+
+   Facultatif : faire écrire le titre des fils par un modèle (`synapse.title_purpose`, voir « Les
+   fils de discussion »), sous un usage à déclarer, avec sa tâche si l'application en déclare. Le
+   modèle de cet usage reçoit alors le début des trois premiers échanges de chaque fil. Sans ce
+   réglage, rien ne change : un fil porte le début de son premier message.
+
+   Une application qui range elle-même ses fils (son propre `Conversations`), ou qui refait un
+   `Conversation` avant de l'enregistrer, y garde `Conversation::$titleSource` ; sans cela, un titre
+   écrit par le modèle passe pour choisi et ne se revoit plus. Une réponse qu'elle pose elle-même
+   (`Chat::post()`) n'écrit pas de titre : appeler `Chat::retitle()` pendant les premiers échanges du
+   fil, et pas au-delà, car chaque appel se paie. Le dernier argument de `Chat` et de `Conversation`
+   est facultatif : les construire à la main marche comme avant.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2319,6 +2339,39 @@ navigateur pendant un long silence.
 
 `summary_purpose` nomme l'usage qui résume les fils trop longs ; sans lui, leur début n'est plus
 montré au modèle.
+
+`title_purpose` nomme l'usage qui écrit le titre des fils ; sans lui, un fil porte le début de son
+premier message, « Bonjour » le plus souvent. Un modèle léger suffit :
+
+```yaml
+synapse:
+    title_purpose: titre    # la valeur d'un usage de l'application
+```
+
+- **Après la réponse.** La personne ne l'attend jamais : le titre s'écrit quand la page ou la commande
+  qui a répondu se termine, ou, dans un worker, une fois le message acquitté. Il se lit donc à
+  l'affichage suivant de la page, ou de la liste des fils.
+- **Seul le début part.** Le modèle lit les trois premiers échanges, chaque message coupé, sans les
+  textes du dehors qu'un message encadre (une réponse de l'assistant peut en citer un passage), et
+  sans leurs secrets, qui ne se lisent pas non plus dans le titre. Ce que `ChatPreparation` change à
+  un message n'y joue pas.
+- **Pendant les trois premiers échanges** : un petit appel après chaque réponse, refaite comprise. Le
+  modèle garde le titre qu'il a déjà donné s'il convient encore.
+- **Sous les plafonds.** Chaque titre compte dans le frein d'une personne (`ceilings.person_hourly`) : le
+  relever s'il est taillé au plus juste. Un plafond pour cet usage (`ceilings.purposes`) borne sa
+  dépense, surtout quand des visiteurs sans compte discutent.
+- **Jamais à la place d'un titre choisi** : renommé par la personne, donné par l'application
+  (`Chat::openTitled()`, `Chat::rename()`), ou d'un fil d'avant dont on ne sait pas d'où il vient.
+- **Un échec ne coûte rien** : panne, plafond atteint, ou fil qui ne dit encore rien, le fil garde le
+  titre qu'il avait, et le journal de l'application le note sans rien citer du fil.
+- **Les fils sans compte** en ont un aussi. L'appel se range sous l'usage nommé, avec le compte et le
+  sujet du fil, et le nom du travail qui a donné la réponse.
+
+`$chat->retitle($fil)` en écrit un tout de suite : pour un fil d'avant ce réglage, pour une réponse que
+l'application a posée elle-même (`Chat::post()`), ou derrière un worker lancé avec `--concurrency`, qui
+répond dans un autre processus et n'écrit pas de titre. Il n'a pas la limite des trois échanges : ne
+pas l'appeler à chaque réponse. Un titre choisi y reste aussi, et `$fil->titleSource` dit d'où vient
+celui d'un fil (`message`, `model` ou `chosen`).
 
 ### La réponse faite ailleurs
 
@@ -3759,7 +3812,7 @@ pas :
   exemple) vaut pour toutes les réponses — écrire, donner un accord, relancer, par la fenêtre, par
   l'API ou en fond — et pour ce que l'assistant y programme ;
 - **ce que Synapse appelle de lui-même** pendant une réponse, sous l'usage que les réglages lui
-  donnent : `image_purpose`, `research_purpose`, `summary_purpose`, `memory.purpose` ; et
+  donnent : `image_purpose`, `research_purpose`, `summary_purpose`, `title_purpose`, `memory.purpose` ; et
   `tasks.purpose`, pour ce que l'assistant programme ;
 - **là où Synapse est seul à appeler l'IA** : lire à voix haute, chercher dans la mémoire, le banc
   d'essai.

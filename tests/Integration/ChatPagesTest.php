@@ -38,20 +38,38 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestFiles;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\VoicePurpose;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\WatchedReceiver;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use ArnaudMoncondhuy\Synapse\TitleSource;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\ConsoleEvents;
+use Symfony\Component\Console\Event\ConsoleTerminateEvent;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Event\TerminateEvent;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Messenger\Handler\HandlersLocator;
+use Symfony\Component\Messenger\MessageBus;
+use Symfony\Component\Messenger\Middleware\HandleMessageMiddleware;
+use Symfony\Component\Messenger\Worker;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManager;
 use Symfony\Component\Uid\Uuid;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Twig\Environment;
 
 final class ChatPagesTest extends TestCase
@@ -326,6 +344,70 @@ final class ChatPagesTest extends TestCase
         self::assertSame('projet:1', $kept->subject);
         self::assertSame('Salut', $kept->title);
         self::assertCount(2, $this->chat()->messages($kept));
+    }
+
+    #[DataProvider('endsOfWork')]
+    public function testTheTitleOfAThreadIsWrittenByAModelOnceTheWorkThatAnsweredEnds(object $event, ?string $name = null): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['title_purpose' => 'sorting']);
+        $thread = $this->chat()->open(TestPurpose::Chat, 'anne');
+        iterator_to_array($this->chat()->say($thread, 'Salut'), false);
+        self::assertSame(['Salut', TitleSource::Message], $this->titleOf($thread), 'la réponse n\'attend pas');
+
+        $this->service('event_dispatcher', EventDispatcherInterface::class)->dispatch($event, $name);
+
+        self::assertSame(['Bonjour', TitleSource::Model], $this->titleOf($thread), 'le modèle d\'essai répond toujours « Bonjour »');
+        $this->browser->request('GET', '/assistant/');
+        self::assertStringContainsString('>Bonjour<', (string) preg_replace('/\s*([<>])\s*/', '$1', $this->content()), 'la page suivante le montre');
+    }
+
+    /**
+     * @return iterable<string, array{0: object, 1?: string}>
+     */
+    public static function endsOfWork(): iterable
+    {
+        $kernel = new class implements HttpKernelInterface {
+            public function handle(Request $request, int $type = self::MAIN_REQUEST, bool $catch = true): Response
+            {
+                return new Response();
+            }
+        };
+
+        yield 'une page envoyée' => [new TerminateEvent($kernel, new Request(), new Response()), KernelEvents::TERMINATE];
+        yield 'une commande finie' => [new ConsoleTerminateEvent(new Command('app:contact'), new ArrayInput([]), new NullOutput(), 0), ConsoleEvents::TERMINATE];
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAWorkerWritesTheTitleOnlyOnceItsMessageIsAcknowledgedSoItIsNeverHandledAgain(bool $failing): void
+    {
+        $this->kernel->shutdown();
+        $this->boot(['title_purpose' => 'sorting']);
+        $thread = $this->chat()->open(TestPurpose::Chat, 'anne');
+        $receiver = new WatchedReceiver(fn (): array => $this->titleOf($thread));
+        $bus = new MessageBus([new HandleMessageMiddleware(new HandlersLocator([\stdClass::class => [function () use ($thread, $failing): void {
+            iterator_to_array($this->chat()->say($thread, 'Salut'), false);
+
+            if ($failing) {
+                throw new \RuntimeException('panne');
+            }
+        }]]))]);
+
+        new Worker(['async' => $receiver], $bus, $this->service('event_dispatcher', EventDispatcherInterface::class))->run(['stop_when_empty' => true, 'sleep' => 0]);
+
+        self::assertSame([['Salut', TitleSource::Message]], $receiver->seen, 'le message est rendu avant que le modèle écrive le titre');
+        self::assertSame(['Bonjour', TitleSource::Model], $this->titleOf($thread));
+    }
+
+    public function testWithoutATitlePurposeAThreadKeepsItsFirstMessageAsItsTitleAndNothingElseLeaves(): void
+    {
+        $thread = $this->chat()->open(TestPurpose::Chat, 'anne');
+        iterator_to_array($this->chat()->say($thread, 'Salut'), false);
+        $this->service('event_dispatcher', EventDispatcherInterface::class)->dispatch(new ConsoleTerminateEvent(new Command('app:contact'), new ArrayInput([]), new NullOutput(), 0), ConsoleEvents::TERMINATE);
+
+        self::assertSame(['Salut', TitleSource::Message], $this->titleOf($thread));
+        self::assertSame(1, $this->service('test.call_log', CallLog::class)->count(new CallQuery()), 'la réponse, et rien d\'autre');
     }
 
     public function testAMessageSaidAtTheMicrophoneIsKeptAsDictated(): void
@@ -1057,6 +1139,16 @@ final class ChatPagesTest extends TestCase
     private function thread(string $account, string $title, ?string $subject = null): Conversation
     {
         return $this->chat()->rename($this->chat()->open(TestPurpose::Chat, $account, $subject), $title);
+    }
+
+    /**
+     * @return array{string|null, TitleSource|null}
+     */
+    private function titleOf(Conversation $thread): array
+    {
+        $kept = $this->chat()->find($thread->id, 'anne');
+
+        return [$kept?->title, $kept?->titleSource];
     }
 
     private function waiting(): Conversation

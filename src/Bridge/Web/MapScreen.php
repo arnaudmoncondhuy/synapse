@@ -89,7 +89,7 @@ final readonly class MapScreen
     private const int TITLE_LENGTH = 40;
 
     /**
-     * @param list<string> $served    les usages que le paquet appelle de lui-même pendant une réponse : chercher sur internet, dessiner, résumer un fil, ranger la mémoire
+     * @param list<string> $served    les usages que le paquet appelle de lui-même pendant une réponse : chercher sur internet, dessiner, résumer un fil, écrire son titre, ranger la mémoire
      * @param string|null  $scheduled l'usage que les réglages donnent à tout ce que l'assistant programme ; nul, celui de la réponse qui l'a programmé
      */
     public function __construct(

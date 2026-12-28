@@ -102,6 +102,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\StoredKeys;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\Tool\AssignRepairTool;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
+use ArnaudMoncondhuy\Synapse\TitleSource;
 use ArnaudMoncondhuy\Synapse\ToolConsent;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use ArnaudMoncondhuy\Synapse\WakeGesture;
@@ -938,6 +939,24 @@ final class BundleTest extends TestCase
         $kept->add(new Conversation('0193a1e0-0000-7000-8000-000000000105', 'compte-1', null, 'chat', 'À côté aussi', $now, $now));
         $kept->update($thread->trashed($now));
         self::assertNull($kept->main('compte-1'), 'à la corbeille, il n\'est plus le fil principal');
+    }
+
+    public function testTheDatabaseKeepsWhereATitleComesFromAndAThreadFromBeforeDoesNotKnow(): void
+    {
+        $connection = $this->boot()->getConnection();
+        $kept = $this->service('test.conversations', Conversations::class);
+        $now = new \DateTimeImmutable('2026-12-28 10:00:00');
+        $id = '0193a1e0-0000-7000-8000-000000000201';
+        $kept->add(new Conversation($id, null, null, 'chat', 'Bonjour', $now, $now, titleSource: TitleSource::Message));
+        self::assertSame(TitleSource::Message, $kept->find($id)?->titleSource);
+
+        $kept->update($kept->find($id)->titled('Panne du four', TitleSource::Model));
+        self::assertSame(['Panne du four', TitleSource::Model], [$kept->find($id)?->title, $kept->find($id)?->titleSource]);
+
+        $connection->executeStatement('UPDATE '.DoctrineConversations::TABLE.' SET title_source = NULL');
+        self::assertNull($kept->find($id)?->titleSource);
+        $connection->executeStatement('UPDATE '.DoctrineConversations::TABLE." SET title_source = 'inconnu'");
+        self::assertNull($kept->find($id)?->titleSource, 'une valeur d\'une autre version ne casse pas la lecture');
     }
 
     public function testMessagesAreFoundInTheDatabaseAcrossTheThreadsOfAnAccountByEveryCriterion(): void

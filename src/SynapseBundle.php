@@ -123,6 +123,8 @@ use ArnaudMoncondhuy\Synapse\Conversation\ChatPreparation;
 use ArnaudMoncondhuy\Synapse\Conversation\FileReading;
 use ArnaudMoncondhuy\Synapse\Conversation\HeldAnswers;
 use ArnaudMoncondhuy\Synapse\Conversation\Summarizer;
+use ArnaudMoncondhuy\Synapse\Conversation\ThreadTitles;
+use ArnaudMoncondhuy\Synapse\Conversation\Titler;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\ListTablesInUsePass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\OfferWakesPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseDelegateWithoutHelpersPass;
@@ -201,6 +203,7 @@ use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\RateLimiter\Storage\CacheStorage;
@@ -512,6 +515,10 @@ final class SynapseBundle extends AbstractBundle
                 ->end()
                 ->scalarNode('summary_purpose')
                     ->info('La valeur de l\'usage qui résume le début des fils trop longs. Nul : ce début n\'est plus montré au modèle, qui le sait.')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('title_purpose')
+                    ->info('La valeur de l\'usage qui écrit le titre des fils, une fois la réponse partie, pendant leurs trois premiers échanges. Un titre choisi par la personne reste. Nul : un fil porte le début de son premier message.')
                     ->defaultNull()
                 ->end()
                 ->arrayNode('bench')
@@ -860,11 +867,11 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, platform_labels: array<string, string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string, guards: ?string, risk: ?string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, prompt_store: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, tool_groups: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, platform_labels: array<string, string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string, guards: ?string, risk: ?string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, prompt_store: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, title_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, tool_groups: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose']), ...self::textPurposeFaults($config['purposes'], 'research_purpose', $config['research_purpose'], 'cherche sur internet'), ...self::textPurposeFaults($config['purposes'], 'browsing_purpose', $config['browsing_purpose'], 'lit des pages web'), ...self::transcriptionPurposeFaults($config['purposes'], $config['transcription_purpose'])];
+        $faults = [...SettingsFaults::ofPurposes($config['purposes']), ...self::imagePurposeFaults($config['purposes'], $config['image_purpose']), ...self::summaryPurposeFaults($config['purposes'], $config['summary_purpose']), ...self::textPurposeFaults($config['purposes'], 'title_purpose', $config['title_purpose'], 'écrit le titre des fils'), ...self::judgePurposeFaults($config['purposes'], $config['bench']['judge_purpose']), ...self::speechPurposeFaults($config['purposes'], $config['speech_purpose']), ...self::textPurposeFaults($config['purposes'], 'research_purpose', $config['research_purpose'], 'cherche sur internet'), ...self::textPurposeFaults($config['purposes'], 'browsing_purpose', $config['browsing_purpose'], 'lit des pages web'), ...self::transcriptionPurposeFaults($config['purposes'], $config['transcription_purpose'])];
 
         if ([] !== $faults) {
             throw new InvalidConfigurationException("La configuration synapse ne permet pas de nommer chaque appel :\n  - ".implode("\n  - ", $faults));
@@ -1060,7 +1067,7 @@ final class SynapseBundle extends AbstractBundle
         }
 
         $this->loadChat($config['chat'], $config['admin']['role'], \in_array(RememberTool::NAME, $config['common_tools'], true), $config['referenced_files'], $services, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true));
-        $this->loadAdmin($config['admin'], $config['purposes'], $config['gesture_names'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true), array_values(array_filter([$config['image_purpose'], $config['research_purpose'], $config['browsing_purpose'], $config['summary_purpose'], $config['memory']['purpose']])), $config['tasks']['purpose']);
+        $this->loadAdmin($config['admin'], $config['purposes'], $config['gesture_names'], $config['tool_permissions'], $services, $clock, \in_array(ScheduleTaskTool::NAME, $config['common_tools'], true), array_values(array_filter([$config['image_purpose'], $config['research_purpose'], $config['browsing_purpose'], $config['summary_purpose'], $config['title_purpose'], $config['memory']['purpose']])), $config['tasks']['purpose']);
 
         $services->set('synapse.command.declaration_check', CheckDeclarationCommand::class)
             ->args([$config['purposes'], $platforms, $clock, $regional, $config['declaration'], service('synapse.toolbox.local')->nullOnInvalid(), array_keys($config['protections'])])
@@ -1614,7 +1621,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, held_answers: array{store: string, hours: int}, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
+     * @param array{purposes: string, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, missing_reports: string, referenced_files: ?string, memories: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, held_answers: array{store: string, hours: int}, answer_queue: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, summary_purpose: ?string, title_purpose: ?string, output: array{hosts: list<string>}, safeguards: string, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, working_hours: array{timezone: string, days: list<int>, from: string, to: string}} $config
      */
     private function loadAgent(array $config, ServicesConfigurator $services, ReferenceConfigurator $clock, ContainerBuilder $builder): void
     {
@@ -1890,6 +1897,25 @@ final class SynapseBundle extends AbstractBundle
                 ->tag('monolog.logger', ['channel' => 'synapse']);
         }
 
+        if (null !== $config['title_purpose']) {
+            $services->set('synapse.titler', Titler::class)
+                ->args([
+                    service(Gateway::class),
+                    inline_service($config['purposes'])->factory([$config['purposes'], 'from'])->args([$config['title_purpose']]),
+                    service(Brief::class),
+                ])
+                ->lazy();
+            // La réponse est partie quand la page ou la commande se termine, et, dans un worker, quand il
+            // passe au message suivant : celui-ci est alors acquitté, et ne revient pas si le worker s'arrête.
+            $services->set(ThreadTitles::class)
+                ->args([service(Conversations::class), service('synapse.titler'), service(Origins::class), service('logger')->nullOnInvalid()])
+                ->tag('kernel.event_listener', ['event' => 'kernel.terminate', 'method' => 'flush'])
+                ->tag('kernel.event_listener', ['event' => 'console.terminate', 'method' => 'flush'])
+                ->tag('kernel.event_listener', ['event' => WorkerRunningEvent::class, 'method' => 'flush'])
+                ->tag('kernel.reset', ['method' => 'reset'])
+                ->tag('monolog.logger', ['channel' => 'synapse']);
+        }
+
         $services->set(Pulse::class)->tag('kernel.reset', ['method' => 'reset']);
 
         if ($config['chat']['while_answering'] && null === $config['answer_queue']) {
@@ -1912,7 +1938,8 @@ final class SynapseBundle extends AbstractBundle
                 $config['chat']['while_answering'],
             ])
             ->arg('$brief', service(Brief::class))
-            ->arg('$stops', service(StopRequests::class));
+            ->arg('$stops', service(StopRequests::class))
+            ->arg('$titles', null === $config['title_purpose'] ? null : service(ThreadTitles::class));
 
         $services->set(ChatFiles::class)
             ->args([service(FileReading::class)->nullOnInvalid(), $config['chat']['files']['max_bytes'], $config['chat']['files']['types']]);

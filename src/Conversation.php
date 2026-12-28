@@ -37,6 +37,7 @@ final readonly class Conversation
      * @param \DateTimeImmutable|null   $unreadSince    depuis quand la réponse attend d'être lue, ou nul quand la personne l'a vue
      * @param string|null               $failure        la phrase qui dit pourquoi la dernière réponse faite hors de la requête n'a pas pu se faire, à montrer telle quelle
      * @param bool                      $main           le fil principal de son compte : celui où va ce qui se dit sans nommer de fil
+     * @param TitleSource|null          $titleSource    d'où vient le titre ; nul quand le fil n'en a pas, ou ne le sait pas
      */
     public function __construct(
         public string $id,
@@ -56,15 +57,19 @@ final readonly class Conversation
         public ?\DateTimeImmutable $unreadSince = null,
         public ?string $failure = null,
         public bool $main = false,
+        public ?TitleSource $titleSource = null,
     ) {
         if (mb_strlen($title) > self::TITLE_LENGTH) {
             throw new \InvalidArgumentException(\sprintf('Le titre d\'une conversation compte au plus %d caractères.', self::TITLE_LENGTH));
         }
     }
 
-    public function titled(string $title): self
+    /**
+     * Le fil prend ce titre ; un titre vide laisse le prochain message lui en donner un.
+     */
+    public function titled(string $title, TitleSource $source = TitleSource::Chosen): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main, '' === $title ? null : $source);
     }
 
     /**
@@ -72,12 +77,12 @@ final readonly class Conversation
      */
     public function serving(string $purpose): self
     {
-        return new self($this->id, $this->account, $this->subject, $purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main, $this->titleSource);
     }
 
     public function activeAt(\DateTimeImmutable $at): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $at, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $at, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main, $this->titleSource);
     }
 
     /**
@@ -86,17 +91,17 @@ final readonly class Conversation
      */
     public function trashed(?\DateTimeImmutable $at): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $at, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main && null === $at);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $at, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main && null === $at, $this->titleSource);
     }
 
     public function summarized(string $summary, int $through): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $summary, $through, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $summary, $through, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main, $this->titleSource);
     }
 
     public function doing(?string $step, ?\DateTimeImmutable $since): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, null === $step ? null : mb_substr($step, 0, self::DOING_LENGTH), null === $step ? null : $since, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, null === $step ? null : mb_substr($step, 0, self::DOING_LENGTH), null === $step ? null : $since, $this->paused, $this->pace, $this->unreadSince, $this->failure, $this->main, $this->titleSource);
     }
 
     /**
@@ -104,7 +109,7 @@ final readonly class Conversation
      */
     public function paused(?array $paused): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $paused, $this->pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $paused, $this->pace, $this->unreadSince, $this->failure, $this->main, $this->titleSource);
     }
 
     /**
@@ -112,7 +117,7 @@ final readonly class Conversation
      */
     public function pacing(?string $pace): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $pace, $this->unreadSince, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $pace, $this->unreadSince, $this->failure, $this->main, $this->titleSource);
     }
 
     /**
@@ -120,7 +125,7 @@ final readonly class Conversation
      */
     public function unread(\DateTimeImmutable $since): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $since, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $since, $this->failure, $this->main, $this->titleSource);
     }
 
     /**
@@ -128,7 +133,7 @@ final readonly class Conversation
      */
     public function read(): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, null, $this->failure, $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, null, $this->failure, $this->main, $this->titleSource);
     }
 
     /**
@@ -137,7 +142,7 @@ final readonly class Conversation
      */
     public function failing(?string $failure): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, null === $failure ? null : mb_substr($failure, 0, self::FAILURE_LENGTH), $this->main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, null === $failure ? null : mb_substr($failure, 0, self::FAILURE_LENGTH), $this->main, $this->titleSource);
     }
 
     /**
@@ -145,7 +150,7 @@ final readonly class Conversation
      */
     public function asMain(bool $main): self
     {
-        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $main);
+        return new self($this->id, $this->account, $this->subject, $this->purpose, $this->title, $this->createdAt, $this->lastActiveAt, $this->trashedAt, $this->summary, $this->summaryThrough, $this->doing, $this->doingSince, $this->paused, $this->pace, $this->unreadSince, $this->failure, $main, $this->titleSource);
     }
 
     public function hasUnread(): bool

@@ -27,6 +27,7 @@ final class ThreadPartsTest extends TestCase
         self::assertStringNotContainsString('Tr0ub4dor', $title);
         self::assertStringNotContainsString('merci', $title);
         self::assertSame('Prépare le devis de la cuisine de madame Martin avec les…', Title::from('Prépare le devis de la cuisine de madame Martin avec les meubles du catalogue'));
+        self::assertSame('Panne du four', Title::from("Panne\u{202E} du\u{200B} four"), 'ni signe invisible, qui retournerait la ligne');
     }
 
     public function testAMessageComesBackAsItWasWrittenWithItsAttachmentsAndToolCalls(): void

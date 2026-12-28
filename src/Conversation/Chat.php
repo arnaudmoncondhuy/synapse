@@ -38,6 +38,7 @@ use ArnaudMoncondhuy\Synapse\ReferencedFile;
 use ArnaudMoncondhuy\Synapse\ReferencedFiles;
 use ArnaudMoncondhuy\Synapse\Reliability;
 use ArnaudMoncondhuy\Synapse\SearchClosed;
+use ArnaudMoncondhuy\Synapse\TitleSource;
 use ArnaudMoncondhuy\Synapse\WebSource;
 use Psr\Clock\ClockInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -146,6 +147,7 @@ final readonly class Chat
         private bool $whileAnswering = false,
         private Brief $brief = new Brief(),
         private ?StopRequests $stops = null,
+        private ?ThreadTitles $titles = null,
     ) {
         if ($whileAnswering && null === $queue) {
             throw new \LogicException('Écrire pendant qu\'une réponse se fait demande une file : réglez synapse.answer_queue.');
@@ -244,7 +246,7 @@ final readonly class Chat
         }
 
         $now = $this->clock->now();
-        $conversation = new Conversation($id ?? Uuid::v7()->toRfc4122(), $account, $subject, (string) $purpose->value, mb_substr($title, 0, Conversation::TITLE_LENGTH), $now, $now, main: $main && null === $subject);
+        $conversation = new Conversation($id ?? Uuid::v7()->toRfc4122(), $account, $subject, (string) $purpose->value, mb_substr($title, 0, Conversation::TITLE_LENGTH), $now, $now, main: $main && null === $subject, titleSource: '' === $title ? null : TitleSource::Chosen);
         $this->conversations->add($conversation);
 
         return $conversation;
@@ -384,6 +386,21 @@ final readonly class Chat
     public function rename(Conversation $conversation, string $title): Conversation
     {
         return $this->change($this->current($conversation), static fn (Conversation $current): Conversation => $current->titled(mb_substr(trim($title), 0, Conversation::TITLE_LENGTH)));
+    }
+
+    /**
+     * Fait écrire tout de suite le titre du fil par un modèle, d'après ses premiers échanges : pour un
+     * fil d'avant `synapse.title_purpose`, ou une réponse donnée hors d'une page, d'une commande ou d'un
+     * message. Un titre choisi reste, comme celui d'un fil dont rien ne dit encore le sujet.
+     *
+     * @return Conversation le fil tel qu'il est ensuite
+     *
+     * @throws \LogicException quand l'application ne règle pas `synapse.title_purpose`, ou que le fil n'existe plus
+     * @throws \Throwable      ce qui a empêché l'appel au modèle
+     */
+    public function retitle(Conversation $conversation): Conversation
+    {
+        return ($this->titles ?? throw new \LogicException('Aucun usage n\'écrit le titre des fils : réglez synapse.title_purpose.'))->write($this->current($conversation));
     }
 
     /**
@@ -529,7 +546,7 @@ final readonly class Chat
 
         $this->insert($conversation->id, $position, $row);
         $now = $this->clock->now();
-        $conversation = ('' === $conversation->title ? $conversation->titled(Title::from($text)) : $conversation)->activeAt($now)->unread($now);
+        $conversation = ('' === $conversation->title ? $conversation->titled(Title::from($text), TitleSource::Message) : $conversation)->activeAt($now)->unread($now);
         $this->conversations->update($conversation);
 
         return $conversation;
@@ -1648,8 +1665,7 @@ final readonly class Chat
         $this->conversations->replaceFrom($conversation->id, $position, [$row]);
 
         if ('' === $conversation->title) {
-            $readable = MessageCodec::readable($row->role, $row->content);
-            $conversation = $conversation->titled(Title::from('' === trim($readable) ? MessageCodec::heard($row->role, $row->content) : $readable));
+            $conversation = $conversation->titled(Title::of($row->role, $row->content), TitleSource::Message);
         }
 
         $conversation = $conversation->activeAt($this->clock->now())->failing(null);
@@ -1861,6 +1877,10 @@ final readonly class Chat
                 $this->change($conversation, fn (Conversation $current): Conversation => $this->settled($current->paused(Ending::AwaitingApproval === $answer->ending ? PausedAnswer::encode($answer, $place) : null)->unread($this->clock->now()), $asked));
             });
             $ended = true;
+
+            if (Ending::AwaitingApproval !== $answer->ending) {
+                $this->titles?->answered($conversation, $rows);
+            }
         } catch (StopAsked) {
             $answer = $stop($written);
             $ended = true;

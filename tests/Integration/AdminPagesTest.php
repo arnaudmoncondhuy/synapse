@@ -2303,6 +2303,11 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/carte');
         self::assertSame('0', $this->browser->getCrawler()->filter('[data-slot="gaps"]')->text(), 'le paquet résume les fils sous cet usage');
 
+        $this->boot(synapse: ['title_purpose' => 'sorting'], tasks: OwnTriggerTestTasks::class);
+        $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse_chat_send');
+        $this->browser->request('GET', '/ia/carte');
+        self::assertSame('0', $this->browser->getCrawler()->filter('[data-slot="gaps"]')->text(), 'ni quand il écrit leur titre');
+
         $this->boot(synapse: ['tasks' => ['purpose' => 'sorting']], tasks: OwnTriggerTestTasks::class);
         $this->record('sorting', 'scripted-strong', Outcome::Answered, 10_000, origin: 'synapse:tasks:run');
         $this->browser->request('GET', '/ia/carte');

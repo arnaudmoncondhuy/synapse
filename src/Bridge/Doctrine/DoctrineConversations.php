@@ -15,6 +15,7 @@ use ArnaudMoncondhuy\Synapse\MessageRole;
 use ArnaudMoncondhuy\Synapse\RecentMessages;
 use ArnaudMoncondhuy\Synapse\SearchClosed;
 use ArnaudMoncondhuy\Synapse\ThreadState;
+use ArnaudMoncondhuy\Synapse\TitleSource;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
@@ -953,6 +954,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             'unread_since' => $conversation->unreadSince,
             'failure' => $conversation->failure,
             'main' => $conversation->main ? true : null,
+            'title_source' => $conversation->titleSource?->value,
         ];
 
         if (!$this->vault->closes() && [] === $unopened) {
@@ -1031,7 +1033,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
     private function select(): QueryBuilder
     {
         return $this->connection->createQueryBuilder()
-            ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused', 'pace', 'unread_since', 'failure', 'main')
+            ->select('id', 'account', 'subject', 'purpose', 'title', 'created_at', 'last_active_at', 'trashed_at', 'summary', 'summary_through', 'doing', 'doing_since', 'paused', 'pace', 'unread_since', 'failure', 'main', 'title_source')
             ->from(self::TABLE);
     }
 
@@ -1078,6 +1080,7 @@ final readonly class DoctrineConversations implements Conversations, RecentMessa
             $date($row['unread_since']),
             $text('failure'),
             null !== $row['main'] && (bool) $row['main'],
+            null === $row['title_source'] ? null : TitleSource::tryFrom((string) $row['title_source']),
         );
     }
 
