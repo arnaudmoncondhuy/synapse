@@ -59,6 +59,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpAgents;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMcpCalls;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineMissingReports;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineModelRests;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrinePromptStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineQuestions;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineScheduledTasks;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
@@ -113,6 +114,7 @@ use ArnaudMoncondhuy\Synapse\Bridge\Web\MapScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\Markdown;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\MemoryController;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\OriginOfRequests;
+use ArnaudMoncondhuy\Synapse\Bridge\Web\PromptScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\TasksScreen;
 use ArnaudMoncondhuy\Synapse\Bridge\Web\UsageController;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -131,6 +133,7 @@ use ArnaudMoncondhuy\Synapse\DependencyInjection\RefuseUnplacedToolsPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationClockPass;
 use ArnaudMoncondhuy\Synapse\DependencyInjection\UseApplicationToolFactoryPass;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModels;
+use ArnaudMoncondhuy\Synapse\Editing\PromptEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsFaults;
 use ArnaudMoncondhuy\Synapse\Gateway\CallSlots;
@@ -240,6 +243,8 @@ final class SynapseBundle extends AbstractBundle
     public const string HELPER_TAG = 'synapse.helper';
 
     public const string TASK_LIST_TAG = 'synapse.task_list';
+
+    public const string PROMPT_LIST_TAG = 'synapse.prompt_list';
 
     public const string TASK_RUNNER_TAG = 'synapse.task_runner';
 
@@ -451,6 +456,10 @@ final class SynapseBundle extends AbstractBundle
                 ->scalarNode('tool_choices')
                     ->info('Le service où se rangent les choix des personnes pour les outils de l\'assistant (interdit, sur demande, tout le temps). Par défaut, la table du paquet.')
                     ->defaultValue('synapse.tool_choices.doctrine')
+                ->end()
+                ->scalarNode('prompt_store')
+                    ->info('Le service où se rangent les consignes modifiées dans les pages de suivi. Par défaut, la table du paquet.')
+                    ->defaultValue('synapse.prompt_store.doctrine')
                 ->end()
                 ->arrayNode('held_answers')
                     ->info('Les réponses arrêtées sur des gestes, gardées d\'une requête à l\'autre le temps que la personne décide (Conversation\\HeldAnswers).')
@@ -851,7 +860,7 @@ final class SynapseBundle extends AbstractBundle
     }
 
     /**
-     * @param array{purposes: string, declaration: ?string, platforms: list<string>, platform_labels: array<string, string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string, guards: ?string, risk: ?string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, tool_groups: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
+     * @param array{purposes: string, declaration: ?string, platforms: list<string>, platform_labels: array<string, string>, vertex?: array{project_id?: string, keys?: string, http_client: string}, ovh?: array{api_key?: string, keys?: string, http_client: string}, safeguards: string, protections: array<string, array{label: string, description: string, guards: ?string, risk: ?string}>, call_log: string, settings_store: string, missing_reports: string, model_rests: string, gestures: string, gesture_names: array<string, string>, referenced_files: ?string, memories: string, facts: array{store: string, evidence_kinds: array<string, array{rank: string, source: bool, label: ?string}>, resolver: ?string, revision: array{retained: int, changes: int, merged: int}}, memory: array{chunks: string, table: string, text_search: string, dimensions: int, purpose: ?string, embeddings: ?string, search_share: float, sources: ?string, favoured: ?string, timezone: string}, feature_choices: string, tool_choices: string, prompt_store: string, held_answers: array{store: string, hours: int}, initiatives: string, kept_words: string, mcp_calls: string, conversations: string, conversation_cipher: string|null, answer_queue: ?string, summary_purpose: ?string, output: array{hosts: list<string>}, bench: array{judge_purpose: ?string}, tool_access: string, tool_permissions: array<string, string>, tool_places: array<string, list<string>>, tool_groups: array<string, list<string>>, mcp_instructions: string, mcp_server: bool, mcp_clients: array<string, array{url: string, title: ?string, prefix: ?string, permission: string, places: list<string>, contacts: bool, timeout: float, list_for: int, max_bytes: int}>, mcp_credentials: ?string, added_servers: array{enabled: bool, permission: ?string, places: list<string>, internal: list<string>, per_person: int, application: string, contacts: bool, timeout: float, max_bytes: int, list_for: int, seal: ?string, store: string, http_client: string}, mcp_oauth: array{enabled: bool, application: string, callbacks: list<non-empty-string>, scopes: list<non-empty-string>, resource_route: string, registrations_per_hour: int, user_provider: string}, common_tools: list<string>, guides: ?string, image_purpose: ?string, research_purpose: ?string, code_sandbox: ?string, browser: ?string, browsing_purpose: ?string, web_research: array{manner: ?string}, speech_purpose: ?string, chat: array{setup: ?string, layout: string, while_answering: bool, files: array{max_bytes: int, types: list<string>}, api: array{speak: bool}}, admin: array{layout: string, role: ?string, tabs: list<array{label: string, route: string}>}, traces: array{enabled: ?bool, keep_days: int, store: string, http_clients: list<string>}, working_hours: array{timezone: string, days: list<int>, from: string, to: string}, tasks: array{timezone: ?string, per_day: int, active: int, shortest_interval: int, purpose: ?string, instructions: string, store: string, passes: string}, file_text: array{service: string, pages: int, length: int, seconds: int, chat: bool}, transcription_purpose: ?string, questions: array{store: string, open: int, expire_days: int}, bursts: string, mcp_agents: array{store: string, agent: ?string, alerts: ?string, days: int}} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
@@ -939,6 +948,15 @@ final class SynapseBundle extends AbstractBundle
         $services->set('synapse.tool_choices.doctrine', DoctrineToolChoices::class)
             ->args([service('doctrine.dbal.default_connection')]);
         $services->alias(ToolChoices::class, $config['tool_choices']);
+        $services->set('synapse.prompt_store.doctrine', DoctrinePromptStore::class)
+            ->args([service('doctrine.dbal.default_connection')])
+            ->tag('kernel.reset', ['method' => 'reset']);
+        $services->alias(PromptStore::class, $config['prompt_store']);
+        $services->set(Prompts::class)
+            ->public()
+            ->args([tagged_iterator(self::PROMPT_LIST_TAG), service(PromptStore::class), service(Brief::class)]);
+        $services->set(PromptEditor::class)
+            ->args([service(Prompts::class), service(PromptStore::class), $clock]);
         $services->set('synapse.held_answers.doctrine', DoctrineHeldAnswerStore::class)
             ->args([service('doctrine.dbal.default_connection'), service('synapse.conversation_vault')]);
         $services->alias(HeldAnswerStore::class, $config['held_answers']['store']);
@@ -1174,6 +1192,7 @@ final class SynapseBundle extends AbstractBundle
             self::WAKE_TAG => [Initiatives::class, ToolChoices::class],
             self::TWO_STAGE_WAKE_TAG => [Initiatives::class, ToolChoices::class, KeptWords::class],
             self::TASK_RUNNER_TAG => [ScheduledTasks::class, TaskPasses::class],
+            self::PROMPT_LIST_TAG => [PromptStore::class],
         ]));
         $container->addCompilerPass(new OpenClaudeCatalogPass());
         $container->addCompilerPass(new RefuseUnplacedToolsPass(self::TOOL_TAG), PassConfig::TYPE_BEFORE_REMOVING);
@@ -1186,6 +1205,7 @@ final class SynapseBundle extends AbstractBundle
         $container->registerForAutoconfiguration(Wake::class)->addTag(self::WAKE_TAG);
         $container->registerForAutoconfiguration(TwoStageWake::class)->addTag(self::TWO_STAGE_WAKE_TAG);
         $container->registerForAutoconfiguration(Helper::class)->addTag(self::HELPER_TAG);
+        $container->registerForAutoconfiguration(PromptList::class)->addTag(self::PROMPT_LIST_TAG);
         $container->registerForAutoconfiguration(TaskList::class)->addTag(self::TASK_LIST_TAG);
         $container->registerForAutoconfiguration(TaskRunner::class)->addTag(self::TASK_RUNNER_TAG);
         $container->registerForAutoconfiguration(TaskShowcase::class)->addTag(self::TASK_SHOWCASE_TAG);
@@ -1222,6 +1242,7 @@ final class SynapseBundle extends AbstractBundle
             Gestures::class => ['synapse.gestures.doctrine', $when($chat || $config['mcp_server'], Wiring::PAGES), DoctrineGestures::TABLE],
             FeatureChoices::class => ['synapse.feature_choices.doctrine', $when($chat), DoctrineFeatureChoices::TABLE],
             ToolChoices::class => ['synapse.tool_choices.doctrine', $when($chat || $remote || $scheduling), DoctrineToolChoices::TABLE],
+            PromptStore::class => ['synapse.prompt_store.doctrine', Wiring::OPTIONAL, DoctrinePromptStore::TABLE],
             Conversations::class => ['synapse.conversations.doctrine', $when($chat || $scheduling || $offered('read_attachment')), DoctrineConversations::TABLE, DoctrineConversations::MESSAGES, DoctrineConversations::ATTACHMENTS],
             Facts::class => ['synapse.facts.doctrine', $when($searched || ($offered(RememberTool::NAME) && \in_array($config['memories'], ['synapse.memories.facts', 'synapse.memories.doctrine'], true))), DoctrineFacts::TABLE],
             Initiatives::class => ['synapse.initiatives.doctrine', $when($scheduling), DoctrineInitiatives::TABLE],
@@ -2258,7 +2279,9 @@ final class SynapseBundle extends AbstractBundle
         $services->set(LimitCards::class)
             ->args([service(SettingsStore::class), service(CallLog::class), $clock, $purposes, service(GestureQuota::class), service(PurposeNames::class), service('synapse.toolbox'), service(Timing::class), $gestureNames]);
         $services->set(TasksScreen::class)
-            ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(MapScreen::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, service(PurposeNames::class), $scheduling]);
+            ->args([service(TaskBook::class), service(ScheduledTasks::class), service(TaskPasses::class), service(MapScreen::class), service(SettingsStore::class), $clock, service(Timing::class), $purposes, service(PurposeNames::class), $scheduling, service(PromptScreen::class)]);
+        $services->set(PromptScreen::class)
+            ->args([service(Prompts::class), service(PromptStore::class), service(PromptEditor::class), service(TaskBook::class), service(PurposeNames::class), service(Timing::class), $clock]);
         $services->set(MapScreen::class)
             ->args([service(TaskBook::class), service(CallLog::class), $clock, service(Timing::class), service(PurposeNames::class), $served, $scheduled]);
         $services->alias(ModelProbe::class, Gateway::class);
@@ -2278,6 +2301,7 @@ final class SynapseBundle extends AbstractBundle
                 $clock,
                 service(TasksScreen::class),
                 service(MapScreen::class),
+                service(PromptScreen::class),
             ])
             ->tag('controller.service_arguments');
     }

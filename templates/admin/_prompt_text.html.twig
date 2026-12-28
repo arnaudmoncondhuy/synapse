@@ -1,0 +1,4 @@
+{# Une consigne, ses variables marquées. Attendu : pieces (text, variable) #}
+{%- for piece in pieces -%}
+    {%- if piece.variable -%}<mark class="synapse-variable" title="{{ piece.variable.label }}">{{ piece.variable.name }}</mark>{%- else -%}{{ piece.text }}{%- endif -%}
+{%- endfor -%}

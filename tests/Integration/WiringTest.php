@@ -27,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\AccountCipher;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeBrowser;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\FakeSandbox;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StoredKeys;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPrompts;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTaskRunner;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestTwoStageWake;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestWake;
@@ -196,7 +197,8 @@ final class WiringTest extends TestCase
     #[TestWith([TestTwoStageWake::class, 'synapse_kept_word'])]
     #[TestWith([TestTaskRunner::class, 'synapse_scheduled_task'])]
     #[TestWith([TestTaskRunner::class, 'synapse_task_pass'])]
-    public function testTheDoctorAsksForTheTablesOfTheWakesAndOfTheTasksTheApplicationDeclares(string $service, string $table): void
+    #[TestWith([TestPrompts::class, 'synapse_prompt_version'])]
+    public function testTheDoctorAsksForTheTablesOfTheWakesTheTasksAndTheConsignesTheApplicationDeclares(string $service, string $table): void
     {
         $this->start(new SynapseTestKernel(withTasks: true, services: [$service => $service]), without: [$table]);
 

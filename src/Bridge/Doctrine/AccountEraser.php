@@ -33,7 +33,7 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  */
 final readonly class AccountEraser
 {
-    /** Ce qui se lit à la place du compte, comme auteur d'une version des réglages. */
+    /** Ce qui se lit à la place du compte, comme auteur d'une version des réglages ou d'une consigne. */
     public const string NOBODY = 'un compte effacé';
 
     /**
@@ -63,6 +63,7 @@ final readonly class AccountEraser
         'UPDATE '.DoctrineMcpAgents::TABLE.' SET account = NULL WHERE account = :account',
         'UPDATE '.DoctrineScheduledTasks::TABLE.' SET stopped_by = NULL WHERE stopped_by = :account',
         'UPDATE '.DoctrineSettingsStore::TABLE." SET author = '".self::NOBODY."' WHERE author = :account",
+        'UPDATE '.DoctrinePromptStore::TABLE." SET author = '".self::NOBODY."' WHERE author = :account",
     ];
 
     /** L'erreur de PostgreSQL pour un texte qui n'a pas la forme de la colonne, un UUID par exemple. */

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
+use ArnaudMoncondhuy\Synapse\Prompt;
+use ArnaudMoncondhuy\Synapse\PromptList;
+use ArnaudMoncondhuy\Synapse\PromptVariable;
 use ArnaudMoncondhuy\Synapse\Task;
 use ArnaudMoncondhuy\Synapse\TaskList;
 use ArnaudMoncondhuy\Synapse\TaskSample;
@@ -13,9 +16,9 @@ use ArnaudMoncondhuy\Synapse\Turns;
 
 /**
  * Les tâches de l'atelier, telles que l'onglet « Tâches » les montre : ce qui lance chacune, ses
- * tours, et ce qu'elle envoie au modèle.
+ * tours, ce qu'elle envoie au modèle, et les consignes qui s'y modifient.
  */
-final class DemoTasks implements TaskList, TaskShowcase
+final class DemoTasks implements PromptList, TaskList, TaskShowcase
 {
     public function tasks(): iterable
     {
@@ -28,6 +31,34 @@ final class DemoTasks implements TaskList, TaskShowcase
         yield new Task(DemoPurpose::Voice, [Trigger::event('synapse_chat_speech', 'quand une réponse se lit à voix haute, dans une conversation parlée')], Turns::one());
         yield new Task(DemoPurpose::Image, [Trigger::event('synapse_chat_send', 'quand l\'assistant dessine une image, pendant sa réponse')], Turns::one());
         yield new Task(DemoPurpose::Search, [Trigger::event('demo_repairs', 'quand la personne cherche par le sens, dans la page des réparations')], Turns::upTo(2), about: 'Rend l\'empreinte de chaque fiche de réparation et celle de la recherche, pour ranger les fiches de la plus proche à la plus lointaine.');
+    }
+
+    public function prompts(): iterable
+    {
+        yield new Prompt(
+            'assistant',
+            'Consigne de l\'assistant',
+            <<<'TXT'
+                Tu es l'assistant de {{ atelier }}, un réparateur d'électroménager du pays de Bray.
+                Tu aides le réparateur à suivre ses réparations, ses rendez-vous et ses devis.
+
+                Réponds court et concret, en français.
+                Quand on te demande un geste, comme classer une réparation, appelle son outil sans redemander : l'écran demande lui-même l'accord de la personne.
+                TXT,
+            DemoPurpose::Chat,
+            variables: [new PromptVariable('atelier', 'le nom de l\'atelier', Workshop::NAME)],
+            tasks: [DemoPurpose::Chat->value],
+            advice: 'posez une question à l\'assistant, puis demandez-lui de classer une réparation.',
+        );
+        yield new Prompt(
+            'assistant.dossier',
+            'Rappel de la réparation ouverte',
+            'La conversation porte sur la réparation {{ reference }}.',
+            DemoPurpose::Chat,
+            when: 'quand la conversation s\'ouvre depuis la fiche d\'une réparation',
+            variables: [new PromptVariable('reference', 'le numéro de la réparation', 'R-2026-031')],
+            tasks: [DemoPurpose::Chat->value],
+        );
     }
 
     public function show(Task $task): ?TaskSample

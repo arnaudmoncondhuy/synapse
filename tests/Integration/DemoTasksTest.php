@@ -10,6 +10,8 @@ use ArnaudMoncondhuy\Synapse\Demo\DemoKernel;
 use ArnaudMoncondhuy\Synapse\Demo\DemoSetup;
 use ArnaudMoncondhuy\Synapse\Demo\DemoTasks;
 use ArnaudMoncondhuy\Synapse\Demo\DemoWake;
+use ArnaudMoncondhuy\Synapse\Prompts;
+use ArnaudMoncondhuy\Synapse\Testing\InMemoryPromptStore;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 use ArnaudMoncondhuy\Synapse\Trigger;
 use PHPUnit\Framework\TestCase;
@@ -55,7 +57,7 @@ final class DemoTasksTest extends TestCase
     public function testTheDemoNamesEverythingItGivesToRead(): void
     {
         $brief = new Brief();
-        $setup = new DemoSetup(new ToolPlaces(), $brief);
+        $setup = new DemoSetup(new ToolPlaces(), new Prompts([new DemoTasks()], new InMemoryPromptStore(), $brief));
         $wake = new DemoWake($brief);
         $now = new \DateTimeImmutable('2026-12-26 07:00');
         $about = static fn (?string $subject): Conversation => new Conversation('fil', 'demo', $subject, 'assistant.chat', 'Un fil', $now, $now);

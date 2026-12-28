@@ -57,6 +57,7 @@ final readonly class TasksScreen
         private string $purposes,
         private PurposeNames $names,
         private bool $offered = false,
+        private ?PromptScreen $prompts = null,
     ) {
     }
 
@@ -163,7 +164,7 @@ final readonly class TasksScreen
                 'last_sent' => $sample->lastSent,
                 'last_sent_at' => null === $sample->lastSentAt ? null : $this->timing->moment($sample->lastSentAt, $now),
             ],
-        ] + $model + $seen;
+        ] + $this->reading($purpose, $task->name, $seen) + $model + $seen;
     }
 
     /**
@@ -201,7 +202,33 @@ final readonly class TasksScreen
             'runner' => false,
             'last_pass' => null,
             'sample' => null,
-        ] + ($model ?? ['preset' => null, 'model' => null, 'model_name' => null, 'own' => false, 'thinking' => null, 'region' => null, 'zone' => null, 'stages' => []]) + $seen;
+        ] + (null === $purpose ? ['prompts' => []] : $this->reading($purpose, null, $seen)) + ($model ?? ['preset' => null, 'model' => null, 'model_name' => null, 'own' => false, 'thinking' => null, 'region' => null, 'zone' => null, 'stages' => []]) + $seen;
+    }
+
+    /**
+     * Ce que la tâche donne à lire au modèle : ses consignes modifiables, chacune avec ce que le
+     * journal en a mesuré, puis les autres morceaux.
+     *
+     * @param array<string, mixed> $seen
+     *
+     * @return array<string, mixed>
+     */
+    private function reading(Purpose $purpose, ?string $task, array $seen): array
+    {
+        $prompts = $this->prompts?->rowsOf($purpose, $task) ?? [];
+        $reads = $seen['reads'];
+
+        if ([] === $prompts || !\is_array($reads)) {
+            return ['prompts' => $prompts];
+        }
+
+        $labels = array_column($prompts, 'label');
+        $measured = array_filter($reads['pieces'], static fn (array $piece): bool => !$piece['own'] && \in_array($piece['name'], $labels, true));
+
+        return [
+            'prompts' => array_map(static fn (array $prompt): array => $prompt + ['read' => array_find($measured, static fn (array $piece): bool => $piece['name'] === $prompt['label'])], $prompts),
+            'reads' => ['pieces' => array_values(array_diff_key($reads['pieces'], $measured))] + $reads,
+        ];
     }
 
     /**

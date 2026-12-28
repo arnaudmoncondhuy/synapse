@@ -83,6 +83,9 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   peut avoir plusieurs étages (`StagedPurpose`, `Stage`), chacun à son niveau et avec sa réflexion,
   réglables un par un dans l'onglet « Modèles ». L'assistant
   peut aussi programmer une tâche pour plus tard (`schedule_task`), que `synapse:tasks:run` fait passer.
+- **Les consignes modifiables** (`PromptList`, `Prompt`, `Prompts`, table `synapse_prompt_version`) :
+  le texte que l'application donne au modèle se change à l'écran, sans toucher au code, avec ses
+  variables, ses versions et le retour au texte du code. Voir « Les consignes modifiables ».
 - **Les réveils** (`Wake`, `TwoStageWake`) : l'assistant regarde de lui-même pour une personne, aux
   heures ou aux événements que l'application choisit. Un réveil à deux étages trie d'abord à peu de
   frais, ne réfléchit que si cela vaut la peine, puis dit, demande, garde un mot pour plus tard
@@ -112,7 +115,7 @@ plafonds, envoie l'appel, puis l'écrit au journal avec son coût — quelle que
   `Testing\InMemoryScheduledTasks`, `Testing\InMemoryTaskPasses`, `Testing\InMemoryInitiatives`,
   `Testing\InMemoryKeptWords`, `Testing\InMemoryQuestions`, `Testing\InMemoryBursts`,
   `Testing\InMemoryMcpAgents`, `Testing\InMemoryFacts`, `Testing\InMemoryMemories`,
-  `Testing\InMemoryMemoryChunks`, `Testing\InMemoryAddedServers`,
+  `Testing\InMemoryMemoryChunks`, `Testing\InMemoryAddedServers`, `Testing\InMemoryPromptStore`,
   `Testing\ScriptedMemoryEmbeddings` pour des empreintes de la
   mémoire sans réseau, et `Testing\TinyPdf` pour écrire un PDF d'essai),
   et une plateforme qui répond sans appeler personne (`Bridge\Testing\ScriptedPlatform`).
@@ -1379,6 +1382,26 @@ La discussion s'ouvre à `/assistant/`.
    Un écouteur de `ResultEvent`, `ResultConvertedEvent` ou `ResultErrorEvent` ne trouve plus la consigne
    dans les messages de ces appels : elle est dans l'option `system`. Un écouteur d'`InvocationEvent` la
    lit encore à sa place, sauf s'il passe après la priorité -1024.
+
+   La 0.61 ajoute une table, `synapse_prompt_version`, pour les consignes modifiées à l'écran : une
+   migration la crée. Tant que l'application ne déclare aucune consigne modifiable, la table reste
+   vide et `synapse:doctor` ne la dit que « à savoir ». Sous PostgreSQL :
+
+   ```sql
+   CREATE TABLE synapse_prompt_version (prompt VARCHAR(64) NOT NULL, saved_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, author VARCHAR(190) NOT NULL, note VARCHAR(500) DEFAULT NULL, text TEXT DEFAULT NULL, origin TEXT NOT NULL, id UUID NOT NULL, PRIMARY KEY (id));
+   CREATE INDEX synapse_prompt_version_latest ON synapse_prompt_version (prompt, saved_at);
+   ```
+
+   Facultatif : déclarer ses consignes (`PromptList`) pour qu'elles se changent à l'écran (voir « Les
+   consignes modifiables »). Sans cela, elles restent celles du code, et un `TaskShowcase` les montre
+   comme avant.
+
+   La fiche d'une tâche change de forme : « En bref », « Ce qu'elle envoie au modèle », « Ce qu'elle en
+   fait », puis ses noms dans le code. Ce qui se lisait « Non décrit » s'y lit « Texte sans nom ». Une
+   application qui remplace `admin/tasks.html.twig` reprend le nouveau gabarit : la fiche est dans
+   `admin/_task_card.html.twig`. Un test d'application qui lit ces mots les met à jour. Qui construit
+   `TasksScreen` ou `AdminController` à la main n'a rien à changer : leur dernier argument est
+   facultatif.
 
 4. Enregistrer les premiers réglages, puis vérifier :
 
@@ -3553,7 +3576,8 @@ final class AppTasks implements TaskList
 
 **Ce qu'elle envoie.** Un service qui implémente `TaskShowcase` rend, pour une tâche, un
 `TaskSample` : ce qui part, la consigne, la forme de réponse, un exemple, le dernier message envoyé.
-Le paquet n'en garde rien : l'application le tire d'où elle veut. L'onglet le montre replié.
+Le paquet n'en garde rien : l'application le tire d'où elle veut. L'onglet le montre replié. Une
+consigne déclarée modifiable se montre d'elle-même : la fiche ne répète pas celle du `TaskSample`.
 
 **Coller au code.** Les déclarations ne disent que ce que le code fait si un test de
 l'application le vérifie :
@@ -3580,6 +3604,83 @@ phrase ; une liste vide veut dire que tout colle.
 à chaque créneau de ses horloges, une seule fois par créneau, même avec plusieurs serveurs (table
 `synapse_task_pass`). Sa ligne de crontab doit alors partir : `TaskCheck::againstCrontab(..., runners: ['nom'])`
 la signale. Rien n'y oblige : une application garde sa crontab telle quelle.
+
+### Les consignes modifiables
+
+Une consigne, c'est le texte que l'application donne au modèle pour lui dire quoi faire. Déclarée dans
+un service qui implémente `PromptList` (il se range seul), elle se lit et se modifie depuis la fiche de
+sa tâche. Le texte du code reste l'origine : il sert tant que personne n'a rien changé, et l'on y revient
+d'un bouton.
+
+```php
+use ArnaudMoncondhuy\Synapse\Prompt;
+use ArnaudMoncondhuy\Synapse\PromptList;
+use ArnaudMoncondhuy\Synapse\PromptVariable;
+
+final class AppPrompts implements PromptList
+{
+    public function prompts(): iterable
+    {
+        yield new Prompt(
+            'devis',
+            'Consigne du devis',
+            'Tu prépares le devis de {{ client }}. Pour l\'enregistrer, appelle save_quote.',
+            AppPurpose::Quote,
+            variables: [new PromptVariable('client', 'le nom du client', 'Mme Durand')],
+            keeps: ['save_quote'],
+            advice: 'demandez un devis d\'essai, et vérifiez qu\'il s\'enregistre.',
+        );
+        yield new Prompt(
+            'devis.rappel',
+            'Rappel du devis en cours',
+            'Un devis est déjà commencé : complète-le au lieu d\'en refaire un.',
+            AppPurpose::Quote,
+            when: 'quand un devis est commencé',
+        );
+    }
+}
+```
+
+L'appel prend le texte qui sert, par le service `Prompts` :
+
+```php
+Message::forSystem($this->prompts->text('devis', ['client' => $quote->client]))
+```
+
+- **En plusieurs morceaux.** Une consigne assemblée par le code se déclare morceau par morceau, dans
+  l'ordre où ils partent ; `when` dit quand un morceau part, et c'est toujours le code qui en décide.
+  Les blancs du début et de la fin restent ceux du code : un morceau modifié ne se colle pas au suivant.
+- **Les variables** s'écrivent `{{ nom }}`, en minuscules. Le code donne une valeur à chacune de celles
+  qu'il déclare, même que le texte n'emploie pas : la personne peut alors l'ajouter. Une valeur ne se
+  relit jamais comme une consigne à variables ; elle reste, pour le modèle, du texte de la consigne : ce
+  qui vient du dehors s'encadre comme ailleurs (`Fence`, `OutsideText`).
+- **`keeps`** nomme les mots dont le code dépend, comme le nom d'un outil. Un texte qui les perd, ou qui
+  perd une variable du texte du code, ne s'enregistre qu'une fois confirmé. Une variable inconnue, un
+  texte vide ou de plus de 60 000 signes (`Prompt::LONGEST`) est toujours refusé.
+- **`advice`** dit quoi faire après un changement ; l'écran le rappelle une fois le texte enregistré.
+- **`tasks`** nomme les tâches qui envoient la consigne, quand plusieurs partagent son usage.
+
+`Prompts::text()` nomme aussi la consigne dans ce que lit l'appel (voir « Ce que lit chaque appel ») :
+inutile de l'entourer de `Brief::part()`. Une valeur courte, sur une ligne, compte dans sa phrase ; un
+bloc, ou un texte déjà nommé, se mesure à part.
+
+**À l'écran.** « Modifier » ouvre la consigne dans une fenêtre plein écran : le texte, ses variables, un
+aperçu avec les exemples, ce qui la sépare du texte du code, et les trente dernières versions, chacune
+avec sa date, son auteur et sa raison. Un texte enregistré sert dès l'appel suivant, sans rien relancer.
+Il faut le droit des pages de suivi (`admin.role`) : qui change une consigne change ce que fait l'IA.
+Les protections du paquet s'ajoutent après elle, et ne se modifient pas là.
+
+**Quand le code change.** Un texte modifié passe toujours devant. Si le texte du code a changé depuis, la
+fiche le dit et la fenêtre montre les lignes changées ; rien ne se reprend tout seul. Un texte modifié
+qui emploie une variable que le code n'a plus ne sert pas : celui du code le remplace, et la fiche le
+signale.
+
+Chaque base a ses textes : ce qui se change en développement ne passe pas en production. Un texte qui
+convient pour de bon se recopie dans le code ; l'enregistrer identique à celui du code revient à celui du
+code. Par le code, `Editing\PromptEditor` enregistre et rend de la même façon, par exemple pour
+reprendre un texte que l'application gardait ailleurs. Les versions se rangent dans la table
+`synapse_prompt_version`, ou dans le service nommé sous `synapse.prompt_store` (un `PromptStore`) ; dans
+un test, `Testing\InMemoryPromptStore`.
 
 ### La carte
 
@@ -3688,8 +3789,9 @@ discussion, ce qu'un outil a rendu, les réponses d'avant et les fichiers joints
 commencent par `Brief::OWN` et se lisent sans ce début. Les morceaux s'oublient au passage suivant
 (une page, une commande, un message).
 
-Dans l'onglet « Tâches », la fiche de chaque tâche dit ce qu'elle lit en moyenne par appel, du plus
-gros morceau au plus petit, avec la part non décrite ; sur la carte, « Qui lit quoi » liste chaque
+Dans l'onglet « Tâches », la fiche de chaque tâche dit ce qu'elle lit en moyenne par appel : ses
+consignes modifiables dans leur ordre, puis le reste du plus gros morceau au plus petit, avec la part
+non décrite (« Texte sans nom ») ; sur la carte, « Qui lit quoi » liste chaque
 morceau avec les tâches qui le lisent. Deux écarts s'y ajoutent : une tâche dont plus d'un dixième de ce qu'elle
 donne à lire n'est pas nommé (`MapScreen::UNDESCRIBED_SHARE`), et un appel qui ne garde rien de ce
 qu'il a lu, après le premier qui l'a fait.

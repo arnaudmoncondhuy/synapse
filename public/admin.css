@@ -24,6 +24,7 @@ pre.synapse-code {
 }
 
 /* Une phrase de la trace se lit comme du texte ; ses retours à la ligne restent. */
+.app-field textarea.synapse-code[data-prose],
 pre.synapse-code[data-prose] {
     font-family: inherit;
     font-size: var(--app-text);
@@ -393,6 +394,288 @@ pre.synapse-code[data-prose] {
 .synapse-tasks > .app-accordion > summary {
     padding-block: var(--app-space-md);
     font-weight: inherit;
+}
+
+/* La fiche d'une tâche : ses parties l'une sous l'autre, séparées d'un trait. */
+.synapse-task-part {
+    display: grid;
+    gap: var(--app-space-md);
+}
+
+.synapse-task-part + .synapse-task-part {
+    padding-top: var(--app-space-lg);
+    border-top: var(--app-line-width) solid var(--app-line);
+}
+
+.synapse-task-part h3,
+.synapse-task-part h4,
+.synapse-task-part h3 + p {
+    margin: 0;
+}
+
+.synapse-task-part h3 {
+    font-size: var(--app-text);
+}
+
+.synapse-task-part h4 {
+    font-size: var(--app-text-sm);
+    color: var(--app-ink-muted);
+}
+
+.synapse-task-group,
+.synapse-prompts,
+.synapse-prompts > li {
+    display: grid;
+    gap: var(--app-space-sm);
+}
+
+.synapse-prompts {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.synapse-prompts > li {
+    padding: var(--app-space-md);
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius-ui);
+}
+
+.synapse-prompt-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    justify-content: space-between;
+    gap: var(--app-space-sm);
+}
+
+.synapse-prompt-head > div {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+.synapse-prompt-text > summary {
+    width: fit-content;
+    color: var(--app-accent-ink);
+    cursor: pointer;
+}
+
+.synapse-prompt-text > div {
+    padding-top: var(--app-space-sm);
+}
+
+.synapse-piece-note {
+    grid-column: 1 / -1;
+}
+
+.synapse-task-code {
+    margin: 0;
+    font-size: var(--app-text-sm);
+}
+
+/*
+ * La fenêtre plein écran d'une consigne : une tête qui reste, le texte à gauche sur toute la
+ * hauteur, et ce qui aide à l'écrire à droite, chaque colonne défilant de son côté. Sur un écran
+ * étroit, une seule colonne, que la fenêtre fait défiler.
+ */
+.synapse-window {
+    position: fixed;
+    inset: 0;
+    z-index: var(--app-z-skip);
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    border: 0;
+    outline: 0;
+    background: var(--app-bg);
+    color: var(--app-ink);
+}
+
+/* La page recouverte ne défile plus, et ne garde pas la place de sa barre. */
+:root:has(.synapse-window[open]) {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+}
+
+.synapse-window-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--app-space-sm) var(--app-space-lg);
+    padding: var(--app-space-md) var(--app-space-xl);
+    border-bottom: var(--app-line-width) solid var(--app-line);
+    background: var(--app-surface);
+}
+
+.synapse-window :is(h2, h3, h3 + p),
+.synapse-window-head p {
+    margin: 0;
+}
+
+.synapse-window h2 {
+    font-size: var(--app-text-lg);
+}
+
+.synapse-window h3 {
+    font-size: var(--app-text);
+}
+
+.synapse-window-body,
+.synapse-window-main,
+.synapse-window-form,
+.synapse-window-side,
+.synapse-window-side > section {
+    display: grid;
+    gap: var(--app-space-lg);
+    align-content: start;
+    min-width: 0;
+}
+
+.synapse-window-body {
+    padding: var(--app-space-lg) var(--app-space-xl);
+}
+
+.synapse-window-side > section {
+    gap: var(--app-space-md);
+    padding: var(--app-space-lg);
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius);
+    background: var(--app-surface);
+}
+
+.synapse-window .app-field textarea {
+    min-height: 60dvh;
+}
+
+/* Sur un téléphone, la croix seule ferme : les boutons tiennent sur une ligne. */
+@media (max-width: 39.99em) {
+    .synapse-window-head,
+    .synapse-window-body {
+        padding-inline: var(--app-space-lg);
+    }
+
+    .synapse-window-head a > span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+
+@media (min-width: 60rem) {
+    .synapse-window[open] {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .synapse-window-body {
+        flex: 1;
+        grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
+        grid-template-rows: minmax(0, 1fr);
+        align-content: stretch;
+        min-height: 0;
+        padding: 0;
+    }
+
+    .synapse-window-main,
+    .synapse-window-side {
+        overflow-y: auto;
+        padding: var(--app-space-lg) var(--app-space-xl);
+    }
+
+    .synapse-window-side {
+        padding-inline-start: 0;
+    }
+
+    .synapse-window-main,
+    .synapse-window-form,
+    .synapse-window-form > [data-fill] {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .synapse-window-form,
+    .synapse-window-form > [data-fill],
+    .synapse-window .app-field textarea {
+        flex: 1;
+    }
+
+    .synapse-window .app-field textarea {
+        min-height: 14rem;
+        resize: none;
+    }
+}
+
+.synapse-variables,
+.synapse-versions {
+    display: grid;
+    gap: var(--app-space-sm);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.synapse-versions li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--app-space-md);
+}
+
+.synapse-versions li + li {
+    padding-top: var(--app-space-sm);
+    border-top: var(--app-line-width) solid var(--app-line);
+}
+
+/* Une variable d'une consigne se distingue du texte qui l'entoure. */
+.synapse-variable {
+    padding: 0 0.35em;
+    border-radius: var(--app-radius-ui);
+    background: var(--app-info-soft);
+    color: inherit;
+    font-family: var(--app-font-mono);
+    font-size: 0.9em;
+}
+
+/* Ce qui sépare deux textes : une ligne par ligne, son signe devant. */
+.synapse-changes {
+    max-height: 60vh;
+    padding: var(--app-space-sm) 0;
+    overflow: auto;
+    border: var(--app-line-width) solid var(--app-line);
+    border-radius: var(--app-radius-ui);
+}
+
+.synapse-changes > p {
+    display: flex;
+    gap: var(--app-space-sm);
+    margin: 0;
+    padding: 0 var(--app-space-md);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.synapse-changes > p > [aria-hidden] {
+    flex: none;
+    width: 1ch;
+}
+
+.synapse-change[data-kind="removed"] {
+    background: var(--app-danger-soft);
+}
+
+.synapse-change[data-kind="added"] {
+    background: var(--app-success-soft);
 }
 
 .synapse-task-row {
@@ -857,6 +1140,13 @@ pre.synapse-code[data-prose] {
 
 .synapse-map-reads .app-progress {
     grid-column: 1 / -1;
+}
+
+/* Sur un écran étroit, un nom long et sa mesure ne tiennent pas côte à côte. */
+@media (max-width: 39.99em) {
+    .synapse-map-reads li {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 /* Ce qui s'enchaîne : une suite par ligne, qui se replie sur un écran étroit. */

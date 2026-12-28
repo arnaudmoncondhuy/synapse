@@ -36,6 +36,7 @@ use ArnaudMoncondhuy\Synapse\MemoryChunks;
 use ArnaudMoncondhuy\Synapse\MissingReports;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\PrivateNames;
+use ArnaudMoncondhuy\Synapse\PromptStore;
 use ArnaudMoncondhuy\Synapse\Protections;
 use ArnaudMoncondhuy\Synapse\ScheduledTasks;
 use ArnaudMoncondhuy\Synapse\SettingsStore;
@@ -282,6 +283,7 @@ final class SynapseTestKernel extends Kernel
         $services->alias('test.call_traces', CallTraces::class)->public();
         $services->alias('test.settings_store', SettingsStore::class)->public();
         $services->alias('test.editor', SettingsEditor::class)->public();
+        $services->alias('test.prompt_store', PromptStore::class)->public();
         $services->alias('test.assistant', Assistant::class)->public();
         $services->alias('test.features', Features::class)->public();
         $services->alias('test.protections', Protections::class)->public();

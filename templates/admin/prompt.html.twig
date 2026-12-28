@@ -1,0 +1,165 @@
+{#
+    Une consigne que l'application laisse modifier, dans une fenêtre plein écran : le texte d'un
+    côté, ce qui aide à l'écrire de l'autre. La fermer ramène à la fiche de sa tâche.
+
+    Attendus :
+      prompt     name, label, when, pieces, variables (name, label, example, used), modified (at, author), unfit, code_changed
+      tasks      le titre des tâches qui l'envoient ; card, l'ancre de la fiche où la fenêtre se referme
+      draft      ce que montre la zone de texte ; dirty dit s'il diffère du texte qui sert
+      origin     le texte du code ; modified dit si un texte enregistré passe devant
+      own_changes, code_changes  les lignes changées (kind, text) : entre le code et le texte enregistré,
+                 et dans le code depuis cet enregistrement
+      keeps      les mots dont le code dépend
+      longest    le nombre de signes qu'un texte ne dépasse pas
+      advice     ce qu'il faut faire après un changement
+      versions   id, at, author, note, from_code, current
+      rejected, losses, preview, note   (facultatifs) la suite d'un envoi
+#}
+{% extends '@Synapse/admin/_frame.html.twig' %}
+
+{% block title %}{{ prompt.label }}{% endblock %}
+
+{% block synapse_admin %}
+{% set here = path('synapse_admin_prompt', {name: prompt.name, depuis: card}) %}
+<dialog class="synapse-window" open tabindex="-1" data-controller="synapse-window" aria-labelledby="synapse-prompt-title">
+    <header class="synapse-window-head">
+        <div>
+            <h2 id="synapse-prompt-title">{{ prompt.label }}</h2>
+            <p class="app-muted" data-slot="intro">Consigne de {% for title in tasks %}« {{ title }} »{{ loop.last ? '' : ', ' }}{% endfor %}. {{ prompt.when ? 'Part ' ~ prompt.when : 'Part à chaque appel' }}.</p>
+        </div>
+        <div class="app-row">
+            {% if prompt.variables is not empty %}<button class="app-btn" data-variant="subtle" type="submit" form="synapse-prompt-form" name="do" value="preview" data-turbo="false" title="Le texte avec les exemples à la place des variables">Aperçu</button>{% endif %}
+            <button class="app-btn" type="submit" form="synapse-prompt-form" name="do" value="save">Enregistrer</button>
+            <a class="app-btn" data-variant="ghost" href="{{ path('synapse_admin_tasks') }}#{{ card }}" data-synapse-window-target="close">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'x'}, with_context = false) }} <span>Fermer</span></a>
+        </div>
+    </header>
+
+    <div class="synapse-window-body">
+        <div class="synapse-window-main">
+            {% if app.request.query.get('enregistre') and rejected is not defined and losses is not defined and preview is not defined %}
+                <div class="app-alert" data-tone="success" role="status"><div>
+                    <p>C'est enregistré : ce texte sert dès le prochain appel.</p>
+                    {% if advice %}<p><strong>À faire maintenant :</strong> {{ advice }}</p>{% endif %}
+                </div></div>
+            {% endif %}
+            {% if rejected is defined %}
+                <div class="app-alert" data-tone="danger" role="alert"><div>
+                    <p><strong>Cette consigne n'est pas enregistrée :</strong></p>
+                    <ul>{% for fault in rejected %}<li>{{ fault }}</li>{% endfor %}</ul>
+                </div></div>
+            {% endif %}
+            {% if losses is defined %}
+                <div class="app-alert" data-tone="warning" role="alert"><div>
+                    <p><strong>Pas encore enregistrée, il manque quelque chose :</strong></p>
+                    <ul>{% for loss in losses %}<li>{{ loss }}</li>{% endfor %}</ul>
+                    <p>Remettez-le, ou <button class="app-btn" data-variant="subtle" data-tone="danger" data-size="sm" type="submit" form="synapse-prompt-form" name="do" value="confirm">Enregistrer quand même</button></p>
+                </div></div>
+            {% endif %}
+            {% if prompt.unfit %}
+                <div class="app-alert" data-tone="danger"><div><p>Le texte modifié {{ prompt.modified.at }} pose une variable que l'application n'a plus : il ne sert pas, et celui du code le remplace. Reprenez-le dans les versions pour le corriger.</p></div></div>
+            {% elseif prompt.code_changed %}
+                <div class="app-alert" data-tone="warning"><div><p>Le texte du code a changé depuis cette modification, et le vôtre passe toujours devant. L'enregistrer à nouveau garde le vôtre ; revenir au texte du code prend le nouveau.</p></div></div>
+            {% endif %}
+
+            <form id="synapse-prompt-form" class="synapse-window-form" method="post" action="{{ here }}" data-controller="unsaved" data-unsaved-question-value="La consigne changée n'est pas enregistrée. Quitter quand même ?"{% if dirty %} data-unsaved-dirty-value="true"{% endif %}>
+                <input type="hidden" name="_token" value="{{ synapse_token }}">
+                <div class="app-field" data-fill>
+                    <label class="app-field-label" for="synapse-prompt">Le texte</label>
+                    <textarea id="synapse-prompt" class="synapse-code" data-prose name="text" maxlength="{{ longest }}" required aria-describedby="synapse-prompt-hint">
+{{ draft }}</textarea>
+                    <p class="app-field-hint" id="synapse-prompt-hint">Les protections de l'IA s'ajoutent toutes seules à la fin de ce qui part : elles ne se modifient pas ici.</p>
+                </div>
+                <div class="app-field">
+                    <label class="app-field-label" for="synapse-prompt-note">Pourquoi ce changement <span class="app-muted">(facultatif)</span></label>
+                    <input id="synapse-prompt-note" name="note" maxlength="500" value="{{ note ?? '' }}">
+                </div>
+            </form>
+        </div>
+
+        <div class="synapse-window-side">
+            {% if preview is defined %}
+                <section id="synapse-prompt-preview" data-slot="preview">
+                    <div>
+                        <h3>Ce que lira le modèle</h3>
+                        <p class="app-muted">Avec les exemples à la place des variables. Rien n'est encore enregistré.</p>
+                    </div>
+                    <pre class="synapse-code" data-prose tabindex="0">{{ preview }}</pre>
+                </section>
+            {% endif %}
+
+            {% if prompt.variables is not empty or keeps is not empty or advice %}
+                <section data-slot="help">
+                    {% if prompt.variables is not empty %}
+                        <div>
+                            <h3>Les variables</h3>
+                            <p class="app-muted">L'application les remplace par leur valeur à chaque appel. Écrivez-les telles quelles, accolades comprises.</p>
+                        </div>
+                        <ul class="synapse-variables">
+                            {% for variable in prompt.variables %}
+                                <li data-variable="{{ variable.name }}"><code class="synapse-variable">{{ '{{ ' ~ variable.name ~ ' }}' }}</code> {{ variable.label }}<br><span class="app-muted">Par exemple : {{ variable.example }}</span></li>
+                            {% endfor %}
+                        </ul>
+                    {% endif %}
+                    {% if keeps is not empty %}
+                        <div>
+                            <h3>À garder tels quels</h3>
+                            <p class="app-muted">Le code s'en sert : {% for kept in keeps %}<code>{{ kept }}</code>{{ loop.last ? '.' : ', ' }}{% endfor %}</p>
+                        </div>
+                    {% endif %}
+                    {% if advice %}
+                        <div>
+                            <h3>Après un changement</h3>
+                            <p class="app-muted">{{ advice|first|upper ~ advice|slice(1) }}</p>
+                        </div>
+                    {% endif %}
+                </section>
+            {% endif %}
+
+            {% if prompt.code_changed and not prompt.unfit %}
+                <section data-slot="code-changes">
+                    <div>
+                        <h3>Ce qui a changé dans le code</h3>
+                        <p class="app-muted">Depuis votre modification. Rien ne se reprend tout seul : recopiez dans votre texte ce qui vous convient.</p>
+                    </div>
+                    {{ include('@Synapse/admin/_text_changes.html.twig', {changes: code_changes, before: 'ancien texte du code', after: 'nouveau texte du code'}, with_context = false) }}
+                </section>
+            {% endif %}
+
+            {% if modified %}
+                <section data-slot="origin">
+                    <div>
+                        <h3>Votre texte et celui du code</h3>
+                        <p class="app-muted">Le texte du code est celui que l'application envoie quand rien n'est modifié ici.</p>
+                    </div>
+                    {{ include('@Synapse/admin/_text_changes.html.twig', {changes: own_changes, before: 'texte du code', after: 'votre texte enregistré'}, with_context = false) }}
+                    <details class="synapse-prompt-text">
+                        <summary>Lire le texte du code en entier</summary>
+                        <div><pre class="synapse-code" data-prose>{{ origin }}</pre></div>
+                    </details>
+                    <form class="app-row" method="post" action="{{ here }}" data-controller="confirm" data-action="submit->confirm#ask" data-confirm-question-value="Revenir au texte du code ? Le vôtre reste dans les versions.">
+                        <input type="hidden" name="_token" value="{{ synapse_token }}">
+                        <button class="app-btn" data-variant="subtle" type="submit" name="do" value="restore">Revenir au texte du code</button>
+                    </form>
+                </section>
+            {% endif %}
+
+            {% if versions is not empty %}
+                <section data-slot="versions">
+                    <div>
+                        <h3>Les versions</h3>
+                        <p class="app-muted">Reprendre une version la remet dans la zone de texte : rien ne change tant que vous n'enregistrez pas.</p>
+                    </div>
+                    <ul class="synapse-versions">
+                        {% for version in versions %}
+                            <li data-version="{{ version.id }}">
+                                <span><strong>{{ version.at|first|upper ~ version.at|slice(1) }}</strong> <span class="app-muted">par {{ version.author }}</span>{% if version.current %} <span class="app-badge" data-tone="success">la dernière</span>{% endif %}{% if version.from_code or version.note %}<br>{% if version.from_code %}<span class="app-muted">Retour au texte du code</span>{{ version.note ? ' : ' }}{% endif %}{{ version.note }}{% endif %}</span>
+                                {% if not version.from_code and (not version.current or prompt.unfit) %}<a href="{{ path('synapse_admin_prompt', {name: prompt.name, version: version.id, depuis: card}) }}">Reprendre</a>{% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </section>
+            {% endif %}
+        </div>
+    </div>
+</dialog>
+{% endblock %}

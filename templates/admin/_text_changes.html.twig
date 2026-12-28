@@ -1,0 +1,15 @@
+{#
+    Ce qui sépare deux textes, ligne par ligne.
+
+    Attendus : changes (kind : same, removed, added ou skipped ; text), before et after, le nom des deux textes
+#}
+<p class="app-muted"><span class="synapse-change" data-kind="removed">−</span> {{ before }} · <span class="synapse-change" data-kind="added">+</span> {{ after }}</p>
+<div class="synapse-changes" role="region" aria-label="Les lignes changées" tabindex="0">
+    {% for change in changes %}
+        {% if change.kind == 'skipped' %}
+            <p class="app-muted" aria-hidden="true">…</p>
+        {% else %}
+            <p class="synapse-change" data-kind="{{ change.kind }}">{% if change.kind != 'same' %}<span class="app-sr-only">{{ change.kind == 'added' ? 'Ajouté :' : 'Retiré :' }}</span>{% endif %}<span aria-hidden="true">{{ {added: '+', removed: '−', same: ' '}[change.kind] }}</span><span>{{ change.text }}</span></p>
+        {% endif %}
+    {% endfor %}
+</div>

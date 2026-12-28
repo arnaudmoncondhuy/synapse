@@ -27,6 +27,9 @@ use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Prompts;
+use ArnaudMoncondhuy\Synapse\PromptStore;
+use ArnaudMoncondhuy\Synapse\PromptVersion;
 use ArnaudMoncondhuy\Synapse\Protection;
 use ArnaudMoncondhuy\Synapse\ProviderFailure;
 use ArnaudMoncondhuy\Synapse\QuotaRetry;
@@ -50,6 +53,7 @@ use ArnaudMoncondhuy\Synapse\Tests\Fixture\ScriptedPlatform;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\SharedPurposeTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\StagedTestTasks;
+use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPrompts;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\TestPurpose;
 use ArnaudMoncondhuy\Synapse\Tests\Fixture\WakeBeforeAnswerTestTasks;
 use ArnaudMoncondhuy\Synapse\Tests\Kernel\SynapseTestKernel;
@@ -241,7 +245,7 @@ final class AdminPagesTest extends TestCase
         $this->browser->request('GET', '/ia/taches');
         $row = $this->browser->getCrawler()->filter('[data-task="chat"]');
         self::assertSame('Répondre dans la discussion', trim($row->filter('summary [data-slot="title"]')->text()), 'la liste des tâches nomme l\'activité');
-        self::assertSame('chat', $row->filter('[data-slot="detail"] code')->first()->text(), 'la valeur reste dans sa fiche, en gris');
+        self::assertSame('chat', $row->filter('[data-slot="code"] code')->first()->text(), 'la valeur reste au bas de sa fiche, en gris');
         $former = $this->browser->getCrawler()->filter('[data-task="ancienne.lecture"] > summary');
         self::assertSame('ancienne · lecture', trim($former->filter('[data-slot="title"]')->text()), 'une activité que l\'application ne déclare plus garde sa valeur');
         self::assertStringContainsString('une tâche que l\'application ne déclare plus', $former->text());
@@ -1844,7 +1848,7 @@ final class AdminPagesTest extends TestCase
             self::assertStringContainsString($expected, $detail);
         }
         self::assertMatchesRegularExpression(self::NEXT_NIGHT, $detail);
-        self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] details.app-accordion > summary:contains("Ce qu\'elle envoie")'), '« Ce qu\'elle envoie » se replie dans le détail');
+        self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] [data-slot="sends"] details.app-accordion > summary:contains("Lire la consigne")'), 'la consigne se replie dans le détail');
         self::assertCount(1, $crawler->filter('[data-task="sorting"] > [data-slot="detail"] a[href*="usage=sorting"]'), 'ses appels s\'ouvrent depuis le repli');
     }
 
@@ -2339,7 +2343,7 @@ final class AdminPagesTest extends TestCase
 
         $crawler = $this->browser->getCrawler();
         $sorting = $crawler->filter('[data-task="sorting"]')->text();
-        foreach (['Ce qu\'elle lit', 'Consigne du tri', "1\u{202F}000 signes", 'Les notes', "3\u{202F}000 signes · 12 éléments · dans 1 appel sur 2", 'Non décrit', '50 signes · 2 %'] as $expected) {
+        foreach (['Ce qu\'elle envoie au modèle', 'Consigne du tri', "1\u{202F}000 signes", 'Les notes', "3\u{202F}000 signes · 12 éléments · dans 1 appel sur 2", 'Texte sans nom', '50 signes · 2 %'] as $expected) {
             self::assertStringContainsString($expected, $sorting);
         }
         self::assertStringNotContainsString('à nommer', $sorting, 'un peu de texte entre deux morceaux ne se signale pas');
@@ -2711,6 +2715,148 @@ final class AdminPagesTest extends TestCase
         $this->editor()->save($settings ?? SynapseTestKernel::settings(), 'compte-7');
         $this->browser = $this->service('test.client', KernelBrowser::class);
         $this->browser->disableReboot();
+    }
+
+    public function testTheCardOfATaskShowsEachConsigneThatReallyLeavesWithItsWeightAndTheWayToChangeIt(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->record('chat', 'scripted-strong', Outcome::Answered, 10_000, origin: 'App\\Message\\NoteWritten', brief: new BriefReading([new BriefPiece('Consigne de la discussion', 900), new BriefPiece('Les notes', 100, 2)], 1_000, 0));
+        $this->sendPrompt('discussion', ['do' => 'save', 'text' => 'Aide vraiment {{ prenom }}, avec garder_note.']);
+        self::assertSame(303, $this->statusCode());
+
+        $this->browser->request('GET', '/ia/taches');
+
+        $card = $this->browser->getCrawler()->filter('[data-task="chat"] [data-slot="sends"]');
+        self::assertSame(['discussion', 'discussion.rappel'], $card->filter('[data-prompt]')->each(static fn ($row): string => (string) $row->attr('data-prompt')), 'dans l\'ordre où elles partent');
+        $first = $card->filter('[data-prompt="discussion"]');
+        self::assertStringContainsString('Aide vraiment prenom, avec garder_note.', $first->filter('pre')->text(), 'le texte qui part, pas celui du code');
+        self::assertSame('prenom', $first->filter('pre mark')->text());
+        self::assertStringContainsString('modifiée', $first->filter('.app-badge')->text());
+        self::assertStringContainsString("Part à chaque appel · 900\u{202F}signes", str_replace("\u{A0}", "\u{202F}", str_replace('900 signes', "900\u{202F}signes", $first->text())));
+        self::assertStringContainsString('/ia/taches/consignes/discussion?', (string) $first->filter('a')->attr('href'));
+        self::assertStringContainsString('Part quand une note est ouverte', $card->filter('[data-prompt="discussion.rappel"]')->text());
+        $rest = $card->filter('.synapse-map-reads')->text();
+        self::assertStringContainsString('Les notes', $rest);
+        self::assertStringNotContainsString('Consigne de la discussion', $rest, 'une consigne ne se lit pas deux fois');
+        self::assertCount(0, $this->browser->getCrawler()->filter('[data-task="sorting"] [data-prompt]'));
+    }
+
+    public function testAConsigneIsReadPreviewedSavedAndGivenBackToTheCodeFromItsPage(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $prompts = $this->service(Prompts::class, Prompts::class);
+        $values = ['prenom' => 'Zoé', 'faits' => 'rien'];
+
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+        self::assertSame(200, $this->statusCode());
+        $page = $this->browser->getCrawler();
+        self::assertSame(TestPrompts::TEXT, trim($page->filter('textarea[name="text"]')->text(normalizeWhitespace: false)));
+        self::assertSame(['prenom', 'faits'], $page->filter('[data-variable]')->each(static fn ($row): string => (string) $row->attr('data-variable')));
+        self::assertStringContainsString('{{ prenom }}', $page->filter('[data-variable="prenom"]')->text());
+        self::assertCount(0, $page->filter('button[value="restore"]'), 'rien à rendre au code');
+
+        $this->sendPrompt('discussion', ['do' => 'preview', 'text' => 'Aide {{ prenom }} avec garder_note.']);
+        self::assertSame(200, $this->statusCode());
+        self::assertStringContainsString('Aide Camille avec garder_note.', $this->browser->getCrawler()->filter('[data-slot="preview"] pre')->text());
+        self::assertStringStartsWith('Tu aides Zoé', $prompts->text('discussion', $values), 'un aperçu n\'enregistre rien');
+
+        $this->sendPrompt('discussion', ['do' => 'save', 'text' => 'Aide {{ prenom }} avec garder_note.', 'note' => 'plus court']);
+        self::assertSame(303, $this->statusCode());
+        $this->browser->followRedirect();
+        self::assertStringContainsString('jouer le banc d\'essai.', $this->browser->getCrawler()->filter('.app-alert')->text(), 'ce qu\'il faut faire après un changement');
+        self::assertStringContainsString('par une personne non connectée', $this->browser->getCrawler()->filter('[data-version]')->text());
+        self::assertStringContainsString('plus court', $this->browser->getCrawler()->filter('[data-version]')->text());
+        self::assertSame('Aide Zoé avec garder_note.', $prompts->text('discussion', $values));
+
+        $this->sendPrompt('discussion', ['do' => 'restore']);
+        self::assertSame(303, $this->statusCode());
+        self::assertStringStartsWith('Tu aides Zoé', $prompts->text('discussion', $values));
+
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+        $again = $this->browser->getCrawler()->filter('[data-version] a')->attr('href');
+        $this->browser->request('GET', (string) $again);
+        self::assertSame('Aide {{ prenom }} avec garder_note.', trim($this->browser->getCrawler()->filter('textarea[name="text"]')->text(normalizeWhitespace: false)), 'une version passée se reprend dans la zone de texte');
+        self::assertStringStartsWith('Tu aides Zoé', $prompts->text('discussion', $values), 'sans rien changer avant l\'enregistrement');
+    }
+
+    public function testAConsigneOpensInAFullPageWindowThatClosesOnTheCardItWasOpenedFrom(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->browser->request('GET', '/ia/taches');
+        $card = $this->browser->getCrawler()->filter('details[data-task="chat"]');
+        $open = (string) $card->filter('[data-prompt="discussion"] a')->attr('href');
+
+        $this->browser->request('GET', $open);
+        $window = $this->browser->getCrawler()->filter('dialog.synapse-window[open]');
+        self::assertCount(1, $window, 'ouverte par le serveur : elle se lit sans script');
+        $close = $window->filter('[data-synapse-window-target="close"]')->attr('href');
+        self::assertSame('/ia/taches#'.$card->attr('id'), $close);
+
+        $this->browser->request('POST', (string) $window->filter('form#synapse-prompt-form')->attr('action'), ['do' => 'save', 'text' => 'Aide {{ prenom }} avec garder_note, {{ faits }}.', '_token' => $this->token()]);
+        self::assertSame(303, $this->statusCode());
+        $this->browser->followRedirect();
+        self::assertSame($close, $this->browser->getCrawler()->filter('[data-synapse-window-target="close"]')->attr('href'), 'un enregistrement ne perd pas le chemin du retour');
+
+        $this->browser->request('GET', '/ia/taches/consignes/discussion', ['depuis' => 'ailleurs']);
+        self::assertSame($close, $this->browser->getCrawler()->filter('[data-synapse-window-target="close"]')->attr('href'), 'une fiche inconnue ne se suit pas');
+    }
+
+    public function testAConsigneThatLosesWhatTheCodeNeedsIsOnlySavedOnceConfirmed(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+
+        $this->sendPrompt('discussion', ['do' => 'save', 'text' => 'Aide la personne.']);
+        self::assertSame(422, $this->statusCode());
+        $page = $this->browser->getCrawler();
+        self::assertStringContainsString('« garder_note » n\'y est plus', $page->filter('[role="alert"]')->text());
+        self::assertSame('Aide la personne.', trim($page->filter('textarea[name="text"]')->text()), 'la saisie reste');
+        self::assertCount(1, $page->filter('button[value="confirm"]'));
+
+        $this->sendPrompt('discussion', ['do' => 'confirm', 'text' => 'Aide {{ ville }}.']);
+        self::assertSame(422, $this->statusCode(), 'une variable inconnue ne se confirme pas');
+
+        $this->sendPrompt('discussion', ['do' => 'confirm', 'text' => 'Aide la personne.']);
+        self::assertSame(303, $this->statusCode());
+        self::assertSame('Aide la personne.', $this->service(Prompts::class, Prompts::class)->text('discussion', ['prenom' => 'Zoé', 'faits' => '']));
+    }
+
+    public function testATextOfTheCodeThatChangedUnderASavedConsigneIsSaidWithWhatChangedAndReplacesNothing(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->service('test.prompt_store', PromptStore::class)->add(new PromptVersion(Uuid::v7()->toRfc4122(), 'discussion', new \DateTimeImmutable('-1 day'), 'compte-7', null, 'Aide {{ prenom }} avec garder_note.', "Tu aides {{ prenom }} à trier ses notes.\nPour en garder une, appelle garder_note."));
+
+        $this->browser->request('GET', '/ia/taches');
+        self::assertStringContainsString('le code a changé depuis', $this->browser->getCrawler()->filter('[data-prompt="discussion"]')->text());
+
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+        $changes = $this->browser->getCrawler()->filter('[data-slot="code-changes"] .synapse-changes [data-kind]');
+        self::assertSame(['removed', 'added', 'same'], $changes->each(static fn ($line): string => (string) $line->attr('data-kind')));
+        self::assertStringContainsString('à trier', $changes->eq(0)->text());
+        self::assertStringContainsString('à ranger', $changes->eq(1)->text());
+        self::assertSame('Aide Zoé avec garder_note.', $this->service(Prompts::class, Prompts::class)->text('discussion', ['prenom' => 'Zoé', 'faits' => '']));
+    }
+
+    public function testAConsigneAsksForTheRightAndTheFormTokenAndDoesNotExistUndeclared(): void
+    {
+        $this->boot([], services: [TestPrompts::class => TestPrompts::class]);
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+        self::assertSame(403, $this->statusCode(), 'les pages demandent ROLE_ADMIN');
+        $this->kernel->shutdown();
+
+        $this->boot(services: [TestPrompts::class => TestPrompts::class]);
+        $this->browser->request('GET', '/ia/taches/consignes/inconnue');
+        self::assertSame(404, $this->statusCode());
+        $this->browser->request('POST', '/ia/taches/consignes/discussion', ['do' => 'save', 'text' => 'Aide {{ prenom }} : garder_note.', '_token' => 'faux']);
+        self::assertSame(403, $this->statusCode());
+        self::assertSame([], $this->service('test.prompt_store', PromptStore::class)->current());
+    }
+
+    /**
+     * @param array<string, string> $form
+     */
+    private function sendPrompt(string $name, array $form): void
+    {
+        $this->browser->request('POST', '/ia/taches/consignes/'.$name, $form + ['_token' => $this->token()]);
     }
 
     /**

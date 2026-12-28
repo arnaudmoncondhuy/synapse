@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace ArnaudMoncondhuy\Synapse\Demo;
 
-use ArnaudMoncondhuy\Synapse\Brief;
 use ArnaudMoncondhuy\Synapse\Capability;
 use ArnaudMoncondhuy\Synapse\ChatOpening;
 use ArnaudMoncondhuy\Synapse\ChatOpenings;
 use ArnaudMoncondhuy\Synapse\ChatSetup;
 use ArnaudMoncondhuy\Synapse\Conversation;
+use ArnaudMoncondhuy\Synapse\Prompts;
 use ArnaudMoncondhuy\Synapse\Purpose;
 use ArnaudMoncondhuy\Synapse\ToolPlaces;
 
@@ -22,7 +22,7 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
 {
     public function __construct(
         private ToolPlaces $places,
-        private Brief $brief,
+        private Prompts $prompts,
     ) {
     }
 
@@ -65,9 +65,11 @@ final readonly class DemoSetup implements ChatSetup, ChatOpenings
     public function instructions(Conversation $conversation): string
     {
         $subject = $conversation->subject ?? '';
-        $here = self::onRepair($subject) ? \sprintf(' La conversation porte sur la réparation %s.', substr($subject, 8)) : '';
+        $instructions = $this->prompts->text('assistant', ['atelier' => Workshop::NAME]);
 
-        return $this->brief->part('Consigne de l\'assistant', 'Tu es l\'assistant de '.Workshop::NAME.', un réparateur d\'électroménager du pays de Bray. Tu aides le réparateur à suivre ses réparations, ses rendez-vous et ses devis. Réponds court et concret, en français. Quand on te demande un geste, comme classer une réparation, appelle son outil sans redemander : l\'écran demande lui-même l\'accord de la personne.'.$here);
+        return self::onRepair($subject)
+            ? $instructions."\n\n".$this->prompts->text('assistant.dossier', ['reference' => substr($subject, 8)])
+            : $instructions;
     }
 
     public function capabilities(Conversation $conversation): array

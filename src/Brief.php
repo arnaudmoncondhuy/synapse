@@ -84,6 +84,14 @@ final class Brief
     }
 
     /**
+     * Si un morceau nommé porte exactement ce texte, blancs du bord à part.
+     */
+    public function names(string $text): bool
+    {
+        return array_any($this->parts, static fn (array $part): bool => $part['text'] === trim($text));
+    }
+
+    /**
      * Ce que ces textes, partis ensemble, portent de morceaux nommés : chaque morceau autant de
      * fois qu'il y paraît, dans l'ordre de sa première place, puis les signes couverts et ceux
      * qui ne le sont pas. Les blancs qui ne font que séparer deux morceaux ne comptent pas.

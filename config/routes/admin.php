@@ -62,6 +62,11 @@ return static function (RoutingConfigurator $routes): void {
         ->methods(['POST'])
         ->requirements(['id' => '[0-9a-f-]{36}']);
 
+    $routes->add('synapse_admin_prompt', '/taches/consignes/{name}')
+        ->controller([AdminController::class, 'prompt'])
+        ->methods(['GET', 'POST'])
+        ->requirements(['name' => '[a-z0-9][a-z0-9._-]*']);
+
     $routes->add('synapse_admin_catalog', '/reglages/catalogue')
         ->controller([AdminController::class, 'catalog'])
         ->methods(['GET']);

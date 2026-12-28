@@ -6,6 +6,7 @@ namespace ArnaudMoncondhuy\Synapse\Tests\Integration;
 
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\AccountEraser;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineFacts;
+use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrinePromptStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\DoctrineSettingsStore;
 use ArnaudMoncondhuy\Synapse\Bridge\Doctrine\PostgresMemoryChunks;
 use ArnaudMoncondhuy\Synapse\Conversation\Chat;
@@ -80,6 +81,7 @@ final class AccountEraserTest extends TestCase
         'synapse_model_rest' => [],
         'synapse_question' => ['account'],
         'synapse_scheduled_task' => ['account', 'stopped_by'],
+        'synapse_prompt_version' => ['author'],
         'synapse_settings_version' => ['author'],
         'synapse_task_pass' => [],
         'synapse_tool_choice' => ['account'],
@@ -330,6 +332,7 @@ final class AccountEraserTest extends TestCase
             $add($gone, 'synapse_mcp_agent_address', ['agent' => $account]);
             $add($kept, 'synapse_scheduled_task', ['account' => 'zoe', 'stopped_by' => $account]);
             $add($kept, 'synapse_settings_version', ['author' => $account]);
+            $add($kept, 'synapse_prompt_version', ['author' => $account]);
 
             foreach (['synapse_fact', 'synapse_memory'] as $table) {
                 $add($gone, $table, ['scope' => 'person', 'account' => $account, 'author' => $account]);
@@ -362,7 +365,7 @@ final class AccountEraserTest extends TestCase
             }
 
             if (self::KEPT === $fate) {
-                $row = array_map(static fn (mixed $value): mixed => 'anne' === $value ? (DoctrineSettingsStore::TABLE === $table ? AccountEraser::NOBODY : null) : $value, $row);
+                $row = array_map(static fn (mixed $value): mixed => 'anne' === $value ? (\in_array($table, [DoctrineSettingsStore::TABLE, DoctrinePromptStore::TABLE], true) ? AccountEraser::NOBODY : null) : $value, $row);
 
                 if ('synapse_fact' === $table && 'subject' === $row['scope']) {
                     $row['reasoning'] = '';

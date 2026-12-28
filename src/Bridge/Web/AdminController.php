@@ -10,6 +10,7 @@ use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\PromptRejected;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use Psr\Clock\ClockInterface;
@@ -86,6 +87,7 @@ final readonly class AdminController
         private ClockInterface $clock = new NativeClock(),
         private ?TasksScreen $tasks = null,
         private ?MapScreen $map = null,
+        private ?PromptScreen $prompts = null,
     ) {
     }
 
@@ -301,6 +303,66 @@ final readonly class AdminController
         }
 
         return new RedirectResponse($this->urls->generate('synapse_admin_tasks', ['arretee' => 1]), Response::HTTP_SEE_OTHER);
+    }
+
+    /**
+     * Une consigne que l'application laisse modifier : son texte, ses variables, ses versions. Un
+     * texte qui perd une variable ou un mot dont le code dépend ne s'enregistre qu'une fois confirmé.
+     */
+    public function prompt(Request $request, string $name): Response
+    {
+        $this->guard();
+        $prompt = $this->prompts?->find($name);
+
+        if (null === $this->prompts || null === $prompt) {
+            throw new NotFoundHttpException();
+        }
+
+        $from = $request->query->getString('depuis');
+
+        if (!$request->isMethod('POST')) {
+            $version = $request->query->getString('version');
+            $draft = '' === $version ? null : $this->prompts->textOf($prompt, $version) ?? throw new NotFoundHttpException();
+
+            return $this->render('prompt', 'tasks', $this->prompts->view($prompt, $draft, $from));
+        }
+
+        $this->checkToken($request);
+        $note = self::note($request->request->all());
+        $action = $request->request->getString('do');
+
+        if ('restore' === $action) {
+            $this->prompts->restore($prompt, $this->author(), $note);
+
+            return $this->toPrompt($name, $from);
+        }
+
+        $text = $request->request->getString('text');
+        $again = fn (array $more, int $status): Response => $this->render('prompt', 'tasks', $more + $this->prompts->view($prompt, $text, $from) + ['note' => $note], $status);
+        $faults = $prompt->faultsOf($text);
+
+        if ('preview' === $action && [] === $faults) {
+            return $again(['preview' => $prompt->preview($text)], Response::HTTP_OK);
+        }
+
+        $losses = [] === $faults ? $prompt->lossesOf($text) : [];
+
+        if ([] !== $losses && 'confirm' !== $action) {
+            return $again(['losses' => $losses], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        try {
+            $this->prompts->save($prompt, $text, $this->author(), $note);
+        } catch (PromptRejected $rejected) {
+            return $again(['rejected' => $rejected->faults], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $this->toPrompt($name, $from);
+    }
+
+    private function toPrompt(string $name, string $from): Response
+    {
+        return new RedirectResponse($this->urls->generate('synapse_admin_prompt', ['name' => $name, 'enregistre' => 1] + ('' === $from ? [] : ['depuis' => $from])), Response::HTTP_SEE_OTHER);
     }
 
     /**
