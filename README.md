@@ -2348,9 +2348,11 @@ synapse:
     title_purpose: titre    # la valeur d'un usage de l'application
 ```
 
-- **Après la réponse.** La personne ne l'attend jamais : le titre s'écrit quand la page ou la commande
-  qui a répondu se termine, ou, dans un worker, une fois le message acquitté. Il se lit donc à
-  l'affichage suivant de la page, ou de la liste des fils.
+- **Après la réponse.** Le titre s'écrit quand la page ou la commande qui a répondu se termine, ou, dans
+  un worker, une fois le message acquitté. Il se lit donc à l'affichage suivant de la page, ou de la
+  liste des fils. En production, la personne ne l'attend pas, si le serveur sait rendre la réponse
+  avant la fin du travail (PHP-FPM, FrankenPHP, LiteSpeed). En mode debug, Symfony garde la connexion
+  ouverte jusqu'au bout : la page n'y finit de se charger qu'une fois le titre écrit.
 - **Seul le début part.** Le modèle lit les trois premiers échanges, chaque message coupé, sans les
   textes du dehors qu'un message encadre (une réponse de l'assistant peut en citer un passage), et
   sans leurs secrets, qui ne se lisent pas non plus dans le titre. Ce que `ChatPreparation` change à
