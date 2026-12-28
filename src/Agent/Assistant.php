@@ -477,7 +477,7 @@ final readonly class Assistant
 
     /**
      * Vrai quand la réponse a déjà lu un texte venu du dehors — dans le message auquel elle répond,
-     * par un fichier joint ou cité, dans les notes d'un autre compte sur le sujet, ou par un outil depuis qu'elle a commencé — ou que le fournisseur
+     * par un fichier joint ou cité, encadré dans la consigne, dans les notes d'un autre compte sur le sujet, ou par un outil depuis qu'elle a commencé — ou que le fournisseur
      * peut chercher lui-même sur internet pendant qu'elle se fait. Une recherche faite par l'outil de
      * recherche ne compte qu'une fois faite : le résumé qu'il rend est un texte du dehors.
      */
@@ -487,7 +487,9 @@ final readonly class Assistant
             return true;
         }
 
-        if (str_contains((string) $request->asked->getSystemMessage()?->getContent(), Fence::OTHERS_NOTES)) {
+        $instructions = (string) $request->asked->getSystemMessage()?->getContent();
+
+        if (str_contains($instructions, Fence::OTHERS_NOTES) || Fence::holds($instructions)) {
             return true;
         }
 

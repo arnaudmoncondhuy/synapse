@@ -104,7 +104,7 @@ fi
 
 # ── 5 bis. Tests du JavaScript ─────────────────────────────────────────────────────────────
 # Le lanceur de tests de Node, sans dépendance : ce qui se lit sans navigateur dans la fenêtre de
-# discussion (mise en forme, flux, mot de réveil).
+# discussion (mise en forme, flux, mot de réveil), et la fermeture de la fenêtre des consignes.
 echo -e "\n${YELLOW}Étape 5 bis : tests du JavaScript (node --test)…${NC}"
 if ! command -v node >/dev/null 2>&1; then
     JS_EXIT=1

@@ -16,7 +16,8 @@ use Symfony\Contracts\Service\ResetInterface;
  * paquet.
  *
  * Les versions en vigueur sont lues une fois par requête, ou par message dans un worker, puis
- * gardées jusqu'à la remise à zéro des services.
+ * gardées jusqu'à la remise à zéro des services. La dernière se reconnaît à son identifiant, qui
+ * suit l'ordre des enregistrements même quand l'heure recule.
  */
 final class DoctrinePromptStore implements PromptStore, ResetInterface
 {
@@ -33,7 +34,7 @@ final class DoctrinePromptStore implements PromptStore, ResetInterface
     public function current(): array
     {
         return $this->current ??= array_column($this->read($this->select()
-            ->where('v.id = (SELECT l.id FROM '.self::TABLE.' l WHERE l.prompt = v.prompt ORDER BY l.saved_at DESC, l.id DESC LIMIT 1)')), null, 'prompt');
+            ->where('v.id = (SELECT l.id FROM '.self::TABLE.' l WHERE l.prompt = v.prompt ORDER BY l.id DESC LIMIT 1)')), null, 'prompt');
     }
 
     public function add(PromptVersion $version): void
@@ -56,8 +57,7 @@ final class DoctrinePromptStore implements PromptStore, ResetInterface
         return $this->read($this->select()
             ->where('v.prompt = :prompt')
             ->setParameter('prompt', $prompt)
-            ->orderBy('v.saved_at', 'DESC')
-            ->addOrderBy('v.id', 'DESC')
+            ->orderBy('v.id', 'DESC')
             ->setMaxResults($limit));
     }
 

@@ -82,6 +82,7 @@ final readonly class PromptScreen
             'keeps' => $prompt->keeps,
             'advice' => $prompt->advice,
             'longest' => Prompt::LONGEST,
+            'seen' => $current?->id,
             'versions' => array_map(fn (PromptVersion $version): array => [
                 'id' => $version->id,
                 'at' => $this->at($version),
@@ -99,6 +100,25 @@ final readonly class PromptScreen
     public function textOf(Prompt $prompt, string $version): ?string
     {
         return array_find($this->store->history($prompt->name, self::SHOWN), static fn (PromptVersion $each): bool => $each->id === $version)?->text;
+    }
+
+    /**
+     * Ce qu'il faut savoir avant de remplacer le texte d'une autre personne, enregistré depuis que
+     * celle-ci a ouvert la fenêtre.
+     *
+     * @param mixed $seen la dernière version que montrait la fenêtre ; nulle quand le formulaire ne le dit pas
+     *
+     * @return list<string>
+     */
+    public function overtaken(Prompt $prompt, string $text, mixed $seen): array
+    {
+        $current = $this->store->current()[$prompt->name] ?? null;
+
+        if (null === $seen || null === $current || $current->id === $seen || PromptEditor::tidy($text) === PromptEditor::tidy($this->prompts->serving($prompt))) {
+            return [];
+        }
+
+        return [\sprintf('Cette consigne a changé pendant que vous l\'écriviez : %s l\'a enregistrée %s. Votre texte remplacerait le sien, qui resterait dans les versions.', AdminScreen::authorLabel($current->author), $this->at($current))];
     }
 
     /**
@@ -121,6 +141,7 @@ final readonly class PromptScreen
     {
         $saved = $this->prompts->saved($prompt);
         $serving = $this->prompts->serving($prompt);
+        $adopted = null !== $saved && $saved->text === PromptEditor::tidy($prompt->text);
 
         return [
             'name' => $prompt->name,
@@ -136,7 +157,8 @@ final readonly class PromptScreen
             'modified' => null === $saved ? null : ['at' => $this->at($saved), 'author' => AdminScreen::authorLabel($saved->author)],
             // Le texte enregistré pose une variable que le code n'a plus : il ne sert pas.
             'unfit' => null !== $saved && [] !== $prompt->faultsOf((string) $saved->text),
-            'code_changed' => null !== $saved && $saved->origin !== $prompt->text,
+            'code_changed' => null !== $saved && $saved->origin !== $prompt->text && !$adopted,
+            'adopted' => $adopted,
         ];
     }
 

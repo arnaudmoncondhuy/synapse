@@ -106,6 +106,7 @@ final class PromptsTest extends TestCase
     {
         yield 'vide' => [" \r\n ", 'vide'];
         yield 'une variable inconnue' => ['Aide {{ prénom }}.', '« {{ prénom }} » n\'existe pas'];
+        yield 'des octets qui ne sont pas du texte' => ["Aide {{ prenom }} \xE9 : garder_note.", 'ne se lisent pas'];
         yield 'trop long' => [str_repeat('a', Prompt::LONGEST + 1), 'plus de 60000 signes'];
     }
 

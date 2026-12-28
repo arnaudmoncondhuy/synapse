@@ -7,10 +7,10 @@ namespace ArnaudMoncondhuy\Synapse\Bridge\Web;
 use ArnaudMoncondhuy\Synapse\CallQuery;
 use ArnaudMoncondhuy\Synapse\CallTrace;
 use ArnaudMoncondhuy\Synapse\Editing\KnownModel;
+use ArnaudMoncondhuy\Synapse\Editing\PromptEditor;
 use ArnaudMoncondhuy\Synapse\Editing\SettingsEditor;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\Outcome;
-use ArnaudMoncondhuy\Synapse\PromptRejected;
 use ArnaudMoncondhuy\Synapse\SecretMask;
 use ArnaudMoncondhuy\Synapse\SettingsRejected;
 use Psr\Clock\ClockInterface;
@@ -307,7 +307,8 @@ final readonly class AdminController
 
     /**
      * Une consigne que l'application laisse modifier : son texte, ses variables, ses versions. Un
-     * texte qui perd une variable ou un mot dont le code dépend ne s'enregistre qu'une fois confirmé.
+     * texte qui perd une variable ou un mot dont le code dépend ne s'enregistre qu'une fois confirmé,
+     * comme celui qui remplacerait une version arrivée pendant que la personne écrivait.
      */
     public function prompt(Request $request, string $name): Response
     {
@@ -337,25 +338,25 @@ final readonly class AdminController
             return $this->toPrompt($name, $from);
         }
 
-        $text = $request->request->getString('text');
+        $text = PromptEditor::tidy($request->request->getString('text'));
         $again = fn (array $more, int $status): Response => $this->render('prompt', 'tasks', $more + $this->prompts->view($prompt, $text, $from) + ['note' => $note], $status);
         $faults = $prompt->faultsOf($text);
 
-        if ('preview' === $action && [] === $faults) {
+        if ([] !== $faults) {
+            return $again(['rejected' => $faults], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if ('preview' === $action) {
             return $again(['preview' => $prompt->preview($text)], Response::HTTP_OK);
         }
 
-        $losses = [] === $faults ? $prompt->lossesOf($text) : [];
+        $doubts = [...$this->prompts->overtaken($prompt, $text, $request->request->get('seen')), ...$prompt->lossesOf($text)];
 
-        if ([] !== $losses && 'confirm' !== $action) {
-            return $again(['losses' => $losses], Response::HTTP_UNPROCESSABLE_ENTITY);
+        if ([] !== $doubts && 'confirm' !== $action) {
+            return $again(['doubts' => $doubts], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        try {
-            $this->prompts->save($prompt, $text, $this->author(), $note);
-        } catch (PromptRejected $rejected) {
-            return $again(['rejected' => $rejected->faults], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
+        $this->prompts->save($prompt, $text, $this->author(), $note);
 
         return $this->toPrompt($name, $from);
     }

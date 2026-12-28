@@ -27,6 +27,7 @@ use ArnaudMoncondhuy\Synapse\McpCalls;
 use ArnaudMoncondhuy\Synapse\ModelProbe;
 use ArnaudMoncondhuy\Synapse\ModelRests;
 use ArnaudMoncondhuy\Synapse\Outcome;
+use ArnaudMoncondhuy\Synapse\Prompt;
 use ArnaudMoncondhuy\Synapse\Prompts;
 use ArnaudMoncondhuy\Synapse\PromptStore;
 use ArnaudMoncondhuy\Synapse\PromptVersion;
@@ -2818,6 +2819,89 @@ final class AdminPagesTest extends TestCase
         $this->sendPrompt('discussion', ['do' => 'confirm', 'text' => 'Aide la personne.']);
         self::assertSame(303, $this->statusCode());
         self::assertSame('Aide la personne.', $this->service(Prompts::class, Prompts::class)->text('discussion', ['prenom' => 'Zoé', 'faits' => '']));
+    }
+
+    public function testAPreviewNeverSavesAndTheReturnsOfTheBrowserCountForOneSign(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $store = $this->service('test.prompt_store', PromptStore::class);
+        $long = rtrim(str_repeat("Une ligne.\r\n", 5_100));
+        self::assertGreaterThan(Prompt::LONGEST, mb_strlen($long));
+
+        $this->sendPrompt('discussion', ['do' => 'preview', 'text' => $long]);
+        self::assertSame(200, $this->statusCode());
+        self::assertCount(1, $this->browser->getCrawler()->filter('[data-slot="preview"]'));
+
+        $this->sendPrompt('discussion', ['do' => 'save', 'text' => $long]);
+        self::assertSame(422, $this->statusCode(), 'il a perdu une variable et un mot protégé');
+        self::assertCount(1, $this->browser->getCrawler()->filter('button[value="confirm"]'));
+
+        $this->sendPrompt('discussion', ['do' => 'preview', 'text' => 'Aide {{ ville }}.']);
+        self::assertSame(422, $this->statusCode());
+        self::assertSame([], $store->current(), 'rien ne s\'est enregistré');
+    }
+
+    public function testTheEnterKeySavesAConsigneInsteadOfPreviewingIt(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+
+        self::assertSame('save', $this->browser->getCrawler()->filter('button[form="synapse-prompt-form"]')->first()->attr('value'));
+    }
+
+    public function testATextSavedByAnotherPersonMeanwhileIsOnlyReplacedOnceConfirmed(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $prompts = $this->service(Prompts::class, Prompts::class);
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+        $seen = (string) $this->browser->getCrawler()->filter('input[name="seen"]')->attr('value');
+        self::assertSame('', $seen, 'aucune version encore');
+        $this->sendPrompt('discussion', ['do' => 'save', 'seen' => $seen, 'text' => 'Aide {{ prenom }} avec garder_note.']);
+        self::assertSame(303, $this->statusCode());
+
+        $this->sendPrompt('discussion', ['do' => 'save', 'seen' => $seen, 'text' => 'Seconde {{ prenom }} avec garder_note.']);
+        self::assertSame(422, $this->statusCode());
+        self::assertStringContainsString('a changé pendant que vous l\'écriviez : une personne non connectée l\'a enregistrée', $this->browser->getCrawler()->filter('[role="alert"]')->text());
+        self::assertSame('Aide Zoé avec garder_note.', $prompts->text('discussion', ['prenom' => 'Zoé', 'faits' => '']));
+
+        $this->sendPrompt('discussion', ['do' => 'save', 'seen' => $seen, 'text' => 'Aide {{ prenom }} avec garder_note.']);
+        self::assertSame(303, $this->statusCode(), 'le même texte ne remplace rien');
+
+        $this->sendPrompt('discussion', ['do' => 'confirm', 'seen' => $seen, 'text' => 'Seconde {{ prenom }} avec garder_note.']);
+        self::assertSame(303, $this->statusCode());
+        self::assertSame('Seconde Zoé avec garder_note.', $prompts->text('discussion', ['prenom' => 'Zoé', 'faits' => '']));
+
+        $first = $this->service('test.prompt_store', PromptStore::class)->history('discussion')[1]->id;
+        $this->browser->request('GET', '/ia/taches/consignes/discussion', ['version' => $first, 'enregistre' => 1]);
+        self::assertStringNotContainsString('C\'est enregistré', $this->browser->getCrawler()->filter('dialog')->text(), 'un brouillon n\'est pas enregistré');
+    }
+
+    public function testTheLastSavedVersionOfAConsigneServesEvenWhenTheClockWentBack(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $store = $this->service('test.prompt_store', PromptStore::class);
+        $save = static fn (string $at, ?string $text) => $store->add(new PromptVersion(Uuid::v7()->toRfc4122(), 'discussion', new \DateTimeImmutable($at), 'compte-7', null, $text, TestPrompts::TEXT));
+        $save('2026-10-25 02:50:00', 'Aide {{ prenom }} avec garder_note.');
+        $save('2026-10-25 02:10:00', null);
+
+        self::assertNull($store->history('discussion')[0]->text);
+        self::assertStringStartsWith('Tu aides Zoé', $this->service(Prompts::class, Prompts::class)->text('discussion', ['prenom' => 'Zoé', 'faits' => '']), 'le retour au code, enregistré en dernier, tient');
+    }
+
+    public function testATextTheCodeTookOverIsSaidInsteadOfAComparisonThatShowsNothing(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->service('test.prompt_store', PromptStore::class)->add(new PromptVersion(Uuid::v7()->toRfc4122(), 'discussion', new \DateTimeImmutable('-1 day'), 'compte-7', null, TestPrompts::TEXT, 'Un ancien texte du code.'));
+
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+
+        $window = $this->browser->getCrawler()->filter('dialog');
+        self::assertStringContainsString('Le code a repris votre texte', $window->filter('.app-alert')->text());
+        self::assertCount(0, $window->filter('.synapse-changes'));
+        self::assertCount(1, $window->filter('button[value="restore"]'));
+        $this->sendPrompt('discussion', ['do' => 'restore']);
+        $this->browser->followRedirect();
+        self::assertCount(0, $this->browser->getCrawler()->filter('button[value="restore"]'), 'la consigne suit de nouveau le code');
     }
 
     public function testATextOfTheCodeThatChangedUnderASavedConsigneIsSaidWithWhatChangedAndReplacesNothing(): void

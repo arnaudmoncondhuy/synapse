@@ -77,8 +77,8 @@ final readonly class Prompt
     }
 
     /**
-     * Ce qui empêche ce texte de servir : il est vide, trop long, ou pose une variable que
-     * l'application ne connaît pas.
+     * Ce qui empêche ce texte de servir : il est vide, mal encodé, trop long, ou pose une variable
+     * que l'application ne connaît pas.
      *
      * @return list<string>
      */
@@ -86,6 +86,10 @@ final readonly class Prompt
     {
         if ('' === trim($text)) {
             return ['La consigne est vide.'];
+        }
+
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            return ['La consigne porte des caractères qui ne se lisent pas : elle s\'écrit en UTF-8.'];
         }
 
         $faults = [];

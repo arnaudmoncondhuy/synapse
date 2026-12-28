@@ -104,6 +104,15 @@ final readonly class Fence
     }
 
     /**
+     * Vrai quand un cadre est posé dans ce texte, sa marque seule sur sa ligne ; la règle d'un cadre
+     * posé ailleurs ne suffit pas.
+     */
+    public static function holds(string $text): bool
+    {
+        return 1 === preg_match('/^--- début du texte reçu [0-9a-f]{12} ---\h*$/mu', $text);
+    }
+
+    /**
      * Le texte sans ses cadres, chacun remplacé par ces mots avec sa règle. Un cadre dont la fin
      * manque emporte tout ce qui le suit.
      */

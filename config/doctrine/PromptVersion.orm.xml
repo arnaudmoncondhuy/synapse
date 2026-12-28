@@ -9,7 +9,7 @@
 
     <entity name="ArnaudMoncondhuy\Synapse\PromptVersion" table="synapse_prompt_version" read-only="true">
         <indexes>
-            <index name="synapse_prompt_version_latest" columns="prompt,saved_at"/>
+            <index name="synapse_prompt_version_latest" columns="prompt,id"/>
         </indexes>
 
         <id name="id" type="guid" column="id"/>

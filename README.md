@@ -1385,19 +1385,28 @@ La discussion s'ouvre à `/assistant/`.
 
    La 0.61 ajoute une table, `synapse_prompt_version`, pour les consignes modifiées à l'écran : une
    migration la crée. Tant que l'application ne déclare aucune consigne modifiable, la table reste
-   vide et `synapse:doctor` ne la dit que « à savoir ». Sous PostgreSQL :
+   vide et `synapse:doctor` ne la dit que « à savoir ». Passer la migration avant de déclarer une
+   consigne : sans la table, un appel qui la demande s'arrête, et la page des tâches ne s'ouvre plus.
+   Sous PostgreSQL :
 
    ```sql
    CREATE TABLE synapse_prompt_version (prompt VARCHAR(64) NOT NULL, saved_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, author VARCHAR(190) NOT NULL, note VARCHAR(500) DEFAULT NULL, text TEXT DEFAULT NULL, origin TEXT NOT NULL, id UUID NOT NULL, PRIMARY KEY (id));
-   CREATE INDEX synapse_prompt_version_latest ON synapse_prompt_version (prompt, saved_at);
+   CREATE INDEX synapse_prompt_version_latest ON synapse_prompt_version (prompt, id);
    ```
 
    Facultatif : déclarer ses consignes (`PromptList`) pour qu'elles se changent à l'écran (voir « Les
    consignes modifiables »). Sans cela, elles restent celles du code, et un `TaskShowcase` les montre
    comme avant.
 
+   Un texte du dehors encadré (`Fence`, `OutsideText`) et placé dans la consigne compte maintenant comme
+   celui d'un message : une réponse qui l'a lu demande l'accord de la personne avant un geste, même
+   réglé sur « Toujours autoriser ». Une application qui n'encadre qu'à l'intérieur de ses messages n'y
+   voit aucune différence.
+
    La fiche d'une tâche change de forme : « En bref », « Ce qu'elle envoie au modèle », « Ce qu'elle en
-   fait », puis ses noms dans le code. Ce qui se lisait « Non décrit » s'y lit « Texte sans nom ». Une
+   fait », puis ses noms dans le code. Ce qui se lisait « Non décrit » s'y lit « Texte sans nom »,
+   « Ce qu'elle lit » devient « Ce qu'elle envoie au modèle », et le repli « Ce qu'elle envoie » devient
+   « Lire la consigne et un exemple », ou « Voir un exemple ». Une
    application qui remplace `admin/tasks.html.twig` reprend le nouveau gabarit : la fiche est dans
    `admin/_task_card.html.twig`. Un test d'application qui lit ces mots les met à jour. Qui construit
    `TasksScreen` ou `AdminController` à la main n'a rien à changer : leur dernier argument est
@@ -3667,6 +3676,8 @@ bloc, ou un texte déjà nommé, se mesure à part.
 **À l'écran.** « Modifier » ouvre la consigne dans une fenêtre plein écran : le texte, ses variables, un
 aperçu avec les exemples, ce qui la sépare du texte du code, et les trente dernières versions, chacune
 avec sa date, son auteur et sa raison. Un texte enregistré sert dès l'appel suivant, sans rien relancer.
+Quand une autre personne l'a changée entre-temps, l'enregistrer demande de confirmer. Chaque version
+reste lisible de tous ceux qui ouvrent ces pages : un mot de passe ou une clé n'a rien à y faire.
 Il faut le droit des pages de suivi (`admin.role`) : qui change une consigne change ce que fait l'IA.
 Les protections du paquet s'ajoutent après elle, et ne se modifient pas là.
 
@@ -3677,7 +3688,8 @@ signale.
 
 Chaque base a ses textes : ce qui se change en développement ne passe pas en production. Un texte qui
 convient pour de bon se recopie dans le code ; l'enregistrer identique à celui du code revient à celui du
-code. Par le code, `Editing\PromptEditor` enregistre et rend de la même façon, par exemple pour
+code. Si l'on recopie d'abord dans le code, la fenêtre dit que le code a repris ce texte, et propose d'y
+revenir. Par le code, `Editing\PromptEditor` enregistre et rend de la même façon, par exemple pour
 reprendre un texte que l'application gardait ailleurs. Les versions se rangent dans la table
 `synapse_prompt_version`, ou dans le service nommé sous `synapse.prompt_store` (un `PromptStore`) ; dans
 un test, `Testing\InMemoryPromptStore`.
@@ -4269,7 +4281,7 @@ une transaction, tout revient, et l'appel se rejoue en entier.
   appels ; le compte de ses gestes limités.
 - **Restent, sans le compte** : le journal des appels et ses coûts, le relevé MCP, les manques
   signalés, les adresses des agents MCP, les tâches d'un autre qu'il avait arrêtées, et les versions
-  des réglages, dont l'auteur devient « un compte effacé ».
+  des réglages et des consignes, dont l'auteur devient « un compte effacé ».
 - **Une note ou un fait partagé par un sujet** reste à ceux qui le lisent, sans son auteur : plus
   personne ne l'oublie depuis la page des notes. Son raisonnement et le texte de ses preuves, qui
   citent la personne, s'effacent. Celui que les autres ne lisaient pas s'efface : fermé, écarté, encore
@@ -4279,7 +4291,7 @@ Rien d'un autre compte ne change, tant que la base distingue les deux identifian
 ignore la casse ou les accents prend « rene » et « René » pour un seul). L'appel se rejoue sans dommage, et finit un effacement interrompu ;
 une table absente ne l'arrête pas. Une réponse en train de se faire peut encore écrire une ligne après
 lui : fermer d'abord le compte, et rejouer l'appel plus tard. Quand l'identifiant de connexion n'est
-pas le compte, l'appeler aussi avec lui : les versions des réglages, les tâches arrêtées depuis les
+pas le compte, l'appeler aussi avec lui : les versions des réglages et des consignes, les tâches arrêtées depuis les
 pages de suivi et, sans `McpCallAccount`, les appels au serveur MCP le portent.
 
 Restent à l'application : ce qu'elle range elle-même (ses images, ses propres rangements à la place de

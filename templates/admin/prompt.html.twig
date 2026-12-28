@@ -3,7 +3,8 @@
     côté, ce qui aide à l'écrire de l'autre. La fermer ramène à la fiche de sa tâche.
 
     Attendus :
-      prompt     name, label, when, pieces, variables (name, label, example, used), modified (at, author), unfit, code_changed
+      prompt     name, label, when, pieces, variables (name, label, example, used), modified (at, author), unfit, code_changed,
+                 adopted (le code porte désormais le texte enregistré)
       tasks      le titre des tâches qui l'envoient ; card, l'ancre de la fiche où la fenêtre se referme
       draft      ce que montre la zone de texte ; dirty dit s'il diffère du texte qui sert
       origin     le texte du code ; modified dit si un texte enregistré passe devant
@@ -13,7 +14,8 @@
       longest    le nombre de signes qu'un texte ne dépasse pas
       advice     ce qu'il faut faire après un changement
       versions   id, at, author, note, from_code, current
-      rejected, losses, preview, note   (facultatifs) la suite d'un envoi
+      seen       la dernière version enregistrée, que l'envoi rappelle
+      rejected, doubts, preview, note   (facultatifs) la suite d'un envoi
 #}
 {% extends '@Synapse/admin/_frame.html.twig' %}
 
@@ -28,15 +30,16 @@
             <p class="app-muted" data-slot="intro">Consigne de {% for title in tasks %}« {{ title }} »{{ loop.last ? '' : ', ' }}{% endfor %}. {{ prompt.when ? 'Part ' ~ prompt.when : 'Part à chaque appel' }}.</p>
         </div>
         <div class="app-row">
-            {% if prompt.variables is not empty %}<button class="app-btn" data-variant="subtle" type="submit" form="synapse-prompt-form" name="do" value="preview" data-turbo="false" title="Le texte avec les exemples à la place des variables">Aperçu</button>{% endif %}
+            {# La touche Entrée prend le premier bouton du formulaire. #}
             <button class="app-btn" type="submit" form="synapse-prompt-form" name="do" value="save">Enregistrer</button>
+            {% if prompt.variables is not empty %}<button class="app-btn" data-variant="subtle" type="submit" form="synapse-prompt-form" name="do" value="preview" data-turbo="false" title="Le texte avec les exemples à la place des variables">Aperçu</button>{% endif %}
             <a class="app-btn" data-variant="ghost" href="{{ path('synapse_admin_tasks') }}#{{ card }}" data-synapse-window-target="close">{{ include('@Synapse/chat/elements/_icon.html.twig', {name: 'x'}, with_context = false) }} <span>Fermer</span></a>
         </div>
     </header>
 
     <div class="synapse-window-body">
         <div class="synapse-window-main">
-            {% if app.request.query.get('enregistre') and rejected is not defined and losses is not defined and preview is not defined %}
+            {% if app.request.query.get('enregistre') and not dirty and rejected is not defined and doubts is not defined and preview is not defined %}
                 <div class="app-alert" data-tone="success" role="status"><div>
                     <p>C'est enregistré : ce texte sert dès le prochain appel.</p>
                     {% if advice %}<p><strong>À faire maintenant :</strong> {{ advice }}</p>{% endif %}
@@ -48,21 +51,24 @@
                     <ul>{% for fault in rejected %}<li>{{ fault }}</li>{% endfor %}</ul>
                 </div></div>
             {% endif %}
-            {% if losses is defined %}
+            {% if doubts is defined %}
                 <div class="app-alert" data-tone="warning" role="alert"><div>
-                    <p><strong>Pas encore enregistrée, il manque quelque chose :</strong></p>
-                    <ul>{% for loss in losses %}<li>{{ loss }}</li>{% endfor %}</ul>
-                    <p>Remettez-le, ou <button class="app-btn" data-variant="subtle" data-tone="danger" data-size="sm" type="submit" form="synapse-prompt-form" name="do" value="confirm">Enregistrer quand même</button></p>
+                    <p><strong>Pas encore enregistrée, à vérifier d'abord :</strong></p>
+                    <ul>{% for doubt in doubts %}<li>{{ doubt }}</li>{% endfor %}</ul>
+                    <p>Corrigez votre texte, ou <button class="app-btn" data-variant="subtle" data-tone="danger" data-size="sm" type="submit" form="synapse-prompt-form" name="do" value="confirm">Enregistrer quand même</button></p>
                 </div></div>
             {% endif %}
             {% if prompt.unfit %}
                 <div class="app-alert" data-tone="danger"><div><p>Le texte modifié {{ prompt.modified.at }} pose une variable que l'application n'a plus : il ne sert pas, et celui du code le remplace. Reprenez-le dans les versions pour le corriger.</p></div></div>
+            {% elseif prompt.adopted %}
+                <div class="app-alert" data-tone="info"><div><p>Le code a repris votre texte, mot pour mot. Revenez au texte du code pour suivre aussi ses prochains changements : tant que vous ne le faites pas, le vôtre passe devant.</p></div></div>
             {% elseif prompt.code_changed %}
                 <div class="app-alert" data-tone="warning"><div><p>Le texte du code a changé depuis cette modification, et le vôtre passe toujours devant. L'enregistrer à nouveau garde le vôtre ; revenir au texte du code prend le nouveau.</p></div></div>
             {% endif %}
 
             <form id="synapse-prompt-form" class="synapse-window-form" method="post" action="{{ here }}" data-controller="unsaved" data-unsaved-question-value="La consigne changée n'est pas enregistrée. Quitter quand même ?"{% if dirty %} data-unsaved-dirty-value="true"{% endif %}>
                 <input type="hidden" name="_token" value="{{ synapse_token }}">
+                <input type="hidden" name="seen" value="{{ seen }}">
                 <div class="app-field" data-fill>
                     <label class="app-field-label" for="synapse-prompt">Le texte</label>
                     <textarea id="synapse-prompt" class="synapse-code" data-prose name="text" maxlength="{{ longest }}" required aria-describedby="synapse-prompt-hint">
@@ -131,11 +137,13 @@
                         <h3>Votre texte et celui du code</h3>
                         <p class="app-muted">Le texte du code est celui que l'application envoie quand rien n'est modifié ici.</p>
                     </div>
-                    {{ include('@Synapse/admin/_text_changes.html.twig', {changes: own_changes, before: 'texte du code', after: 'votre texte enregistré'}, with_context = false) }}
-                    <details class="synapse-prompt-text">
-                        <summary>Lire le texte du code en entier</summary>
-                        <div><pre class="synapse-code" data-prose>{{ origin }}</pre></div>
-                    </details>
+                    {% if not prompt.adopted %}
+                        {{ include('@Synapse/admin/_text_changes.html.twig', {changes: own_changes, before: 'texte du code', after: 'votre texte enregistré'}, with_context = false) }}
+                        <details class="synapse-prompt-text">
+                            <summary>Lire le texte du code en entier</summary>
+                            <div><pre class="synapse-code" data-prose>{{ origin }}</pre></div>
+                        </details>
+                    {% endif %}
                     <form class="app-row" method="post" action="{{ here }}" data-controller="confirm" data-action="submit->confirm#ask" data-confirm-question-value="Revenir au texte du code ? Le vôtre reste dans les versions.">
                         <input type="hidden" name="_token" value="{{ synapse_token }}">
                         <button class="app-btn" data-variant="subtle" type="submit" name="do" value="restore">Revenir au texte du code</button>
