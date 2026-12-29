@@ -2807,6 +2807,35 @@ final class AdminPagesTest extends TestCase
         self::assertSame($close, $this->browser->getCrawler()->filter('[data-synapse-window-target="close"]')->attr('href'), 'une fiche inconnue ne se suit pas');
     }
 
+    public function testTheVariablesAndTheWordsToKeepOfAConsigneAreEachAddedByAClickFromTheList(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->browser->request('GET', '/ia/taches/consignes/discussion');
+
+        $page = $this->browser->getCrawler()->filter('[data-controller="synapse-prompt"]');
+        $words = $page->filter('button[data-synapse-prompt-target="word"]');
+        self::assertSame([
+            ['{{ prenom }}', 'prenom', 'variable', true],
+            ['{{ faits }}', 'faits', 'variable', false],
+            ['garder_note', '', 'kept', true],
+        ], $words->each(static fn (Crawler $word): array => [$word->attr('data-word'), (string) $word->attr('data-name'), $word->attr('data-kind'), null !== $word->attr('data-expected')]), 'une variable que le texte du code n\'emploie pas peut y manquer');
+        self::assertSame(['button', 'button', 'button'], $words->each(static fn (Crawler $word): string => (string) $word->attr('type')), 'un clic n\'envoie pas le formulaire');
+        self::assertCount(3, $page->filter('button[data-synapse-prompt-target="word"][disabled]'), 'sans script, un mot se lit et ne se clique pas');
+        self::assertMatchesRegularExpression('/\.synapse-marked,\s+\.synapse-window \.app-field textarea \{\s*flex: 1;/', (string) file_get_contents(\dirname(__DIR__, 2).'/public/admin.css'), 'la zone de texte remplit la fenêtre, même dans le gabarit d\'une application qui la pose seule');
+        self::assertCount(1, $page->filter('[data-synapse-prompt-target="marks"][aria-hidden="true"] + textarea[data-synapse-prompt-target="text"]'), 'le texte répété ne se lit pas deux fois');
+    }
+
+    public function testAVariablePastedWithNoBreakSpacesCountsAsTheOthers(): void
+    {
+        $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);
+        $this->sendPrompt('discussion', ['do' => 'save', 'text' => "Aide {{\u{A0}prenom\u{A0}}} avec garder_note."]);
+        self::assertSame(303, $this->statusCode(), 'elle n\'est ni perdue ni inconnue');
+
+        $this->browser->request('GET', '/ia/taches');
+        self::assertStringContainsString('prenom le prénom de la personne', $this->browser->getCrawler()->filter('[data-task="chat"] [data-prompt="discussion"]')->text());
+        self::assertSame('Aide Zoé avec garder_note.', $this->service(Prompts::class, Prompts::class)->text('discussion', ['prenom' => 'Zoé', 'faits' => '']));
+    }
+
     public function testAConsigneThatLosesWhatTheCodeNeedsIsOnlySavedOnceConfirmed(): void
     {
         $this->boot(tasks: true, services: [TestPrompts::class => TestPrompts::class]);

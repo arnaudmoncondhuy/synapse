@@ -606,6 +606,7 @@ pre.synapse-code[data-prose] {
 
     .synapse-window-form,
     .synapse-window-form > [data-fill],
+    .synapse-marked,
     .synapse-window .app-field textarea {
         flex: 1;
     }
@@ -614,6 +615,96 @@ pre.synapse-code[data-prose] {
         min-height: 14rem;
         resize: none;
     }
+}
+
+/*
+ * Une zone de saisie dont des mots ressortent : derrière elle, le même texte, invisible, ne montre
+ * que ses fonds. Tout ce qui place une lettre se dit ici pour les deux, la place de la barre de
+ * défilement comprise.
+ */
+.synapse-marked {
+    position: relative;
+    display: flex;
+}
+
+.app-field .synapse-marked > .synapse-code[data-prose] {
+    margin: 0;
+    padding: var(--app-space-md);
+    border: var(--app-line-width) solid var(--app-line-control);
+    font-family: inherit;
+    font-size: max(1rem, var(--app-text));
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-rendering: auto;
+    scrollbar-gutter: stable;
+}
+
+.app-field .synapse-marked > textarea.synapse-code[data-prose] {
+    position: relative;
+    background: transparent;
+}
+
+.app-field .synapse-marked > textarea.synapse-code[data-prose]:focus {
+    border-color: var(--app-accent);
+}
+
+.app-field .synapse-marked > div.synapse-code[data-prose] {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-color: transparent;
+    border-radius: var(--app-radius-ui);
+    background: var(--app-surface);
+    color: transparent;
+}
+
+/* Les mots d'une consigne, dans le texte comme dans la liste : ce que l'application remplace, ce que
+   le code attend, et ce qui manque. */
+:is(.synapse-marked mark, .synapse-word)[data-kind="variable"] {
+    --synapse-word-line: var(--app-info);
+    background: var(--app-info-soft);
+}
+
+:is(.synapse-marked mark, .synapse-word)[data-kind="kept"] {
+    --synapse-word-line: var(--app-success);
+    background: var(--app-success-soft);
+}
+
+.synapse-word[data-kind][data-missing] {
+    --synapse-word-line: var(--app-warning);
+    background: var(--app-warning-soft);
+}
+
+.synapse-marked mark {
+    border-radius: 0.2em;
+    box-shadow: 0 0 0 1px var(--synapse-word-line);
+    color: inherit;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+.synapse-word {
+    min-height: 1.75rem;
+    padding: 0 0.5em;
+    border: var(--app-line-width) solid var(--synapse-word-line);
+    border-radius: var(--app-radius-ui);
+    color: var(--app-ink);
+    font-family: var(--app-font-mono);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+
+.synapse-word:enabled {
+    cursor: pointer;
+}
+
+.synapse-word:enabled:hover {
+    box-shadow: 0 0 0 1px var(--synapse-word-line);
+}
+
+.synapse-word:not([data-missing]) + .app-badge {
+    display: none;
 }
 
 .synapse-variables,

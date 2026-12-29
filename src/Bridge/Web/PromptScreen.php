@@ -142,6 +142,7 @@ final readonly class PromptScreen
         $saved = $this->prompts->saved($prompt);
         $serving = $this->prompts->serving($prompt);
         $adopted = null !== $saved && $saved->text === PromptEditor::tidy($prompt->text);
+        $places = static fn (string $name, string $text): bool => 1 === preg_match('/\{\{\s*'.$name.'\s*\}\}/u', $text);
 
         return [
             'name' => $prompt->name,
@@ -152,7 +153,9 @@ final readonly class PromptScreen
                 'name' => $variable->name,
                 'label' => $variable->label,
                 'example' => $variable->example,
-                'used' => 1 === preg_match('/\{\{\s*'.$variable->name.'\s*\}\}/', $serving),
+                'used' => $places($variable->name, $serving),
+                // Le texte du code la pose : la perdre demande une confirmation.
+                'expected' => $places($variable->name, $prompt->text),
             ], $prompt->variables),
             'modified' => null === $saved ? null : ['at' => $this->at($saved), 'author' => AdminScreen::authorLabel($saved->author)],
             // Le texte enregistré pose une variable que le code n'a plus : il ne sert pas.

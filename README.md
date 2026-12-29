@@ -1432,6 +1432,12 @@ La discussion s'ouvre à `/assistant/`.
    fil, et pas au-delà, car chaque appel se paie. Le dernier argument de `Chat` et de `Conversation`
    est facultatif : les construire à la main marche comme avant.
 
+   La 0.63 ne change aucune table et ne demande rien. Dans la fenêtre d'une consigne, les variables et les
+   mots à garder ressortent dans le texte, et un clic dans la liste les ajoute à l'endroit du curseur. Une
+   application qui remplace `admin/prompt.html.twig` garde le sien, qui marche comme avant ; pour en
+   profiter, elle reprend le nouveau. Les variables et les mots à garder y sont des boutons, dans une
+   liste chacun : un test d'application qui les lit se met à jour.
+
 4. Enregistrer les premiers réglages, puis vérifier :
 
    ```bash
@@ -2351,8 +2357,9 @@ synapse:
 - **Après la réponse.** Le titre s'écrit quand la page ou la commande qui a répondu se termine, ou, dans
   un worker, une fois le message acquitté. Il se lit donc à l'affichage suivant de la page, ou de la
   liste des fils. En production, la personne ne l'attend pas, si le serveur sait rendre la réponse
-  avant la fin du travail (PHP-FPM, FrankenPHP, LiteSpeed). En mode debug, Symfony garde la connexion
-  ouverte jusqu'au bout : la page n'y finit de se charger qu'une fois le titre écrit.
+  avant la fin du travail (PHP-FPM, FrankenPHP, LiteSpeed). En mode debug, le lanceur ordinaire de
+  Symfony garde la connexion ouverte jusqu'au bout : la page n'y finit de se charger qu'une fois le
+  titre écrit.
 - **Seul le début part.** Le modèle lit les trois premiers échanges, chaque message coupé, sans les
   textes du dehors qu'un message encadre (une réponse de l'assistant peut en citer un passage), et
   sans leurs secrets, qui ne se lisent pas non plus dans le titre. Ce que `ChatPreparation` change à
@@ -3730,9 +3737,11 @@ bloc, ou un texte déjà nommé, se mesure à part.
 
 **À l'écran.** « Modifier » ouvre la consigne dans une fenêtre plein écran : le texte, ses variables, un
 aperçu avec les exemples, ce qui la sépare du texte du code, et les trente dernières versions, chacune
-avec sa date, son auteur et sa raison. Un texte enregistré sert dès l'appel suivant, sans rien relancer.
-Quand une autre personne l'a changée entre-temps, l'enregistrer demande de confirmer. Chaque version
-reste lisible de tous ceux qui ouvrent ces pages : un mot de passe ou une clé n'a rien à y faire.
+avec sa date, son auteur et sa raison. Les variables et les mots de `keeps` ressortent dans le texte ; un
+clic sur l'un d'eux, dans la liste, l'ajoute à l'endroit du curseur, et la liste dit aussitôt lequel
+manque. Un texte enregistré sert dès l'appel suivant, sans rien relancer. Quand une autre personne l'a
+changée entre-temps, l'enregistrer demande de confirmer. Chaque version reste lisible de tous ceux qui
+ouvrent ces pages : un mot de passe ou une clé n'a rien à y faire.
 Il faut le droit des pages de suivi (`admin.role`) : qui change une consigne change ce que fait l'IA.
 Les protections du paquet s'ajoutent après elle, et ne se modifient pas là.
 

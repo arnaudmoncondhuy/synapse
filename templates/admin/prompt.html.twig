@@ -3,7 +3,7 @@
     côté, ce qui aide à l'écrire de l'autre. La fermer ramène à la fiche de sa tâche.
 
     Attendus :
-      prompt     name, label, when, pieces, variables (name, label, example, used), modified (at, author), unfit, code_changed,
+      prompt     name, label, when, pieces, variables (name, label, example, used, expected), modified (at, author), unfit, code_changed,
                  adopted (le code porte désormais le texte enregistré)
       tasks      le titre des tâches qui l'envoient ; card, l'ancre de la fiche où la fenêtre se referme
       draft      ce que montre la zone de texte ; dirty dit s'il diffère du texte qui sert
@@ -37,7 +37,7 @@
         </div>
     </header>
 
-    <div class="synapse-window-body">
+    <div class="synapse-window-body" data-controller="synapse-prompt">
         <div class="synapse-window-main">
             {% if app.request.query.get('enregistre') and not dirty and rejected is not defined and doubts is not defined and preview is not defined %}
                 <div class="app-alert" data-tone="success" role="status"><div>
@@ -71,8 +71,11 @@
                 <input type="hidden" name="seen" value="{{ seen }}">
                 <div class="app-field" data-fill>
                     <label class="app-field-label" for="synapse-prompt">Le texte</label>
-                    <textarea id="synapse-prompt" class="synapse-code" data-prose name="text" maxlength="{{ longest }}" required aria-describedby="synapse-prompt-hint">
+                    <div class="synapse-marked">
+                        <div class="synapse-code" data-prose aria-hidden="true" data-synapse-prompt-target="marks"></div>
+                        <textarea id="synapse-prompt" class="synapse-code" data-prose name="text" maxlength="{{ longest }}" required aria-describedby="synapse-prompt-hint" data-synapse-prompt-target="text" data-action="input->synapse-prompt#paint scroll->synapse-prompt#follow focus->synapse-prompt#place">
 {{ draft }}</textarea>
+                    </div>
                     <p class="app-field-hint" id="synapse-prompt-hint">Les protections de l'IA s'ajoutent toutes seules à la fin de ce qui part : elles ne se modifient pas ici.</p>
                 </div>
                 <div class="app-field">
@@ -98,19 +101,25 @@
                     {% if prompt.variables is not empty %}
                         <div>
                             <h3>Les variables</h3>
-                            <p class="app-muted">L'application les remplace par leur valeur à chaque appel. Écrivez-les telles quelles, accolades comprises.</p>
+                            <p class="app-muted">L'application les remplace par leur valeur à chaque appel. Un clic en ajoute une à l'endroit du curseur, accolades comprises.</p>
                         </div>
                         <ul class="synapse-variables">
                             {% for variable in prompt.variables %}
-                                <li data-variable="{{ variable.name }}"><code class="synapse-variable">{{ '{{ ' ~ variable.name ~ ' }}' }}</code> {{ variable.label }}<br><span class="app-muted">Par exemple : {{ variable.example }}</span></li>
+                                {% set written = '{{ ' ~ variable.name ~ ' }}' %}
+                                <li data-variable="{{ variable.name }}"><button class="synapse-word" type="button" disabled title="Ajouter à l'endroit du curseur" data-kind="variable" data-word="{{ written }}" data-name="{{ variable.name }}"{% if variable.expected %} data-expected{% endif %} data-synapse-prompt-target="word" data-action="synapse-prompt#insert">{{ written }}</button> <span class="app-badge" data-tone="warning">absente du texte</span> {{ variable.label }}<br><span class="app-muted">Par exemple : {{ variable.example }}</span></li>
                             {% endfor %}
                         </ul>
                     {% endif %}
                     {% if keeps is not empty %}
                         <div>
                             <h3>À garder tels quels</h3>
-                            <p class="app-muted">Le code s'en sert : {% for kept in keeps %}<code>{{ kept }}</code>{{ loop.last ? '.' : ', ' }}{% endfor %}</p>
+                            <p class="app-muted">Le code s'en sert. Un clic remet le mot à l'endroit du curseur.</p>
                         </div>
+                        <ul class="synapse-variables">
+                            {% for kept in keeps %}
+                                <li><button class="synapse-word" type="button" disabled title="Ajouter à l'endroit du curseur" data-kind="kept" data-word="{{ kept }}" data-expected data-synapse-prompt-target="word" data-action="synapse-prompt#insert">{{ kept }}</button> <span class="app-badge" data-tone="warning">absent du texte</span></li>
+                            {% endfor %}
+                        </ul>
                     {% endif %}
                     {% if advice %}
                         <div>

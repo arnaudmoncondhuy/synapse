@@ -43,10 +43,11 @@ final class DemoTasks implements PromptList, TaskList, TaskShowcase
                 Tu aides le réparateur à suivre ses réparations, ses rendez-vous et ses devis.
 
                 Réponds court et concret, en français.
-                Quand on te demande un geste, comme classer une réparation, appelle son outil sans redemander : l'écran demande lui-même l'accord de la personne.
+                Quand on te demande un geste, comme classer une réparation avec close_record, appelle son outil sans redemander : l'écran demande lui-même l'accord de la personne.
                 TXT,
             DemoPurpose::Chat,
             variables: [new PromptVariable('atelier', 'le nom de l\'atelier', Workshop::NAME)],
+            keeps: ['close_record'],
             tasks: [DemoPurpose::Chat->value],
             advice: 'posez une question à l\'assistant, puis demandez-lui de classer une réparation.',
         );
